@@ -47,6 +47,7 @@ import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
 import dev.ddgrcf.sidekick.ui.WorkspaceDiffSheet
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
+import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
 import dev.ddgrcf.sidekick.vm.MediaKind
 import dev.ddgrcf.sidekick.vm.ModelOptionUi
 import dev.ddgrcf.sidekick.vm.InteractiveDialogOptionUi
@@ -1569,6 +1570,50 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("模型选择 (3)").assertIsDisplayed()
         composeRule.onAllNodesWithTag("settings_sheet_model_item")[0].assertTextContains("Claude Opus 4")
+    }
+
+    @Test
+    fun sessionSettingsThinkingSliderSelectsLevelsAndMapsThermalSpectrum() {
+        val selected = mutableListOf<String>()
+        val levels = listOf("off", "low", "medium", "high", "xhigh")
+        val cfg = SessionConfigUi(
+            sessionId = "codex 1",
+            model = "gpt-5.4",
+            thinkingLevel = "medium",
+            runtimeMode = RuntimeModeUi.FULL_ACCESS,
+            availableModels = listOf(
+                ModelOptionUi(
+                    id = "gpt-5.4",
+                    provider = "openai",
+                    name = "GPT-5.4",
+                    reasoning = true,
+                    thinkingLevels = levels,
+                    current = true,
+                ),
+            ),
+            availableThinkingLevels = levels,
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionSettingsBottomSheet(
+                    config = cfg,
+                    onSelectModel = {},
+                    onSelectThinking = { selected += it },
+                    onSelectRuntimeMode = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_sheet_thinking_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_sheet_thinking_badge").assertTextContains("medium")
+
+        composeRule.onNodeWithTag("thinking_level_xhigh").performClick()
+        composeRule.onNodeWithTag("thinking_level_off").performClick()
+        assertEquals(listOf("xhigh", "off"), selected)
+
+        val colors = levels.map { thinkingEffortAccentColor(it, levels, isDark = true) }
+        assertEquals(levels.size, colors.toSet().size)
     }
 
     @Test
