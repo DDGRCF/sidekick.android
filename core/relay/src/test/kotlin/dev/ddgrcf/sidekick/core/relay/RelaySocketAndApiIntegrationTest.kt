@@ -301,6 +301,98 @@ class RelaySocketAndApiIntegrationTest {
         }
     }
 
+    @Test
+    fun peerOfflineControlFrameFailsInflightRpcFast() = runBlocking {
+        // When the relay cannot route a frame because the bridge is offline it
+        // answers with a peer_offline control text. The phone must fail the
+        // inflight RPC immediately instead of waiting out the 60s RPC timeout.
+        val bridgeId = UUID.randomUUID().toString()
+        val phoneId = UUID.randomUUID().toString()
+        val bridgeKp = NoiseSession.generateKeyPair()
+        val psk = ByteArray(32) { 0x42 }
+        val pskB64 = Base64.getEncoder().encodeToString(psk)
+        val bridgePubB64 = Base64.getEncoder().encodeToString(bridgeKp.publicKey)
+
+        var serverSession: NoiseSession? = null
+        var serverSocket: WebSocket? = null
+
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        serverSocket = webSocket
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        webSocket.send(
+                            """{"ok":true,"paired_devices":[{"id":"$bridgeId","kind":"bridge","name":"ws-bridge","pubkey":"$bridgePubB64","online":true}]}""",
+                        )
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        val raw = bytes.toByteArray()
+                        val peerBytes = raw.copyOfRange(0, 16)
+                        val pkt = raw.copyOfRange(16, raw.size)
+                        when (pkt[0]) {
+                            NoisePackets.TYPE_XX_PSK3 -> {
+                                val sess = serverSession ?: NoiseSession.xxPsk3(
+                                    initiator = false,
+                                    staticKey = bridgeKp,
+                                    psk = psk,
+                                ).also { serverSession = it }
+                                val (_, fin1) = sess.readHandshake(pkt)
+                                if (!fin1) {
+                                    val (reply, _) = sess.writeHandshake()
+                                    webSocket.send(wrapWithPeer(peerBytes, reply))
+                                }
+                            }
+                            NoisePackets.TYPE_TRANSPORT -> {
+                                // Emulate the relay failing to route to the offline
+                                // bridge: no RPC reply, just the control text.
+                                webSocket.send("""{"error":"peer_offline","to_device_id":"$bridgeId"}""")
+                            }
+                        }
+                    }
+                },
+            ),
+        )
+
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = testStore(storeScope)
+        val baseUrl = server.url("").toString().trimEnd('/')
+        store.updateRelayUrl(baseUrl)
+        store.updateTokens("tok-valid", System.currentTimeMillis() + 3_600_000L, "rt-valid", "user-1", phoneId)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val wsClient = OkHttpClient()
+        val tm = TokenManager(RelayApi(wsClient), store)
+        val mgr = RelaySocketManager(wsClient, tm, store)
+        mgr.start(managerScope)
+
+        try {
+            withTimeout(15_000L) {
+                mgr.connectionState.first { it == ConnectionState.CONNECTED }
+                mgr.pairWithBridge(bridgeId, pskB64, bridgePubB64)
+                val err = runCatching {
+                    mgr.request(bridgeId) { id ->
+                        Frame(id = id, list_sessions = dev.ddgrcf.sidekick.proto.v1.ListSessionsRequest())
+                    }
+                }.exceptionOrNull()
+                assertTrue("expected the inflight RPC to fail, got $err", err is IllegalStateException)
+                assertTrue("expected peer-offline reason, got ${err?.message}", err?.message?.contains("peer offline") == true)
+                // The bridge must be marked offline so the UI stops offering actions on it.
+                val br = mgr.bridges.value.firstOrNull { it.id == bridgeId }
+                assertTrue("expected bridge marked offline, got $br", br?.online == false)
+            }
+        } finally {
+            mgr.stop()
+            serverSocket?.close(1000, "done")
+            managerScope.cancel()
+            storeScope.cancel()
+            wsClient.dispatcher.executorService.shutdown()
+        }
+    }
+
     private fun wrapWithPeer(peerUuidBytes: ByteArray, payload: ByteArray): ByteString {
         val out = ByteArray(16 + payload.size)
         System.arraycopy(peerUuidBytes, 0, out, 0, 16)

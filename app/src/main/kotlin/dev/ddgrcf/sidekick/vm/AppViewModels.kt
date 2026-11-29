@@ -663,7 +663,7 @@ class BridgeViewModel @Inject constructor(
             _startingSession.value = true
             _error.value = null
             runCatching {
-                val sess = repo.startSession(bid, tool, cwd, resumeConvId)
+                val sess = repo.startSession(bid, tool, cwd, resumeConvId, attachExisting = resumeConvId.isNotEmpty())
                 if (sess != null) {
                     onStarted(sess.id, sess.conversation?.id ?: resumeConvId, isStructured(tool))
                 }

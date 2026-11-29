@@ -82,6 +82,14 @@ class RelaySocketManager(
     private val expectedBridgePub = ConcurrentHashMap<String, ByteArray>()
     private val rpcs = ConcurrentHashMap<String, RpcClient>()
 
+    // Serializes Noise encryption together with the websocket write so nonce
+    // allocation order always equals wire order. Noise is an ordered AEAD
+    // stream: concurrent senders (parallel RPCs, presence events, media chunks)
+    // that interleave encrypt/write steps corrupt the stream and force a
+    // reconnect. The critical section never suspends (CPU-bound encrypt plus a
+    // non-blocking queue insert), so a plain monitor is the right primitive.
+    private val noiseWriteLock = Any()
+
     @Volatile
     private var activeSocket: WebSocket? = null
     @Volatile
@@ -213,11 +221,27 @@ class RelaySocketManager(
                     if (it.id == msg.device_id) it.copy(online = msg.online) else it
                 }
                 if (!msg.online) {
-                    noiseSessions.remove(msg.device_id)?.close()
-                    rpcs.remove(msg.device_id)?.failAll(IllegalStateException("bridge offline"))
+                    failPeer(msg.device_id, "bridge offline")
                 }
             }
+            // The relay answers every frame routed to an offline peer with a
+            // peer_offline control message. Failing the peer's inflight RPCs and
+            // pending handshakes immediately here is what keeps the phone from
+            // pointlessly waiting out the 15s/60s timeouts for requests that
+            // can never complete.
+            if (msg.error == "peer_offline" && msg.to_device_id.isNotEmpty()) {
+                _bridges.value = _bridges.value.map {
+                    if (it.id == msg.to_device_id) it.copy(online = false) else it
+                }
+                failPeer(msg.to_device_id, "peer offline")
+            }
         }
+    }
+
+    private fun failPeer(bridgeId: String, reason: String) {
+        noiseSessions.remove(bridgeId)?.close()
+        pendingHandshakes.remove(bridgeId)?.completeExceptionally(IllegalStateException(reason))
+        rpcs.remove(bridgeId)?.failAll(IllegalStateException(reason))
     }
 
     private fun handleBinary(raw: ByteArray) {
@@ -351,9 +375,14 @@ class RelaySocketManager(
         // desynchronize the stream even though the receiver state stays clean.
         if (activeSocket == null) error("relay websocket offline")
         val bytes = FrameCodec.encode(frame)
-        val pkts = sess.encryptFrame(bytes)
-        for (p in pkts) {
-            sendBinary(bridgeId, p)
+        // Encrypt and write atomically: the receiver decrypts in wire order, so
+        // ciphertext chunks must be transmitted in the exact order the sender
+        // nonce counter produced them. See noiseWriteLock.
+        synchronized(noiseWriteLock) {
+            val pkts = sess.encryptFrame(bytes)
+            for (p in pkts) {
+                sendBinary(bridgeId, p)
+            }
         }
     }
 
@@ -392,5 +421,7 @@ class RelaySocketManager(
         val device_id: String = "",
         val kind: String = "",
         val online: Boolean = false,
+        val error: String = "",
+        val to_device_id: String = "",
     )
 }

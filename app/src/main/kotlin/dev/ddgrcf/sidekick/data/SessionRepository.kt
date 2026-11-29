@@ -393,11 +393,22 @@ class SessionRepository @Inject constructor(
         }
     }
 
-    suspend fun startSession(bridgeId: String, tool: String, cwd: String, resumeConvId: String = ""): Session? {
+    suspend fun startSession(
+        bridgeId: String,
+        tool: String,
+        cwd: String,
+        resumeConvId: String = "",
+        attachExisting: Boolean = false,
+    ): Session? {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
                 id = id,
-                start_session = StartSessionRequest(tool = tool, cwd = cwd, resume_conversation_id = resumeConvId),
+                start_session = StartSessionRequest(
+                    tool = tool,
+                    cwd = cwd,
+                    resume_conversation_id = resumeConvId,
+                    attach_existing = attachExisting,
+                ),
             )
         }
         val sess = resp.session_started?.session

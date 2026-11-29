@@ -667,9 +667,18 @@ fun SessionContent(
                 onDismissOverflow = { showOverflow = false },
                 onRefreshMessages = onRefreshMessages,
                 onOpenModelPicker = if (sessionConfig == null && live && structuredHistory) {
-                    { onSendInput("/model", true) }
+                    if (!isRpcSession && onTakeOverAsRpc != null) {
+                        onTakeOverAsRpc
+                    } else {
+                        { onSendInput("/model", true) }
+                    }
                 } else {
                     null
+                },
+                modelPickerLabel = if (sessionConfig == null && !isRpcSession && onTakeOverAsRpc != null) {
+                    "切换模型（先原生接管）"
+                } else {
+                    "切换模型 (/model)"
                 },
                 onOpenHandover = { showHandoverSheet = true },
                 onOpenInNvim = onOpenInNvim,
@@ -1115,6 +1124,7 @@ private fun SessionAdaptiveHeader(
     onDismissOverflow: () -> Unit,
     onRefreshMessages: () -> Unit,
     onOpenModelPicker: (() -> Unit)? = null,
+    modelPickerLabel: String = "切换模型 (/model)",
     onOpenHandover: () -> Unit = {},
     onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
@@ -1208,7 +1218,7 @@ private fun SessionAdaptiveHeader(
                         }
                         if (onOpenModelPicker != null) {
                             DropdownMenuItem(
-                                text = { Text("切换模型 (/model)") },
+                                text = { Text(modelPickerLabel) },
                                 leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
                                 onClick = {
                                     onDismissOverflow()
