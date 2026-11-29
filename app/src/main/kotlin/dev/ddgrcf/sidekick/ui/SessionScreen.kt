@@ -292,7 +292,6 @@ fun SessionScreen(
     val messages by vm.messages.collectAsStateWithLifecycle()
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
     val screenRev by vm.screenRevision.collectAsStateWithLifecycle()
-    val localTyping by vm.localTyping.collectAsStateWithLifecycle()
     val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
@@ -338,7 +337,6 @@ fun SessionScreen(
         decodeParts = vm::decodeParts,
         screenLines = screenLines,
         screenRevision = screenRev,
-        localTyping = localTyping,
         pendingAttachments = pendingAttachments,
         fetchedMediaPaths = fetchedMediaPaths,
         loadingMediaIds = loadingMediaIds,
@@ -395,7 +393,6 @@ fun SessionContent(
     decodeParts: (String) -> List<UiPart>,
     screenLines: List<AnsiLine>,
     screenRevision: Long,
-    localTyping: Boolean,
     toast: String?,
     onClearToast: () -> Unit,
     onBack: () -> Unit,
@@ -694,7 +691,6 @@ fun SessionContent(
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
-                localTyping = localTyping,
                 isRunning = isRunning,
                 sessionConfig = sessionConfig,
                 pendingRuntimeRequests = pendingRuntimeRequests,
@@ -1766,9 +1762,10 @@ private fun ModernAssistantTurn(
     val liveText = remember(liveDraft?.text) {
         sanitizeStreamingDraftText(liveDraft?.text.orEmpty())
     }
-    val liveStatus = liveDraft?.status?.ifBlank {
-        if (liveText.isNotBlank()) "正在生成回复…" else "思考中…"
-    }.orEmpty()
+    // Only agent-reported statuses (e.g. context compaction) are shown next to
+    // the model's loading spinner — synthetic "thinking/generating" labels are
+    // pure noise the spinner already covers.
+    val liveStatus = liveDraft?.status.orEmpty()
     val hasWorkLog = turn.timeline.isNotEmpty() ||
         turn.thinkingBlocks.isNotEmpty() ||
         turn.activities.isNotEmpty() ||
@@ -2476,12 +2473,7 @@ private fun StreamingAssistantTurn(
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(draft.text) { sanitizeStreamingDraftText(draft.text) }
     val liveThinking = remember(draft.thinking) { draft.thinking.trim() }
-    val statusLabel = draft.status.ifBlank {
-        when {
-            visibleText.isNotBlank() -> "正在生成回复…"
-            else -> "思考中…"
-        }
-    }
+    val statusLabel = draft.status
 
     Column(
         modifier = Modifier
@@ -2508,13 +2500,15 @@ private fun StreamingAssistantTurn(
                 strokeWidth = 1.8.dp,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (statusLabel.isNotBlank()) {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (liveThinking.isNotBlank()) {
             LiveThinkingBlock(
@@ -4797,7 +4791,6 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
 private fun SessionComposer(
     tool: String,
     draftKey: String = "",
-    localTyping: Boolean,
     isRunning: Boolean = false,
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
@@ -4989,32 +4982,6 @@ private fun SessionComposer(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        AnimatedVisibility(visible = localTyping) {
-            Surface(
-                color = extras.warningContainer,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = null,
-                        tint = extras.onWarningContainer,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "本地正在输入…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.onWarningContainer,
-                    )
-                }
-            }
-        }
-
         val topApproval = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
         val topUserInput = if (topApproval == null) {
             pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }

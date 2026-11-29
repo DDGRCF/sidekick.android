@@ -330,7 +330,6 @@ fun DemoPreviewFlow(
                 decodeParts = DemoSampleData::decode,
                 screenLines = screenLines,
                 screenRevision = screenRevision,
-                localTyping = false,
                 isDemo = true,
                 pendingAttachments = pendingAttachments.toList(),
                 fetchedMediaPaths = demoFetchedMediaPaths.toMap(),

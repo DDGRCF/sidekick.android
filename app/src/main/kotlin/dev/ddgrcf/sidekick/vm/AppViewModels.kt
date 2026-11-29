@@ -1194,7 +1194,7 @@ class SessionViewModel @Inject constructor(
                 model = speakerModel,
             )
         } else {
-            StreamingMessageState(active = true, text = "", status = "思考中…", model = speakerModel)
+            StreamingMessageState(active = true, text = "", status = "", model = speakerModel)
         }
         return optId
     }
