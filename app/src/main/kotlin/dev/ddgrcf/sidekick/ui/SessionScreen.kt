@@ -1,11 +1,14 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.MediaController
 import android.widget.VideoView
@@ -80,9 +83,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -100,10 +101,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -114,8 +115,6 @@ import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.TextDecrease
-import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Videocam
@@ -475,9 +474,6 @@ fun SessionContent(
     onRequestMedia: (UiPart.Media) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
 ) {
-    var tabIdx by rememberSaveable(structuredHistory) { mutableIntStateOf(0) }
-    var terminalFontSizeSp by rememberSaveable { mutableIntStateOf(12) }
-    var terminalSoftWrap by rememberSaveable { mutableStateOf(true) }
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
     var headerPinned by rememberSaveable(sessionId) { mutableStateOf(false) }
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -524,7 +520,6 @@ fun SessionContent(
         }
     }
 
-    val isTerminalTab = (!structuredHistory || tabIdx == 1) && !isRpcSession
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
     val imeVisible = WindowInsets.isImeVisible
     val connectionAttention = connectionState != ConnectionState.CONNECTED
@@ -549,10 +544,12 @@ fun SessionContent(
         }
         wasRunningForHaptic = isRunning
     }
+    var jumpToPendingSignal by remember { mutableIntStateOf(0) }
     val topPendingReqId = pendingRuntimeRequests.firstOrNull()?.requestId
     LaunchedEffect(topPendingReqId) {
         if (!topPendingReqId.isNullOrBlank()) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            jumpToPendingSignal++
         }
     }
 
@@ -624,23 +621,12 @@ fun SessionContent(
         }
     }
 
-    fun selectTab(nextIdx: Int) {
-        if (tabIdx != nextIdx) {
-            tabIdx = nextIdx
-            headerExpanded = true
-            peekTrigger++
-        }
-    }
-
     BackHandler(
-        enabled = hasComposerPopup ||
-            (!isTerminalTab && !isRpcSession && interactiveDialog?.open == true) ||
-            (isTerminalTab && structuredHistory),
+        enabled = hasComposerPopup || (!isRpcSession && interactiveDialog?.open == true),
     ) {
         when {
             hasComposerPopup -> dismissSignal++
-            !isTerminalTab && !isRpcSession && interactiveDialog?.open == true -> onDismissDialog()
-            isTerminalTab && structuredHistory -> selectTab(0)
+            !isRpcSession && interactiveDialog?.open == true -> onDismissDialog()
         }
     }
 
@@ -656,14 +642,6 @@ fun SessionContent(
         }
     }
 
-    fun copyTerminalScreen() {
-        val plain = terminalPlainText(screenLines)
-        if (plain.isNotBlank()) {
-            clipboard.setText(AnnotatedString(plain))
-            notify("已复制终端屏幕")
-        }
-    }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -672,13 +650,8 @@ fun SessionContent(
                 tool = tool,
                 sessionId = sessionId,
                 structuredHistory = structuredHistory,
-                showTerminalTabs = structuredHistory && !isRpcSession,
-                tabIdx = tabIdx,
                 expanded = showExpandedHeader,
                 showOverflow = showOverflow,
-                isTerminalTab = isTerminalTab,
-                terminalFontSizeSp = terminalFontSizeSp,
-                terminalSoftWrap = terminalSoftWrap,
                 canHandover = availableTools.isNotEmpty() || otherSessions.isNotEmpty(),
                 onToggleExpanded = {
                     if (showExpandedHeader) {
@@ -689,7 +662,6 @@ fun SessionContent(
                         headerExpanded = true
                     }
                 },
-                onSelectTab = ::selectTab,
                 onBack = onBack,
                 onOpenOverflow = { showOverflow = true },
                 onDismissOverflow = { showOverflow = false },
@@ -706,11 +678,6 @@ fun SessionContent(
                     clipboard.setText(AnnotatedString(sessionId))
                     notify("已复制会话 ID")
                 },
-                onTerminalFontDelta = { delta ->
-                    terminalFontSizeSp = (terminalFontSizeSp + delta).coerceIn(10, 16)
-                },
-                onToggleTerminalWrap = { terminalSoftWrap = !terminalSoftWrap },
-                onCopyTerminalScreen = ::copyTerminalScreen,
                 onRequestStopSession = { confirmStop = true },
             )
         },
@@ -719,12 +686,10 @@ fun SessionContent(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
                 localTyping = localTyping,
-                defaultShowKeycaps = isTerminalTab,
-                allowEmptyEnter = !isRpcSession,
-                showKeycapToggle = !isRpcSession,
                 isRunning = isRunning,
                 sessionConfig = sessionConfig,
                 pendingRuntimeRequests = pendingRuntimeRequests,
+                expandRequestSignal = jumpToPendingSignal,
                 workspaceContext = workspaceContext,
                 turnStartedMs = turnStartedMs,
                 pendingInsertSnippet = pendingInsertSnippet,
@@ -829,6 +794,47 @@ fun SessionContent(
                     }
                 }
             }
+            val topPendingReq = pendingRuntimeRequests.firstOrNull()
+            if (topPendingReq != null) {
+                val pendingBannerText = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) {
+                    "待确认审批 · ${topPendingReq.title.ifBlank { "需要你的确认" }}"
+                } else {
+                    "待回答提问 · ${topPendingReq.title.ifBlank { "等待你的选择" }}"
+                }
+                Surface(
+                    onClick = { jumpToPendingSignal++ },
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("pending_request_jump_banner"),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = pendingBannerText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "前往作答",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        HairlineDivider()
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -860,60 +866,70 @@ fun SessionContent(
                         }
                     },
             ) {
-                if (structuredHistory && tabIdx == 0) {
-                    ChatView(
-                        tool = tool,
-                        isRpcSession = isRpcSession,
-                        messages = messages,
-                        syncingHistory = syncingHistory,
-                        optimisticUserMessages = optimisticUserMessages,
-                        streamingDraft = streamingDraft,
-                        decodeParts = decodeParts,
-                        fetchedMediaPaths = fetchedMediaPaths,
-                        onCopyText = { txt, label ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            clipboard.setText(AnnotatedString(txt))
-                            notify("已复制$label")
-                        },
-                        onQuoteMessage = { author, excerpt ->
-                            quotedMessage = QuotedMessage(author, excerpt)
-                        },
-                        onReeditMessage = { txt ->
-                            pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to txt
-                        },
-                        onAutoFetchMedia = onRequestMedia,
-                        onOpenImage = { media ->
-                            onRequestMedia(media)
-                            lightboxMedia = media
-                        },
-                        onOpenVideo = { media ->
-                            onRequestMedia(media)
-                            videoPlayerMedia = media
-                        },
-                        onSelectQuestionOption = if (live) {
-                            { optionIndex, optionLabel, isSingleSelect ->
-                                if (isSingleSelect) {
-                                    val seq = List(optionIndex) { Key.KEY_DOWN } + Key.KEY_ENTER
-                                    onSendKeys(seq)
+                ChatView(
+                    tool = tool,
+                    isRpcSession = isRpcSession,
+                    messages = messages,
+                    syncingHistory = syncingHistory,
+                    optimisticUserMessages = optimisticUserMessages,
+                    streamingDraft = streamingDraft,
+                    decodeParts = decodeParts,
+                    fetchedMediaPaths = fetchedMediaPaths,
+                    onCopyText = { txt, label ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        clipboard.setText(AnnotatedString(txt))
+                        notify("已复制$label")
+                    },
+                    onQuoteMessage = { author, excerpt ->
+                        quotedMessage = QuotedMessage(author, excerpt)
+                    },
+                    onReeditMessage = { txt ->
+                        pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to txt
+                    },
+                    onAutoFetchMedia = onRequestMedia,
+                    onOpenImage = { media ->
+                        onRequestMedia(media)
+                        lightboxMedia = media
+                    },
+                    onOpenVideo = { media ->
+                        onRequestMedia(media)
+                        videoPlayerMedia = media
+                    },
+                    scrollToBottomSignal = jumpToPendingSignal,
+                    onSelectQuestionOption = if (live) {
+                        { optionIndex, optionLabel, isSingleSelect ->
+                            if (isRpcSession) {
+                                val activeReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
+                                if (activeReq != null) {
+                                    val q = activeReq.questions.firstOrNull()
+                                    val opt = q?.options?.getOrNull(optionIndex)
+                                        ?: q?.options?.firstOrNull { it.label == optionLabel }
+                                    val selectedVal = opt?.id?.ifBlank { opt.label } ?: optionLabel
+                                    onRespondUserInput(
+                                        activeReq.requestId,
+                                        listOf(
+                                            RuntimeAnswerInput(
+                                                questionId = q?.id ?: activeReq.requestId,
+                                                selectedValues = listOf(selectedVal),
+                                            ),
+                                        ),
+                                        false,
+                                    )
                                 } else {
                                     onSendInput(optionLabel, true)
                                 }
+                            } else if (isSingleSelect) {
+                                val seq = List(optionIndex) { Key.KEY_DOWN } + Key.KEY_ENTER
+                                onSendKeys(seq)
+                            } else {
+                                onSendInput(optionLabel, true)
                             }
-                        } else {
-                            null
-                        },
-                        onSwitchToTerminal = { selectTab(1) },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    TerminalView(
-                        lines = screenLines,
-                        revision = screenRevision,
-                        fontSizeSp = terminalFontSizeSp,
-                        softWrap = terminalSoftWrap,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 SessionTitleDetailsOverlay(
                     visible = showExpandedHeader,
@@ -922,20 +938,17 @@ fun SessionContent(
                     sessionId = sessionId,
                     connectionState = connectionState,
                     isDemo = isDemo,
-                    isTerminalTab = isTerminalTab,
-                    terminalLineCount = screenLines.size,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
                 val activeDialog = interactiveDialog
-                if (!isTerminalTab && !isRpcSession && activeDialog != null && activeDialog.open) {
+                if (!isRpcSession && activeDialog != null && activeDialog.open) {
                     InteractiveDialogOverlay(
                         dialog = activeDialog,
                         onSelectOption = onSelectDialogOption,
                         onSearchChanged = onDialogSearch,
                         onConfirmEnter = { onSendKey(Key.KEY_ENTER) },
                         onDismiss = onDismissDialog,
-                        onSwitchToTerminal = { selectTab(1) },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1093,16 +1106,10 @@ private fun SessionAdaptiveHeader(
     tool: String,
     sessionId: String,
     structuredHistory: Boolean,
-    showTerminalTabs: Boolean = structuredHistory,
-    tabIdx: Int,
     expanded: Boolean,
     showOverflow: Boolean,
-    isTerminalTab: Boolean,
-    terminalFontSizeSp: Int,
-    terminalSoftWrap: Boolean,
     canHandover: Boolean = false,
     onToggleExpanded: () -> Unit,
-    onSelectTab: (Int) -> Unit,
     onBack: () -> Unit,
     onOpenOverflow: () -> Unit,
     onDismissOverflow: () -> Unit,
@@ -1112,13 +1119,8 @@ private fun SessionAdaptiveHeader(
     onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
-    onTerminalFontDelta: (Int) -> Unit,
-    onToggleTerminalWrap: () -> Unit,
-    onCopyTerminalScreen: () -> Unit,
     onRequestStopSession: () -> Unit,
 ) {
-    val largeFontMode = LocalDensity.current.fontScale >= 1.45f
-
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier
@@ -1161,13 +1163,6 @@ private fun SessionAdaptiveHeader(
                     )
                 }
 
-                if (showTerminalTabs && !largeFontMode) {
-                    SessionViewTabs(
-                        selectedIndex = tabIdx,
-                        onSelectTab = onSelectTab,
-                    )
-                }
-
                 Box {
                     IconButton(onClick = onOpenOverflow) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
@@ -1207,7 +1202,7 @@ private fun SessionAdaptiveHeader(
                             )
                         }
                         if ((onOpenInNvim != null || onTakeOverAsRpc != null || canHandover) &&
-                            (onOpenModelPicker != null || structuredHistory || isTerminalTab || sessionId.isNotBlank())
+                            (onOpenModelPicker != null || structuredHistory || sessionId.isNotBlank())
                         ) {
                             HairlineDivider()
                         }
@@ -1231,42 +1226,6 @@ private fun SessionAdaptiveHeader(
                                 },
                             )
                         }
-                        if (isTerminalTab) {
-                            DropdownMenuItem(
-                                text = { Text("增大终端字号 (${terminalFontSizeSp}sp)") },
-                                leadingIcon = { Icon(Icons.Rounded.TextIncrease, contentDescription = null) },
-                                enabled = terminalFontSizeSp < 16,
-                                onClick = {
-                                    onDismissOverflow()
-                                    onTerminalFontDelta(1)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("减小终端字号 (${terminalFontSizeSp}sp)") },
-                                leadingIcon = { Icon(Icons.Rounded.TextDecrease, contentDescription = null) },
-                                enabled = terminalFontSizeSp > 10,
-                                onClick = {
-                                    onDismissOverflow()
-                                    onTerminalFontDelta(-1)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (terminalSoftWrap) "关闭自动换行" else "开启自动换行") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.WrapText, contentDescription = null) },
-                                onClick = {
-                                    onDismissOverflow()
-                                    onToggleTerminalWrap()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("复制终端屏幕") },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                                onClick = {
-                                    onDismissOverflow()
-                                    onCopyTerminalScreen()
-                                },
-                            )
-                        }
                         if (sessionId.isNotBlank()) {
                             DropdownMenuItem(
                                 text = { Text("复制会话 ID") },
@@ -1277,7 +1236,7 @@ private fun SessionAdaptiveHeader(
                                 },
                             )
                         }
-                        if (structuredHistory || isTerminalTab || sessionId.isNotBlank()) {
+                        if (structuredHistory || sessionId.isNotBlank()) {
                             HairlineDivider()
                         }
                         DropdownMenuItem(
@@ -1298,14 +1257,6 @@ private fun SessionAdaptiveHeader(
                 }
             }
 
-            if (showTerminalTabs && largeFontMode) {
-                SessionViewTabs(
-                    selectedIndex = tabIdx,
-                    onSelectTab = onSelectTab,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-
             HairlineDivider()
         }
     }
@@ -1320,8 +1271,6 @@ private fun SessionTitleDetailsOverlay(
     sessionId: String,
     connectionState: ConnectionState,
     isDemo: Boolean,
-    isTerminalTab: Boolean,
-    terminalLineCount: Int,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -1364,15 +1313,6 @@ private fun SessionTitleDetailsOverlay(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (isTerminalTab) {
-                            Text(
-                                text = "ANSI · $terminalLineCount 行",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                         if (isDemo) {
                             DemoTag()
                         }
@@ -1380,83 +1320,6 @@ private fun SessionTitleDetailsOverlay(
                 }
                 HairlineDivider()
             }
-        }
-    }
-}
-
-@Composable
-private fun SessionViewTabs(
-    selectedIndex: Int,
-    onSelectTab: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val density = LocalDensity.current
-    val tabCentersPx = remember { mutableStateMapOf<Int, Float>() }
-    val indicatorCenterPx = remember { Animatable(0f) }
-    var indicatorInitialized by remember { mutableStateOf(false) }
-
-    val targetCenter = tabCentersPx[selectedIndex]
-    LaunchedEffect(selectedIndex, targetCenter) {
-        if (targetCenter != null) {
-            if (!indicatorInitialized) {
-                indicatorCenterPx.snapTo(targetCenter)
-                indicatorInitialized = true
-            } else {
-                indicatorCenterPx.animateTo(
-                    targetValue = targetCenter,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                )
-            }
-        }
-    }
-
-    val indicatorWidthPx = with(density) { 20.dp.toPx() }
-    Box(modifier = modifier) {
-        Row(
-            modifier = Modifier.selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf("Chat", "Terminal").forEachIndexed { idx, label ->
-                val isSelected = selectedIndex == idx
-                Box(
-                    modifier = Modifier
-                        .onGloballyPositioned { coords ->
-                            tabCentersPx[idx] = coords.positionInParent().x + coords.size.width / 2f
-                        }
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.Tab,
-                            onClick = { onSelectTab(idx) },
-                        )
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-        }
-        if (indicatorInitialized) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .offset {
-                        IntOffset((indicatorCenterPx.value - indicatorWidthPx / 2f).roundToInt(), 0)
-                    }
-                    .width(20.dp)
-                    .height(2.5.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-            )
         }
     }
 }
@@ -1506,7 +1369,6 @@ private suspend fun scrollToListEnd(listState: LazyListState, lastIndex: Int) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatView(
     tool: String,
@@ -1524,8 +1386,8 @@ private fun ChatView(
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
-    onSwitchToTerminal: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollToBottomSignal: Int = 0,
 ) {
     val turns = remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
@@ -1558,21 +1420,12 @@ private fun ChatView(
                 Text(
                     text = when {
                         isRpcSession -> "直接发送指令即可开始原生流式对话"
-                        syncingHistory -> "历史消息加载中，你可以直接开始输入或切换到 Terminal 查看实时输出"
-                        else -> "直接发送指令即可开始现代化流式对话，或切换到 Terminal 查看原始 PTY"
+                        syncingHistory -> "历史消息加载中，你可以直接开始输入"
+                        else -> "直接发送指令即可开始流式对话，运行中支持随时插队引导"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (!isRpcSession) {
-                    Spacer(Modifier.height(4.dp))
-                    OutlinedButton(
-                        onClick = onSwitchToTerminal,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("查看 Terminal")
-                    }
-                }
             }
         }
         return
@@ -1618,6 +1471,13 @@ private fun ChatView(
             } else if (followBottom && !listState.isScrollInProgress) {
                 scrollToListEnd(listState, totalItems - 1)
             }
+        }
+    }
+
+    LaunchedEffect(scrollToBottomSignal) {
+        if (scrollToBottomSignal > 0 && totalItems > 0) {
+            followBottom = true
+            scrollToListEnd(listState, totalItems - 1)
         }
     }
 
@@ -2674,7 +2534,6 @@ private fun InteractiveDialogOverlay(
     onSearchChanged: (String) -> Unit,
     onConfirmEnter: () -> Unit = {},
     onDismiss: () -> Unit,
-    onSwitchToTerminal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -2898,13 +2757,6 @@ private fun InteractiveDialogOverlay(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text("回车确认")
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = onSwitchToTerminal,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("切到终端")
                 }
             }
         }
@@ -3580,7 +3432,7 @@ private fun MediaPartCard(
                 }
             }
         }
-        else -> {
+        "audio" -> {
             val context = LocalContext.current
             val audioPath = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
             val audioUri = media.localUri?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
@@ -3737,6 +3589,54 @@ private fun MediaPartCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+        else -> {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, extras.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = media.name.ifBlank { "文件附件" },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = buildList {
+                            if (media.mimeType.isNotBlank()) add(media.mimeType)
+                            if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                        }.joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -4882,142 +4782,16 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
     }
 }
 
-private fun terminalPlainText(lines: List<AnsiLine>): String =
-    lines.joinToString("\n") { l -> l.spans.joinToString("") { it.text } }
-
-@Composable
-private fun TerminalView(
-    lines: List<AnsiLine>,
-    revision: Long,
-    fontSizeSp: Int,
-    softWrap: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val extras = SidekickThemeExtras.colors
-
-    // Chunk every 50 lines per remote-sync-android.md §6 to keep 2000-line scrollback smooth.
-    val syncSmallChunks = remember(lines, revision, extras.terminalFg) {
-        if (lines.size <= 200) buildTerminalChunks(lines, extras.terminalFg) else null
-    }
-    val asyncLargeChunks by produceState<List<AnnotatedString>>(
-        initialValue = emptyList(),
-        lines,
-        revision,
-        extras.terminalFg,
-    ) {
-        if (lines.size > 200) {
-            value = withContext(Dispatchers.Default) { buildTerminalChunks(lines, extras.terminalFg) }
-        }
-    }
-    val chunks = syncSmallChunks ?: asyncLargeChunks
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val showJumpToBottom by remember {
-        derivedStateOf { listState.canScrollForward }
-    }
-
-    LaunchedEffect(revision, chunks.size) {
-        if (chunks.isNotEmpty()) {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = info.totalItemsCount <= 1 || lastVisible >= info.totalItemsCount - 2
-            if (nearBottom) {
-                listState.scrollToItem(chunks.lastIndex)
-            }
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = if (extras.isDark) 0.dp else 12.dp, vertical = if (extras.isDark) 0.dp else 4.dp),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = if (extras.isDark) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp),
-            color = extras.terminalBg,
-            border = if (extras.isDark) null else BorderStroke(1.dp, extras.terminalBorder),
-        ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                if (chunks.isEmpty()) {
-                    Text(
-                        text = "等待 PTY 屏幕输出…",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = extras.terminalFg.copy(alpha = 0.65f),
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                } else {
-                    val hScrollModifier = if (softWrap) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(rememberScrollState())
-                            .widthIn(min = maxWidth)
-                    }
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(12.dp),
-                        modifier = hScrollModifier,
-                    ) {
-                        items(chunks.size, key = { idx -> idx }) { idx ->
-                            Text(
-                                text = chunks[idx],
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp + 4).sp,
-                                softWrap = softWrap,
-                            )
-                        }
-                    }
-                }
-                if (showJumpToBottom && chunks.isNotEmpty()) {
-                    ScrollToBottomButton(
-                        onClick = { scope.launch { listState.scrollToItem(chunks.lastIndex) } },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun buildTerminalChunks(lines: List<AnsiLine>, defaultFg: Color): List<AnnotatedString> =
-    lines.chunked(50).map { chunkLines ->
-        buildAnnotatedString {
-            chunkLines.forEachIndexed { idx, line ->
-                line.spans.forEach { sp ->
-                    withStyle(
-                        SpanStyle(
-                            color = sp.style.fgArgb?.let { Color(it) } ?: defaultFg,
-                            background = sp.style.bgArgb?.let { Color(it) } ?: Color.Unspecified,
-                            fontWeight = if (sp.style.bold) FontWeight.Bold else null,
-                            fontStyle = if (sp.style.italic) FontStyle.Italic else null,
-                            textDecoration = if (sp.style.underline) TextDecoration.Underline else null,
-                        ),
-                    ) {
-                        append(sp.text)
-                    }
-                }
-                if (idx < chunkLines.lastIndex) append('\n')
-            }
-        }
-    }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SessionComposer(
     tool: String,
     draftKey: String = "",
     localTyping: Boolean,
-    defaultShowKeycaps: Boolean,
-    allowEmptyEnter: Boolean = defaultShowKeycaps,
-    showKeycapToggle: Boolean = true,
     isRunning: Boolean = false,
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
+    expandRequestSignal: Int = 0,
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     turnStartedMs: Long? = null,
     pendingInsertSnippet: Pair<Int, String>? = null,
@@ -5060,8 +4834,8 @@ private fun SessionComposer(
         fieldState = TextFieldValue(text = newText, selection = TextRange(newText.length))
     }
 
-    var showKeycaps by rememberSaveable(defaultShowKeycaps) { mutableStateOf(defaultShowKeycaps) }
     var showMediaSheet by rememberSaveable { mutableStateOf(false) }
+    var showChatFileExplorer by rememberSaveable { mutableStateOf(false) }
     var livePtySlashMode by rememberSaveable { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -5146,13 +4920,40 @@ private fun SessionComposer(
         }
     }
 
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val att = withContext(Dispatchers.IO) { resolvePendingAttachment(context, uri, null, "application/octet-stream") }
+                onAddAttachment(att)
+            }
+        }
+    }
+
     fun dispatchSend() {
         val payload = formatMessageWithQuote(quotedMessage, text)
         val pendingApproval = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
+        val pendingUserInput = if (pendingApproval == null) {
+            pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
+        } else {
+            null
+        }
         when {
             payload.isNotEmpty() && pendingApproval != null -> {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onRespondApproval(pendingApproval.requestId, "decline", payload)
+                updateText("")
+                livePtySlashMode = false
+                onClearQuote()
+                hideKeyboard()
+            }
+            payload.isNotEmpty() && pendingUserInput != null -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val qid = pendingUserInput.questions.firstOrNull()?.id ?: pendingUserInput.requestId
+                onRespondUserInput(
+                    pendingUserInput.requestId,
+                    listOf(RuntimeAnswerInput(questionId = qid, customText = payload.trim())),
+                    false,
+                )
                 updateText("")
                 livePtySlashMode = false
                 onClearQuote()
@@ -5165,10 +4966,6 @@ private fun SessionComposer(
                 livePtySlashMode = false
                 onClearQuote()
                 hideKeyboard()
-            }
-            allowEmptyEnter -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onSendKey(Key.KEY_ENTER)
             }
         }
     }
@@ -5225,6 +5022,7 @@ private fun SessionComposer(
         } else if (topUserInput != null) {
             DockedUserInputCard(
                 request = topUserInput,
+                expandSignal = expandRequestSignal,
                 onSubmit = { answers, cancelled ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onRespondUserInput(topUserInput.requestId, answers, cancelled)
@@ -5313,44 +5111,6 @@ private fun SessionComposer(
             }
         }
 
-        AnimatedVisibility(visible = showKeycaps) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val chips = listOf(
-                    "⏎" to Key.KEY_ENTER,
-                    "Esc" to Key.KEY_ESCAPE,
-                    "Tab" to Key.KEY_TAB,
-                    "S-Tab" to Key.KEY_SHIFT_TAB,
-                    "⌫" to Key.KEY_BACKSPACE,
-                    "↑" to Key.KEY_UP,
-                    "↓" to Key.KEY_DOWN,
-                    "←" to Key.KEY_LEFT,
-                    "→" to Key.KEY_RIGHT,
-                    "Ctrl-C" to Key.KEY_CTRL_C,
-                    "Ctrl-D" to Key.KEY_CTRL_D,
-                )
-                chips.forEach { (label, key) ->
-                    KeycapChip(
-                        label = label,
-                        danger = key == Key.KEY_CTRL_C,
-                        onClick = { onSendKey(key) },
-                    )
-                }
-                KeycapChip(
-                    label = "粘贴",
-                    danger = false,
-                    onClick = {
-                        val clip = clipboard.getText()?.text
-                        if (!clip.isNullOrEmpty()) updateText(text + clip)
-                    },
-                )
-            }
-        }
-
         SidekickContextBar(
             workspaceContext = workspaceContext,
             turnStartedMs = turnStartedMs,
@@ -5383,11 +5143,14 @@ private fun SessionComposer(
                         }
                     },
                     placeholder = {
+                        val pendingApprovalNow = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
+                        val pendingInputNow = !pendingApprovalNow && pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
                         Text(
-                            text = if (pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }) {
-                                "输入反馈以拒绝并引导 Agent…"
-                            } else {
-                                "输入指令…"
+                            text = when {
+                                pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
+                                pendingInputNow -> "输入文字直接回复当前提问…"
+                                isRunning -> "运行中，输入内容可插队引导…"
+                                else -> "输入指令…"
                             },
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -5404,8 +5167,8 @@ private fun SessionComposer(
                         unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent,
                     ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { dispatchSend() }),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    keyboardActions = KeyboardActions.Default,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
@@ -5461,16 +5224,6 @@ private fun SessionComposer(
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (showKeycapToggle) {
-                        IconButton(onClick = { showKeycaps = !showKeycaps }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Keyboard,
-                                contentDescription = "快捷键栏",
-                                tint = if (showKeycaps) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                     if (sessionConfig != null) {
                         ComposerConfigPill(
                             config = sessionConfig,
@@ -5480,58 +5233,90 @@ private fun SessionComposer(
                     Spacer(Modifier.weight(1f))
 
                     val hasPayload = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
-                    val showStop = isRunning && !hasPayload
-                    val showEmptyEnter = !showStop && !hasPayload && allowEmptyEnter
-                    val canSend = showStop || hasPayload || allowEmptyEnter
-                    val sendBg = when {
-                        showStop -> MaterialTheme.colorScheme.errorContainer
-                        hasPayload -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
-                    val sendFg = when {
-                        showStop -> MaterialTheme.colorScheme.onErrorContainer
-                        hasPayload -> MaterialTheme.colorScheme.onPrimary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                enabled = canSend,
-                                onClick = {
-                                    if (showStop) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onInterruptTurn()
-                                    } else {
-                                        dispatchSend()
-                                    }
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = sendBg,
+                    if (isRunning) {
+                        Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .alpha(if (canSend) 1f else 0.45f),
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onInterruptTurn()
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = when {
-                                        showStop -> Icons.Rounded.Stop
-                                        showEmptyEnter -> Icons.AutoMirrored.Rounded.KeyboardReturn
-                                        else -> Icons.Rounded.ArrowUpward
-                                    },
-                                    contentDescription = when {
-                                        showStop -> "停止生成"
-                                        showEmptyEnter -> "发送回车"
-                                        else -> "发送"
-                                    },
-                                    tint = sendFg,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = "停止生成",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (hasPayload) {
+                            Spacer(Modifier.width(4.dp))
+                            Surface(
+                                onClick = { dispatchSend() },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .semantics { contentDescription = "插队发送" }
+                                    .testTag("composer_steer_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "插队",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val sendBg = if (hasPayload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+                        val sendFg = if (hasPayload) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    enabled = hasPayload,
+                                    onClick = { dispatchSend() },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = sendBg,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .alpha(if (hasPayload) 1f else 0.45f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = "发送",
+                                        tint = sendFg,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -5557,6 +5342,26 @@ private fun SessionComposer(
                 Text("添加到 ${ToolVisuals.label(tool)}", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(10.dp))
                 HairlineDivider()
+                MediaPickerTile(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "聊天软件文件（微信 / QQ / 飞书）",
+                    subtitle = "探查近期接收的文档、压缩包与媒体文件（≤ 16 MiB）",
+                    onClick = {
+                        showMediaSheet = false
+                        showChatFileExplorer = true
+                    },
+                )
+                HairlineDivider(Modifier.padding(start = 34.dp))
+                MediaPickerTile(
+                    icon = Icons.Rounded.Description,
+                    title = "常规文件（PDF / 文档 / 代码 / 压缩包）",
+                    subtitle = "从系统文件管理器选择任意本地文件（≤ 16 MiB）",
+                    onClick = {
+                        showMediaSheet = false
+                        filePicker.launch(arrayOf("*/*"))
+                    },
+                )
+                HairlineDivider(Modifier.padding(start = 34.dp))
                 MediaPickerTile(
                     icon = Icons.Rounded.Image,
                     title = "图片",
@@ -5600,6 +5405,20 @@ private fun SessionComposer(
             }
         }
     }
+
+    if (showChatFileExplorer) {
+        ChatAppFileExplorerSheet(
+            onDismiss = { showChatFileExplorer = false },
+            onSelectFile = { att ->
+                onAddAttachment(att)
+                showChatFileExplorer = false
+            },
+            onOpenSystemPicker = {
+                showChatFileExplorer = false
+                filePicker.launch(arrayOf("*/*"))
+            },
+        )
+    }
 }
 
 @Composable
@@ -5611,6 +5430,7 @@ private fun PendingAttachmentChip(
         MediaKind.IMAGE -> Icons.Rounded.Image
         MediaKind.VIDEO -> Icons.Rounded.Videocam
         MediaKind.AUDIO -> Icons.Rounded.AudioFile
+        MediaKind.FILE -> Icons.Rounded.Description
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -6033,12 +5853,12 @@ private fun FileMentionAutocompleteSheet(
 private fun resolvePendingAttachment(
     context: Context,
     uri: Uri,
-    kind: MediaKind,
+    kind: MediaKind?,
     defaultMime: String,
 ): PendingAttachment {
     var name = uri.lastPathSegment ?: "attachment"
     var size = 0L
-    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: defaultMime
+    val rawMime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
     runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
             ?.use { cursor ->
@@ -6050,13 +5870,14 @@ private fun resolvePendingAttachment(
                 }
             }
     }
+    val mime = rawMime.ifBlank { inferMimeTypeFromName(name, defaultMime) }
     return PendingAttachment(
         id = UUID.randomUUID().toString(),
         uri = uri.toString(),
         name = name,
         mimeType = mime,
         sizeBytes = size,
-        kind = kind,
+        kind = kind ?: inferMediaKind(mime, name),
     )
 }
 

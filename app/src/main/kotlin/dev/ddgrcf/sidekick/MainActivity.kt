@@ -13,13 +13,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.nav.SidekickNavHost
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
 import dev.ddgrcf.sidekick.vm.AuthViewModel
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var socketManager: RelaySocketManager
+
     private val authViewModel: AuthViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +58,11 @@ class MainActivity : ComponentActivity() {
                 SidekickNavHost(authViewModel = authViewModel)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        socketManager.onAppForeground()
     }
 
     override fun onNewIntent(intent: Intent) {

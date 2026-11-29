@@ -4,6 +4,10 @@ import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.work.Constraints
@@ -21,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -29,6 +34,10 @@ class RelayForegroundService : Service() {
     lateinit var socketManager: RelaySocketManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val callbackRegistered = AtomicBoolean(false)
+    private val initialNetworkSeen = AtomicBoolean(false)
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -40,17 +49,54 @@ class RelayForegroundService : Service() {
             .build()
         startForeground(101, notification)
 
+        // Partial wake lock with a timeout, re-acquired on every service (re)start.
+        // Without it the CPU can sleep with the screen off even though the foreground
+        // service keeps the process alive, and the WSS connection silently stalls —
+        // which reads exactly like "connection keeps dropping" on the phone.
         val pm = getSystemService(PowerManager::class.java)
-        if (wakeLock == null && pm != null) {
+        if (pm != null && wakeLock?.isHeld != true) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sidekick:relay").apply {
-                acquire(10 * 60 * 1000L)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
             }
         }
+
+        registerNetworkObserver()
         socketManager.start(scope)
         return START_STICKY
     }
 
+    private fun registerNetworkObserver() {
+        if (!callbackRegistered.compareAndSet(false, true)) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (initialNetworkSeen.compareAndSet(false, true)) return
+                socketManager.reconnectNow(resetActiveSocket = true)
+            }
+
+            override fun onLost(network: Network) {
+                socketManager.reconnectNow(resetActiveSocket = true)
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            connectivityManager = cm
+            networkCallback = cb
+        }
+    }
+
     override fun onDestroy() {
+        val cm = connectivityManager
+        val cb = networkCallback
+        if (cm != null && cb != null) {
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        connectivityManager = null
+        networkCallback = null
+        callbackRegistered.set(false)
         socketManager.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -61,6 +107,10 @@ class RelayForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        // Timed release per remote-sync-android.md §8; the periodic ReconnectWorker
+        // and foreground usage re-acquire it through onStartCommand.
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
+
         fun start(context: Context) {
             val intent = Intent(context, RelayForegroundService::class.java)
             context.startForegroundService(intent)
@@ -87,5 +137,8 @@ class ReconnectWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): Result = Result.success()
+    override suspend fun doWork(): Result {
+        runCatching { RelayForegroundService.start(applicationContext) }
+        return Result.success()
+    }
 }

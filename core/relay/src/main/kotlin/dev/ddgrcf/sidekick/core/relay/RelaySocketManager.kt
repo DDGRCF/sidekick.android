@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,6 +35,7 @@ import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 enum class ConnectionState {
@@ -54,6 +57,13 @@ class RelaySocketManager(
     private val secretStore: SecretStore,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val wsClient: OkHttpClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private val _connectionState = MutableStateFlow(ConnectionState.OFFLINE)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
@@ -66,6 +76,7 @@ class RelaySocketManager(
     private val _pinMismatches = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val pinMismatches: SharedFlow<String> = _pinMismatches.asSharedFlow()
 
+    private val reconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val noiseSessions = ConcurrentHashMap<String, NoiseSession>()
     private val pendingHandshakes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val expectedBridgePub = ConcurrentHashMap<String, ByteArray>()
@@ -73,33 +84,54 @@ class RelaySocketManager(
 
     @Volatile
     private var activeSocket: WebSocket? = null
+    @Volatile
+    private var forceTokenRefresh = false
     private var loopJob: Job? = null
+
+    fun reconnectNow(resetActiveSocket: Boolean = false) {
+        if (resetActiveSocket) {
+            activeSocket?.cancel()
+        }
+        reconnectSignal.tryEmit(Unit)
+    }
+
+    fun onAppForeground() {
+        if (_connectionState.value != ConnectionState.CONNECTED) {
+            reconnectNow(resetActiveSocket = false)
+        }
+    }
 
     fun start(scope: CoroutineScope) {
         if (loopJob?.isActive == true) return
         loopJob = scope.launch(Dispatchers.IO) {
-            var backoffMs = 1_000L
+            var backoffMs = 500L
             while (true) {
                 val prefs = secretStore.current()
                 if (prefs.relayUrl.isBlank() || prefs.deviceId.isBlank() || prefs.refreshToken.isBlank()) {
                     _connectionState.value = ConnectionState.OFFLINE
-                    delay(1_000L)
+                    withTimeoutOrNull(1_000L) { reconnectSignal.first() }
                     continue
                 }
                 _connectionState.value = ConnectionState.CONNECTING
                 val startAt = System.currentTimeMillis()
                 runCatching {
-                    val token = tokenManager.validAccessToken()
+                    val token = if (forceTokenRefresh) {
+                        forceTokenRefresh = false
+                        tokenManager.forceRefresh()
+                    } else {
+                        tokenManager.validAccessToken()
+                    }
                     connectOnce(prefs.relayUrl, prefs.deviceId, token)
                 }
                 _connectionState.value = ConnectionState.OFFLINE
                 clearSessions()
-                if (System.currentTimeMillis() - startAt > 10_000L) {
-                    backoffMs = 1_000L
+                if (System.currentTimeMillis() - startAt > 5_000L) {
+                    backoffMs = 500L
                 }
                 val jitter = 0.8 + Random.nextDouble() * 0.4
-                delay((backoffMs * jitter).toLong())
-                backoffMs = minOf(backoffMs * 2L, 60_000L)
+                val sleepMs = (backoffMs * jitter).toLong()
+                val woken = withTimeoutOrNull(sleepMs) { reconnectSignal.first() } != null
+                backoffMs = if (woken) 500L else minOf(backoffMs * 2L, 12_000L)
             }
         }
     }
@@ -130,7 +162,7 @@ class RelaySocketManager(
             .header("Authorization", "Bearer $accessToken")
             .build()
 
-        val ws = client.newWebSocket(req, object : WebSocketListener() {
+        val ws = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val hs = json.encodeToString(L1Handshake(device_id = deviceId, kind = "phone", protocol_version = 1))
                 webSocket.send(hs)
@@ -155,7 +187,7 @@ class RelaySocketManager(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (response?.code == 401) {
-                    // Trigger refresh on next reconnect iteration.
+                    forceTokenRefresh = true
                 }
                 done.complete(Unit)
             }
@@ -212,7 +244,20 @@ class RelaySocketManager(
                 }
             }
             NoisePackets.TYPE_TRANSPORT -> {
-                val frameBytes = runCatching { sess.decryptChunk(pkt) }.getOrNull() ?: return
+                // Noise transport is an ordered AEAD stream: one lost or corrupted
+                // ciphertext permanently desynchronizes the nonce counter, so every
+                // subsequent frame would fail too. Never swallow decrypt errors —
+                // drop the session and force a full reconnect so both peers
+                // re-handshake fresh Noise keys instead of turning the tunnel into
+                // a zombie that looks connected but delivers nothing.
+                val frameBytes = try {
+                    sess.decryptChunk(pkt)
+                } catch (e: Throwable) {
+                    noiseSessions.remove(bridgeId)?.close()
+                    rpcs.remove(bridgeId)?.failAll(IllegalStateException("noise desync"))
+                    reconnectNow(resetActiveSocket = true)
+                    return
+                } ?: return // partial chunk reassembly; wait for the rest
                 val frame = FrameCodec.decode(frameBytes) ?: return
                 val rpc = rpcs[bridgeId]
                 if (rpc != null && rpc.onFrame(frame)) return
@@ -301,6 +346,10 @@ class RelaySocketManager(
     suspend fun sendFrame(bridgeId: String, frame: Frame) {
         ensureSession(bridgeId)
         val sess = noiseSessions[bridgeId] ?: error("no active session for $bridgeId")
+        // Fail before encrypting when the socket is already gone: encryption advances
+        // the sender-side Noise nonce, so encrypting chunks we never transmit would
+        // desynchronize the stream even though the receiver state stays clean.
+        if (activeSocket == null) error("relay websocket offline")
         val bytes = FrameCodec.encode(frame)
         val pkts = sess.encryptFrame(bytes)
         for (p in pkts) {
@@ -316,7 +365,16 @@ class RelaySocketManager(
         bb.putLong(uuid.mostSignificantBits)
         bb.putLong(uuid.leastSignificantBits)
         System.arraycopy(payload, 0, out, 16, payload.size)
-        ws.send(out.toByteString())
+        if (!ws.send(out.toByteString())) {
+            // OkHttp returns false when the outgoing queue is full or the socket is
+            // closing: the frame was NOT transmitted but the sender-side Noise nonce
+            // already advanced during encryption, so the stream is desynchronized.
+            // Tear the session down and reconnect instead of silently corrupting it.
+            noiseSessions.remove(bridgeId)?.close()
+            rpcs.remove(bridgeId)?.failAll(IllegalStateException("noise send failure"))
+            reconnectNow(resetActiveSocket = true)
+            error("relay websocket send failed (queue full or closing)")
+        }
     }
 
     @Serializable

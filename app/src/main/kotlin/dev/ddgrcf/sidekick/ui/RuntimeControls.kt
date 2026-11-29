@@ -1,15 +1,21 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +39,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -76,6 +81,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,9 +98,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -133,21 +137,74 @@ private fun isOffThinkingLevel(level: String): Boolean {
         normalized.equals("none", ignoreCase = true)
 }
 
-internal fun thermalSpectrumColors(isDark: Boolean): List<Color> = if (isDark) {
+internal fun thinkingLevelRank(level: String): Int = when (level.trim().lowercase()) {
+    "", "off", "none" -> 0
+    "minimal" -> 1
+    "low" -> 2
+    "medium" -> 3
+    "high" -> 4
+    "xhigh" -> 5
+    "max" -> 6
+    else -> -1
+}
+
+internal fun clampThinkingLevel(current: String, levels: List<String>): String {
+    if (levels.isEmpty()) return current
+    val trimmed = current.trim()
+    levels.firstOrNull { it.equals(trimmed, ignoreCase = true) }?.let { return it }
+    val wantRank = thinkingLevelRank(trimmed)
+    if (wantRank < 0) return levels.first()
+    var upBest: String? = null
+    var upRank = Int.MAX_VALUE
+    var downBest: String? = null
+    var downRank = -1
+    for (lvl in levels) {
+        val rank = thinkingLevelRank(lvl)
+        if (rank < 0) continue
+        if (rank >= wantRank && rank < upRank) {
+            upBest = lvl
+            upRank = rank
+        }
+        if (rank <= wantRank && rank > downRank) {
+            downBest = lvl
+            downRank = rank
+        }
+    }
+    return upBest ?: downBest ?: levels.first()
+}
+
+internal fun resolveActiveThinkingLevels(config: SessionConfigUi): List<String> {
+    val activeModel = config.availableModels.firstOrNull { it.id == config.model }
+        ?: config.availableModels.firstOrNull { it.current }
+    if (activeModel != null) {
+        if (!activeModel.reasoning && activeModel.thinkingLevels.isEmpty()) {
+            return emptyList()
+        }
+        if (activeModel.thinkingLevels.isNotEmpty()) {
+            return activeModel.thinkingLevels
+        }
+    }
+    if (config.availableThinkingLevels.isNotEmpty()) {
+        return config.availableThinkingLevels
+    }
+    return listOf("off", "low", "medium", "high")
+}
+
+internal fun aiPrismSpectrumColors(isDark: Boolean): List<Color> = if (isDark) {
     listOf(
-        Color(0xFF38BDF8), // Sky cyan
-        Color(0xFF34D399), // Emerald
-        Color(0xFFFBBF24), // Amber gold
-        Color(0xFFF97316), // Vivid orange
-        Color(0xFFEF4444), // Overclock coral-red
+        Color(0xFF5EEAD4), // Aqua mist
+        Color(0xFF38BDF8), // Glacier cyan
+        Color(0xFF4F8BFF), // Electric sapphire
+        Color(0xFFFDBA74), // Champagne gold
+        Color(0xFFFB7185), // Solar rose plasma
     )
 } else {
     listOf(
+        Color(0xFF0D9488),
         Color(0xFF0284C7),
-        Color(0xFF059669),
-        Color(0xFFD97706),
+        Color(0xFF2563EB),
         Color(0xFFEA580C),
-        Color(0xFFDC2626),
+        Color(0xFFE11D48),
     )
 }
 
@@ -165,16 +222,16 @@ internal fun thinkingEffortFraction(level: String, levels: List<String>): Float 
     }
     return when (trimmed.lowercase()) {
         "minimal" -> 0.1f
-        "low" -> 0.2f
+        "low" -> 0.25f
         "medium" -> 0.5f
-        "high" -> 0.82f
+        "high" -> 0.8f
         "xhigh", "max" -> 1f
         else -> 0.5f
     }
 }
 
-internal fun sampleThermalSpectrum(fraction: Float, isDark: Boolean): Color {
-    val stops = thermalSpectrumColors(isDark)
+internal fun sampleAiPrismSpectrum(fraction: Float, isDark: Boolean): Color {
+    val stops = aiPrismSpectrumColors(isDark)
     val clamped = fraction.coerceIn(0f, 1f)
     if (clamped <= 0f) return stops.first()
     if (clamped >= 1f) return stops.last()
@@ -189,7 +246,7 @@ internal fun thinkingEffortAccentColor(
     isDark: Boolean,
 ): Color {
     if (isOffThinkingLevel(level)) return Color(0xFF64748B)
-    return sampleThermalSpectrum(thinkingEffortFraction(level, levels), isDark)
+    return sampleAiPrismSpectrum(thinkingEffortFraction(level, levels), isDark)
 }
 
 @Composable
@@ -199,16 +256,14 @@ fun ComposerConfigPill(
     modifier: Modifier = Modifier,
 ) {
     val modelLabel = shortenModelLabel(config.model)
-    val thinking = config.thinkingLevel.trim()
     val availableThinkingLevels = remember(config.availableThinkingLevels, config.model, config.availableModels) {
-        val fromActive = config.availableModels.firstOrNull { it.id == config.model || it.current }?.thinkingLevels.orEmpty()
-        when {
-            fromActive.isNotEmpty() -> fromActive
-            config.availableThinkingLevels.isNotEmpty() -> config.availableThinkingLevels
-            else -> listOf("off", "low", "medium", "high", "xhigh")
-        }
+        resolveActiveThinkingLevels(config)
     }
-    val isThinkingActive = !isOffThinkingLevel(thinking)
+    val rawThinking = config.thinkingLevel.trim()
+    val thinking = remember(rawThinking, availableThinkingLevels) {
+        if (rawThinking.isEmpty()) "" else clampThinkingLevel(rawThinking, availableThinkingLevels)
+    }
+    val isThinkingActive = !isOffThinkingLevel(thinking) && availableThinkingLevels.isNotEmpty()
     val isDark = SidekickThemeExtras.colors.isDark
     val thinkingAccent by animateColorAsState(
         targetValue = thinkingEffortAccentColor(thinking, availableThinkingLevels, isDark),
@@ -283,25 +338,37 @@ fun ThinkingEffortSlider(
     if (levels.isEmpty()) return
     val isDark = SidekickThemeExtras.colors.isDark
     val hairlineColor = SidekickThemeExtras.colors.hairline
-    val spectrumColors = remember(isDark) { thermalSpectrumColors(isDark) }
+    val spectrumColors = remember(isDark) { aiPrismSpectrumColors(isDark) }
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val thumbWidthPx = with(density) { 28.dp.toPx() }
     val maxIdx = (levels.size - 1).coerceAtLeast(0)
-    val selectedIdx = remember(levels, selectedLevel) {
-        levels.indexOfFirst { it.equals(selectedLevel.trim(), ignoreCase = true) }
+
+    val effectiveSelected = remember(levels, selectedLevel) {
+        clampThinkingLevel(selectedLevel, levels)
+    }
+    val selectedIdx = remember(levels, effectiveSelected) {
+        levels.indexOfFirst { it.equals(effectiveSelected.trim(), ignoreCase = true) }
             .let { if (it >= 0) it else 0 }
     }
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var optimisticIdx by remember { mutableIntStateOf(selectedIdx) }
     var lastHapticIdx by remember { mutableIntStateOf(selectedIdx) }
-    var trackWidthPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(levels, selectedIdx) {
+        if (!isDragging) {
+            optimisticIdx = selectedIdx
+            lastHapticIdx = selectedIdx
+        }
+    }
+
+    val currentLevels by rememberUpdatedState(levels)
+    val currentOnSelectLevel by rememberUpdatedState(onSelectLevel)
 
     val committedFraction = when {
         levels.size == 1 -> if (isOffThinkingLevel(levels.first())) 0f else 1f
         maxIdx == 0 -> 0f
-        else -> selectedIdx.toFloat() / maxIdx.toFloat()
+        else -> optimisticIdx.coerceIn(0, maxIdx).toFloat() / maxIdx.toFloat()
     }
     val targetFraction = if (isDragging) dragFraction else committedFraction
     val animatedFraction by animateFloatAsState(
@@ -309,15 +376,15 @@ fun ThinkingEffortSlider(
         animationSpec = if (isDragging) {
             spring(stiffness = Spring.StiffnessHigh)
         } else {
-            spring(dampingRatio = 0.72f, stiffness = 520f)
+            spring(dampingRatio = 0.72f, stiffness = 560f)
         },
         label = "thinkingEffortFraction",
     )
 
-    val liveIdx = if (levels.size <= 1) {
-        0
+    val liveIdx = if (isDragging) {
+        if (levels.size <= 1) 0 else (dragFraction * maxIdx).roundToInt().coerceIn(0, maxIdx)
     } else {
-        (animatedFraction * maxIdx).roundToInt().coerceIn(0, maxIdx)
+        optimisticIdx.coerceIn(0, maxIdx)
     }
     val liveLevel = levels[liveIdx]
     val liveIsOff = isOffThinkingLevel(liveLevel)
@@ -326,17 +393,25 @@ fun ThinkingEffortSlider(
         label = "thinkingLiveAccent",
     )
 
-    fun xToFraction(x: Float): Float {
-        if (trackWidthPx <= 0) return committedFraction
-        val trackLeft = thumbWidthPx / 2f
-        val trackRight = (trackWidthPx - thumbWidthPx / 2f).coerceAtLeast(trackLeft + 1f)
-        return ((x - trackLeft) / (trackRight - trackLeft)).coerceIn(0f, 1f)
-    }
-
-    fun fractionToNearestIdx(fraction: Float): Int {
-        if (levels.size <= 1) return 0
-        return (fraction * maxIdx).roundToInt().coerceIn(0, maxIdx)
-    }
+    val shimmerTransition = rememberInfiniteTransition(label = "aiPrismAurora")
+    val shimmerPhase by shimmerTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerPhase",
+    )
+    val auraBreath by shimmerTransition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auraBreath",
+    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -357,10 +432,10 @@ fun ThinkingEffortSlider(
                     .semantics(mergeDescendants = true) {}
                     .testTag("settings_sheet_thinking_badge"),
                 shape = RoundedCornerShape(999.dp),
-                color = liveAccent.copy(alpha = if (liveIsOff) 0.10f else 0.16f),
+                color = liveAccent.copy(alpha = if (liveIsOff) 0.10f else 0.18f),
                 border = BorderStroke(
-                    width = 0.75.dp,
-                    color = liveAccent.copy(alpha = if (liveIsOff) 0.28f else 0.55f),
+                    width = 0.85.dp,
+                    color = liveAccent.copy(alpha = if (liveIsOff) 0.28f else 0.65f),
                 ),
             ) {
                 Text(
@@ -378,74 +453,83 @@ fun ThinkingEffortSlider(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(56.dp)
                 .testTag("settings_sheet_thinking_slider")
-                .onSizeChanged { trackWidthPx = it.width }
                 .semantics {
                     if (maxIdx > 0) {
                         progressBarRangeInfo = ProgressBarRangeInfo(
-                            current = selectedIdx.toFloat(),
+                            current = optimisticIdx.coerceIn(0, maxIdx).toFloat(),
                             range = 0f..maxIdx.toFloat(),
                             steps = (levels.size - 2).coerceAtLeast(0),
                         )
                         setProgress { value ->
                             val idx = value.roundToInt().coerceIn(0, maxIdx)
+                            optimisticIdx = idx
                             onSelectLevel(levels[idx])
                             true
                         }
                     }
                 }
-                .pointerInput(levels) {
-                    detectTapGestures { offset ->
-                        val idx = fractionToNearestIdx(xToFraction(offset.x))
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        lastHapticIdx = idx
-                        onSelectLevel(levels[idx])
-                    }
-                }
-                .pointerInput(levels) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            isDragging = true
-                            val f = xToFraction(offset.x)
-                            dragFraction = f
-                            val idx = fractionToNearestIdx(f)
-                            if (idx != lastHapticIdx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                lastHapticIdx = idx
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val lvls = currentLevels
+                        if (lvls.isEmpty()) return@awaitEachGesture
+                        val localMaxIdx = (lvls.size - 1).coerceAtLeast(0)
+                        val thumbW = 30.dp.toPx()
+                        val trackLeft = thumbW / 2f
+                        val trackRight = (size.width.toFloat() - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
+                        val usableW = (trackRight - trackLeft).coerceAtLeast(1f)
+                        fun xToF(x: Float): Float = ((x - trackLeft) / usableW).coerceIn(0f, 1f)
+                        fun fToIdx(f: Float): Int =
+                            if (localMaxIdx <= 0) 0 else (f * localMaxIdx).roundToInt().coerceIn(0, localMaxIdx)
+
+                        down.consume()
+                        var latestFraction = xToF(down.position.x)
+                        isDragging = true
+                        dragFraction = latestFraction
+                        val startIdx = fToIdx(latestFraction)
+                        if (startIdx != lastHapticIdx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            lastHapticIdx = startIdx
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
                             }
-                        },
-                        onHorizontalDrag = { change, _ ->
                             change.consume()
-                            val f = xToFraction(change.position.x)
-                            dragFraction = f
-                            val idx = fractionToNearestIdx(f)
-                            if (idx != lastHapticIdx) {
+                            latestFraction = xToF(change.position.x)
+                            dragFraction = latestFraction
+                            val nearest = fToIdx(latestFraction)
+                            if (nearest != lastHapticIdx) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                lastHapticIdx = idx
+                                lastHapticIdx = nearest
                             }
-                        },
-                        onDragEnd = {
-                            val idx = fractionToNearestIdx(dragFraction)
-                            isDragging = false
-                            lastHapticIdx = idx
-                            onSelectLevel(levels[idx])
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                        },
-                    )
+                        }
+
+                        val finalIdx = fToIdx(latestFraction)
+                        optimisticIdx = finalIdx
+                        lastHapticIdx = finalIdx
+                        dragFraction = if (localMaxIdx <= 0) 0f else finalIdx.toFloat() / localMaxIdx.toFloat()
+                        isDragging = false
+                        currentOnSelectLevel(lvls[finalIdx])
+                    }
                 },
         ) {
-            val grooveBg = if (isDark) Color(0xFF0B0E14) else Color(0xFFE2E8F0)
-            val thumbFill = if (isDark) Color(0xFFF8FAFC) else Color.White
-            val gripColor = if (liveIsOff) Color(0xFF64748B) else liveAccent
+            val grooveBg = if (isDark) Color(0xFF0A0D14) else Color(0xFFE2E8F0)
+            val thumbCore = if (isDark) Color(0xFF0F1522) else Color.White
             val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val thumbW = 28.dp.toPx()
-                val thumbH = 26.dp.toPx()
-                val trackH = 14.dp.toPx()
+                val thumbW = 30.dp.toPx()
+                val thumbH = 28.dp.toPx()
+                val trackH = 16.dp.toPx()
                 val trackPad = 7.dp.toPx()
                 val trackLeft = thumbW / 2f
                 val trackRight = (size.width - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
@@ -465,7 +549,7 @@ fun ThinkingEffortSlider(
                     endX = barRight,
                 )
 
-                // Recessed groove + subtle ambient spectrum underglow
+                // Recessed obsidian groove + faint ambient prism underlay
                 drawRoundRect(
                     color = grooveBg,
                     topLeft = Offset(barLeft, barTop),
@@ -477,7 +561,7 @@ fun ThinkingEffortSlider(
                     topLeft = Offset(barLeft, barTop),
                     size = Size(barW, trackH),
                     cornerRadius = barRadius,
-                    alpha = 0.13f,
+                    alpha = 0.12f,
                 )
                 drawRoundRect(
                     color = hairlineColor,
@@ -487,8 +571,35 @@ fun ThinkingEffortSlider(
                     style = Stroke(width = 1.dp.toPx()),
                 )
 
-                // Active thermal energy strip up to current lever handle
+                // 3-layer OLED luminous bloom + prism energy strip + gliding shimmer
                 if (!liveIsOff && thumbCx > barLeft + 2.dp.toPx()) {
+                    val effortIntensity = (0.55f + 0.45f * animatedFraction) * auraBreath
+                    val activeRight = (thumbCx + 2.dp.toPx()).coerceAtMost(barRight)
+                    val activeW = (activeRight - barLeft).coerceAtLeast(1f)
+
+                    val bloomSpecs = if (isDark) {
+                        listOf(
+                            3.dp.toPx() to (0.24f * effortIntensity),
+                            7.dp.toPx() to (0.12f * effortIntensity),
+                            12.dp.toPx() to (0.05f * effortIntensity),
+                        )
+                    } else {
+                        listOf(
+                            3.dp.toPx() to (0.14f * effortIntensity),
+                            6.dp.toPx() to (0.06f * effortIntensity),
+                        )
+                    }
+                    for ((pad, alpha) in bloomSpecs) {
+                        val glowH = trackH + pad * 2f
+                        drawRoundRect(
+                            brush = fullSpectrumBrush,
+                            topLeft = Offset((barLeft - pad * 0.4f).coerceAtLeast(0f), centerY - glowH / 2f),
+                            size = Size(activeW + pad * 0.8f, glowH),
+                            cornerRadius = CornerRadius(glowH / 2f, glowH / 2f),
+                            alpha = alpha.coerceIn(0f, 0.35f),
+                        )
+                    }
+
                     clipRect(left = barLeft, top = barTop, right = thumbCx, bottom = barTop + trackH) {
                         drawRoundRect(
                             brush = fullSpectrumBrush,
@@ -496,17 +607,34 @@ fun ThinkingEffortSlider(
                             size = Size(barW, trackH),
                             cornerRadius = barRadius,
                         )
+                        val shimmerW = (barW * 0.34f).coerceAtLeast(48.dp.toPx())
+                        val shimmerCenter = barLeft + barW * shimmerPhase
+                        val shimmerBrush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.38f),
+                                Color.Transparent,
+                            ),
+                            startX = shimmerCenter - shimmerW / 2f,
+                            endX = shimmerCenter + shimmerW / 2f,
+                        )
+                        drawRoundRect(
+                            brush = shimmerBrush,
+                            topLeft = Offset(barLeft, barTop),
+                            size = Size(barW, trackH),
+                            cornerRadius = barRadius,
+                        )
                         drawLine(
-                            color = Color.White.copy(alpha = 0.30f),
+                            color = Color.White.copy(alpha = 0.45f),
                             start = Offset(barLeft + trackH * 0.45f, barTop + 2.dp.toPx()),
                             end = Offset((thumbCx - 2.dp.toPx()).coerceAtLeast(barLeft + trackH * 0.45f), barTop + 2.dp.toPx()),
-                            strokeWidth = 1.25.dp.toPx(),
+                            strokeWidth = 1.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                     }
                 }
 
-                // Detent ticks along track
+                // Luminous detent ticks along track
                 val tickH = 6.dp.toPx()
                 val tickW = 2.dp.toPx()
                 for (i in levels.indices) {
@@ -514,25 +642,42 @@ fun ThinkingEffortSlider(
                     val tx = trackLeft + usableW * f
                     val onActiveSide = !liveIsOff && tx <= thumbCx
                     drawRoundRect(
-                        color = if (onActiveSide) Color.White.copy(alpha = 0.72f) else onSurfaceVariant.copy(alpha = 0.45f),
+                        color = if (onActiveSide) Color.White.copy(alpha = 0.82f) else onSurfaceVariant.copy(alpha = 0.45f),
                         topLeft = Offset(tx - tickW / 2f, centerY - tickH / 2f),
                         size = Size(tickW, tickH),
                         cornerRadius = CornerRadius(tickW / 2f, tickW / 2f),
                     )
                 }
 
-                // Machined lever knob
+                // Radial luminous halo behind knob when active
+                if (!liveIsOff) {
+                    val haloRadius = thumbW * 0.95f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                liveAccent.copy(alpha = if (isDark) 0.42f else 0.24f),
+                                liveAccent.copy(alpha = 0f),
+                            ),
+                            center = Offset(thumbCx, centerY),
+                            radius = haloRadius,
+                        ),
+                        radius = haloRadius,
+                        center = Offset(thumbCx, centerY),
+                    )
+                }
+
+                // Obsidian-crystal lever knob with luminous rim and white-hot light filament
                 val knobLeft = thumbCx - thumbW / 2f
                 val knobTop = centerY - thumbH / 2f
-                val knobRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                val knobRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
                 drawRoundRect(
-                    color = Color.Black.copy(alpha = if (isDark) 0.35f else 0.16f),
+                    color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
                     topLeft = Offset(knobLeft, knobTop + 1.5.dp.toPx()),
                     size = Size(thumbW, thumbH),
                     cornerRadius = knobRadius,
                 )
                 drawRoundRect(
-                    color = thumbFill,
+                    color = thumbCore,
                     topLeft = Offset(knobLeft, knobTop),
                     size = Size(thumbW, thumbH),
                     cornerRadius = knobRadius,
@@ -542,20 +687,24 @@ fun ThinkingEffortSlider(
                     topLeft = Offset(knobLeft, knobTop),
                     size = Size(thumbW, thumbH),
                     cornerRadius = knobRadius,
-                    style = Stroke(width = 1.5.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx()),
                 )
 
-                val gripHalfH = 5.dp.toPx()
-                val gripStep = 4.dp.toPx()
-                for (dx in listOf(-gripStep, 0f, gripStep)) {
-                    drawLine(
-                        color = gripColor.copy(alpha = if (dx == 0f) 0.85f else 0.48f),
-                        start = Offset(thumbCx + dx, centerY - gripHalfH),
-                        end = Offset(thumbCx + dx, centerY + gripHalfH),
-                        strokeWidth = 1.2.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
+                val filamentHalfH = 5.dp.toPx()
+                val filamentColor = if (liveIsOff) {
+                    Color(0xFF64748B)
+                } else if (isDark) {
+                    Color(0xFFF8FAFC)
+                } else {
+                    liveAccent
                 }
+                drawLine(
+                    color = filamentColor,
+                    start = Offset(thumbCx, centerY - filamentHalfH),
+                    end = Offset(thumbCx, centerY + filamentHalfH),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
             }
         }
 
@@ -579,6 +728,7 @@ fun ThinkingEffortSlider(
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            optimisticIdx = idx
                             lastHapticIdx = idx
                             onSelectLevel(level)
                         }
@@ -651,12 +801,7 @@ fun SessionSettingsBottomSheet(
         }
     }
     val thinkingLevels = remember(config.availableThinkingLevels, config.model, config.availableModels) {
-        val fromActive = config.availableModels.firstOrNull { it.id == config.model || it.current }?.thinkingLevels.orEmpty()
-        when {
-            fromActive.isNotEmpty() -> fromActive
-            config.availableThinkingLevels.isNotEmpty() -> config.availableThinkingLevels
-            else -> listOf("off", "low", "medium", "high", "xhigh")
-        }
+        resolveActiveThinkingLevels(config)
     }
     val runtimeModes = remember(config.supportedRuntimeModes) {
         if (config.supportedRuntimeModes.isNotEmpty()) {
@@ -1039,10 +1184,21 @@ fun DockedUserInputCard(
     request: RuntimeRequestUi,
     onSubmit: (answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    expandSignal: Int = 0,
 ) {
     var collapsed by rememberSaveable(request.requestId) { mutableStateOf(false) }
     val selectedMap = remember(request.requestId) { mutableStateMapOf<String, Set<String>>() }
     val customMap = remember(request.requestId) { mutableStateMapOf<String, String>() }
+    val answeredCount = request.questions.count { q ->
+        !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
+    }
+    val canSubmit = request.questions.isEmpty() || answeredCount > 0
+
+    LaunchedEffect(expandSignal) {
+        if (expandSignal > 0) {
+            collapsed = false
+        }
+    }
 
     if (collapsed) {
         Surface(
@@ -1097,6 +1253,7 @@ fun DockedUserInputCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = request.title.ifBlank { "等待你的回答" },
@@ -1104,6 +1261,13 @@ fun DockedUserInputCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                if (request.questions.size > 1) {
+                    Text(
+                        text = "$answeredCount / ${request.questions.size}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 IconButton(
                     onClick = { collapsed = true },
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -1119,7 +1283,7 @@ fun DockedUserInputCard(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
+                    .heightIn(max = 190.dp)
                     .testTag("user_input_questions_list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1127,6 +1291,13 @@ fun DockedUserInputCard(
                     val chosen = selectedMap[q.id].orEmpty()
                     val customText = customMap[q.id].orEmpty()
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (q.header.isNotBlank()) {
+                            Text(
+                                text = q.header.trim(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Text(
                             text = q.question,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -1167,7 +1338,10 @@ fun DockedUserInputCard(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
                                         Text(
                                             text = opt.label,
                                             style = MaterialTheme.typography.bodyMedium,
@@ -1179,6 +1353,25 @@ fun DockedUserInputCard(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                        }
+                                        if (opt.preview.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = opt.preview,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 4,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                )
+                                            }
                                         }
                                     }
                                     if (isPicked) {
@@ -1224,7 +1417,8 @@ fun DockedUserInputCard(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                    Button(
+                Button(
+                    enabled = canSubmit,
                     onClick = {
                         val answers = request.questions.map { q ->
                             RuntimeAnswerInput(

@@ -137,6 +137,7 @@ dependencies {
     implementation(libs.hilt.lifecycle.viewmodel.compose)
 
     implementation(libs.browser)
+    implementation(libs.documentfile)
     implementation(libs.work.runtime.ktx)
     implementation(libs.camerax.core)
     implementation(libs.camerax.camera2)

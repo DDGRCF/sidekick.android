@@ -65,6 +65,7 @@ datastore-core = { module = "androidx.datastore:datastore-core", version.ref = "
 datastore-tink = { module = "androidx.datastore:datastore-tink", version.ref = "datastore" }
 
 browser = { module = "androidx.browser:browser", version.ref = "browser" }
+documentfile = { module = "androidx.documentfile:documentfile", version = "1.1.0" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 camerax-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
 camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }

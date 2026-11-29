@@ -562,7 +562,7 @@ class SessionRepository @Inject constructor(
                 val n = input.read(buf)
                 if (n <= 0) break
                 totalSize += n
-                require(totalSize <= MAX_UPLOAD_MEDIA_BYTES) { "单个媒体附件不能超过 16 MiB" }
+                require(totalSize <= MAX_UPLOAD_MEDIA_BYTES) { "单个附件不能超过 16 MiB" }
                 digest.update(buf, 0, n)
             }
         }
@@ -571,9 +571,10 @@ class SessionRepository @Inject constructor(
         val shaBytes = digest.digest().toByteString()
         val uploadId = UUID.randomUUID().toString()
         val protoKind = when (kind.lowercase()) {
+            "image" -> ProtoMediaKind.MEDIA_KIND_IMAGE
             "video" -> ProtoMediaKind.MEDIA_KIND_VIDEO
             "audio" -> ProtoMediaKind.MEDIA_KIND_AUDIO
-            else -> ProtoMediaKind.MEDIA_KIND_IMAGE
+            else -> ProtoMediaKind.MEDIA_KIND_UNSPECIFIED
         }
 
         var offset = 0L

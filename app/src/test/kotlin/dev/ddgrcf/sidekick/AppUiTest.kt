@@ -1,7 +1,9 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -46,6 +48,7 @@ import dev.ddgrcf.sidekick.ui.SessionContent
 import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
 import dev.ddgrcf.sidekick.ui.WorkspaceDiffSheet
+import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
 import dev.ddgrcf.sidekick.vm.MediaKind
@@ -223,14 +226,10 @@ class AppUiTest {
             }
         }
 
-        // structuredHistory=false hides Chat tab and shows Terminal + local typing banner.
+        // Unified Chat-only UI even when structuredHistory=false; no Terminal tab or keycap bar.
         composeRule.onNodeWithText("Chat").assertDoesNotExist()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("本地正在输入…").assertIsDisplayed()
-        composeRule.onNodeWithText("agy ready").assertIsDisplayed()
-
-        // Shortcut chip emits KeysRequest.
-        composeRule.onNodeWithText("Ctrl-C").performScrollTo().performClick()
-        assertEquals(Key.KEY_CTRL_C, sentKey)
 
         // Input field + Send emits InputRequest(submit=true).
         composeRule.onNodeWithText("输入指令…").performTextInput("hello")
@@ -267,8 +266,7 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Chat").assertIsDisplayed()
-        composeRule.onNodeWithText("Terminal").assertIsDisplayed()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("kotlin").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("val x = 1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("已执行 1 步 · 运行 1 条命令").performScrollTo().assertIsDisplayed().performClick()
@@ -384,7 +382,10 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("mac-studio").performClick()
         composeRule.onNodeWithText("Refactor Noise chunking & E2E media").performClick()
-        composeRule.onNodeWithText("Chat").assertIsDisplayed()
+        // Unified Chat-only UI: no Chat/Terminal tab row, the chat list itself is the session view.
+        composeRule.onNodeWithText("Chat").assertDoesNotExist()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat_list").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_list").performScrollToNode(hasText("ui_preview_render.png"))
         composeRule.onNodeWithContentDescription("ui_preview_render.png").performClick()
         composeRule.onNodeWithContentDescription("关闭预览").assertIsDisplayed().performClick()
@@ -407,14 +408,12 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("mac-studio").performClick()
         composeRule.onNodeWithText("Refactor Noise chunking & E2E media").performClick()
-        composeRule.onNodeWithText("Terminal").performClick()
-        composeRule.onNodeWithText("ANSI · 5 行").assertIsDisplayed()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("输入指令…").performTextInput("draft kept")
 
         restorationTester.emulateSavedInstanceStateRestore()
 
-        composeRule.onNodeWithText("Terminal").assertIsDisplayed()
-        composeRule.onNodeWithText("ANSI · 5 行").assertIsDisplayed()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("draft kept").assertIsDisplayed()
     }
 
@@ -671,8 +670,7 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("mac-studio").performClick()
         composeRule.onNodeWithText("Live TUI & Chat sync").performClick()
-        composeRule.onNodeWithText("Chat").assertIsDisplayed()
-        composeRule.onNodeWithText("Terminal").assertIsDisplayed()
+        composeRule.onNodeWithText("Terminal").assertDoesNotExist()
     }
 
     @Test
@@ -1573,9 +1571,9 @@ class AppUiTest {
     }
 
     @Test
-    fun sessionSettingsThinkingSliderSelectsLevelsAndMapsThermalSpectrum() {
+    fun sessionSettingsThinkingSliderSelectsLevelsAndMapsAiPrismSpectrum() {
         val selected = mutableListOf<String>()
-        val levels = listOf("off", "low", "medium", "high", "xhigh")
+        val highCapLevels = listOf("off", "low", "medium", "high")
         val cfg = SessionConfigUi(
             sessionId = "codex 1",
             model = "gpt-5.4",
@@ -1583,15 +1581,22 @@ class AppUiTest {
             runtimeMode = RuntimeModeUi.FULL_ACCESS,
             availableModels = listOf(
                 ModelOptionUi(
+                    id = "gpt-5.6-luna",
+                    provider = "openai-codex",
+                    name = "GPT-5.6 Luna",
+                    reasoning = true,
+                    thinkingLevels = listOf("off", "low", "medium", "high", "xhigh"),
+                    current = true,
+                ),
+                ModelOptionUi(
                     id = "gpt-5.4",
                     provider = "openai",
                     name = "GPT-5.4",
                     reasoning = true,
-                    thinkingLevels = levels,
-                    current = true,
+                    thinkingLevels = highCapLevels,
                 ),
             ),
-            availableThinkingLevels = levels,
+            availableThinkingLevels = highCapLevels,
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
@@ -1607,13 +1612,23 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_sheet_thinking_slider").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_sheet_thinking_badge").assertTextContains("medium")
+        // Active model gpt-5.4 caps at high, so xhigh from another model must not appear.
+        composeRule.onAllNodesWithText("xhigh").assertCountEquals(0)
 
-        composeRule.onNodeWithTag("thinking_level_xhigh").performClick()
+        // Touch drag right edge snaps to high cleanly and commits.
+        composeRule.onNodeWithTag("settings_sheet_thinking_slider").performTouchInput {
+            down(center)
+            moveTo(Offset(right - 10f, centerY))
+            up()
+        }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("thinking_level_off").performClick()
-        assertEquals(listOf("xhigh", "off"), selected)
+        assertEquals(listOf("high", "off"), selected)
 
-        val colors = levels.map { thinkingEffortAccentColor(it, levels, isDark = true) }
-        assertEquals(levels.size, colors.toSet().size)
+        assertEquals("high", clampThinkingLevel("xhigh", highCapLevels))
+        assertEquals("high", clampThinkingLevel("medium", listOf("off", "high")))
+        val colors = highCapLevels.map { thinkingEffortAccentColor(it, highCapLevels, isDark = true) }
+        assertEquals(highCapLevels.size, colors.toSet().size)
     }
 
     @Test
@@ -1649,9 +1664,9 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("发送回车").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("发送回车").assertDoesNotExist()
         composeRule.onNodeWithText("回车确认").assertIsDisplayed().performClick()
-        assertEquals(listOf(Key.KEY_ENTER, Key.KEY_ENTER), sentKeys)
+        assertEquals(listOf(Key.KEY_ENTER), sentKeys)
     }
 
     @Test
@@ -2012,5 +2027,272 @@ class AppUiTest {
         composeRule.onNodeWithTag("chat_list").performScrollToIndex(2)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("第2轮思考").assertDoesNotExist()
+    }
+
+    @Test
+    fun sessionPendingUserInputJumpBannerHeadersPreviewsAndComposerRouting() {
+        var submittedInput: Triple<String, List<RuntimeAnswerInput>, Boolean>? = null
+        var sentRawInput: Pair<String, Boolean>? = null
+        val qJson = """{"questions":[{"header":"Scope","question":"选择目标模块？","options":[{"label":"Server","description":"Go 后端"}]}]}"""
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5"),
+        )
+        val parts = listOf(
+            UiPart.ToolCall("tc-q1", "ask_user_question", qJson, "TOOL_CALL_STATUS_RUNNING"),
+        )
+        val req = RuntimeRequestUi(
+            requestId = "req-rpiv-1",
+            kind = RuntimeRequestKindUi.USER_INPUT,
+            title = "选择目标模块？",
+            questions = listOf(
+                RuntimeQuestionUi(
+                    id = "q1",
+                    header = "Scope",
+                    question = "选择目标模块？",
+                    options = listOf(
+                        RuntimeRequestOptionUi("1. Server — Go 后端", "Server", "Go 后端", preview = "go runtime"),
+                        RuntimeRequestOptionUi("2. Android — 移动端", "Android", "Compose UI"),
+                    ),
+                    multiSelect = false,
+                    allowCustomAnswer = true,
+                ),
+                RuntimeQuestionUi(
+                    id = "q2",
+                    header = "Note",
+                    question = "补充说明",
+                    options = emptyList(),
+                    multiSelect = false,
+                    allowCustomAnswer = true,
+                ),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "pi rpc",
+                    tool = "pi",
+                    structuredHistory = true,
+                    isRpcSession = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = messages,
+                    pendingRuntimeRequests = listOf(req),
+                    decodeParts = { parts },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    localTyping = false,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { txt, sub -> sentRawInput = txt to sub },
+                    onSendKey = {},
+                    onRespondUserInput = { id, ans, c -> submittedInput = Triple(id, ans, c) },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Jump banner exists at top, plus question header, option preview, multi-question counter & disabled guard.
+        composeRule.onNodeWithTag("pending_request_jump_banner").assertExists()
+        composeRule.onAllNodesWithText("Scope")[0].assertExists()
+        composeRule.onNodeWithText("go runtime").assertExists()
+        composeRule.onNodeWithText("0 / 2").assertExists()
+        composeRule.onNodeWithText("提交回答").assertIsNotEnabled()
+
+        // Collapse card -> jump banner is prominently displayed -> tap it to re-expand card.
+        composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
+        composeRule.onNodeWithTag("pending_user_input_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_request_jump_banner").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("pending_user_input_card").assertIsDisplayed()
+
+        // Picking an option enables submit and increments counter to 1 / 2.
+        composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Android"))
+        composeRule.onNodeWithText("Android").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 / 2").assertExists()
+        composeRule.onNodeWithText("提交回答").assertIsEnabled()
+
+        // Collapse card, then type into the bottom composer and hit send -> routes to onRespondUserInput instead of raw prompt.
+        composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("输入文字直接回复当前提问…").assertExists()
+        composeRule.onNode(hasSetTextAction()).performTextInput("自定义答复内容")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, sentRawInput)
+        val res = submittedInput!!
+        assertEquals("req-rpiv-1", res.first)
+        assertEquals(false, res.third)
+        assertEquals("q1", res.second[0].questionId)
+        assertEquals("自定义答复内容", res.second[0].customText)
+    }
+
+    @Test
+    fun sessionRpcInteractiveQuestionCardRoutesOptionClickToRespondUserInput() {
+        var sentKeys: List<Key> = emptyList()
+        var submittedInput: Triple<String, List<RuntimeAnswerInput>, Boolean>? = null
+        val qJson = """{"questions":[{"header":"方向","question":"选择检查项？","options":[{"label":"单元测试","description":"快速验证"},{"label":"全量回归","description":"完整测试"}]}]}"""
+        val parts = listOf(
+            UiPart.ToolCall("q-rpc", "ask_user_question", qJson, "TOOL_CALL_STATUS_RUNNING"),
+        )
+        val req = RuntimeRequestUi(
+            requestId = "req-rpc-q1",
+            kind = RuntimeRequestKindUi.USER_INPUT,
+            title = "选择检查项？",
+            questions = listOf(
+                RuntimeQuestionUi(
+                    id = "q-rpc-id",
+                    header = "方向",
+                    question = "选择检查项？",
+                    options = listOf(
+                        RuntimeRequestOptionUi("opt-1-raw", "单元测试", "快速验证"),
+                        RuntimeRequestOptionUi("opt-2-raw", "全量回归", "完整测试"),
+                    ),
+                ),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "pi rpc",
+                    tool = "pi",
+                    structuredHistory = true,
+                    isRpcSession = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    pendingRuntimeRequests = listOf(req),
+                    decodeParts = { parts },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    localTyping = false,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onSendKeys = { sentKeys = it },
+                    onRespondUserInput = { id, ans, c -> submittedInput = Triple(id, ans, c) },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Collapse docked card so the inline chat InteractiveQuestionCard is uncovered and clickable.
+        composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("interactive_question_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("全量回归").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(emptyList<Key>(), sentKeys)
+        val res = submittedInput!!
+        assertEquals("req-rpc-q1", res.first)
+        assertEquals(false, res.third)
+        assertEquals("q-rpc-id", res.second[0].questionId)
+        assertEquals(listOf("opt-2-raw"), res.second[0].selectedValues)
+    }
+
+    @Test
+    fun sessionComposerSupportsRunningStopAndMidTurnSteerButton() {
+        var interrupted = false
+        var sentSteer: Pair<String, Boolean>? = null
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "pi rpc",
+                    tool = "pi",
+                    structuredHistory = true,
+                    isRpcSession = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    streamingDraft = StreamingMessageState(active = true, status = "思考中…", text = "正在分析…"),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    localTyping = false,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { txt, sub -> sentSteer = txt to sub },
+                    onSendKey = {},
+                    onInterruptTurn = { interrupted = true },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Empty composer while running shows Stop; typing reveals Steer button beside Stop.
+        composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_steer_button").assertDoesNotExist()
+        composeRule.onNodeWithText("运行中，输入内容可插队引导…").assertExists()
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("改用方案B\n补充测试")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_steer_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("改用方案B\n补充测试" to true, sentSteer)
+        composeRule.onNodeWithContentDescription("停止生成").performClick()
+        assertTrue(interrupted)
+    }
+
+    @Test
+    fun chatFileExplorerClassifiesWechatQqFeishuAndFiltersRegularFiles() {
+        assertEquals(dev.ddgrcf.sidekick.ui.ChatFileSource.WECHAT, dev.ddgrcf.sidekick.ui.classifyChatFileSource("/storage/emulated/0/Download/WeiXin/需求.pdf"))
+        assertEquals(dev.ddgrcf.sidekick.ui.ChatFileSource.QQ, dev.ddgrcf.sidekick.ui.classifyChatFileSource("/storage/emulated/0/Android/data/com.tencent.mobileqq/Tencent/QQfile_recv/log.zip"))
+        assertEquals(dev.ddgrcf.sidekick.ui.ChatFileSource.FEISHU, dev.ddgrcf.sidekick.ui.classifyChatFileSource("/storage/emulated/0/Download/Lark/design.md"))
+        assertEquals(MediaKind.FILE, dev.ddgrcf.sidekick.ui.inferMediaKind("application/pdf", "需求.pdf"))
+
+        var picked: PendingAttachment? = null
+        val scanResult = dev.ddgrcf.sidekick.ui.ChatFileScanResult(
+            files = listOf(
+                dev.ddgrcf.sidekick.ui.DiscoveredChatFile(
+                    id = "1",
+                    name = "微信方案.pdf",
+                    uri = "/sdcard/Download/WeiXin/微信方案.pdf",
+                    sizeBytes = 2048L,
+                    lastModifiedMs = 1700000000000L,
+                    mimeType = "application/pdf",
+                    kind = MediaKind.FILE,
+                    source = dev.ddgrcf.sidekick.ui.ChatFileSource.WECHAT,
+                    dirHint = "WeiXin",
+                ),
+                dev.ddgrcf.sidekick.ui.DiscoveredChatFile(
+                    id = "2",
+                    name = "飞书周报.md",
+                    uri = "/sdcard/Download/Lark/飞书周报.md",
+                    sizeBytes = 512L,
+                    lastModifiedMs = 1700000001000L,
+                    mimeType = "text/markdown",
+                    kind = MediaKind.FILE,
+                    source = dev.ddgrcf.sidekick.ui.ChatFileSource.FEISHU,
+                    dirHint = "Lark",
+                ),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.ChatAppFileExplorerSheet(
+                    onDismiss = {},
+                    onSelectFile = { picked = it },
+                    onOpenSystemPicker = {},
+                    initialFilesForTest = scanResult,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("微信方案.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("飞书周报.md").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_file_source_feishu").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("微信方案.pdf").assertDoesNotExist()
+        composeRule.onNodeWithText("飞书周报.md").assertIsDisplayed().performClick()
+        assertEquals("飞书周报.md", picked?.name)
+        assertEquals(MediaKind.FILE, picked?.kind)
     }
 }

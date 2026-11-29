@@ -302,10 +302,10 @@ fun coreBuiltinSlashCommands(tool: String): List<SlashCommandSuggestion> {
             b("review", "发起代码审查", "[target]"),
         )
         "pi" -> listOf(
+            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
             b("model", "打开模型选择弹窗"),
             b("thinking", "调整思考强度"),
             b("settings", "打开 Pi 会话设置"),
-            b("theme", "切换界面主题"),
             b("compact", "压缩上下文并保留关键状态", "[focus]"),
             b("clear", "开启新会话 / 清空上下文"),
             b("tree", "浏览对话分支树"),
@@ -331,6 +331,7 @@ enum class MediaKind(val label: String) {
     IMAGE("图片"),
     VIDEO("视频"),
     AUDIO("音频"),
+    FILE("文件"),
 }
 
 data class PendingAttachment(
@@ -341,6 +342,10 @@ data class PendingAttachment(
     val sizeBytes: Long,
     val kind: MediaKind,
     val durationMs: Long = 0L,
+    // Set once this attachment has been uploaded to the bridge workspace.
+    // Server-side attachment paths are content-addressed (sha256), so a cached
+    // rel path stays valid across retries and re-uploading is never needed.
+    val uploadedRelPath: String? = null,
 ) {
     val usesBlobTier: Boolean get() = sizeBytes > 2L * 1024 * 1024
 }
@@ -1054,6 +1059,16 @@ class SessionViewModel @Inject constructor(
                 respondApproval(pendingApproval.requestId, "decline", normalized)
                 return
             }
+            val pendingUserInput = _pendingRuntimeRequests.value.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
+            if (pendingUserInput != null) {
+                val qid = pendingUserInput.questions.firstOrNull()?.id ?: pendingUserInput.requestId
+                respondUserInput(
+                    pendingUserInput.requestId,
+                    listOf(RuntimeAnswerInput(questionId = qid, customText = normalized.trim())),
+                    cancelled = false,
+                )
+                return
+            }
         }
         val optId = enqueueOptimisticTurnIfSubmitted(normalized, submit)
         viewModelScope.launch {
@@ -1087,9 +1102,17 @@ class SessionViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            _toast.value = "正在加密上传 ${atts.size} 个媒体附件…"
+            _toast.value = "正在加密上传 ${atts.size} 个附件…"
             val uploadedPaths = mutableListOf<String>()
             for (att in atts) {
+                // Reuse the cached rel path on retry: bridge attachment paths are
+                // content-addressed, so an earlier successful upload is still valid
+                // and must not be re-uploaded (avoids duplicate traffic/orphans).
+                val cached = att.uploadedRelPath
+                if (!cached.isNullOrBlank()) {
+                    uploadedPaths += cached
+                    continue
+                }
                 val res = runCatching {
                     repo.uploadMedia(
                         bridgeId = currentBridgeId,
@@ -1103,13 +1126,18 @@ class SessionViewModel @Inject constructor(
                 val relPath = res.getOrNull()
                 if (relPath == null) {
                     val err = res.exceptionOrNull()
+                    // Pending attachments (including already-uploaded rel paths) stay
+                    // intact so the user can retry exactly where the upload stopped.
                     _toast.value = "附件上传失败 (${att.name}): ${err?.message ?: "未知错误"}"
                     return@launch
                 }
                 uploadedPaths += relPath
+                // Persist the uploaded rel path on the pending attachment so a later
+                // retry skips this upload; ignore if the user already removed it.
+                _pendingAttachments.value = _pendingAttachments.value.map { cur ->
+                    if (cur.id == att.id) cur.copy(uploadedRelPath = relPath) else cur
+                }
             }
-            val uploadedIds = atts.mapTo(HashSet()) { it.id }
-            _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id in uploadedIds }
             val refs = uploadedPaths.joinToString("\n") { "@$it" }
             val payload = listOf(text.trim(), refs).filter { it.isNotBlank() }.joinToString("\n")
             if (payload.isNotBlank()) {
@@ -1117,11 +1145,17 @@ class SessionViewModel @Inject constructor(
                 runCatching { repo.sendInput(currentBridgeId, currentSid, payload, submit) }
                     .onFailure { err ->
                         rollbackOptimisticTurn(optId)
-                        _toast.value = "附件已上传，但发送指令失败: ${err.message ?: err}"
+                        // Do NOT clear pending attachments here: the uploads are done
+                        // and cached, so a retry only needs to resend the message.
+                        _toast.value = "附件已上传，但发送指令失败（附件已保留，可重试）: ${err.message ?: err}"
                         return@launch
                     }
             }
-            _toast.value = "已加密上传 ${uploadedPaths.size} 个媒体附件"
+            // Only after the message actually reached the agent do we clear the
+            // attachments that were part of this batch.
+            val uploadedIds = atts.mapTo(HashSet()) { it.id }
+            _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id in uploadedIds }
+            _toast.value = "已加密上传 ${uploadedPaths.size} 个附件"
         }
     }
 
@@ -1148,11 +1182,20 @@ class SessionViewModel @Inject constructor(
             text = text.trim(),
             afterSeq = afterSeq,
         )
-        val speakerModel = _messages.value
-            .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
-            ?.model
-            ?: _streamingDraft.value.model
-        _streamingDraft.value = StreamingMessageState(active = true, text = "", status = "思考中…", model = speakerModel)
+        val curDraft = _streamingDraft.value
+        val speakerModel = curDraft.model
+            ?: _messages.value
+                .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
+                ?.model
+        _streamingDraft.value = if (curDraft.active) {
+            curDraft.copy(
+                active = true,
+                status = "已插队引导…",
+                model = speakerModel,
+            )
+        } else {
+            StreamingMessageState(active = true, text = "", status = "思考中…", model = speakerModel)
+        }
         return optId
     }
 
@@ -1500,11 +1543,23 @@ class SessionViewModel @Inject constructor(
         if (guardHandedOff()) return
         val prev = _sessionConfig.value
         if (prev != null) {
-            val pickedLevels = prev.availableModels.firstOrNull { it.id == modelId }?.thinkingLevels.orEmpty()
+            val pickedModel = prev.availableModels.firstOrNull { it.id == modelId }
+            val pickedLevels = pickedModel?.thinkingLevels.orEmpty()
+            val nextLevels = when {
+                pickedLevels.isNotEmpty() -> pickedLevels
+                pickedModel != null && !pickedModel.reasoning -> emptyList()
+                else -> prev.availableThinkingLevels
+            }
+            val nextThinking = if (nextLevels.isNotEmpty()) {
+                dev.ddgrcf.sidekick.ui.clampThinkingLevel(prev.thinkingLevel, nextLevels)
+            } else {
+                prev.thinkingLevel
+            }
             _sessionConfig.value = prev.copy(
                 model = modelId,
+                thinkingLevel = nextThinking,
                 availableModels = prev.availableModels.map { it.copy(current = it.id == modelId) },
-                availableThinkingLevels = pickedLevels.ifEmpty { prev.availableThinkingLevels },
+                availableThinkingLevels = nextLevels,
             )
         }
         viewModelScope.launch {
