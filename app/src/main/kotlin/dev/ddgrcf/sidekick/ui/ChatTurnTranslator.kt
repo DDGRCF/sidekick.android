@@ -157,32 +157,21 @@ fun groupMessagesIntoChatTurns(
             orphanActivities += a
         }
 
-        // Find index of the last non-question tool call in rawOrder:
-        // any brief prose emitted BEFORE a tool call inside the same continuous turn
-        // is folded into the chronological work timeline as a Note, keeping the final
-        // answer below the work-log card clean (T3Code / Claude Agent pattern).
-        val lastToolOrderIdx = rawOrder.indexOfLast { entry ->
-            entry is UiPart.ToolCall && translatedByCall.containsKey(entry)
-        }
-        val hasPostToolText = lastToolOrderIdx >= 0 && rawOrder.drop(lastToolOrderIdx + 1)
-            .any { it is UiPart.Text && it.text.trim().isNotEmpty() }
+        // All assistant prose is first-class chat content and stays visible in
+        // the conversation body in emission order. Intermediate text used to be
+        // folded into the work-log timeline as de-emphasized Notes, which buried
+        // substantive answers inside a collapsed card — users watching a long
+        // turn could not see what the agent had already said.
         val timeline = mutableListOf<TurnWorkStep>()
         val finalTexts = mutableListOf<String>()
-        rawOrder.forEachIndexed { idx, entry ->
+        rawOrder.forEach { entry ->
             when (entry) {
                 is UiPart.Thinking -> timeline += TurnWorkStep.Thinking(entry.text.trim())
                 is UiPart.ToolCall -> translatedByCall[entry]?.let { timeline += TurnWorkStep.Activity(it) }
                 is UiPart.Text -> {
                     val t = entry.text.trim()
                     if (t.isNotEmpty()) {
-                        val isIntermediateNarration = lastToolOrderIdx >= 0 &&
-                            idx < lastToolOrderIdx &&
-                            (hasPostToolText || !t.contains("```"))
-                        if (isIntermediateNarration) {
-                            timeline += TurnWorkStep.Note(t)
-                        } else {
-                            finalTexts += t
-                        }
+                        finalTexts += t
                     }
                 }
             }
