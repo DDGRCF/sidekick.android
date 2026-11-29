@@ -1,6 +1,9 @@
 package dev.ddgrcf.sidekick
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -2266,4 +2269,59 @@ class AppUiTest {
         assertEquals("飞书周报.md", picked?.name)
         assertEquals(MediaKind.FILE, picked?.kind)
     }
+
+    @Test
+    fun sessionComposerSendButtonStaysVisibleWithLongModelLabel() {
+        val cfg = SessionConfigUi(
+            sessionId = "pi-rpc-long",
+            model = "openrouter/anthropic/claude-sonnet-4.5-with-extremely-long-suffix",
+            thinkingLevel = "xhigh",
+            runtimeMode = RuntimeModeUi.APPROVAL_REQUIRED,
+            availableThinkingLevels = listOf("off", "medium", "high", "xhigh"),
+            supportedRuntimeModes = listOf(RuntimeModeUi.APPROVAL_REQUIRED),
+            isRunning = false,
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                // Constrain to a narrow-phone width: the overflow only bites when
+                // fixed children (three icon buttons + send) plus the pill exceed
+                // the row, which a wide test surface would never reproduce.
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier.width(360.dp),
+                ) {
+                    SessionContent(
+                        title = "pi rpc",
+                        tool = "pi",
+                        structuredHistory = true,
+                        isRpcSession = true,
+                        live = true,
+                        connectionState = ConnectionState.CONNECTED,
+                        messages = emptyList(),
+                        streamingDraft = StreamingMessageState(),
+                        sessionConfig = cfg,
+                        decodeParts = { emptyList() },
+                        screenLines = emptyList(),
+                        screenRevision = 1L,
+                        toast = null,
+                        onClearToast = {},
+                        onBack = {},
+                        onSendInput = { _, _ -> },
+                        onSendKey = {},
+                        onFocusChanged = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        // Regression: an unweighted config pill with a long pi-style model label
+        // squashed the fixed-size send affordance at the row's right edge —
+        // Row measures trailing non-weighted children with progressively less
+        // remaining width, so the icon collapsed below its 19dp intrinsic size
+        // and visually vanished. The semantics merge onto the 48dp clickable box,
+        // so assert the full 48dp affordance width instead of mere visibility.
+        composeRule.onNodeWithContentDescription("发送")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(48.dp)
+    }
+
 }

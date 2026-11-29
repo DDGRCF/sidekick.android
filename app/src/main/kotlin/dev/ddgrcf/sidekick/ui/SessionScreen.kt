@@ -5276,13 +5276,22 @@ private fun SessionComposer(
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    // The pill must flex instead of overflowing: three fixed icon
+                    // buttons plus a fixed send button leave little slack on narrow
+                    // phones, and an unweighted pill with a long model label pushed
+                    // the send button beyond the row's right edge (pi sessions hit
+                    // this first because their model strings are long). weight with
+                    // fill=false keeps short labels compact while bounding long ones
+                    // so the trailing send/stop button always stays visible.
                     if (sessionConfig != null) {
                         ComposerConfigPill(
                             config = sessionConfig,
                             onClick = onOpenSettingsSheet,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
-                    Spacer(Modifier.weight(1f))
 
                     val hasPayload = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
                     if (isRunning) {
