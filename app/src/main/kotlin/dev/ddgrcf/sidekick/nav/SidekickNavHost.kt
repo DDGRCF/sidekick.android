@@ -41,7 +41,18 @@ import dev.ddgrcf.sidekick.ui.SessionScreen
 import dev.ddgrcf.sidekick.ui.SettingsScreen
 import dev.ddgrcf.sidekick.ui.TotpScreen
 import dev.ddgrcf.sidekick.vm.AuthViewModel
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import kotlinx.serialization.json.Json
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface NavDeepLinkEntryPoint {
+    fun database(): SidekickDatabase
+}
 
 @Composable
 fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
@@ -122,6 +133,36 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                     backStack.add(AppRoute.LoginRoute)
                 }
             }
+        }
+    }
+
+    // Notification deep links: MainActivity hands tap intents over through
+    // PendingNavIntents; resolve the session row for route parameters and push
+    // the session screen (or fall back to its bridge when the row is gone).
+    val pendingNav by PendingNavIntents.sessionRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingNav, isLoggedIn) {
+        val target = pendingNav ?: return@LaunchedEffect
+        if (isLoggedIn != true) return@LaunchedEffect
+        PendingNavIntents.consume()
+        val top = backStack.lastOrNull()
+        if (top is AppRoute.SessionRoute && top.bridgeId == target.bridgeId && top.sid == target.sid) {
+            return@LaunchedEffect
+        }
+        val db = EntryPointAccessors.fromApplication(context, NavDeepLinkEntryPoint::class.java).database()
+        val entity = runCatching { db.sessionDao().getOne(target.bridgeId, target.sid) }.getOrNull()
+        if (entity != null) {
+            backStack.add(
+                AppRoute.SessionRoute(
+                    bridgeId = target.bridgeId,
+                    sid = target.sid,
+                    tool = entity.tool,
+                    title = entity.title ?: target.sid,
+                    convId = entity.convId.orEmpty(),
+                    structuredHistory = true,
+                ),
+            )
+        } else {
+            backStack.add(AppRoute.BridgeRoute(target.bridgeId, target.bridgeId))
         }
     }
 

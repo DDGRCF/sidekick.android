@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleOAuthIntent(intent)
+        handleNavIntent(intent)
         setContent {
             val modeKey by authViewModel.themeMode.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
@@ -62,12 +63,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        dev.ddgrcf.sidekick.nav.ActiveSessionTracker.appForeground = true
         socketManager.onAppForeground()
+    }
+
+    override fun onPause() {
+        dev.ddgrcf.sidekick.nav.ActiveSessionTracker.appForeground = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOAuthIntent(intent)
+        handleNavIntent(intent)
     }
 
     private fun handleOAuthIntent(intent: Intent?) {
@@ -78,5 +86,22 @@ class MainActivity : ComponentActivity() {
                 authViewModel.handleOAuthCallback(code)
             }
         }
+    }
+
+    private fun handleNavIntent(intent: Intent?) {
+        val bridgeId = intent?.getStringExtra(EXTRA_NAV_BRIDGE_ID).orEmpty()
+        val sid = intent?.getStringExtra(EXTRA_NAV_SESSION_ID).orEmpty()
+        if (bridgeId.isNotBlank() && sid.isNotBlank()) {
+            dev.ddgrcf.sidekick.nav.PendingNavIntents.requestSession(bridgeId, sid)
+            // Consume the extras so a later configuration-change recreate does not
+            // re-trigger the same navigation.
+            intent?.removeExtra(EXTRA_NAV_BRIDGE_ID)
+            intent?.removeExtra(EXTRA_NAV_SESSION_ID)
+        }
+    }
+
+    companion object {
+        const val EXTRA_NAV_BRIDGE_ID = "dev.ddgrcf.sidekick.extra.NAV_BRIDGE_ID"
+        const val EXTRA_NAV_SESSION_ID = "dev.ddgrcf.sidekick.extra.NAV_SESSION_ID"
     }
 }

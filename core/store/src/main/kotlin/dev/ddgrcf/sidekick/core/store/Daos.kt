@@ -21,6 +21,9 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions WHERE bridgeId = :bridgeId AND sid = :sid")
     suspend fun deleteBySid(bridgeId: String, sid: String)
+
+    @Query("SELECT * FROM sessions WHERE bridgeId = :bridgeId AND sid = :sid LIMIT 1")
+    suspend fun getOne(bridgeId: String, sid: String): SessionEntity?
 }
 
 @Dao

@@ -34,6 +34,10 @@ data class TranslatedToolActivity(
     val detailDiff: String = "",
     val detailOutput: String = "",
     val rawToolName: String = "",
+    // Timestamp of the message carrying the tool call / its result, used for the
+    // execution pulse ("running for 45s"). 0 when unknown.
+    val startedMs: Long = 0,
+    val endedMs: Long = 0,
 )
 
 data class ChatQuestionOption(
@@ -121,6 +125,10 @@ fun groupMessagesIntoChatTurns(
     val orphanResults = mutableListOf<UiPart.ToolResult>()
     val pendingTexts = mutableListOf<String>()
     val pendingMedia = mutableListOf<UiPart.Media>()
+    // Per-part timestamps taken from the containing message, for execution-pulse
+    // durations. Keyed by object identity / callId because parts carry no time.
+    val callStartMs = IdentityHashMap<UiPart.ToolCall, Long>()
+    val resultMsByCallId = HashMap<String, Long>()
     // Chronological raw entries inside the current continuous Assistant turn:
     // ("thinking" -> text, "text" -> text, "call" -> ToolCall)
     val rawOrder = mutableListOf<Any>()
@@ -138,7 +146,12 @@ fun groupMessagesIntoChatTurns(
             if (extractedQuestions.isNotEmpty()) {
                 questions += extractedQuestions
             } else {
-                val translated = translateToolActivity(call, res)
+                val translated = translateToolActivity(
+                    call,
+                    res,
+                    startedMs = callStartMs[call] ?: 0,
+                    endedMs = resultMsByCallId[call.callId] ?: 0,
+                )
                 activities += translated
                 translatedByCall[call] = translated
             }
@@ -206,6 +219,8 @@ fun groupMessagesIntoChatTurns(
         orphanResults.clear()
         pendingTexts.clear()
         pendingMedia.clear()
+        callStartMs.clear()
+        resultMsByCallId.clear()
         rawOrder.clear()
     }
 
@@ -231,7 +246,12 @@ fun groupMessagesIntoChatTurns(
             if (toolResults.isNotEmpty() && cleanedTexts.isEmpty() && media.isEmpty()) {
                 if (pendingStartSeq == null) pendingStartSeq = msg.seq
                 for (tr in toolResults) {
-                    if (tr.callId.isNotBlank()) pendingResultsById[tr.callId] = tr else orphanResults += tr
+                    if (tr.callId.isNotBlank()) {
+                        pendingResultsById[tr.callId] = tr
+                        if (msg.createdMs > 0) resultMsByCallId[tr.callId] = msg.createdMs
+                    } else {
+                        orphanResults += tr
+                    }
                 }
                 continue
             }
@@ -264,11 +284,13 @@ fun groupMessagesIntoChatTurns(
                 }
                 is UiPart.ToolCall -> {
                     pendingCalls += p
+                    if (msg.createdMs > 0) callStartMs[p] = msg.createdMs
                     rawOrder += p
                 }
                 is UiPart.ToolResult -> {
                     if (p.callId.isNotBlank()) {
                         pendingResultsById[p.callId] = p
+                        if (msg.createdMs > 0) resultMsByCallId[p.callId] = msg.createdMs
                     } else {
                         orphanResults += p
                     }
@@ -286,6 +308,25 @@ fun groupMessagesIntoChatTurns(
     }
     flushAssistant()
     return turns
+}
+
+/**
+ * Short "what is happening right now" label for the collapsed work-log summary,
+ * e.g. "运行 ./gradlew test". Returns null when nothing is actively running, so
+ * callers can fall back to the backwards-looking counting summary.
+ */
+fun currentActionLabel(activities: List<TranslatedToolActivity>): String? {
+    val running = activities.lastOrNull { it.isRunning } ?: return null
+    val conciseVerb = when (running.kind) {
+        ToolActivityKind.COMMAND -> "运行"
+        ToolActivityKind.READ -> "读取"
+        ToolActivityKind.EDIT -> if (running.verb.contains("写入")) "写入" else "修改"
+        ToolActivityKind.SEARCH -> if (running.verb.contains("目录")) "查看" else "搜索"
+        ToolActivityKind.WEB -> "检索"
+        ToolActivityKind.AGENT -> "委派"
+        ToolActivityKind.OTHER -> running.verb
+    }
+    return if (running.target.isNotBlank()) "$conciseVerb ${running.target}" else conciseVerb
 }
 
 fun summarizeTurnWorkLog(thinkingCount: Int, activities: List<TranslatedToolActivity>): String {
@@ -316,7 +357,12 @@ fun summarizeTurnWorkLog(thinkingCount: Int, activities: List<TranslatedToolActi
     }
 }
 
-private fun translateToolActivity(call: UiPart.ToolCall, result: UiPart.ToolResult?): TranslatedToolActivity {
+private fun translateToolActivity(
+    call: UiPart.ToolCall,
+    result: UiPart.ToolResult?,
+    startedMs: Long = 0,
+    endedMs: Long = 0,
+): TranslatedToolActivity {
     val normName = normalizeToolName(call.name)
     val obj = parseJsonObject(call.inputJson)
     val statusRaw = call.status.uppercase()
@@ -366,7 +412,19 @@ private fun translateToolActivity(call: UiPart.ToolCall, result: UiPart.ToolResu
         detailDiff = diffText,
         detailOutput = result?.output?.trim().orEmpty(),
         rawToolName = call.name,
+        startedMs = startedMs,
+        endedMs = endedMs,
     )
+}
+
+/** Compact duration formatting for the execution pulse: "45s", "2m05s", "1h03m". */
+fun formatPulseDuration(durationMs: Long): String {
+    val totalSec = (durationMs / 1000).coerceAtLeast(0)
+    return when {
+        totalSec < 60 -> "${totalSec}s"
+        totalSec < 3600 -> "${totalSec / 60}m%02ds".format(totalSec % 60)
+        else -> "${totalSec / 3600}h%02dm".format((totalSec % 3600) / 60)
+    }
 }
 
 private fun translateOrphanToolResult(res: UiPart.ToolResult): TranslatedToolActivity {

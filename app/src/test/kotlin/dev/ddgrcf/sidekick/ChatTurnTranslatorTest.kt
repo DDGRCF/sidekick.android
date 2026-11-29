@@ -191,3 +191,67 @@ class ChatTurnTranslatorTest {
         assertEquals("=== RUN TestStreaming", act.detailOutput)
     }
 }
+
+class PulseAndCurrentActionTest {
+    @Test
+    fun activityTimestampsComeFromContainingMessages() {
+        val partsByKey = mapOf(
+            "a1" to listOf(UiPart.ToolCall("c1", "bash", """{"command":"./gradlew test"}""", "TOOL_CALL_STATUS_RUNNING")),
+            "t1" to listOf(UiPart.ToolResult("c1", "ok", isError = false, truncated = false)),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 1000L, null),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", 46000L, null),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        val asst = turns.single() as ChatTurn.Assistant
+        val act = asst.activities.single()
+        assertEquals(1000L, act.startedMs)
+        assertEquals(46000L, act.endedMs)
+    }
+
+    @Test
+    fun userRoleToolResultsAlsoCarryTimestamps() {
+        // Older Claude transcripts store tool_result blocks under ROLE_USER rows;
+        // durations must survive that compatibility path too.
+        val partsByKey = mapOf(
+            "a1" to listOf(UiPart.ToolCall("c1", "bash", """{"command":"make deploy"}""", "TOOL_CALL_STATUS_COMPLETED")),
+            "u1" to listOf(UiPart.ToolResult("c1", "done", isError = false, truncated = false)),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 2000L, null),
+                MessageEntity("b1", "conv1", 2, "ROLE_USER", "u1", 9000L, null),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        val asst = turns.single() as ChatTurn.Assistant
+        assertEquals(2000L, asst.activities.single().startedMs)
+        assertEquals(9000L, asst.activities.single().endedMs)
+    }
+
+    @Test
+    fun currentActionLabelPrefersLastRunningActivity() {
+        val running = dev.ddgrcf.sidekick.ui.TranslatedToolActivity(
+            callId = "c1", kind = ToolActivityKind.COMMAND, verb = "运行命令",
+            target = "./gradlew test", statusLabel = "执行中", isRunning = true, isError = false,
+        )
+        val done = dev.ddgrcf.sidekick.ui.TranslatedToolActivity(
+            callId = "c2", kind = ToolActivityKind.READ, verb = "读取文件",
+            target = "App.kt", statusLabel = "完成", isRunning = false, isError = false,
+        )
+        assertEquals("运行 ./gradlew test", dev.ddgrcf.sidekick.ui.currentActionLabel(listOf(done, running)))
+        assertEquals(null, dev.ddgrcf.sidekick.ui.currentActionLabel(listOf(done)))
+        assertEquals(null, dev.ddgrcf.sidekick.ui.currentActionLabel(emptyList()))
+    }
+
+    @Test
+    fun pulseDurationFormatting() {
+        assertEquals("0s", dev.ddgrcf.sidekick.ui.formatPulseDuration(-50))
+        assertEquals("45s", dev.ddgrcf.sidekick.ui.formatPulseDuration(45_000))
+        assertEquals("2m05s", dev.ddgrcf.sidekick.ui.formatPulseDuration(125_000))
+        assertEquals("1h03m", dev.ddgrcf.sidekick.ui.formatPulseDuration(3_780_000))
+    }
+}

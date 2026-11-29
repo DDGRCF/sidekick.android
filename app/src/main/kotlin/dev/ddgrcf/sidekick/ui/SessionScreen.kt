@@ -149,6 +149,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -257,6 +258,10 @@ import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 
+// Execution-pulse silence threshold: past this much time without any session
+// event, the work-log summary promotes a "no new events" warning.
+private const val SILENCE_WARN_MS = 75_000L
+
 private object SessionDraftCache {
     private const val MAX_ENTRIES = 40
     private val map = object : LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -310,6 +315,7 @@ fun SessionScreen(
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
     val workspaceContextLoading by vm.workspaceContextLoading.collectAsStateWithLifecycle()
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
+    val lastEventMs by vm.lastEventMs.collectAsStateWithLifecycle()
     val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
@@ -332,6 +338,7 @@ fun SessionScreen(
         workspaceContext = workspaceContext,
         workspaceContextLoading = workspaceContextLoading,
         turnStartedMs = turnStartedMs,
+        lastEventMs = lastEventMs,
         lastResumeCommand = lastResumeCommand,
         nvimHandover = nvimHandover,
         decodeParts = vm::decodeParts,
@@ -413,6 +420,7 @@ fun SessionContent(
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     workspaceContextLoading: Boolean = false,
     turnStartedMs: Long? = null,
+    lastEventMs: Long = 0L,
     lastResumeCommand: String? = null,
     pendingAttachments: List<PendingAttachment> = emptyList(),
     fetchedMediaPaths: Map<String, String> = emptyMap(),
@@ -878,6 +886,7 @@ fun SessionContent(
                     syncingHistory = syncingHistory,
                     optimisticUserMessages = optimisticUserMessages,
                     streamingDraft = streamingDraft,
+                    lastEventMs = lastEventMs,
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
                     onCopyText = { txt, label ->
@@ -1383,6 +1392,7 @@ private fun ChatView(
     syncingHistory: Boolean,
     optimisticUserMessages: List<OptimisticUserMessage>,
     streamingDraft: StreamingMessageState,
+    lastEventMs: Long = 0L,
     decodeParts: (String) -> List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
     onCopyText: (String, String) -> Unit,
@@ -1534,6 +1544,7 @@ private fun ChatView(
                                 tool = tool,
                                 turn = turn,
                                 liveDraft = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) streamingDraft else null,
+                                lastEventMs = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) lastEventMs else 0L,
                                 workLogExpandedOverride = workLogExpandedOverrides[turn.key],
                                 collapseAllSignal = collapseAllSignal,
                                 onToggleWorkLog = { next -> workLogExpandedOverrides[turn.key] = next },
@@ -1742,6 +1753,7 @@ private fun ModernAssistantTurn(
     tool: String,
     turn: ChatTurn.Assistant,
     liveDraft: StreamingMessageState? = null,
+    lastEventMs: Long = 0L,
     workLogExpandedOverride: Boolean? = null,
     collapseAllSignal: Int = 0,
     onToggleWorkLog: (Boolean) -> Unit = {},
@@ -1836,6 +1848,7 @@ private fun ModernAssistantTurn(
                 activities = turn.activities,
                 timeline = turn.timeline,
                 liveDraft = liveDraft,
+                lastEventMs = lastEventMs,
                 expanded = workLogExpanded,
                 collapseAllSignal = collapseAllSignal,
                 onToggleExpanded = onToggleWorkLog,
@@ -2031,6 +2044,7 @@ private fun TurnWorkLogCard(
     activities: List<TranslatedToolActivity>,
     timeline: List<TurnWorkStep> = emptyList(),
     liveDraft: StreamingMessageState? = null,
+    lastEventMs: Long = 0L,
     expanded: Boolean,
     collapseAllSignal: Int = 0,
     onToggleExpanded: (Boolean) -> Unit,
@@ -2040,11 +2054,43 @@ private fun TurnWorkLogCard(
     val extras = SidekickThemeExtras.colors
     val liveActive = liveDraft?.active == true
     val liveThinking = remember(liveDraft?.thinking) { liveDraft?.thinking?.trim().orEmpty() }
-    val summaryText = remember(thinkingBlocks.size, activities, liveActive, liveDraft?.status) {
+    val isRunning = liveActive || remember(activities) { activities.any { it.isRunning } }
+
+    // Execution pulse: while running, tick every few seconds and compare against the
+    // last session event. A uniform spinner cannot distinguish alive from stuck —
+    // past the silence threshold the warning is promoted to the front of the summary.
+    var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isRunning, lastEventMs) {
+        if (isRunning && lastEventMs > 0) {
+            while (true) {
+                pulseNowMs = System.currentTimeMillis()
+                delay(5000L)
+            }
+        }
+    }
+    val silenceMs = if (isRunning && lastEventMs > 0) (pulseNowMs - lastEventMs).coerceAtLeast(0) else 0L
+    val silenceLabel = if (silenceMs > SILENCE_WARN_MS) {
+        val mins = silenceMs / 60_000
+        if (mins >= 1) "无新事件 ${mins} 分钟" else "无新事件 ${silenceMs / 1000} 秒"
+    } else {
+        null
+    }
+
+    val summaryText = remember(thinkingBlocks.size, activities, liveActive, liveDraft?.status, isRunning, silenceLabel) {
         val base = summarizeTurnWorkLog(thinkingBlocks.size, activities)
-        if (liveActive) {
-            val st = liveDraft.status.ifBlank { "执行中…" }
-            if (activities.isNotEmpty()) "$base · $st" else st
+        if (isRunning) {
+            // Forward-looking while executing: the concrete current action beats the
+            // backwards-looking counting summary — glancing at the phone should answer
+            // "what is it doing right now", not "what has it done so far".
+            val action = currentActionLabel(activities)
+            val st = liveDraft?.status?.trim().orEmpty()
+            val core = when {
+                action != null -> action
+                st.isNotEmpty() -> st
+                activities.isNotEmpty() || thinkingBlocks.isNotEmpty() -> base
+                else -> "执行中…"
+            }
+            if (silenceLabel != null) "$silenceLabel · $core" else core
         } else {
             base
         }
@@ -2052,7 +2098,6 @@ private fun TurnWorkLogCard(
     val totalAdded = remember(activities) { activities.sumOf { it.addedLines } }
     val totalRemoved = remember(activities) { activities.sumOf { it.removedLines } }
     val hasError = remember(activities) { activities.any { it.isError } }
-    val isRunning = liveActive || remember(activities) { activities.any { it.isRunning } }
     val showBottomCollapse = timeline.size >= 4 || activities.size >= 4
 
     Surface(
@@ -2080,7 +2125,7 @@ private fun TurnWorkLogCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 1.8.dp,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (silenceLabel != null) extras.warning else MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Icon(
@@ -2101,7 +2146,7 @@ private fun TurnWorkLogCard(
                 Text(
                     text = summaryText,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (silenceLabel != null) extras.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -2265,6 +2310,27 @@ private fun WorkLogActivityRow(
     val extras = SidekickThemeExtras.colors
     val hasDetail = activity.detailInput.isNotBlank() || activity.detailDiff.isNotBlank() || activity.detailOutput.isNotBlank()
     val showLivePreview = activity.isRunning && !expanded && (activity.detailInput.isNotBlank() || activity.detailOutput.isNotBlank())
+
+    // Execution pulse: ticking elapsed time for the running activity, static
+    // duration for completed ones (suppressed under 3s — fast reads are noise).
+    var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activity.isRunning, activity.startedMs) {
+        if (activity.isRunning && activity.startedMs > 0) {
+            while (true) {
+                pulseNowMs = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+    }
+    val durationText = remember(activity.isRunning, activity.startedMs, activity.endedMs, pulseNowMs) {
+        when {
+            activity.isRunning && activity.startedMs > 0 ->
+                formatPulseDuration(pulseNowMs - activity.startedMs)
+            !activity.isRunning && activity.startedMs > 0 && activity.endedMs > activity.startedMs ->
+                (activity.endedMs - activity.startedMs).takeIf { it >= 3000 }?.let(::formatPulseDuration)
+            else -> null
+        }
+    }
     val icon = when (activity.kind) {
         ToolActivityKind.COMMAND -> Icons.Rounded.Terminal
         ToolActivityKind.READ -> Icons.Rounded.Description
@@ -2326,6 +2392,15 @@ private fun WorkLogActivityRow(
                 )
             } else {
                 Spacer(Modifier.weight(1f))
+            }
+            if (durationText != null) {
+                Text(
+                    text = durationText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = if (activity.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("work_log_activity_duration"),
+                )
             }
             DiffStatText(added = activity.addedLines, removed = activity.removedLines)
             if (activity.isError) {

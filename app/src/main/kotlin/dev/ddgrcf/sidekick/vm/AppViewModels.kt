@@ -743,6 +743,7 @@ internal fun findNvimMuxSession(
 @HiltViewModel
 class SessionViewModel @Inject constructor(
     private val repo: SessionRepository,
+    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = repo.connectionState
 
@@ -815,6 +816,12 @@ class SessionViewModel @Inject constructor(
     private val _turnStartedMs = MutableStateFlow<Long?>(null)
     val turnStartedMs: StateFlow<Long?> = _turnStartedMs.asStateFlow()
 
+    // Wall-clock time of the most recent session event (screen/draft/message/config/
+    // request). The execution-pulse UI compares it against now to surface
+    // "no events for Xm" — a uniform spinner cannot distinguish alive from stuck.
+    private val _lastEventMs = MutableStateFlow(0L)
+    val lastEventMs: StateFlow<Long> = _lastEventMs.asStateFlow()
+
     private val _lastResumeCommand = MutableStateFlow<String?>(null)
     val lastResumeCommand: StateFlow<String?> = _lastResumeCommand.asStateFlow()
 
@@ -855,6 +862,7 @@ class SessionViewModel @Inject constructor(
         _workspaceContext.value = null
         _workspaceContextLoading.value = false
         _turnStartedMs.value = null
+        _lastEventMs.value = 0L
         _lastResumeCommand.value = null
         _nvimHandover.value = NvimHandoverState()
         _isRpcSession.value = repo.isRpcSession(bridgeId, sid)
@@ -908,6 +916,7 @@ class SessionViewModel @Inject constructor(
                     }
                     val se = ev.frame.event ?: return@collect
                     if (se.session_id != sid) return@collect
+                    _lastEventMs.value = System.currentTimeMillis()
                     when {
                         se.screen != null -> {
                             val scr = se.screen!!
@@ -999,20 +1008,16 @@ class SessionViewModel @Inject constructor(
                 structuredHistory -> listOf(Stream.STREAM_SCREEN, Stream.STREAM_MESSAGES)
                 else -> listOf(Stream.STREAM_SCREEN)
             }
-            // Subscribe immediately when connected AND automatically re-subscribe whenever
-            // the Noise KK connection drops and reconnects (e.g. after bridge restart or network switch),
-            // so Screen / InteractiveDialog / StreamingDraft / RuntimeRequest streams never stall.
+            // The coordinator owns all subscribe calls (union of UI content demand and
+            // background notify demand) and re-applies them on every reconnect, so the
+            // streams here never stall — and never clobber the background notifier.
+            coordinator.setContentDemand(bridgeId, sid, streams, convId)
+            dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sid)
             launch {
                 var hadConnectedOnce = false
                 repo.connectionState.collect { state ->
                     if (state == ConnectionState.CONNECTED) {
                         val currentCid = this@SessionViewModel.convId
-                        val afterSeq = if (structuredHistory && currentCid.isNotBlank()) {
-                            _messages.value.lastOrNull()?.seq ?: 0L
-                        } else {
-                            0L
-                        }
-                        runCatching { repo.subscribe(bridgeId, sid, streams, afterSeq) }
                         runCatching { repo.getSessionConfig(bridgeId, sid) }.getOrNull()?.let { cfg ->
                             val ui = cfg.toUi()
                             _sessionConfig.value = ui
@@ -1805,9 +1810,12 @@ class SessionViewModel @Inject constructor(
         nvimHandoverJob?.cancel()
         val bid = bridgeId
         val s = sid
-        if (bid.isNotBlank() && s.isNotBlank() && !_nvimHandover.value.active) {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                repo.unsubscribe(bid, s)
+        if (bid.isNotBlank() && s.isNotBlank()) {
+            dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(bid, s)
+            if (!_nvimHandover.value.active) {
+                // Dropping the content demand downgrades the subscription back to
+                // notify-only (or removes it entirely) inside the coordinator.
+                coordinator.clearContentDemand(bid, s)
             }
         }
         super.onCleared()

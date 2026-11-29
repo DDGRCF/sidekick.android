@@ -76,6 +76,13 @@ class RelaySocketManager(
     private val _pinMismatches = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val pinMismatches: SharedFlow<String> = _pinMismatches.asSharedFlow()
 
+    // Per-bridge online/offline transitions reported by the relay. Subscriptions
+    // and noise sessions die with the peer connection, so subscription managers
+    // must re-apply their state when a bridge comes back — the tunnel-level
+    // connection state cannot express this.
+    private val _peerStatus = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 16)
+    val peerStatus: SharedFlow<Pair<String, Boolean>> = _peerStatus.asSharedFlow()
+
     private val reconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val noiseSessions = ConcurrentHashMap<String, NoiseSession>()
     private val pendingHandshakes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -220,6 +227,7 @@ class RelaySocketManager(
                 _bridges.value = _bridges.value.map {
                     if (it.id == msg.device_id) it.copy(online = msg.online) else it
                 }
+                _peerStatus.tryEmit(msg.device_id to msg.online)
                 if (!msg.online) {
                     failPeer(msg.device_id, "bridge offline")
                 }
@@ -233,6 +241,7 @@ class RelaySocketManager(
                 _bridges.value = _bridges.value.map {
                     if (it.id == msg.to_device_id) it.copy(online = false) else it
                 }
+                _peerStatus.tryEmit(msg.to_device_id to false)
                 failPeer(msg.to_device_id, "peer offline")
             }
         }
