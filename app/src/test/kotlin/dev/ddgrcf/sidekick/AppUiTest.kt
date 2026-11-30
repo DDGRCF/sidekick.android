@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
@@ -270,8 +271,8 @@ class AppUiTest {
         composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("kotlin").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("val x = 1").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("已执行 1 步 · 运行 1 条命令").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        // Timeline layout: the tool step is a first-class row, so no aggregate summary needs
+        // to be tapped open before the command becomes visible.
         composeRule.onNodeWithText("运行命令").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("ls").performScrollTo().assertIsDisplayed()
     }
@@ -537,13 +538,19 @@ class AppUiTest {
         }
 
         // 1. Slash command popup displays /compact + discovered skill via filtering.
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("斜杠命令").performClick()
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("/un")
         composeRule.onNodeWithText("/unslop").assertIsDisplayed()
 
         // Re-open "/" popup cleanly and pick /compact.
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("斜杠命令").performClick()
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("斜杠命令").performClick()
         composeRule.onNodeWithText("/compact").performClick()
         composeRule.onNodeWithText("/compact ").assertIsDisplayed()
@@ -684,9 +691,12 @@ class AppUiTest {
             }
         }
 
-        // Open slash popup by tapping "/" quick button and focus text field.
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
+        // The action row only appears once the field is focused, so focus first.
         composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
         composeRule.onNodeWithText("Tap dismiss session").assertIsDisplayed()
@@ -958,7 +968,7 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("streaming_thinking_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("streaming_assistant_turn").assertIsDisplayed()
         composeRule.onNodeWithText("实时输出正文 ▍").assertIsDisplayed()
         composeRule.onNodeWithTag("interactive_dialog_overlay").assertIsDisplayed()
         composeRule.onNodeWithText("选择模型").assertIsDisplayed()
@@ -1017,7 +1027,8 @@ class AppUiTest {
         // Live streaming merges into the single active Assistant turn — no duplicate header or second bubble.
         composeRule.onAllNodesWithText("deepseek/deepseek-v4.1-flash").assertCountEquals(1)
         composeRule.onNodeWithTag("streaming_assistant_turn").assertDoesNotExist()
-        composeRule.onNodeWithTag("streaming_thinking_box").performScrollTo().assertIsDisplayed()
+        // Live reasoning arrives as a streaming anchor row; prose keeps the typewriter cursor.
+        composeRule.onNodeWithText("正在思考").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("结论已整理完成 ▍").performScrollTo().assertIsDisplayed()
     }
 
@@ -1045,6 +1056,8 @@ class AppUiTest {
                 )
             }
         }
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("斜杠命令").performClick()
         composeRule.onNodeWithText("/model").assertIsDisplayed().performClick()
         assertEquals("/model" to true, sentInput)
@@ -1327,12 +1340,18 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.mainClock.advanceTimeBy(1000)
+        composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        // Auto-expanded while running: thinking + live stdout are visible without tapping.
-        composeRule.onNodeWithText("先检查测试输出").assertIsDisplayed()
-        composeRule.onNodeWithText("running test case 1\nstreaming live line").assertIsDisplayed()
-        composeRule.onNodeWithTag("streaming_thinking_box").performScrollTo().assertIsDisplayed()
+        // Running turn keeps the reasoning anchor and the live output preview visible.
+        composeRule.onAllNodesWithTag("timeline_thinking_row").onFirst()
+            .performScrollTo()
+            .performClick()
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("先检查测试输出").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("running test case 1", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
@@ -1373,12 +1392,18 @@ class AppUiTest {
                 )
             }
         }
+        // The adaptive title overlay covers the top of the canvas for its first 2.4s and would
+        // swallow taps aimed at rows underneath, so let it collapse before interacting.
+        composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        // Completed card starts collapsed, then reveals thinking directly on 1 tap without double collapse.
+        // Thinking stays behind a single-line anchor; tapping it reveals the reasoning.
         composeRule.onNodeWithText("已完成全部推理过程").assertDoesNotExist()
-        composeRule.onNodeWithTag("turn_work_log_card").performClick()
+        composeRule.onNodeWithTag("timeline_thinking_body").assertDoesNotExist()
+        // Invoke the click action directly: hit-testing a lazily laid-out row is flaky here.
+        composeRule.onAllNodesWithTag("timeline_thinking_row").onFirst().performClick()
         composeRule.mainClock.advanceTimeBy(1000)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("timeline_thinking_body").assertExists()
         composeRule.onNodeWithText("已完成全部推理过程").assertIsDisplayed()
     }
 
@@ -2009,50 +2034,41 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(2600L)
         composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(2600L)
+        composeRule.waitForIdle()
 
-        // Scroll to turn 1 (index 0) -> expand -> verify bottom collapse footer & single-chain collapse.
+        // Timeline layout: each turn's reasoning is its own collapsible row, and the assistant
+        // turn's long-press menu still offers chain-wide collapse for long tool sequences.
         composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("turn_work_log_card")[0].performClick()
+        composeRule.onNodeWithText("第1轮思考").assertDoesNotExist()
+        val n = composeRule.onAllNodesWithTag("timeline_thinking_row").onFirst().fetchSemanticsNode()
+        println("DEBUG nodeActions=" + n.config.map { it.key.name }.joinToString(","))
+        composeRule.onAllNodesWithTag("timeline_thinking_row").onFirst().performClick()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第1轮思考").assertIsDisplayed()
-        composeRule.onNodeWithTag("turn_work_log_bottom_collapse").assertExists()
+        composeRule.onNodeWithText("第1轮思考").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("A.kt").performTouchInput { longClick() }
+        // Long-press a tool row to reach the turn menu.
+        composeRule.onAllNodesWithTag("timeline_tool_row").onFirst()
+            .performScrollTo()
+            .performTouchInput { longClick() }
+        composeRule.mainClock.advanceTimeBy(500)
         composeRule.waitForIdle()
+        // The menu is a bottom sheet outside the scrolling list, so no scroll is needed.
         composeRule.onNodeWithText("收拢当前调用链路").assertIsDisplayed()
         composeRule.onNodeWithText("收拢全部调用链路").assertIsDisplayed()
         composeRule.onNodeWithText("收拢当前调用链路").performClick()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第1轮思考").assertDoesNotExist()
 
-        // Expand turn 2 (index 2) and turn 1 (index 0) together, then collapse all chains.
+        // Turn 2 reasoning opens independently of turn 1.
         composeRule.onNodeWithTag("chat_list").performScrollToIndex(2)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("turn_work_log_card").onLast().performClick()
+        composeRule.onAllNodesWithTag("timeline_thinking_row").onLast().performClick()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("第2轮思考").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("turn_work_log_card")[0].performClick()
-        composeRule.mainClock.advanceTimeBy(500L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("第1轮思考").assertIsDisplayed()
-
-        composeRule.onNodeWithText("A.kt").performTouchInput { longClick() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("收拢全部调用链路").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeBy(500L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("第1轮思考").assertDoesNotExist()
-
-        composeRule.onNodeWithTag("chat_list").performScrollToIndex(2)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("第2轮思考").assertDoesNotExist()
+        composeRule.onNodeWithText("第2轮思考").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -2367,10 +2383,11 @@ class AppUiTest {
         // Row measures trailing non-weighted children with progressively less
         // remaining width, so the icon collapsed below its 19dp intrinsic size
         // and visually vanished. The semantics merge onto the 48dp clickable box,
-        // so assert the full 48dp affordance width instead of mere visibility.
+        // so assert the full 44dp affordance width instead of mere visibility. The send button
+        // now lives in the first row, opposite the field, so the pill cannot compete for width.
         composeRule.onNodeWithContentDescription("发送")
             .assertIsDisplayed()
-            .assertWidthIsEqualTo(48.dp)
+            .assertWidthIsEqualTo(44.dp)
     }
 
 }

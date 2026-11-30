@@ -25,6 +25,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1780,7 +1782,9 @@ private fun ModernAssistantTurn(
     // the model's loading spinner — synthetic "thinking/generating" labels are
     // pure noise the spinner already covers.
     val liveStatus = liveDraft?.status.orEmpty()
-    val hasWorkLog = turn.timeline.isNotEmpty() ||
+    // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
+    // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
+    val hasWorkLog = turn.timeline.any { it !is TurnWorkStep.Prose } ||
         turn.thinkingBlocks.isNotEmpty() ||
         turn.activities.isNotEmpty() ||
         !liveDraft?.thinking.isNullOrBlank()
@@ -1845,23 +1849,31 @@ private fun ModernAssistantTurn(
         }
 
         if (hasWorkLog) {
-            TurnWorkLogCard(
-                thinkingBlocks = turn.thinkingBlocks,
-                activities = turn.activities,
-                timeline = turn.timeline,
+            AssistantTimeline(
+                steps = turn.timeline,
                 liveDraft = liveDraft,
                 lastEventMs = lastEventMs,
-                expanded = workLogExpanded,
                 collapseAllSignal = collapseAllSignal,
-                onToggleExpanded = onToggleWorkLog,
-                onLongPress = triggerLongPress,
                 onCopyText = onCopyText,
+                onLongPress = { expanded ->
+                    // Report the row's own state so the menu offers the matching collapse action.
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPressTurn(
+                        AssistantTurnMenuTarget(
+                            turnKey = turn.key,
+                            authorLabel = authorLabel,
+                            plainText = plainText,
+                            hasWorkLog = hasWorkLog,
+                            workLogExpanded = expanded,
+                        ),
+                    )
+                },
             )
         }
 
-        if (turn.textBlocks.isNotEmpty()) {
-            // One parse for the whole reply: parsing each text part on its own broke code fences
-            // and tables that a tool call had split into two parts.
+        if (!hasWorkLog && turn.textBlocks.isNotEmpty()) {
+            // A plain answer with no tool activity: one Markdown pass over the whole reply so a
+            // code fence split across text parts cannot break in half.
             val mergedMd = remember(turn.textBlocks) { turn.textBlocks.joinToString("\n\n") }
             MarkdownContent(
                 md = mergedMd,
@@ -2042,506 +2054,6 @@ private fun InteractiveQuestionCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TurnWorkLogCard(
-    thinkingBlocks: List<String>,
-    activities: List<TranslatedToolActivity>,
-    timeline: List<TurnWorkStep> = emptyList(),
-    liveDraft: StreamingMessageState? = null,
-    lastEventMs: Long = 0L,
-    expanded: Boolean,
-    collapseAllSignal: Int = 0,
-    onToggleExpanded: (Boolean) -> Unit,
-    onLongPress: () -> Unit = {},
-    onCopyText: (String, String) -> Unit,
-) {
-    val extras = SidekickThemeExtras.colors
-    val liveActive = liveDraft?.active == true
-    val liveThinking = remember(liveDraft?.thinking) { liveDraft?.thinking?.trim().orEmpty() }
-    val isRunning = liveActive || remember(activities) { activities.any { it.isRunning } }
-
-    // Execution pulse: while running, tick every few seconds and compare against the
-    // last session event. A uniform spinner cannot distinguish alive from stuck —
-    // past the silence threshold the warning is promoted to the front of the summary.
-    var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isRunning, lastEventMs) {
-        if (isRunning && lastEventMs > 0) {
-            while (true) {
-                pulseNowMs = System.currentTimeMillis()
-                delay(5000L)
-            }
-        }
-    }
-    val silenceMs = if (isRunning && lastEventMs > 0) (pulseNowMs - lastEventMs).coerceAtLeast(0) else 0L
-    val silenceLabel = if (silenceMs > SILENCE_WARN_MS) {
-        val mins = silenceMs / 60_000
-        if (mins >= 1) "无新事件 ${mins} 分钟" else "无新事件 ${silenceMs / 1000} 秒"
-    } else {
-        null
-    }
-
-    val summaryText = remember(thinkingBlocks.size, activities, liveActive, liveDraft?.status, isRunning, silenceLabel) {
-        val base = summarizeTurnWorkLog(thinkingBlocks.size, activities)
-        if (isRunning) {
-            // Forward-looking while executing: the concrete current action beats the
-            // backwards-looking counting summary — glancing at the phone should answer
-            // "what is it doing right now", not "what has it done so far".
-            val action = currentActionLabel(activities)
-            val st = liveDraft?.status?.trim().orEmpty()
-            val core = when {
-                action != null -> action
-                st.isNotEmpty() -> st
-                activities.isNotEmpty() || thinkingBlocks.isNotEmpty() -> base
-                else -> "执行中…"
-            }
-            if (silenceLabel != null) "$silenceLabel · $core" else core
-        } else {
-            base
-        }
-    }
-    val totalAdded = remember(activities) { activities.sumOf { it.addedLines } }
-    val totalRemoved = remember(activities) { activities.sumOf { it.removedLines } }
-    val hasError = remember(activities) { activities.any { it.isError } }
-    val showBottomCollapse = timeline.size >= 4 || activities.size >= 4
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("turn_work_log_card"),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .combinedClickable(
-                        onClick = { onToggleExpanded(!expanded) },
-                        onLongClick = onLongPress,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isRunning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 1.8.dp,
-                        color = if (silenceLabel != null) extras.warning else MaterialTheme.colorScheme.primary,
-                    )
-                } else {
-                    Icon(
-                        imageVector = when {
-                            hasError -> Icons.Rounded.ErrorOutline
-                            activities.isNotEmpty() -> Icons.Rounded.CheckCircle
-                            else -> Icons.Rounded.Psychology
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            hasError -> MaterialTheme.colorScheme.error
-                            activities.isNotEmpty() -> extras.success
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                Text(
-                    text = summaryText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = if (silenceLabel != null) extras.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (totalAdded > 0 || totalRemoved > 0) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (totalAdded > 0) {
-                            Text(
-                                text = "+$totalAdded",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = extras.success,
-                            )
-                        }
-                        if (totalRemoved > 0) {
-                            Text(
-                                text = "-$totalRemoved",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                    contentDescription = if (expanded) "收起执行过程" else "展开执行过程",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            if (liveActive && liveThinking.isNotBlank() && !expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    HairlineDivider()
-                    Text(
-                        text = liveThinking.takeLast(360),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("streaming_thinking_box"),
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(onLongPress) {
-                            detectTapGestures(onLongPress = { onLongPress() })
-                        }
-                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HairlineDivider()
-                    if (timeline.isNotEmpty()) {
-                        timeline.forEach { step ->
-                            when (step) {
-                                is TurnWorkStep.Thinking -> LiveThinkingBlock(
-                                    text = step.text,
-                                    isStreaming = false,
-                                )
-                                is TurnWorkStep.Note -> Text(
-                                    text = step.text,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                                is TurnWorkStep.Activity -> WorkLogActivityRow(
-                                    activity = step.activity,
-                                    collapseAllSignal = collapseAllSignal,
-                                    onLongPress = onLongPress,
-                                    onCopyText = onCopyText,
-                                )
-                            }
-                        }
-                    } else {
-                        if (thinkingBlocks.isNotEmpty()) {
-                            LiveThinkingBlock(
-                                text = thinkingBlocks.joinToString("\n\n"),
-                                isStreaming = false,
-                            )
-                        }
-                        activities.forEach { act ->
-                            WorkLogActivityRow(
-                                activity = act,
-                                collapseAllSignal = collapseAllSignal,
-                                onLongPress = onLongPress,
-                                onCopyText = onCopyText,
-                            )
-                        }
-                    }
-                    if (liveActive && liveThinking.isNotBlank()) {
-                        LiveThinkingBlock(
-                            text = liveThinking,
-                            isStreaming = true,
-                            modifier = Modifier.testTag("streaming_thinking_box"),
-                        )
-                    }
-                    if (showBottomCollapse) {
-                        HairlineDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { onToggleExpanded(false) },
-                                    onLongClick = onLongPress,
-                                )
-                                .testTag("turn_work_log_bottom_collapse"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandLess,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "收起调用链路",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun WorkLogActivityRow(
-    activity: TranslatedToolActivity,
-    collapseAllSignal: Int = 0,
-    onLongPress: () -> Unit = {},
-    onCopyText: (String, String) -> Unit,
-) {
-    var expanded by remember(collapseAllSignal) { mutableStateOf(false) }
-    val extras = SidekickThemeExtras.colors
-    val hasDetail = activity.detailInput.isNotBlank() || activity.detailDiff.isNotBlank() || activity.detailOutput.isNotBlank()
-    val showLivePreview = activity.isRunning && !expanded && (activity.detailInput.isNotBlank() || activity.detailOutput.isNotBlank())
-
-    // Execution pulse: ticking elapsed time for the running activity, static
-    // duration for completed ones (suppressed under 3s — fast reads are noise).
-    var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(activity.isRunning, activity.startedMs) {
-        if (activity.isRunning && activity.startedMs > 0) {
-            while (true) {
-                pulseNowMs = System.currentTimeMillis()
-                delay(1000L)
-            }
-        }
-    }
-    val durationText = remember(activity.isRunning, activity.startedMs, activity.endedMs, pulseNowMs) {
-        when {
-            activity.isRunning && activity.startedMs > 0 ->
-                formatPulseDuration(pulseNowMs - activity.startedMs)
-            !activity.isRunning && activity.startedMs > 0 && activity.endedMs > activity.startedMs ->
-                (activity.endedMs - activity.startedMs).takeIf { it >= 3000 }?.let(::formatPulseDuration)
-            else -> null
-        }
-    }
-    val icon = when (activity.kind) {
-        ToolActivityKind.COMMAND -> Icons.Rounded.Terminal
-        ToolActivityKind.READ -> Icons.Rounded.Description
-        ToolActivityKind.EDIT -> Icons.Rounded.Edit
-        ToolActivityKind.SEARCH -> Icons.Rounded.Search
-        ToolActivityKind.WEB -> Icons.Rounded.Language
-        ToolActivityKind.AGENT -> Icons.Rounded.Psychology
-        ToolActivityKind.OTHER -> Icons.Rounded.Build
-    }
-    val tint = when {
-        activity.isError -> MaterialTheme.colorScheme.error
-        activity.isRunning -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .combinedClickable(
-                    onClick = { if (hasDetail) expanded = !expanded },
-                    onLongClick = onLongPress,
-                )
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (activity.isRunning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.6.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            }
-            Text(
-                text = activity.verb,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-            if (activity.target.isNotBlank()) {
-                Text(
-                    text = activity.target,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = if (activity.kind == ToolActivityKind.COMMAND || activity.kind == ToolActivityKind.READ || activity.kind == ToolActivityKind.EDIT) {
-                            FontFamily.Monospace
-                        } else {
-                            FontFamily.Default
-                        },
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (durationText != null) {
-                Text(
-                    text = durationText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = if (activity.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("work_log_activity_duration"),
-                )
-            }
-            DiffStatText(added = activity.addedLines, removed = activity.removedLines)
-            if (activity.isError) {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = "失败",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            if (hasDetail) {
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        if (showLivePreview) {
-            val previewTail = remember(activity.detailOutput) {
-                activity.detailOutput.lines().filter { it.isNotEmpty() }.takeLast(6).joinToString("\n")
-            }
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, top = 2.dp, bottom = 4.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = extras.codeBg,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (activity.detailInput.isNotBlank()) {
-                        Text(
-                            text = if (activity.kind == ToolActivityKind.COMMAND) "$ ${activity.detailInput.take(240)}" else activity.detailInput.take(240),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                            color = extras.codeText.copy(alpha = 0.85f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (previewTail.isNotBlank()) {
-                        Text(
-                            text = previewTail,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
-                            color = extras.codeText.copy(alpha = 0.9f),
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = expanded && hasDetail) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, top = 4.dp, bottom = 4.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = extras.codeBg,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (activity.detailInput.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            SelectionContainer(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (activity.kind == ToolActivityKind.COMMAND) "$ ${activity.detailInput}" else activity.detailInput,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
-                                    color = extras.codeText,
-                                )
-                            }
-                            IconButton(onClick = { onCopyText(activity.detailInput, "指令") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = "复制参数",
-                                    tint = extras.codeText.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                    }
-                    if (activity.detailDiff.isNotBlank()) {
-                        val parsedPatch = remember(activity.detailDiff) {
-                            parseSinglePatchSnippet(activity.detailDiff)
-                        }
-                        var showFullscreenToolDiff by remember { mutableStateOf(false) }
-                        DiffCodeBlock(
-                            lines = parsedPatch,
-                            maxLines = 80,
-                            framed = false,
-                            onCopyDiff = { onCopyText(activity.detailDiff, "Diff") },
-                            onOpenFullscreen = { showFullscreenToolDiff = true },
-                        )
-                        if (showFullscreenToolDiff) {
-                            FullscreenDiffDialog(
-                                title = activity.target.ifBlank { activity.verb },
-                                subtitle = formatDiffStats(activity.addedLines, activity.removedLines),
-                                lines = parsedPatch,
-                                onCopyDiff = { onCopyText(activity.detailDiff, "Diff") },
-                                onDismiss = { showFullscreenToolDiff = false },
-                            )
-                        }
-                    }
-                    if (activity.detailOutput.isNotBlank()) {
-                        HairlineDivider()
-                        SelectionContainer {
-                            Text(
-                                text = activity.detailOutput.take(2400),
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                                color = if (activity.isError) MaterialTheme.colorScheme.error else extras.codeText.copy(alpha = 0.85f),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun StreamingAssistantTurn(
@@ -4293,7 +3805,7 @@ private fun decodeVideoPosterBitmap(
 }
 
 @Composable
-private fun MarkdownContent(
+internal fun MarkdownContent(
     md: String,
     textColor: Color,
     onCopyCode: (String) -> Unit,
@@ -4826,6 +4338,7 @@ private fun SessionComposer(
         fieldState = TextFieldValue(text = newText, selection = TextRange(newText.length))
     }
 
+    var composerFocused by remember { mutableStateOf(false) }
     var showMediaSheet by rememberSaveable { mutableStateOf(false) }
     var showChatFileExplorer by rememberSaveable { mutableStateOf(false) }
     var livePtySlashMode by rememberSaveable { mutableStateOf(false) }
@@ -5084,7 +4597,9 @@ private fun SessionComposer(
             onOpenNvim = onOpenNvimSheet,
         )
 
-        // Unified floating composer capsule
+        // Unified floating composer capsule. The send affordance lives in the first row and the
+        // action row is collapsed until the field is focused, so a long model label can never
+        // push the send button off-screen and the idle composer stays one line tall.
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -5092,156 +4607,75 @@ private fun SessionComposer(
             border = BorderStroke(0.5.dp, extras.hairline),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                TextField(
-                    value = fieldState,
-                    onValueChange = { next ->
-                        autocompleteDismissed = false
-                        SessionDraftCache.put(draftKey, next.text)
-                        fieldState = next
-                        val nextSlash = extractLeadingSlashQuery(next.text)
-                        val nextAt = if (nextSlash == null) {
-                            Regex("(?:^|\\s)@([^\\s]*)$").find(next.text)?.groupValues?.getOrNull(1)
-                        } else {
-                            null
-                        }
-                        if (nextAt != null && nextAt != atQuery) {
-                            onSearchFiles(nextAt)
-                        }
-                    },
-                    placeholder = {
-                        val pendingApprovalNow = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
-                        val pendingInputNow = !pendingApprovalNow && pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
-                        Text(
-                            text = when {
-                                pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
-                                pendingInputNow -> "输入文字直接回复当前提问…"
-                                isRunning -> "运行中，输入内容可插队引导…"
-                                else -> "输入指令…"
-                            },
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
-                    singleLine = false,
-                    maxLines = 5,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    keyboardActions = KeyboardActions.Default,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                        .onFocusChanged {
-                            if (it.isFocused) autocompleteDismissed = false
-                            onFocusChanged(it.isFocused)
-                        },
-                )
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(start = 4.dp, end = 4.dp, top = 2.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    IconButton(onClick = { showMediaSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "添加附件",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            updateText(
-                                when {
-                                    text.isEmpty() || text.last().isWhitespace() -> "$text@"
-                                    else -> "$text @"
+                    TextField(
+                        value = fieldState,
+                        onValueChange = { next ->
+                            autocompleteDismissed = false
+                            SessionDraftCache.put(draftKey, next.text)
+                            fieldState = next
+                            val nextSlash = extractLeadingSlashQuery(next.text)
+                            val nextAt = if (nextSlash == null) {
+                                Regex("(?:^|\\s)@([^\\s]*)$").find(next.text)?.groupValues?.getOrNull(1)
+                            } else {
+                                null
+                            }
+                            if (nextAt != null && nextAt != atQuery) {
+                                onSearchFiles(nextAt)
+                            }
+                        },
+                        placeholder = {
+                            val pendingApprovalNow = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
+                            val pendingInputNow = !pendingApprovalNow && pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
+                            Text(
+                                text = when {
+                                    pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
+                                    pendingInputNow -> "输入文字直接回复当前提问…"
+                                    isRunning -> "运行中，输入内容可插队引导…"
+                                    else -> "输入指令…"
                                 },
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AlternateEmail,
-                            contentDescription = "引用文件",
-                            tint = if (atQuery != null) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            updateText(if (slashQuery != null) "" else "/")
-                        },
-                        modifier = Modifier.semantics { contentDescription = "斜杠命令" },
-                    ) {
-                        Text(
-                            text = "/",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = if (slashQuery != null) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    // The pill must flex instead of overflowing: three fixed icon
-                    // buttons plus a fixed send button leave little slack on narrow
-                    // phones, and an unweighted pill with a long model label pushed
-                    // the send button beyond the row's right edge (pi sessions hit
-                    // this first because their model strings are long). weight with
-                    // fill=false keeps short labels compact while bounding long ones
-                    // so the trailing send/stop button always stays visible.
-                    if (sessionConfig != null) {
-                        ComposerConfigPill(
-                            config = sessionConfig,
-                            onClick = onOpenSettingsSheet,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-
-                    val hasPayload = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                        singleLine = false,
+                        maxLines = 6,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                        keyboardActions = KeyboardActions.Default,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                            .onFocusChanged {
+                                if (it.isFocused) autocompleteDismissed = false
+                                composerFocused = it.isFocused
+                                onFocusChanged(it.isFocused)
+                            },
+                    )
+                    val hasPayloadNow = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
                     if (isRunning) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onInterruptTurn()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Stop,
-                                        contentDescription = "停止生成",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                        }
-                        if (hasPayload) {
+                        ComposerStopButton(onClick = onInterruptTurn)
+                        if (hasPayloadNow) {
                             Spacer(Modifier.width(4.dp))
                             Surface(
                                 onClick = { dispatchSend() },
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
+                                    .defaultMinSize(minHeight = 44.dp)
                                     .semantics { contentDescription = "插队发送" }
                                     .testTag("composer_steer_button"),
                             ) {
@@ -5265,34 +4699,77 @@ private fun SessionComposer(
                             }
                         }
                     } else {
-                        val sendBg = if (hasPayload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
-                        val sendFg = if (hasPayload) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    enabled = hasPayload,
-                                    onClick = { dispatchSend() },
-                                ),
-                            contentAlignment = Alignment.Center,
+                        ComposerSendButton(
+                            enabled = hasPayloadNow,
+                            onClick = { dispatchSend() },
+                            modifier = Modifier.testTag("composer_send_button"),
+                        )
+                    }
+                }
+
+                // Second row: hidden while idle so the composer matches Claude's one-line resting
+                // state; it grows vertically (never horizontally) when focused or non-empty.
+                AnimatedVisibility(
+                    visible = composerFocused || text.isNotEmpty() || pendingAttachments.isNotEmpty(),
+                    enter = expandVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                        fadeIn(animationSpec = tween(200, delayMillis = 40)) +
+                        slideInVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) { it / 3 },
+                    exit = shrinkVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                        fadeOut(animationSpec = tween(140)) +
+                        slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 3 },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { showMediaSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "添加附件",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                updateText(
+                                    when {
+                                        text.isEmpty() || text.last().isWhitespace() -> "$text@"
+                                        else -> "$text @"
+                                    },
+                                )
+                            },
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = sendBg,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .alpha(if (hasPayload) 1f else 0.45f),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
-                                        contentDescription = "发送",
-                                        tint = sendFg,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = "引用文件",
+                                tint = if (atQuery != null) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { updateText(if (slashQuery != null) "" else "/") },
+                            modifier = Modifier.semantics { contentDescription = "斜杠命令" },
+                        ) {
+                            Text(
+                                text = "/",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (slashQuery != null) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        // The pill shares the second row with the icon buttons only, so it can
+                        // never compete with the send button for width.
+                        if (sessionConfig != null) {
+                            Spacer(Modifier.weight(1f))
+                            ComposerConfigPill(
+                                config = sessionConfig,
+                                onClick = onOpenSettingsSheet,
+                            )
                         }
                     }
                 }
@@ -5393,6 +4870,74 @@ private fun SessionComposer(
                 filePicker.launch(arrayOf("*/*"))
             },
         )
+    }
+}
+
+@Composable
+private fun ComposerSendButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bg,
+            modifier = Modifier
+                .size(36.dp)
+                .alpha(if (enabled) 1f else 0.45f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = "发送",
+                    tint = fg,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerStopButton(onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = "停止生成",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
     }
 }
 

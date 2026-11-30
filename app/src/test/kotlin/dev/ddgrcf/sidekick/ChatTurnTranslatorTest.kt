@@ -152,21 +152,34 @@ class ChatTurnTranslatorTest {
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
         assertEquals(2, turns.size)
         val asst = turns[1] as ChatTurn.Assistant
-        // Intermediate prose is first-class visible content in emission order,
-        // never folded into the work-log timeline.
+        // textBlocks still carries the answer as one string for copy/quote actions.
         assertEquals(
             listOf("我先查看现有消息分组逻辑。", "已合并连续多步执行为单一回复卡片。"),
             asst.textBlocks,
         )
-        assertEquals(4, asst.timeline.size)
-        assertTrue(asst.timeline[0] is TurnWorkStep.Thinking)
-        assertEquals("先读取 ChatTurnTranslator.kt", (asst.timeline[0] as TurnWorkStep.Thinking).text)
-        assertTrue(asst.timeline[1] is TurnWorkStep.Activity)
-        assertEquals(ToolActivityKind.READ, (asst.timeline[1] as TurnWorkStep.Activity).activity.kind)
-        assertFalse((asst.timeline[1] as TurnWorkStep.Activity).activity.isRunning)
-        assertTrue(asst.timeline[2] is TurnWorkStep.Thinking)
-        assertTrue(asst.timeline[3] is TurnWorkStep.Activity)
-        assertEquals(ToolActivityKind.EDIT, (asst.timeline[3] as TurnWorkStep.Activity).activity.kind)
+        // Interleaved order: prose sits between the tool steps exactly where it was emitted,
+        // so the reader can tell what was said before the edit and what was said after it.
+        val kinds = asst.timeline.map {
+            when (it) {
+                is TurnWorkStep.Thinking -> "thinking"
+                is TurnWorkStep.Prose -> "prose"
+                is TurnWorkStep.Note -> "note"
+                is TurnWorkStep.Activity -> "activity"
+            }
+        }
+        assertEquals(
+            listOf("thinking", "prose", "activity", "thinking", "activity", "prose"),
+            kinds,
+        )
+        assertEquals(
+            "先读取 ChatTurnTranslator.kt",
+            (asst.timeline[0] as TurnWorkStep.Thinking).text,
+        )
+        assertEquals("我先查看现有消息分组逻辑。", (asst.timeline[1] as TurnWorkStep.Prose).text)
+        assertEquals(ToolActivityKind.READ, (asst.timeline[2] as TurnWorkStep.Activity).activity.kind)
+        assertFalse((asst.timeline[2] as TurnWorkStep.Activity).activity.isRunning)
+        assertEquals(ToolActivityKind.EDIT, (asst.timeline[4] as TurnWorkStep.Activity).activity.kind)
+        assertEquals("已合并连续多步执行为单一回复卡片。", (asst.timeline[5] as TurnWorkStep.Prose).text)
         assertTrue(asst.timeline.none { it is TurnWorkStep.Note })
     }
 

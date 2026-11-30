@@ -57,6 +57,13 @@ data class ChatQuestionPrompt(
 
 sealed interface TurnWorkStep {
     data class Thinking(val text: String) : TurnWorkStep
+
+    /**
+     * Assistant prose inside an interleaved turn. Kept in the timeline (not hoisted into a
+     * separate list) so the reader sees the agent's words in the exact position they were
+     * emitted, between the tool calls they describe.
+     */
+    data class Prose(val text: String) : TurnWorkStep
     data class Note(val text: String) : TurnWorkStep
     data class Activity(val activity: TranslatedToolActivity) : TurnWorkStep
 }
@@ -170,11 +177,11 @@ fun groupMessagesIntoChatTurns(
             orphanActivities += a
         }
 
-        // All assistant prose is first-class chat content and stays visible in
-        // the conversation body in emission order. Intermediate text used to be
-        // folded into the work-log timeline as de-emphasized Notes, which buried
-        // substantive answers inside a collapsed card — users watching a long
-        // turn could not see what the agent had already said.
+        // Strict timeline: prose, thinking and tool activity are emitted in the exact order
+        // the agent produced them. Aggregating every tool call into one card above a block of
+        // text (the previous layout) destroyed that ordering, so a reader could not tell what
+        // the agent said before versus after a failing command. `textBlocks` is still filled
+        // for copy/quote actions, which need the answer as one string.
         val timeline = mutableListOf<TurnWorkStep>()
         val finalTexts = mutableListOf<String>()
         rawOrder.forEach { entry ->
@@ -185,6 +192,7 @@ fun groupMessagesIntoChatTurns(
                     val t = entry.text.trim()
                     if (t.isNotEmpty()) {
                         finalTexts += t
+                        timeline += TurnWorkStep.Prose(t)
                     }
                 }
             }
