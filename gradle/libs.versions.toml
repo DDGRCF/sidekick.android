@@ -20,6 +20,7 @@ bcprov = "1.87"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 zxingCore = "3.5.4"
+markdown = "0.7.18"
 robolectric = "4.18.1"
 junit = "4.13.2"
 androidxTestCore = "1.7.0"
@@ -73,6 +74,7 @@ camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref =
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 mlkit-barcode = { module = "com.google.android.gms:play-services-mlkit-barcode-scanning", version.ref = "mlkitBarcode" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
+markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }

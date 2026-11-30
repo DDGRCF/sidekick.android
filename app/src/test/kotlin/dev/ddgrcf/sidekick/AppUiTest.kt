@@ -317,6 +317,55 @@ class AppUiTest {
     }
 
     @Test
+    fun sessionChatNoLongerLeaksMarkdownMarkers() {
+        val md = listOf(
+            "#### 四级标题",
+            "",
+            "+ 加号项目",
+            "1) 括号编号",
+            "- [x] 已完成事项",
+            "",
+            "___",
+            "",
+            "| a | b | c |",
+            "|---|---|",
+            "| 表格一 | 表格二 | 表格三 |",
+        ).joinToString("\n")
+        val parts = listOf(UiPart.Text(md))
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "codex session",
+                    tool = "codex",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    decodeParts = { parts },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(2600)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("四级标题").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("#### 四级标题").assertDoesNotExist()
+        composeRule.onNodeWithText("加号项目").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("括号编号").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("\u2611").assertExists()
+        composeRule.onNodeWithText("表格一").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("表格三").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("___", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("|", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun sessionChatRendersMediaCardsAndPendingAttachmentTray() {
         val parts = listOf(
             UiPart.Media("m1", "image", "image/webp", "screenshot.webp", sizeBytes = 320_000L, width = 1280, height = 720),
