@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.core.store
 
 import androidx.room3.Entity
+import androidx.room3.Index
 
 @Entity(tableName = "sessions", primaryKeys = ["bridgeId", "sid"])
 data class SessionEntity(
@@ -13,9 +14,24 @@ data class SessionEntity(
     val live: Boolean,
     val lastActivityMs: Long,
     val updatedMs: Long,
+    val activity: String = "",
+    val statusText: String = "",
+    val activitySinceMs: Long = 0L,
 )
 
-@Entity(tableName = "messages", primaryKeys = ["bridgeId", "convId", "seq"])
+/**
+ * One transcript message.
+ *
+ * [sid] duplicates the session that produced it so a screen can render local history before the
+ * provider's conversation id is known: a freshly resumed session has no `convId` until the bridge
+ * answers `list_sessions`, and without this column the phone would sit on an empty `_pending_`
+ * partition and show a blank conversation for a session that has history.
+ */
+@Entity(
+    tableName = "messages",
+    primaryKeys = ["bridgeId", "convId", "seq"],
+    indices = [Index("bridgeId", "sid")],
+)
 data class MessageEntity(
     val bridgeId: String,
     val convId: String,
@@ -24,6 +40,7 @@ data class MessageEntity(
     val partsJson: String,
     val createdMs: Long,
     val model: String?,
+    val sid: String = "",
 )
 
 @Entity(tableName = "history", primaryKeys = ["bridgeId", "convId"])

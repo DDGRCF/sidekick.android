@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -106,12 +104,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
@@ -250,12 +245,11 @@ internal fun thinkingEffortAccentColor(
 }
 
 @Composable
-fun ComposerConfigPill(
+fun ComposerConfigIcon(
     config: SessionConfigUi,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val modelLabel = shortenModelLabel(config.model)
     val availableThinkingLevels = remember(config.availableThinkingLevels, config.model, config.availableModels) {
         resolveActiveThinkingLevels(config)
     }
@@ -267,64 +261,24 @@ fun ComposerConfigPill(
     val isDark = SidekickThemeExtras.colors.isDark
     val thinkingAccent by animateColorAsState(
         targetValue = thinkingEffortAccentColor(thinking, availableThinkingLevels, isDark),
-        label = "composerThinkingAccent",
+        label = "composerConfigIconAccent",
     )
     val nonDefaultMode = config.runtimeMode != RuntimeModeUi.APPROVAL_REQUIRED &&
         config.runtimeMode != RuntimeModeUi.UNSPECIFIED
-    val surfaceColor = MaterialTheme.colorScheme.onSurface
-    val subtleColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val summaryText = remember(modelLabel, thinking, isThinkingActive, thinkingAccent, surfaceColor, subtleColor) {
-        buildAnnotatedString {
-            append(modelLabel)
-            if (isThinkingActive) {
-                withStyle(SpanStyle(color = subtleColor)) {
-                    append(" · ")
-                }
-                withStyle(SpanStyle(color = thinkingAccent, fontWeight = FontWeight.SemiBold)) {
-                    append(thinking)
-                }
-            }
-        }
-    }
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .widthIn(max = 210.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .testTag("composer_config_pill")
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.testTag("composer_config_pill"),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Psychology,
-                contentDescription = null,
-                tint = when {
-                    isThinkingActive -> thinkingAccent
-                    nonDefaultMode -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                text = summaryText,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "模型与思考设置",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.Psychology,
+            contentDescription = "模型与思考设置",
+            tint = when {
+                isThinkingActive -> thinkingAccent
+                nonDefaultMode -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 
@@ -1303,7 +1257,7 @@ fun DockedUserInputCard(
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        q.options.forEach { opt ->
+                        q.options.forEachIndexed { optIdx, opt ->
                             val value = opt.id.ifBlank { opt.label }
                             val isPicked = value in chosen
                             Surface(
@@ -1319,7 +1273,8 @@ fun DockedUserInputCard(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp),
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("docked_question_option_$optIdx"),
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isPicked) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)

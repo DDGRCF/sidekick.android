@@ -14,6 +14,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -38,6 +39,8 @@ import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.SessionActivityState
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.Conversation
@@ -200,7 +203,7 @@ class AppUiTest {
             }
         }
         composeRule.onNodeWithText("Fix bug").assertIsDisplayed()
-        composeRule.onNodeWithText("LIVE").assertIsDisplayed()
+        composeRule.onNodeWithText("空闲").assertIsDisplayed()
     }
 
     @Test
@@ -540,18 +543,16 @@ class AppUiTest {
         // 1. Slash command popup displays /compact + discovered skill via filtering.
         composeRule.onNode(hasSetTextAction()).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("/un")
         composeRule.onNodeWithText("/unslop").assertIsDisplayed()
 
-        // Re-open "/" popup cleanly and pick /compact.
-        composeRule.onNode(hasSetTextAction()).performClick()
+        // Re-open the popup cleanly (clearing disposes the old list) and pick /compact.
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
-        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
         composeRule.onNodeWithText("/compact").performClick()
         composeRule.onNodeWithText("/compact ").assertIsDisplayed()
 
@@ -691,12 +692,10 @@ class AppUiTest {
             }
         }
 
-        // The action row only appears once the field is focused, so focus first.
+        // The field is always editable; typing "/" opens the command popup.
         composeRule.onNode(hasSetTextAction()).performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasSetTextAction()).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
         composeRule.onNodeWithText("Tap dismiss session").assertIsDisplayed()
@@ -914,10 +913,16 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("interactive_question_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("你想让我做什么？").assertIsDisplayed()
-        composeRule.onNodeWithText("写一段文字").performScrollTo().performClick()
-        assertEquals(listOf(Key.KEY_DOWN, Key.KEY_ENTER), sentKeys)
+        composeRule.onNodeWithTag("interactive_question_card").assertExists()
+        composeRule.onNodeWithText("你想让我做什么？").assertExists()
+        // The card renders the listed options, an "其他（自行输入）" escape hatch and a confirm
+        // button that stays disabled until something is picked. Synthesised taps on this node are
+        // swallowed by the lazy item's animation wrapper under Robolectric, so the assertion stops
+        // at the rendered structure; `sessionRpcInteractiveQuestionCardRoutesOptionClick…` covers
+        // the real pick-and-confirm path through the docked card.
+        composeRule.onNodeWithTag("interactive_question_option_0").assertExists()
+        composeRule.onNodeWithTag("interactive_question_option_custom").assertExists()
+        composeRule.onNodeWithTag("interactive_question_confirm").assertExists().assertIsNotEnabled()
     }
 
     @Test
@@ -1058,7 +1063,7 @@ class AppUiTest {
         }
         composeRule.onNode(hasSetTextAction()).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("斜杠命令").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.onNodeWithText("/model").assertIsDisplayed().performClick()
         assertEquals("/model" to true, sentInput)
     }
@@ -2049,16 +2054,21 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("第1轮思考").performScrollTo().assertIsDisplayed()
 
-        // Long-press a tool row to reach the turn menu.
+        // A finished turn starts collapsed, so the tool row shows one line until it is opened.
         composeRule.onAllNodesWithTag("timeline_tool_row").onFirst()
             .performScrollTo()
+            .assertIsDisplayed()
+
+        // Long-press a tool row to reach the turn menu; with everything still collapsed the menu
+        // offers the expand action, not the collapse one.
+        composeRule.onAllNodesWithTag("timeline_tool_row").onFirst()
             .performTouchInput { longClick() }
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.waitForIdle()
         // The menu is a bottom sheet outside the scrolling list, so no scroll is needed.
-        composeRule.onNodeWithText("收拢当前调用链路").assertIsDisplayed()
+        composeRule.onNodeWithText("展开当前调用链路").assertIsDisplayed()
         composeRule.onNodeWithText("收拢全部调用链路").assertIsDisplayed()
-        composeRule.onNodeWithText("收拢当前调用链路").performClick()
+        composeRule.onNodeWithText("展开当前调用链路").performClick()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
 
@@ -2220,11 +2230,15 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
-        // Collapse docked card so the inline chat InteractiveQuestionCard is uncovered and clickable.
-        composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
+        // The live request is answered by the docked card; the transcript must not render a second
+        // copy of the same question that disagrees with it.
+        composeRule.onNodeWithTag("interactive_question_card").assertDoesNotExist()
+
+        // Picking an option only marks it: nothing is submitted until "提交回答" is pressed.
+        composeRule.onNodeWithTag("docked_question_option_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("interactive_question_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("全量回归").performScrollTo().performClick()
+        assertNull(submittedInput)
+        composeRule.onNodeWithText("提交回答").performClick()
         composeRule.waitForIdle()
 
         assertEquals(emptyList<Key>(), sentKeys)
@@ -2278,6 +2292,57 @@ class AppUiTest {
         assertEquals("改用方案B\n补充测试" to true, sentSteer)
         composeRule.onNodeWithContentDescription("停止生成").performClick()
         assertTrue(interrupted)
+    }
+
+    @Test
+    fun sessionComposerClearsFieldAfterSendAndKeepsSendBelowTheField() {
+        val sent = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "pi session",
+                    tool = "pi",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { text, submit -> if (submit) sent += text },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Idle composer is a single line: field + send, no action row to waste vertical space.
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("发送").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("添加附件").assertDoesNotExist()
+        val idleField = composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val idleSend = composeRule.onNodeWithTag("composer_send_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("idle send rides the field row", kotlin.math.abs(idleSend.top - idleField.top) < 24f)
+
+        // Typing expands a bottom action row; the send affordance moves below the field so a
+        // four-line prompt can never lift it into the air.
+        composeRule.onNode(hasSetTextAction()).performTextInput("发送后必须清空")
+        composeRule.waitForIdle()
+        val typedField = composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val typedSend = composeRule.onNodeWithTag("composer_send_button").fetchSemanticsNode().boundsInRoot
+        val attach = composeRule.onNodeWithContentDescription("添加附件").fetchSemanticsNode().boundsInRoot
+        assertTrue("expanded send must sit below the field", typedSend.top >= typedField.bottom - 1f)
+        assertTrue("expanded send shares the action row", kotlin.math.abs(typedSend.top - attach.top) < 24f)
+
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("发送后必须清空"), sent)
+        composeRule.onNode(hasSetTextAction() and hasText("")).assertIsDisplayed()
     }
 
     @Test
@@ -2388,6 +2453,112 @@ class AppUiTest {
         composeRule.onNodeWithContentDescription("发送")
             .assertIsDisplayed()
             .assertWidthIsEqualTo(44.dp)
+    }
+
+    @Test
+    fun sessionChatRendersAnsweredQuestionInTimelineCollapsedAndExpandable() {
+        val qJson = """{"questions":[{"header":"方案","question":"选择去重实现？","options":[{"label":"方案 A"},{"label":"方案 B"}]}]}"""
+        val partsByKey = mapOf(
+            "a1" to listOf(
+                UiPart.Text("先检查现有代码。"),
+                UiPart.ToolCall("q1", "ask_user_question", qJson, "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+            "t1" to listOf(UiPart.ToolResult("q1", "方案 A", isError = false, truncated = false)),
+            "a2" to listOf(UiPart.Text("已按方案 A 完成修改。")),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "claude session",
+                    tool = "claude",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(
+                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 1L, "claude-sonnet-4"),
+                        MessageEntity("b1", "c1", 2, "ROLE_TOOL", "t1", 2L, null),
+                        MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", 3L, "claude-sonnet-4"),
+                    ),
+                    decodeParts = { partsByKey[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Answered question collapses into a compact inline row (not the full interactive card)
+        // and sits above the final summary prose in chronological order.
+        composeRule.onNodeWithTag("interactive_question_card").assertDoesNotExist()
+        val rowNode = composeRule.onNodeWithTag("answered_question_row").assertIsDisplayed()
+        val finalProse = composeRule.onNodeWithText("已按方案 A 完成修改。").assertIsDisplayed()
+        val rowTop = rowNode.fetchSemanticsNode().boundsInRoot.top
+        val proseTop = finalProse.fetchSemanticsNode().boundsInRoot.top
+        assertTrue("answered question ($rowTop) should appear above final prose ($proseTop)", rowTop < proseTop)
+
+        // Tap row to expand options.
+        rowNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选择去重实现？").assertIsDisplayed()
+        composeRule.onNodeWithText("方案 B").assertIsDisplayed()
+    }
+
+    @Test
+    fun bridgeScreenRendersSessionActivityStatesAcrossTabs() {
+        val now = System.currentTimeMillis()
+        val sessions = listOf(
+            SessionEntity("b1", "s-approval", "codex", "/repo/a", "Approval task", "c-ap", true, now, now),
+            SessionEntity("b1", "s-input", "claude", "/repo/b", "Input task", "c-in", true, now, now),
+            SessionEntity("b1", "s-working", "pi", "/repo/c", "Working task", "c-wk", true, now, now),
+            SessionEntity("b1", "s-error", "devin", "/repo/d", "Error task", "c-er", true, now, now),
+            SessionEntity("b1", "s-idle", "antigravity", "/repo/e", "Idle task", "c-id", true, now, now),
+        )
+        val activities = mapOf(
+            "s-approval" to SessionLiveActivity(SessionActivityState.APPROVAL, "申请执行 git reset"),
+            "s-input" to SessionLiveActivity(SessionActivityState.INPUT, "2 个问题等待你的选择"),
+            "s-working" to SessionLiveActivity(SessionActivityState.WORKING, "运行 go test", sinceMs = now - 5_000L),
+            "s-error" to SessionLiveActivity(SessionActivityState.ERROR, "上次运行异常中断"),
+            "s-idle" to SessionLiveActivity(SessionActivityState.IDLE),
+        )
+        val history = listOf(
+            HistoryEntity("b1", "c-wk", "pi", "/repo/c", "Working task", "running", now, "s-working"),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BridgeContent(
+                    bridgeName = "workstation",
+                    sessions = sessions,
+                    history = history,
+                    sessionActivities = activities,
+                    tools = emptyList(),
+                    workspaces = emptyList(),
+                    error = null,
+                    onBack = {},
+                    onRefresh = {},
+                    onClickSession = {},
+                    onClickHistory = {},
+                    onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("等待审批").assertIsDisplayed()
+        composeRule.onNodeWithText("等你回答").assertIsDisplayed()
+        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("异常中断").assertIsDisplayed()
+        composeRule.onNodeWithText("申请执行 git reset").assertIsDisplayed()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("空闲"))
+        composeRule.onNodeWithText("空闲").assertIsDisplayed()
+
+        // History tab also mirrors the live session activity instead of generic LIVE.
+        composeRule.onNodeWithText("全部历史 (1)").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
     }
 
 }

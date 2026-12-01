@@ -165,6 +165,7 @@ class ChatTurnTranslatorTest {
                 is TurnWorkStep.Prose -> "prose"
                 is TurnWorkStep.Note -> "note"
                 is TurnWorkStep.Activity -> "activity"
+                is TurnWorkStep.Question -> "question"
             }
         }
         assertEquals(
@@ -266,5 +267,46 @@ class PulseAndCurrentActionTest {
         assertEquals("45s", dev.ddgrcf.sidekick.ui.formatPulseDuration(45_000))
         assertEquals("2m05s", dev.ddgrcf.sidekick.ui.formatPulseDuration(125_000))
         assertEquals("1h03m", dev.ddgrcf.sidekick.ui.formatPulseDuration(3_780_000))
+    }
+
+    @Test
+    fun keepsAnsweredQuestionInChronologicalTimelinePosition() {
+        val qJson = """{"questions":[{"header":"方案","question":"选择去重实现？","options":[{"label":"方案 A"},{"label":"方案 B"}]}]}"""
+        val partsByKey = mapOf(
+            "a1" to listOf(
+                UiPart.Text("先检查现有代码。"),
+                UiPart.ToolCall("q1", "ask_user_question", qJson, "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+            "t1" to listOf(UiPart.ToolResult("q1", "方案 A", isError = false, truncated = false)),
+            "a2" to listOf(
+                UiPart.ToolCall("c2", "edit_file", """{"Path":"/repo/codex.go","Target":"a","Replacement":"b"}""", "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+            "t2" to listOf(UiPart.ToolResult("c2", "ok", isError = false, truncated = false)),
+            "a3" to listOf(UiPart.Text("已按方案 A 完成修改。")),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 1L, "claude-sonnet-4"),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", 2L, null),
+                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", 3L, "claude-sonnet-4"),
+                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", 4L, null),
+                MessageEntity("b1", "conv1", 5, "ROLE_ASSISTANT", "a3", 5L, "claude-sonnet-4"),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        val asst = turns.single() as ChatTurn.Assistant
+        val kinds = asst.timeline.map {
+            when (it) {
+                is TurnWorkStep.Thinking -> "thinking"
+                is TurnWorkStep.Prose -> "prose"
+                is TurnWorkStep.Note -> "note"
+                is TurnWorkStep.Activity -> "activity"
+                is TurnWorkStep.Question -> "question"
+            }
+        }
+        assertEquals(listOf("prose", "question", "activity", "prose"), kinds)
+        val qStep = asst.timeline[1] as TurnWorkStep.Question
+        assertTrue(qStep.prompt.answered)
+        assertEquals("方案 A", qStep.prompt.answerSummary)
     }
 }

@@ -66,6 +66,7 @@ sealed interface TurnWorkStep {
     data class Prose(val text: String) : TurnWorkStep
     data class Note(val text: String) : TurnWorkStep
     data class Activity(val activity: TranslatedToolActivity) : TurnWorkStep
+    data class Question(val prompt: ChatQuestionPrompt) : TurnWorkStep
 }
 
 sealed interface ChatTurn {
@@ -146,12 +147,14 @@ fun groupMessagesIntoChatTurns(
         val questions = mutableListOf<ChatQuestionPrompt>()
         val usedResultIds = HashSet<String>()
         val translatedByCall = IdentityHashMap<UiPart.ToolCall, TranslatedToolActivity>()
+        val questionsByCall = IdentityHashMap<UiPart.ToolCall, List<ChatQuestionPrompt>>()
         for (call in pendingCalls) {
             val res = if (call.callId.isNotBlank()) pendingResultsById[call.callId] else null
             if (res != null) usedResultIds += call.callId
             val extractedQuestions = extractInteractiveQuestions(call, res)
             if (extractedQuestions.isNotEmpty()) {
                 questions += extractedQuestions
+                questionsByCall[call] = extractedQuestions
             } else {
                 val translated = translateToolActivity(
                     call,
@@ -187,7 +190,14 @@ fun groupMessagesIntoChatTurns(
         rawOrder.forEach { entry ->
             when (entry) {
                 is UiPart.Thinking -> timeline += TurnWorkStep.Thinking(entry.text.trim())
-                is UiPart.ToolCall -> translatedByCall[entry]?.let { timeline += TurnWorkStep.Activity(it) }
+                is UiPart.ToolCall -> {
+                    val qs = questionsByCall[entry]
+                    if (qs != null) {
+                        qs.forEach { timeline += TurnWorkStep.Question(it) }
+                    } else {
+                        translatedByCall[entry]?.let { timeline += TurnWorkStep.Activity(it) }
+                    }
+                }
                 is UiPart.Text -> {
                     val t = entry.text.trim()
                     if (t.isNotEmpty()) {

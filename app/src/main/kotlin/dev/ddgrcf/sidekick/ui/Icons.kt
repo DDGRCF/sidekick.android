@@ -1,37 +1,141 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
 
 object ToolVisuals {
     fun color(tool: String): Color = color(tool, isDark = true)
 
     fun color(tool: String, isDark: Boolean): Color = when (tool.lowercase()) {
-        "codex" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
-        "claude" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
-        "pi" -> if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
-        "devin" -> if (isDark) Color(0xFF22D3EE) else Color(0xFF0E7490)
-        "antigravity", "agy" -> if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+        "codex" -> if (isDark) Color(0xFF10A37F) else Color(0xFF047857)
+        "claude" -> if (isDark) Color(0xFFD97757) else Color(0xFFC25E3D)
+        "pi" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        "devin" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+        "antigravity", "agy" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
         else -> if (isDark) Color(0xFF8B949E) else Color(0xFF475569)
     }
 
     fun icon(tool: String): ImageVector = when (tool.lowercase()) {
-        "codex" -> Icons.Rounded.Code
-        "claude" -> Icons.Rounded.Psychology
-        "pi" -> Icons.Rounded.Bolt
-        "devin" -> Icons.Rounded.SmartToy
-        "antigravity", "agy" -> Icons.Rounded.Terminal
+        "codex" -> CodexIcon
+        "claude" -> ClaudeIcon
+        "pi" -> PiIcon
+        "devin" -> DevinIcon
+        "antigravity", "agy" -> AntigravityIcon
         else -> Icons.Rounded.Terminal
     }
 
     fun label(tool: String): String = when (tool.lowercase()) {
         "antigravity" -> "agy"
         else -> tool
+    }
+}
+
+private fun strokedAgentIcon(name: String, block: PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            fillAlpha = 1f,
+            stroke = SolidColor(Color.Black),
+            strokeAlpha = 1f,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            strokeLineMiter = 4f,
+            pathFillType = PathFillType.NonZero,
+            pathBuilder = block,
+        )
+    }.build()
+
+private val CodexIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickCodex") {
+        // Outer circle (cx=12, cy=12, r=9)
+        moveTo(21f, 12f)
+        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
+        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
+        close()
+        // < > chevrons
+        moveTo(9.5f, 9.5f)
+        lineTo(7f, 12f)
+        lineTo(9.5f, 14.5f)
+        moveTo(14.5f, 9.5f)
+        lineTo(17f, 12f)
+        lineTo(14.5f, 14.5f)
+    }
+}
+
+private val ClaudeIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickClaude") {
+        // 6-ray sunburst
+        moveTo(12f, 3f)
+        lineTo(12f, 7f)
+        moveTo(12f, 17f)
+        lineTo(12f, 21f)
+        moveTo(4.9f, 6.5f)
+        lineTo(8.4f, 8.5f)
+        moveTo(15.6f, 15.5f)
+        lineTo(19.1f, 17.5f)
+        moveTo(19.1f, 6.5f)
+        lineTo(15.6f, 8.5f)
+        moveTo(8.4f, 15.5f)
+        lineTo(4.9f, 17.5f)
+    }
+}
+
+private val PiIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickPi") {
+        moveTo(5f, 7f)
+        lineTo(19f, 7f)
+        moveTo(9f, 7f)
+        lineTo(9f, 17f)
+        moveTo(15f, 7f)
+        lineTo(15f, 15f)
+        quadTo(15f, 17f, 17f, 17f)
+    }
+}
+
+private val DevinIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickDevin") {
+        // Rounded rect x=4..20, y=5..19, r=3
+        moveTo(7f, 5f)
+        lineTo(17f, 5f)
+        quadTo(20f, 5f, 20f, 8f)
+        lineTo(20f, 16f)
+        quadTo(20f, 19f, 17f, 19f)
+        lineTo(7f, 19f)
+        quadTo(4f, 19f, 4f, 16f)
+        lineTo(4f, 8f)
+        quadTo(4f, 5f, 7f, 5f)
+        close()
+        // >_
+        moveTo(8f, 10f)
+        lineTo(10.5f, 12f)
+        lineTo(8f, 14f)
+        moveTo(13f, 14f)
+        lineTo(16f, 14f)
+    }
+}
+
+private val AntigravityIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickAntigravity") {
+        moveTo(12f, 4f)
+        lineTo(19f, 19f)
+        lineTo(12f, 16f)
+        lineTo(5f, 19f)
+        close()
     }
 }

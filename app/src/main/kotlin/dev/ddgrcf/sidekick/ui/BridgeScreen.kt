@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.SessionActivityState
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
+import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
@@ -117,11 +120,13 @@ fun BridgeScreen(
     val startingSession by vm.startingSession.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
+    val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
 
     BridgeContent(
         bridgeName = bridgeName,
         sessions = sessions,
         history = history,
+        sessionActivities = sessionActivities,
         tools = tools,
         workspaces = workspaces,
         loading = loading,
@@ -164,6 +169,7 @@ fun BridgeContent(
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
     error: String?,
+    sessionActivities: Map<String, SessionLiveActivity> = emptyMap(),
     loading: Boolean = false,
     syncingHistory: Boolean = false,
     pullRefreshing: Boolean = false,
@@ -366,7 +372,10 @@ fun BridgeContent(
                                             }
                                         },
                                     ) {
-                                        SessionItemRow(session = s)
+                                        SessionItemRow(
+                                            session = s,
+                                            activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
+                                        )
                                     }
                                     if (idx < sessions.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 52.dp))
@@ -462,7 +471,14 @@ fun BridgeContent(
                                             onDeleteHistory(h)
                                         },
                                     ) {
-                                        HistoryItemRow(entry = h)
+                                        HistoryItemRow(
+                                            entry = h,
+                                            liveActivity = h.liveSid?.let { sid ->
+                                                sessionActivities[sid]
+                                                    ?: sessions.firstOrNull { it.sid == sid }?.toFallbackActivity()
+                                                    ?: SessionLiveActivity(SessionActivityState.IDLE)
+                                            },
+                                        )
                                     }
                                     if (idx < history.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 16.dp))
@@ -765,51 +781,99 @@ private fun SheetActionRow(
 @Composable
 private fun SessionItemRow(
     session: SessionEntity,
+    activity: SessionLiveActivity,
 ) {
-    Row(
+    val extras = SidekickThemeExtras.colors
+    val needsAttention = session.live && (
+        activity.state == SessionActivityState.APPROVAL ||
+            activity.state == SessionActivityState.INPUT
+        )
+    val hasError = session.live && activity.state == SessionActivityState.ERROR
+    val accentColor = when {
+        needsAttention -> extras.warning
+        hasError -> MaterialTheme.colorScheme.error
+        else -> null
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(IntrinsicSize.Min),
     ) {
-        ToolIcon(tool = session.tool, size = 22.dp)
-        Spacer(Modifier.width(14.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        if (accentColor != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 10.dp)
+                    .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 68.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = session.title ?: session.sid,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = session.cwd,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            ToolIcon(tool = session.tool, size = 22.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = session.title ?: session.sid,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val showStatusSubtitle = session.live &&
+                    activity.state != SessionActivityState.IDLE &&
+                    activity.statusText.isNotBlank()
+                if (showStatusSubtitle) {
+                    val subtitleColor = when (activity.state) {
+                        SessionActivityState.APPROVAL, SessionActivityState.INPUT -> extras.onWarningContainer
+                        SessionActivityState.WORKING -> MaterialTheme.colorScheme.secondary
+                        SessionActivityState.ERROR -> MaterialTheme.colorScheme.error
+                        SessionActivityState.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Text(
+                        text = activity.statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        text = session.cwd,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (session.live) {
+                SessionActivityBadge(activity = activity)
+                Spacer(Modifier.width(6.dp))
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
-        Spacer(Modifier.width(8.dp))
-        if (session.live) {
-            LiveBadge()
-            Spacer(Modifier.width(6.dp))
-        }
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
     }
 }
 
 @Composable
 private fun HistoryItemRow(
     entry: HistoryEntity,
+    liveActivity: SessionLiveActivity?,
 ) {
     val isDark = SidekickThemeExtras.colors.isDark
     Column(
@@ -828,8 +892,8 @@ private fun HistoryItemRow(
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.weight(1f))
-            if (!entry.liveSid.isNullOrBlank()) {
-                LiveBadge()
+            if (liveActivity != null) {
+                SessionActivityBadge(activity = liveActivity)
                 Spacer(Modifier.width(8.dp))
             }
             Text(

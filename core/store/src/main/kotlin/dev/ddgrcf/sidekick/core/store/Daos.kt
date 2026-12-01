@@ -31,8 +31,23 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId ORDER BY seq ASC")
     fun observeMessages(bridgeId: String, convId: String): Flow<List<MessageEntity>>
 
+    /**
+     * Local history for a session whose provider conversation id is not known yet. The screen
+     * shows these messages immediately instead of waiting for the bridge round trip that resolves
+     * the conversation.
+     */
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid ORDER BY seq ASC")
+    fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>>
+
+    /** Re-home cached rows once the real conversation id arrives. */
+    @Query("UPDATE messages SET convId = :toConvId WHERE bridgeId = :bridgeId AND sid = :sid AND convId = :fromConvId")
+    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String)
+
     @Query("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun maxSeq(bridgeId: String, convId: String): Long
+
+    @Query("SELECT MIN(seq) FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
+    suspend fun minSeq(bridgeId: String, convId: String): Long?
 
     @Upsert
     suspend fun upsertAll(items: List<MessageEntity>)

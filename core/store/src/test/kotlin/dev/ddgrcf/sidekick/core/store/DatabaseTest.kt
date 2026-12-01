@@ -33,14 +33,36 @@ class DatabaseTest {
         val dao = db.messageDao()
         dao.upsertAll(
             listOf(
-                MessageEntity("b1", "c1", 1, "USER", "[]", 100L, null),
-                MessageEntity("b1", "c1", 2, "ASSISTANT", "[]", 200L, "gpt-5"),
-                MessageEntity("b1", "c2", 1, "USER", "[]", 300L, null),
+                MessageEntity("b1", "c1", 1, "USER", "[]", 100L, null, sid = "s1"),
+                MessageEntity("b1", "c1", 2, "ASSISTANT", "[]", 200L, "gpt-5", sid = "s1"),
+                MessageEntity("b1", "c2", 1, "USER", "[]", 300L, null, sid = "s2"),
             ),
         )
         assertEquals(2L, dao.maxSeq("b1", "c1"))
         dao.resetMessages("b1", "c1")
         assertEquals(0, dao.observeMessages("b1", "c1").first().size)
         assertEquals(1, dao.observeMessages("b1", "c2").first().size)
+    }
+
+    @Test
+    fun messagesAreReadableBySessionBeforeTheConversationIdIsKnown() = runTest {
+        val dao = db.messageDao()
+        // A resumed session is attached with a sid and no conversation id; the screen must still
+        // be able to paint the transcript instead of waiting for the bridge to name the
+        // conversation.
+        dao.upsertAll(
+            listOf(
+                MessageEntity("b1", "_pending_s1", 1, "USER", "[]", 100L, null, sid = "s1"),
+                MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", "[]", 200L, null, sid = "s1"),
+                MessageEntity("b1", "other", 1, "USER", "[]", 300L, null, sid = "s9"),
+            ),
+        )
+        assertEquals(2, dao.observeMessagesBySid("b1", "s1").first().size)
+
+        // Once the real id arrives the cached rows move with it, so nothing is fetched twice.
+        dao.rebindConversation("b1", "s1", "_pending_s1", "conv-real")
+        assertEquals(2, dao.observeMessages("b1", "conv-real").first().size)
+        assertEquals(0, dao.observeMessages("b1", "_pending_s1").first().size)
+        assertEquals(1L, dao.minSeq("b1", "conv-real"))
     }
 }

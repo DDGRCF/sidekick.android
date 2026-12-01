@@ -7,7 +7,7 @@ import androidx.room3.RoomDatabase
 
 @Database(
     entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class],
-    version = 1,
+    version = 3,
     exportSchema = false,
 )
 abstract class SidekickDatabase : RoomDatabase() {

@@ -1,7 +1,9 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
@@ -18,6 +21,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -26,8 +30,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +45,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.data.SessionActivityState
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import kotlinx.coroutines.delay
 
 @Composable
 fun HairlineDivider(modifier: Modifier = Modifier) {
@@ -109,6 +122,110 @@ fun ToolIcon(
         tint = ToolVisuals.color(tool, isDark),
         modifier = modifier.size(size),
     )
+}
+
+@Composable
+fun SessionActivityBadge(
+    activity: SessionLiveActivity,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activity.state, activity.sinceMs) {
+        if (activity.state == SessionActivityState.WORKING && activity.sinceMs > 0L) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+    }
+    val elapsedText = if (activity.state == SessionActivityState.WORKING && activity.sinceMs > 0L) {
+        val sec = ((nowMs - activity.sinceMs).coerceAtLeast(0L) / 1000L)
+        when {
+            sec < 60L -> "${sec}s"
+            sec < 3600L -> "${sec / 60L}m"
+            else -> "${sec / 3600L}h"
+        }
+    } else {
+        null
+    }
+
+    val containerColor: Color
+    val contentColor: Color
+    val borderStroke: BorderStroke?
+    val label: String
+    when (activity.state) {
+        SessionActivityState.APPROVAL -> {
+            containerColor = MaterialTheme.colorScheme.errorContainer
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+            borderStroke = null
+            label = "等待审批"
+        }
+        SessionActivityState.INPUT -> {
+            containerColor = extras.warningContainer
+            contentColor = extras.onWarningContainer
+            borderStroke = null
+            label = "等你回答"
+        }
+        SessionActivityState.WORKING -> {
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            borderStroke = null
+            label = if (elapsedText != null) "工作中 · $elapsedText" else "工作中"
+        }
+        SessionActivityState.ERROR -> {
+            containerColor = MaterialTheme.colorScheme.errorContainer
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+            borderStroke = null
+            label = "异常中断"
+        }
+        SessionActivityState.IDLE -> {
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            borderStroke = BorderStroke(0.5.dp, extras.hairline)
+            label = "空闲"
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        border = borderStroke,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            when (activity.state) {
+                SessionActivityState.WORKING -> CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.8.dp,
+                    color = contentColor,
+                )
+                SessionActivityState.IDLE -> Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(extras.success.copy(alpha = 0.75f)),
+                )
+                else -> Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(contentColor),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (activity.state == SessionActivityState.IDLE) FontWeight.Medium else FontWeight.SemiBold,
+                ),
+                color = contentColor,
+            )
+        }
+    }
 }
 
 @Composable

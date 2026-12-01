@@ -17,8 +17,11 @@ import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.data.toFallbackActivity
+import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import dev.ddgrcf.sidekick.ui.hasNonQuestionToolCall
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.Key
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -550,10 +554,22 @@ class HomeViewModel @Inject constructor(
 @HiltViewModel
 class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
+    private val notifier: AgentEventNotifier,
 ) : ViewModel() {
     private val _bridgeId = MutableStateFlow("")
     private val _sessions = MutableStateFlow<List<SessionEntity>>(emptyList())
     val sessions: StateFlow<List<SessionEntity>> = _sessions.asStateFlow()
+
+    val sessionActivities: StateFlow<Map<String, SessionLiveActivity>> =
+        combine(_bridgeId, _sessions, notifier.liveActivities) { bid, list, liveMap ->
+            if (bid.isBlank()) {
+                emptyMap()
+            } else {
+                list.associate { s ->
+                    s.sid to (liveMap["$bid:${s.sid}"] ?: s.toFallbackActivity())
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _history = MutableStateFlow<List<HistoryEntity>>(emptyList())
     val history: StateFlow<List<HistoryEntity>> = _history.asStateFlow()
@@ -807,6 +823,10 @@ class SessionViewModel @Inject constructor(
     private val _syncingHistory = MutableStateFlow(false)
     val syncingHistory: StateFlow<Boolean> = _syncingHistory.asStateFlow()
 
+    private val _loadingOlder = MutableStateFlow(false)
+    val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+    private val _historyExhausted = MutableStateFlow(false)
+
     private val _workspaceContext = MutableStateFlow<WorkspaceContextUi?>(null)
     val workspaceContext: StateFlow<WorkspaceContextUi?> = _workspaceContext.asStateFlow()
 
@@ -843,8 +863,17 @@ class SessionViewModel @Inject constructor(
     private var lastPresenceSentMs = 0L
 
     fun attach(bridgeId: String, sid: String, tool: String, convId: String, structuredHistory: Boolean) {
-        if (this.bridgeId == bridgeId && this.sid == sid) return
+        android.util.Log.i(
+            "SidekickAttach",
+            "attach bridge=$bridgeId sid=$sid convId='$convId' structured=$structuredHistory " +
+                "currentBridge=$this.bridgeId currentSid=$this.sid currentConv=$this.convId",
+        )
+        if (this.bridgeId == bridgeId && this.sid == sid) {
+            android.util.Log.i("SidekickAttach", "attach EARLY-RETURN (same sid) — convId change ignored")
+            return
+        }
         nvimHandoverJob?.cancel()
+        val previousSid = this.sid
         this.bridgeId = bridgeId
         this.sid = sid
         this.tool = tool
@@ -853,7 +882,14 @@ class SessionViewModel @Inject constructor(
         this.structured = structuredHistory
         this.lastPromptMaxSeq = 0L
         this.lastCommittedTurnAssistantText = null
-        _messages.value = emptyList()
+        // Only wipe the transcript when switching to a different session. Re-attaching the same
+        // session (rotation, resume, notification deep link) used to blank the whole conversation
+        // and then wait a full relay round trip before anything reappeared; keeping the cached
+        // rows makes the screen paint immediately and the network only has to top it up.
+        if (previousSid != sid) {
+            _messages.value = emptyList()
+            _historyExhausted.value = false
+        }
         _optimisticUserMessages.value = emptyList()
         _streamingDraft.value = StreamingMessageState()
         _interactiveDialog.value = null
@@ -868,6 +904,7 @@ class SessionViewModel @Inject constructor(
         _isRpcSession.value = repo.isRpcSession(bridgeId, sid)
         _syncingHistory.value = structuredHistory && convId.isNotBlank()
         _activeConvId.value = convId.ifBlank { "_pending_$sid" }
+        android.util.Log.i("SidekickAttach", "initial _activeConvId='${_activeConvId.value}'")
         _slashCommands.value = coreBuiltinSlashCommands(tool)
 
         activeJob?.cancel()
@@ -880,15 +917,44 @@ class SessionViewModel @Inject constructor(
             launch {
                 repo.observeSessions(bridgeId).collect { list ->
                     _otherSessions.value = list.filter { it.live && it.sid != sid }
-                    list.firstOrNull { it.sid == sid }?.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
+                    val self = list.firstOrNull { it.sid == sid }
+                    self?.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
                         sessionCwd = cwd
+                    }
+                    // Route parameters can carry no conversation id (history rows resolve
+                    // theirs before navigation, but deep links and resumed sessions may not).
+                    // Without this the screen would sit on the empty `_pending_<sid>` Room
+                    // partition and show a blank conversation for a session that has history:
+                    // `SessionEvent.updated` — the only other source of the real id — is sent
+                    // when a conversation is created, not when an existing one is opened.
+                    val knownConv = self?.convId?.takeIf { it.isNotBlank() }
+                    if (knownConv != null && _activeConvId.value.startsWith("_pending_")) {
+                        this@SessionViewModel.convId = knownConv
+                        _activeConvId.value = knownConv
+                        viewModelScope.launch {
+                            // Re-home the rows cached under the pending key so the switch to the
+                            // real conversation does not blank the screen for a frame.
+                            repo.rebindConversation(bridgeId, sid, convId.ifBlank { "_pending_$sid" }, knownConv)
+                            repo.fetchMessages(bridgeId, tool, knownConv, sid = sid)
+                            _syncingHistory.value = false
+                        }
                     }
                 }
             }
             if (structuredHistory) {
                 launch {
                     _activeConvId
-                        .flatMapLatest { cid -> repo.observeMessages(bridgeId, cid) }
+                        .flatMapLatest { cid ->
+                            // A resumed or mux-owned session often has no conversation id yet: the
+                            // route carries the session id only, and `list_sessions` fills convId in
+                            // later. Reading the sid partition shows the cached transcript now
+                            // instead of an empty `_pending_` page until that round trip lands.
+                            if (cid.startsWith("_pending_")) {
+                                repo.observeMessagesBySid(bridgeId, sid)
+                            } else {
+                                repo.observeMessages(bridgeId, cid)
+                            }
+                        }
                         .collect { msgs ->
                             _messages.value = msgs
                             reconcileStreamingWithMessages(msgs)
@@ -897,10 +963,13 @@ class SessionViewModel @Inject constructor(
                 if (convId.isNotBlank()) {
                     launch {
                         _syncingHistory.value = true
-                        runCatching {
-                            if (repo.fetchMessages(bridgeId, tool, convId)) {
-                                _toast.value = "历史已刷新"
-                            }
+                        // Keep the cached transcript on screen while this runs; the flag only
+                        // drives a hairline progress bar, it must not gate rendering.
+                        val reset = runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
+                            .onFailure { android.util.Log.w("SidekickAttach", "fetchMessages failed", it) }
+                            .getOrDefault(false)
+                        if (reset) {
+                            _toast.value = "历史已刷新"
                         }
                         _syncingHistory.value = false
                     }
@@ -931,6 +1000,7 @@ class SessionViewModel @Inject constructor(
                                 if (prevCid.startsWith("_pending_") && prevCid != updatedCid) {
                                     repo.migratePendingConvMessages(bridgeId, prevCid, updatedCid)
                                 }
+                                android.util.Log.i("SidekickAttach", "updated event: convId '$prevCid' -> '$updatedCid'")
                                 _activeConvId.value = updatedCid
                                 runCatching { repo.fetchMessages(bridgeId, tool, updatedCid) }
                             }
@@ -983,14 +1053,14 @@ class SessionViewModel @Inject constructor(
                         }
                         se.message != null && structuredHistory -> {
                             val targetCid = _activeConvId.value.ifBlank { "_pending_$sid" }
-                            repo.saveIncomingMessage(bridgeId, targetCid, se.message!!)
+                            repo.saveIncomingMessage(bridgeId, targetCid, sid, se.message!!)
                         }
                         se.reset == true && structuredHistory -> {
                             val realCid = this@SessionViewModel.convId
                             if (realCid.isNotBlank()) {
                                 repo.resetMessages(bridgeId, realCid)
                                 _toast.value = "历史已刷新"
-                                repo.fetchMessages(bridgeId, tool, realCid)
+                                repo.fetchMessages(bridgeId, tool, realCid, sid = sid)
                             }
                         }
                         se.closed != null -> {
@@ -1091,6 +1161,26 @@ class SessionViewModel @Inject constructor(
 
     fun removeAttachment(id: String) {
         _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+    }
+
+    /**
+     * Loads one older page into the cache. Called when the reader scrolls to the top of a long
+     * transcript; the screen only ever held the tail page before this.
+     */
+    fun loadOlderMessages() {
+        val cid = _activeConvId.value
+        if (cid.startsWith("_pending_") || bridgeId.isBlank() || cid.isBlank()) return
+        if (_loadingOlder.value || _historyExhausted.value) return
+        _loadingOlder.value = true
+        viewModelScope.launch {
+            val added = runCatching { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
+                .onFailure { _toast.value = it.message ?: "加载更早消息失败" }
+                .getOrDefault(false)
+            // Stop asking once the provider has nothing left to send; otherwise every scroll to
+            // the top would fire another round trip for a page that comes back empty.
+            if (!added) _historyExhausted.value = true
+            _loadingOlder.value = false
+        }
     }
 
     fun sendWithAttachments(text: String, submit: Boolean) {

@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,9 +22,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,10 +80,22 @@ internal fun AssistantTimeline(
     onCopyText: (String, String) -> Unit,
     onLongPress: (expanded: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    answeredByDock: Boolean = false,
+    renderUnansweredQuestion: (@Composable (ChatQuestionPrompt) -> Unit)? = null,
 ) {
-    val expandedOverrides = remember { mutableStateMapOf<String, Boolean>() }
+    // Two independent disclosure sets: reasoning and commands each remember their own expanded
+    // rows, so collapsing the work log never silently opens a thinking block (and vice versa).
+    // Nothing starts expanded; a running step shows its own live state without the reader having
+    // to expand anything.
+    val thinkingExpanded = remember { mutableStateMapOf<String, Boolean>() }
+    val activityExpanded = remember { mutableStateMapOf<String, Boolean>() }
+    val questionExpanded = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(collapseAllSignal) {
-        if (collapseAllSignal > 0) expandedOverrides.clear()
+        if (collapseAllSignal > 0) {
+            thinkingExpanded.clear()
+            activityExpanded.clear()
+            questionExpanded.clear()
+        }
     }
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -99,21 +116,38 @@ internal fun AssistantTimeline(
                 is TurnWorkStep.Thinking -> ThinkingRow(
                     text = step.text,
                     isStreaming = false,
-                    expanded = expandedOverrides["think-$index"] == true,
-                    onToggleExpanded = { expandedOverrides["think-$index"] = expandedOverrides["think-$index"] != true },
+                    expanded = thinkingExpanded["think-$index"] == true,
+                    onToggleExpanded = {
+                        thinkingExpanded["think-$index"] = thinkingExpanded["think-$index"] != true
+                    },
                 )
                 is TurnWorkStep.Activity -> ToolActivityRow(
                     activity = step.activity,
-                    expandedOverride = expandedOverrides[step.activity.callId],
+                    expandedOverride = activityExpanded[step.activity.callId],
                     onToggleExpanded = { next ->
-                        expandedOverrides[step.activity.callId] = next
+                        activityExpanded[step.activity.callId] = next
                     },
                     lastEventMs = lastEventMs,
                     onCopyText = onCopyText,
                     onLongPress = {
-                        onLongPress(expandedOverrides.values.any { it })
+                        // The menu acts on the whole chain, so report whether anything is open.
+                        onLongPress(activityExpanded.values.any { it })
                     },
                 )
+                is TurnWorkStep.Question -> {
+                    val prompt = step.prompt
+                    when {
+                        !prompt.answered && answeredByDock -> Unit
+                        prompt.answered -> AnsweredQuestionRow(
+                            prompt = prompt,
+                            expanded = questionExpanded["q-$index"] == true,
+                            onToggleExpanded = {
+                                questionExpanded["q-$index"] = questionExpanded["q-$index"] != true
+                            },
+                        )
+                        else -> renderUnansweredQuestion?.invoke(prompt)
+                    }
+                }
             }
         }
         // Live reasoning and live prose belong to the same timeline, appended after the steps
@@ -123,8 +157,10 @@ internal fun AssistantTimeline(
             ThinkingRow(
                 text = liveThinking,
                 isStreaming = liveDraft?.active == true,
-                expanded = expandedOverrides["think-live"] == true,
-                onToggleExpanded = { expandedOverrides["think-live"] = expandedOverrides["think-live"] != true },
+                expanded = thinkingExpanded["think-live"] == true,
+                onToggleExpanded = {
+                    thinkingExpanded["think-live"] = thinkingExpanded["think-live"] != true
+                },
             )
         }
     }
@@ -145,8 +181,11 @@ private fun ToolActivityRow(
     onLongPress: (expanded: Boolean) -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
-    var outputExpanded by remember { mutableStateOf(false) }
-    var diffExpanded by remember(activity.callId) { mutableStateOf(false) }
+    // Collapsed by default (B): one line per step until the reader opens it. A running step keeps
+    // its command line visible so the live command is legible without an extra tap.
+    val rowExpanded = expandedOverride ?: activity.isRunning
+    var outputExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
+    var diffExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
     var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(activity.isRunning, activity.startedMs) {
         if (activity.isRunning) {
@@ -166,11 +205,15 @@ private fun ToolActivityRow(
     val silentMs = if (activity.isRunning && lastEventMs > 0) pulseNowMs - lastEventMs else 0L
     val stalled = silentMs > STALL_WARN_MS
 
+    val canDisclose = activity.detailOutput.isNotBlank() || activity.detailDiff.isNotBlank()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("timeline_tool_row")
-            .combinedClickable(onClick = {}, onLongClick = { onLongPress(expandedOverride == true) }),
+            .combinedClickable(
+                onClick = { if (canDisclose) onToggleExpanded(!rowExpanded) },
+                onLongClick = { onLongPress(rowExpanded) },
+            ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -222,6 +265,14 @@ private fun ToolActivityRow(
                 Spacer(Modifier.weight(1f))
             }
             DiffStatText(added = activity.addedLines, removed = activity.removedLines)
+            if (canDisclose) {
+                Icon(
+                    imageVector = if (rowExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (rowExpanded) "收起命令输出" else "展开命令输出",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             if (durationText != null) {
                 Text(
                     text = durationText,
@@ -239,7 +290,7 @@ private fun ToolActivityRow(
             }
         }
 
-        if (activity.detailOutput.isNotBlank()) {
+        if (rowExpanded && activity.detailOutput.isNotBlank()) {
             GutteredOutput(
                 output = activity.detailOutput,
                 isError = activity.isError,
@@ -249,7 +300,7 @@ private fun ToolActivityRow(
             )
         }
 
-        if (activity.detailDiff.isNotBlank()) {
+        if (rowExpanded && activity.detailDiff.isNotBlank()) {
             DiffDisclosure(
                 diff = activity.detailDiff,
                 expanded = diffExpanded,
@@ -259,7 +310,7 @@ private fun ToolActivityRow(
             )
         }
 
-        if (activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && !outputExpanded) {
+        if (rowExpanded && activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && !outputExpanded) {
             // Commands that produced no output still need their invocation visible, otherwise a
             // failed run shows a verb and a target with no explanation of what it actually ran.
             Text(
@@ -456,6 +507,138 @@ private fun ThinkingRow(
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnsweredQuestionRow(
+    prompt: ChatQuestionPrompt,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+) {
+    val extras = SidekickThemeExtras.colors
+    val topic = prompt.header.ifBlank { prompt.question }
+    val compactSummary = remember(prompt.answerSummary) {
+        prompt.answerSummary
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("answered_question_row"),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = extras.success,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = buildString {
+                        append("已回答")
+                        if (topic.isNotBlank()) append(" · ").append(topic)
+                        if (compactSummary.isNotBlank()) append(" → ").append(compactSummary)
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "收起问题详情" else "展开问题详情",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (prompt.question.isNotBlank()) {
+                        Text(
+                            text = prompt.question,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    prompt.options.forEach { opt ->
+                        val picked = prompt.answerSummary.contains(opt.label, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (picked) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (picked) 1.dp else 0.5.dp,
+                                color = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = opt.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (picked) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (picked) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = extras.success,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (prompt.answerSummary.isNotBlank() &&
+                        prompt.options.none { prompt.answerSummary.contains(it.label, ignoreCase = true) }
+                    ) {
+                        Text(
+                            text = "回答：${prompt.answerSummary}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

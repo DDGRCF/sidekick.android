@@ -50,6 +50,7 @@ import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
 import dev.ddgrcf.sidekick.proto.v1.UploadMediaRequest
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
+import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,6 +107,7 @@ class SessionRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val socketManager: RelaySocketManager,
     private val db: SidekickDatabase,
+    private val notifier: AgentEventNotifier,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val rpcSessionKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -167,6 +169,7 @@ class SessionRepository @Inject constructor(
         }
         val list = resp.sessions?.sessions ?: emptyList()
         list.forEach { recordBackend(bridgeId, it) }
+        notifier.seedFromSessions(bridgeId, list)
         val now = System.currentTimeMillis()
         db.sessionDao().deleteByBridge(bridgeId)
         db.sessionDao().upsertAll(list.map { s -> s.toEntity(bridgeId, now) })
@@ -199,12 +202,43 @@ class SessionRepository @Inject constructor(
         return entries
     }
 
-    suspend fun fetchMessages(bridgeId: String, tool: String, convId: String): Boolean {
-        val after = db.messageDao().maxSeq(bridgeId, convId).coerceAtLeast(0L)
+    fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>> =
+        db.messageDao().observeMessagesBySid(bridgeId, sid)
+
+    /** Re-home cached rows after the provider conversation id becomes known. */
+    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String) {
+        if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
+        db.messageDao().rebindConversation(bridgeId, sid, fromConvId, toConvId)
+    }
+
+    /**
+     * Pulls the conversation tail.
+     *
+     * The first sync of a long transcript sends no cursor at all so the bridge answers with the
+     * newest [FIRST_PAGE_LIMIT] messages; that is enough to paint the screen and costs a fraction
+     * of downloading history nobody has scrolled to yet. Later syncs ask for everything after the
+     * highest cached seq.
+     */
+    suspend fun fetchMessages(
+        bridgeId: String,
+        tool: String,
+        convId: String,
+        sid: String = "",
+    ): Boolean {
+        val cachedMax = db.messageDao().maxSeq(bridgeId, convId)
+        val tailPage = cachedMax == 0L
+        val after = if (tailPage) 0L else cachedMax
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
                 id = id,
-                get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = after, limit = 500),
+                get_messages = GetMessagesRequest(
+                    tool = tool,
+                    conversation_id = convId,
+                    after_seq = after,
+                    // No cursor on the first sync asks the bridge for the newest window; a cached
+                    // conversation only asks for what arrived after its head.
+                    limit = if (tailPage) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
+                ),
             )
         }
         val body = resp.messages ?: return false
@@ -213,20 +247,47 @@ class SessionRepository @Inject constructor(
             db.messageDao().resetMessages(bridgeId, convId)
             wasReset = true
             val full = socketManager.request(bridgeId) { id ->
-                Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = 500))
+                Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = FULL_PAGE_LIMIT))
             }.messages
             full?.messages?.let { msgs ->
-                db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId) })
+                db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
             }
         } else if (body.messages.isNotEmpty()) {
-            db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId) })
+            db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
         }
         return wasReset
     }
 
-    suspend fun saveIncomingMessage(bridgeId: String, convId: String, msg: Message) {
+    /** Backfills one older page so scrolling up does not require the whole transcript up front. */
+    suspend fun fetchOlderMessages(
+        bridgeId: String,
+        tool: String,
+        convId: String,
+        sid: String = "",
+        limit: Int = FIRST_PAGE_LIMIT,
+    ): Boolean {
+        val oldest = db.messageDao().minSeq(bridgeId, convId)
+        if (oldest == null || oldest <= 1L) return false
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                get_messages = GetMessagesRequest(
+                    tool = tool,
+                    conversation_id = convId,
+                    before_seq = oldest,
+                    limit = limit,
+                ),
+            )
+        }
+        val body = resp.messages ?: return false
+        if (body.messages.isEmpty()) return false
+        db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
+        return true
+    }
+
+    suspend fun saveIncomingMessage(bridgeId: String, convId: String, sid: String = "", msg: Message) {
         if (convId.isBlank()) return
-        db.messageDao().upsertAll(listOf(msg.toEntity(bridgeId, convId)))
+        db.messageDao().upsertAll(listOf(msg.toEntity(bridgeId, convId, sid)))
     }
 
     suspend fun resetMessages(bridgeId: String, convId: String) {
@@ -656,6 +717,9 @@ class SessionRepository @Inject constructor(
     }
 
     companion object {
+        /** Enough to paint the tail of a conversation without downloading all of it. */
+        const val FIRST_PAGE_LIMIT: Int = 60
+        const val FULL_PAGE_LIMIT: Int = 500
         private const val MEDIA_CHUNK_BYTES = 262_144
         private const val MAX_UPLOAD_MEDIA_BYTES = 16L * 1024 * 1024
         private val SUPPORTED_MEDIA_EXTENSIONS = setOf(
@@ -675,9 +739,12 @@ class SessionRepository @Inject constructor(
         live = live,
         lastActivityMs = last_activity_unix_ms,
         updatedMs = updatedMs,
+        activity = activity.name,
+        statusText = status_text,
+        activitySinceMs = activity_since_unix_ms,
     )
 
-    private fun Message.toEntity(bridgeId: String, convId: String): MessageEntity {
+    private fun Message.toEntity(bridgeId: String, convId: String, sid: String = ""): MessageEntity {
         val uiParts = parts.mapNotNull { p ->
             when {
                 p.text != null -> UiPart.Text(p.text!!.text)
@@ -724,6 +791,8 @@ class SessionRepository @Inject constructor(
             partsJson = json.encodeToString(uiParts),
             createdMs = created_unix_ms,
             model = model.ifEmpty { null },
+            sid = sid,
         )
     }
+
 }

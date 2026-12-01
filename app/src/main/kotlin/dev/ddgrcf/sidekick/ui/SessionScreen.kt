@@ -25,8 +25,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,7 +85,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
@@ -310,6 +307,7 @@ fun SessionScreen(
     val otherSessions by vm.otherSessions.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val syncingHistory by vm.syncingHistory.collectAsStateWithLifecycle()
+    val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
     val streamingDraft by vm.streamingDraft.collectAsStateWithLifecycle()
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
     val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
@@ -334,6 +332,8 @@ fun SessionScreen(
         connectionState = connState,
         messages = messages,
         syncingHistory = syncingHistory,
+        loadingOlder = loadingOlder,
+        onLoadOlder = vm::loadOlderMessages,
         streamingDraft = streamingDraft,
         interactiveDialog = interactiveDialog,
         sessionConfig = sessionConfig,
@@ -399,6 +399,9 @@ fun SessionContent(
     title: String,
     tool: String,
     structuredHistory: Boolean,
+    // Pagination hooks default to "no more history" so previews and demo flows need no wiring.
+    loadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {},
     connectionState: ConnectionState,
     messages: List<MessageEntity>,
     decodeParts: (String) -> List<UiPart>,
@@ -914,21 +917,37 @@ fun SessionContent(
                         videoPlayerMedia = media
                     },
                     scrollToBottomSignal = jumpToPendingSignal,
+                    loadingOlder = loadingOlder,
+                    onLoadOlder = onLoadOlder,
+                    // A live runtime request is answered by the docked card above the composer;
+                    // the transcript must not draw a second, unreachable copy of the same question.
+                    answeredByDock = pendingRuntimeRequests.any {
+                        it.kind == RuntimeRequestKindUi.USER_INPUT
+                    },
                     onSelectQuestionOption = if (live) {
                         { optionIndex, optionLabel, isSingleSelect ->
+                            // A negative index means the reader typed their own answer: send it as
+                            // free-form text instead of pretending it matched one of the listed
+                            // options, which the agent would otherwise treat as a valid choice.
+                            val isCustom = optionIndex < 0
                             if (isRpcSession) {
                                 val activeReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
                                 if (activeReq != null) {
                                     val q = activeReq.questions.firstOrNull()
-                                    val opt = q?.options?.getOrNull(optionIndex)
-                                        ?: q?.options?.firstOrNull { it.label == optionLabel }
+                                    val opt = if (isCustom) {
+                                        null
+                                    } else {
+                                        q?.options?.getOrNull(optionIndex)
+                                            ?: q?.options?.firstOrNull { it.label == optionLabel }
+                                    }
                                     val selectedVal = opt?.id?.ifBlank { opt.label } ?: optionLabel
                                     onRespondUserInput(
                                         activeReq.requestId,
                                         listOf(
                                             RuntimeAnswerInput(
                                                 questionId = q?.id ?: activeReq.requestId,
-                                                selectedValues = listOf(selectedVal),
+                                                selectedValues = if (isCustom) emptyList() else listOf(selectedVal),
+                                                customText = if (isCustom) optionLabel else "",
                                             ),
                                         ),
                                         false,
@@ -936,6 +955,8 @@ fun SessionContent(
                                 } else {
                                     onSendInput(optionLabel, true)
                                 }
+                            } else if (isCustom) {
+                                onSendInput(optionLabel, true)
                             } else if (isSingleSelect) {
                                 val seq = List(optionIndex) { Key.KEY_DOWN } + Key.KEY_ENTER
                                 onSendKeys(seq)
@@ -1406,6 +1427,9 @@ private fun ChatView(
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
+    answeredByDock: Boolean = false,
+    loadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {},
     modifier: Modifier = Modifier,
     scrollToBottomSignal: Int = 0,
 ) {
@@ -1482,16 +1506,34 @@ private fun ChatView(
             }
     }
 
+    // Follow the bottom only while the reader is already there. A sent prompt no longer pins the
+    // list to the end: scrolling up to re-read an earlier reply used to be undone one frame later,
+    // which is what made the thread feel stuck to the newest message. The single exception is a
+    // freshly appended user message — the reader just acted, so the answer must not land below the
+    // fold.
+    var seenItems by remember { mutableIntStateOf(totalItems) }
     LaunchedEffect(totalItems, streamingDraft.text.length / 40, streamingDraft.thinking.length / 80) {
-        if (totalItems > 0) {
-            val lastIsUser = optimisticUserMessages.isNotEmpty() || (turns.lastOrNull() is ChatTurn.User)
-            if (lastIsUser) {
-                followBottom = true
-                scrollToListEnd(listState, totalItems - 1)
-            } else if (followBottom && !listState.isScrollInProgress) {
-                scrollToListEnd(listState, totalItems - 1)
-            }
+        if (totalItems <= 0) return@LaunchedEffect
+        val appended = totalItems > seenItems
+        seenItems = totalItems
+        val appendedUserTurn = appended &&
+            (optimisticUserMessages.size > turns.count { it !is ChatTurn.User } ||
+                turns.lastOrNull() is ChatTurn.User)
+        if (appendedUserTurn) {
+            followBottom = true
+            scrollToListEnd(listState, totalItems - 1)
+        } else if (followBottom && !listState.isScrollInProgress) {
+            scrollToListEnd(listState, totalItems - 1)
         }
+    }
+
+    // Backfill: reaching the top of the cached window asks for the previous page. Without this the
+    // screen could only ever show the newest page fetched on attach.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { first ->
+                if (first <= 1 && !loadingOlder) onLoadOlder()
+            }
     }
 
     LaunchedEffect(scrollToBottomSignal) {
@@ -1560,6 +1602,7 @@ private fun ChatView(
                                 onOpenImage = onOpenImage,
                                 onOpenVideo = onOpenVideo,
                                 onSelectQuestionOption = onSelectQuestionOption,
+                                answeredByDock = answeredByDock,
                             )
                         }
                     }
@@ -1769,6 +1812,7 @@ private fun ModernAssistantTurn(
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
+    answeredByDock: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val plainText = remember(turn.textBlocks) { turn.textBlocks.joinToString("\n\n") }
@@ -1784,10 +1828,15 @@ private fun ModernAssistantTurn(
     val liveStatus = liveDraft?.status.orEmpty()
     // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
     // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
-    val hasWorkLog = turn.timeline.any { it !is TurnWorkStep.Prose } ||
+    val hasVisibleQuestions = turn.questions.any { it.answered || !answeredByDock }
+    val hasWorkLog = turn.timeline.any { it !is TurnWorkStep.Prose && it !is TurnWorkStep.Question } ||
+        hasVisibleQuestions ||
         turn.thinkingBlocks.isNotEmpty() ||
         turn.activities.isNotEmpty() ||
         !liveDraft?.thinking.isNullOrBlank()
+    // The work log starts collapsed: a finished turn should read as prose, not as a wall of tool
+    // rows. A running turn keeps its activity visible so the live step is never hidden behind a
+    // disclosure the reader has to hunt for.
     val isWorkLogRunning = (liveDraft?.active == true) || remember(turn.activities) {
         turn.activities.any { it.isRunning }
     }
@@ -1868,6 +1917,16 @@ private fun ModernAssistantTurn(
                         ),
                     )
                 },
+                answeredByDock = answeredByDock,
+                renderUnansweredQuestion = { prompt ->
+                    InteractiveQuestionCard(
+                        prompt = prompt,
+                        canSelect = !prompt.answered && onSelectQuestionOption != null,
+                        onSelectOption = { idx, opt ->
+                            onSelectQuestionOption?.invoke(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
+                        },
+                    )
+                },
             )
         }
 
@@ -1891,14 +1950,19 @@ private fun ModernAssistantTurn(
             )
         }
 
-        turn.questions.forEach { prompt ->
-            InteractiveQuestionCard(
-                prompt = prompt,
-                canSelect = !prompt.answered && onSelectQuestionOption != null,
-                onSelectOption = { idx, opt ->
-                    onSelectQuestionOption?.invoke(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
-                },
-            )
+        // Fallback for synthetic ChatTurn.Assistant instances whose timeline omitted Question steps.
+        if (turn.questions.isNotEmpty() && turn.timeline.none { it is TurnWorkStep.Question }) {
+            turn.questions
+                .filter { !answeredByDock }
+                .forEach { prompt ->
+                    InteractiveQuestionCard(
+                        prompt = prompt,
+                        canSelect = !prompt.answered && onSelectQuestionOption != null,
+                        onSelectOption = { idx, opt ->
+                            onSelectQuestionOption?.invoke(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
+                        },
+                    )
+                }
         }
 
         turn.mediaParts.forEach { media ->
@@ -1928,8 +1992,36 @@ private fun InteractiveQuestionCard(
     canSelect: Boolean,
     onSelectOption: (Int, ChatQuestionOption) -> Unit,
 ) {
+    // Selection and submission are separate steps (B): tapping an option only marks it, the answer
+    // goes out when the reader confirms. The custom row is a first-class choice, not a fallback, so
+    // "其他…" is picked exactly like a listed option and carries free-form text.
+    val answered = prompt.answered
     var selectedIdx by remember(prompt.callId, prompt.question) { mutableIntStateOf(-1) }
+    var pickedCustom by remember(prompt.callId, prompt.question) { mutableStateOf(false) }
+    var customText by remember(prompt.callId, prompt.question) { mutableStateOf("") }
+    var submitted by remember(prompt.callId, prompt.question) { mutableStateOf(false) }
+    val locked = answered || submitted
+    val customTrimmed = customText.trim()
+    val canConfirm = !locked && when {
+        pickedCustom -> customTrimmed.isNotEmpty()
+        selectedIdx >= 0 -> true
+        else -> false
+    }
     val extras = SidekickThemeExtras.colors
+    // Read through the state holders inside the callback instead of closing over the values
+    // composed into `submit()`: a local function captures the frame it was created in, so a
+    // lambda built on the first composition kept seeing `canConfirm == false` and silently
+    // dropped every confirm tap.
+    val submitNow = {
+        if (!locked && (pickedCustom || selectedIdx >= 0)) {
+            submitted = true
+            if (pickedCustom) {
+                onSelectOption(-1, ChatQuestionOption(customText.trim()))
+            } else {
+                onSelectOption(selectedIdx, prompt.options[selectedIdx])
+            }
+        }
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1962,9 +2054,13 @@ private fun InteractiveQuestionCard(
                     }
                 }
                 Text(
-                    text = if (prompt.answered || selectedIdx >= 0) "已回答" else "等待你的选择",
+                    text = when {
+                        locked -> "已回答"
+                        canConfirm -> "待确认"
+                        else -> "等待你的选择"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (prompt.answered || selectedIdx >= 0) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (locked) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
@@ -1978,15 +2074,16 @@ private fun InteractiveQuestionCard(
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 prompt.options.forEachIndexed { idx, opt ->
-                    val isPicked = selectedIdx == idx
+                    val isPicked = !pickedCustom && selectedIdx == idx
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
+                            .testTag("interactive_question_option_$idx")
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = canSelect && selectedIdx < 0) {
+                            .clickable(enabled = canSelect && !locked) {
                                 selectedIdx = idx
-                                onSelectOption(idx, opt)
+                                pickedCustom = false
                             },
                         shape = RoundedCornerShape(10.dp),
                         color = if (isPicked) {
@@ -2031,7 +2128,7 @@ private fun InteractiveQuestionCard(
                                     )
                                 }
                             }
-                            if (canSelect && selectedIdx < 0) {
+                            if (canSelect && !locked) {
                                 Icon(
                                     imageVector = Icons.Rounded.ChevronRight,
                                     contentDescription = null,
@@ -2043,9 +2140,116 @@ private fun InteractiveQuestionCard(
                     }
                 }
             }
-            if (prompt.answered && prompt.answerSummary.isNotBlank()) {
+            // Free-form answer, reachable even when the agent listed options: some questions have
+            // no correct choice in the list, and forcing one of them would be a wrong answer.
+            if (canSelect && !locked) {
+                val customActive = pickedCustom
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("interactive_question_option_custom")
+                        .clickable {
+                            pickedCustom = true
+                            selectedIdx = -1
+                        },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (customActive) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        width = if (customActive) 1.dp else 0.5.dp,
+                        color = if (customActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "+",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "其他（自行输入）",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = customActive) {
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { customText = it },
+                        placeholder = {
+                            Text(
+                                text = "输入你的回答…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        shape = RoundedCornerShape(10.dp),
+                        minLines = 1,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("interactive_question_custom_field"),
+                    )
+                }
+            }
+            if (canSelect && !locked) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (canConfirm) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("interactive_question_confirm")
+                        .clickable(enabled = canConfirm) { submitNow() },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "确认提交",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (canConfirm) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+            if (locked && prompt.answerSummary.isNotBlank()) {
                 Text(
                     text = prompt.answerSummary.take(180),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (locked && pickedCustom) {
+                Text(
+                    text = customTrimmed.take(180),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -4357,6 +4561,16 @@ private fun SessionComposer(
         keyboardController?.hide()
     }
 
+    // Clearing a live IME composition is not the same as clearing text: the keyboard
+    // re-commits the old composition a frame later and the sent prompt reappears in the
+    // field. Drop focus first, then reset the value with an explicit empty composition.
+    fun clearComposer() {
+        hideKeyboard()
+        autocompleteDismissed = false
+        SessionDraftCache.put(draftKey, "")
+        fieldState = TextFieldValue(text = "", selection = TextRange(0), composition = null)
+    }
+
     LaunchedEffect(pendingInsertSnippet?.first) {
         val snippet = pendingInsertSnippet?.second
         if (!snippet.isNullOrBlank()) {
@@ -4446,10 +4660,9 @@ private fun SessionComposer(
             payload.isNotEmpty() && pendingApproval != null -> {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onRespondApproval(pendingApproval.requestId, "decline", payload)
-                updateText("")
                 livePtySlashMode = false
                 onClearQuote()
-                hideKeyboard()
+                clearComposer()
             }
             payload.isNotEmpty() && pendingUserInput != null -> {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -4459,18 +4672,16 @@ private fun SessionComposer(
                     listOf(RuntimeAnswerInput(questionId = qid, customText = payload.trim())),
                     false,
                 )
-                updateText("")
                 livePtySlashMode = false
                 onClearQuote()
-                hideKeyboard()
+                clearComposer()
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSendInput(payload, true)
-                updateText("")
                 livePtySlashMode = false
                 onClearQuote()
-                hideKeyboard()
+                clearComposer()
             }
         }
     }
@@ -4597,9 +4808,11 @@ private fun SessionComposer(
             onOpenNvim = onOpenNvimSheet,
         )
 
-        // Unified floating composer capsule. The send affordance lives in the first row and the
-        // action row is collapsed until the field is focused, so a long model label can never
-        // push the send button off-screen and the idle composer stays one line tall.
+        // Composer: one line when idle (field + send), and a bottom action row once the user is
+        // typing. The send affordance always sits on the last row so a prompt that grew to four
+        // lines can never lift it into the air.
+        val composerExpanded = composerFocused || text.isNotEmpty() ||
+            pendingAttachments.isNotEmpty() || quotedMessage != null
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -4607,11 +4820,12 @@ private fun SessionComposer(
             border = BorderStroke(0.5.dp, extras.hairline),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                val hasPayloadNow = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 4.dp, end = 4.dp, top = 2.dp),
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextField(
                         value = fieldState,
@@ -4645,7 +4859,7 @@ private fun SessionComposer(
                         },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
                         singleLine = false,
-                        maxLines = 6,
+                        maxLines = 4,
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
@@ -4658,65 +4872,31 @@ private fun SessionComposer(
                         keyboardActions = KeyboardActions.Default,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 4.dp)
+                            .heightIn(min = 48.dp, max = 112.dp)
+                            .padding(start = 8.dp, end = if (composerExpanded) 8.dp else 0.dp, top = 2.dp)
                             .onFocusChanged {
                                 if (it.isFocused) autocompleteDismissed = false
                                 composerFocused = it.isFocused
                                 onFocusChanged(it.isFocused)
                             },
                     )
-                    val hasPayloadNow = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
-                    if (isRunning) {
-                        ComposerStopButton(onClick = onInterruptTurn)
-                        if (hasPayloadNow) {
-                            Spacer(Modifier.width(4.dp))
-                            Surface(
-                                onClick = { dispatchSend() },
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .semantics { contentDescription = "插队发送" }
-                                    .testTag("composer_steer_button"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = "插队",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        ComposerSendButton(
-                            enabled = hasPayloadNow,
-                            onClick = { dispatchSend() },
-                            modifier = Modifier.testTag("composer_send_button"),
+                    // Idle: the send affordance rides the field's own row and the action row is gone.
+                    if (!composerExpanded) {
+                        ComposerTrailingControls(
+                            isRunning = isRunning,
+                            hasPayload = hasPayloadNow,
+                            onSend = { dispatchSend() },
+                            onInterrupt = onInterruptTurn,
                         )
                     }
                 }
 
-                // Second row: hidden while idle so the composer matches Claude's one-line resting
-                // state; it grows vertically (never horizontally) when focused or non-empty.
                 AnimatedVisibility(
-                    visible = composerFocused || text.isNotEmpty() || pendingAttachments.isNotEmpty(),
-                    enter = expandVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
-                        fadeIn(animationSpec = tween(200, delayMillis = 40)) +
-                        slideInVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) { it / 3 },
-                    exit = shrinkVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
-                        fadeOut(animationSpec = tween(140)) +
-                        slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 3 },
+                    visible = composerExpanded,
+                    enter = expandVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                        fadeIn(animationSpec = tween(160)),
+                    exit = shrinkVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                        fadeOut(animationSpec = tween(120)),
                 ) {
                     Row(
                         modifier = Modifier
@@ -4731,46 +4911,19 @@ private fun SessionComposer(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                updateText(
-                                    when {
-                                        text.isEmpty() || text.last().isWhitespace() -> "$text@"
-                                        else -> "$text @"
-                                    },
-                                )
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AlternateEmail,
-                                contentDescription = "引用文件",
-                                tint = if (atQuery != null) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(
-                            onClick = { updateText(if (slashQuery != null) "" else "/") },
-                            modifier = Modifier.semantics { contentDescription = "斜杠命令" },
-                        ) {
-                            Text(
-                                text = "/",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = if (slashQuery != null) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        // The pill shares the second row with the icon buttons only, so it can
-                        // never compete with the send button for width.
                         if (sessionConfig != null) {
-                            Spacer(Modifier.weight(1f))
-                            ComposerConfigPill(
+                            ComposerConfigIcon(
                                 config = sessionConfig,
                                 onClick = onOpenSettingsSheet,
                             )
                         }
+                        Spacer(Modifier.weight(1f))
+                        ComposerTrailingControls(
+                            isRunning = isRunning,
+                            hasPayload = hasPayloadNow,
+                            onSend = { dispatchSend() },
+                            onInterrupt = onInterruptTurn,
+                        )
                     }
                 }
             }
@@ -4869,6 +5022,54 @@ private fun SessionComposer(
                 showChatFileExplorer = false
                 filePicker.launch(arrayOf("*/*"))
             },
+        )
+    }
+}
+
+@Composable
+private fun ComposerTrailingControls(
+    isRunning: Boolean,
+    hasPayload: Boolean,
+    onSend: () -> Unit,
+    onInterrupt: () -> Unit,
+) {
+    if (isRunning) {
+        ComposerStopButton(onClick = onInterrupt)
+        if (hasPayload) {
+            Spacer(Modifier.width(4.dp))
+            Surface(
+                onClick = onSend,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 44.dp)
+                    .semantics { contentDescription = "插队发送" }
+                    .testTag("composer_steer_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "插队",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        ComposerSendButton(
+            enabled = hasPayload,
+            onClick = onSend,
+            modifier = Modifier.testTag("composer_send_button"),
         )
     }
 }
