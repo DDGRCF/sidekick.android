@@ -117,7 +117,10 @@ fun PairScreen(
     val paired by vm.pairedSuccess.collectAsStateWithLifecycle()
 
     LaunchedEffect(paired) {
-        if (paired) onPaired()
+        if (paired) {
+            vm.consumePairedSuccess()
+            onPaired()
+        }
     }
 
     PairContent(
@@ -486,9 +489,14 @@ private fun QrScannerView(
     val currentOnDetected by rememberUpdatedState(onDetected)
     val currentOnCameraError by rememberUpdatedState(onCameraError)
     var lastScanMs by remember { mutableLongStateOf(0L) }
+    var disposed = remember { false }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed = true
+            runCatching { boundProvider?.unbindAll() }
+            boundProvider = null
             executor.shutdown()
             runCatching { mlkitScanner?.close() }
         }
@@ -504,8 +512,14 @@ private fun QrScannerView(
             }
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener({
+                if (disposed) return@addListener
                 runCatching {
                     val provider = providerFuture.get()
+                    if (disposed) {
+                        provider.unbindAll()
+                        return@runCatching
+                    }
+                    boundProvider = provider
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }

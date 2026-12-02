@@ -13,6 +13,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -27,7 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import dev.ddgrcf.sidekick.BuildConfig
@@ -214,71 +222,79 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                 )
             }
             entry<AppRoute.BridgeRoute> { route ->
-                BridgeScreen(
-                    bridgeId = route.bridgeId,
-                    bridgeName = route.bridgeName,
-                    vm = hiltViewModel(),
-                    onBack = popBack,
-                    onOpenSession = { sid, tool, title, convId, structured ->
-                        backStack.add(
-                            AppRoute.SessionRoute(
-                                bridgeId = route.bridgeId,
-                                sid = sid,
-                                tool = tool,
-                                title = title,
-                                convId = convId,
-                                structuredHistory = structured,
-                            ),
-                        )
-                    },
-                )
+                RouteViewModelScope(route) {
+                    BridgeScreen(
+                        bridgeId = route.bridgeId,
+                        bridgeName = route.bridgeName,
+                        vm = hiltViewModel(),
+                        onBack = popBack,
+                        onOpenSession = { sid, tool, title, convId, structured ->
+                            backStack.add(
+                                AppRoute.SessionRoute(
+                                    bridgeId = route.bridgeId,
+                                    sid = sid,
+                                    tool = tool,
+                                    title = title,
+                                    convId = convId,
+                                    structuredHistory = structured,
+                                ),
+                            )
+                        },
+                    )
+                }
             }
             entry<AppRoute.SessionRoute> { route ->
-                SessionScreen(
-                    bridgeId = route.bridgeId,
-                    sid = route.sid,
-                    tool = route.tool,
-                    title = route.title,
-                    convId = route.convId,
-                    structuredHistory = route.structuredHistory,
-                    vm = hiltViewModel(),
-                    onBack = popBack,
-                    onOpenSession = { targetSid, targetTool, targetTitle, targetConvId, targetStructured ->
-                        if (backStack.lastOrNull() is AppRoute.SessionRoute) {
-                            backStack.removeLastOrNull()
-                        }
-                        backStack.add(
-                            AppRoute.SessionRoute(
-                                bridgeId = route.bridgeId,
-                                sid = targetSid,
-                                tool = targetTool,
-                                title = targetTitle,
-                                convId = targetConvId,
-                                structuredHistory = targetStructured,
-                            ),
-                        )
-                    },
-                )
+                RouteViewModelScope(route) {
+                    SessionScreen(
+                        bridgeId = route.bridgeId,
+                        sid = route.sid,
+                        tool = route.tool,
+                        title = route.title,
+                        convId = route.convId,
+                        structuredHistory = route.structuredHistory,
+                        vm = hiltViewModel(),
+                        onBack = popBack,
+                        onOpenSession = { targetSid, targetTool, targetTitle, targetConvId, targetStructured ->
+                            if (backStack.lastOrNull() is AppRoute.SessionRoute) {
+                                backStack.removeLastOrNull()
+                            }
+                            backStack.add(
+                                AppRoute.SessionRoute(
+                                    bridgeId = route.bridgeId,
+                                    sid = targetSid,
+                                    tool = targetTool,
+                                    title = targetTitle,
+                                    convId = targetConvId,
+                                    structuredHistory = targetStructured,
+                                ),
+                            )
+                        },
+                    )
+                }
             }
             entry<AppRoute.PairRoute> {
-                PairScreen(
-                    vm = hiltViewModel(),
-                    onBack = popBack,
-                    onPaired = {
-                        backStack.clear()
-                        backStack.add(AppRoute.HomeRoute)
-                    },
-                )
+                RouteViewModelScope("pair") {
+                    PairScreen(
+                        vm = hiltViewModel(),
+                        onBack = popBack,
+                        onPaired = {
+                            backStack.clear()
+                            backStack.add(AppRoute.HomeRoute)
+                        },
+                    )
+                }
             }
             entry<AppRoute.SettingsRoute> {
-                SettingsScreen(
-                    vm = hiltViewModel(),
-                    onBack = popBack,
-                    onLoggedOut = {
-                        backStack.clear()
-                        backStack.add(AppRoute.LoginRoute)
-                    },
-                )
+                RouteViewModelScope("settings") {
+                    SettingsScreen(
+                        vm = hiltViewModel(),
+                        onBack = popBack,
+                        onLoggedOut = {
+                            backStack.clear()
+                            backStack.add(AppRoute.LoginRoute)
+                        },
+                    )
+                }
             }
             entry<AppRoute.DemoRoute> {
                 DemoPreviewFlow(
@@ -293,4 +309,38 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
             }
         },
     )
+}
+
+private class ScopedViewModelStoreOwner(
+    private val parent: ViewModelStoreOwner,
+) : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+    override val viewModelStore: ViewModelStore = ViewModelStore()
+
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+        get() = (parent as HasDefaultViewModelProviderFactory).defaultViewModelProviderFactory
+
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = (parent as HasDefaultViewModelProviderFactory).defaultViewModelCreationExtras
+}
+
+@Composable
+private fun RouteViewModelScope(
+    routeKey: Any,
+    content: @Composable () -> Unit,
+) {
+    val parent = LocalViewModelStoreOwner.current
+    val activity = LocalContext.current as? android.app.Activity
+    if (parent !is HasDefaultViewModelProviderFactory) {
+        content()
+        return
+    }
+    val owner = remember(routeKey, parent) { ScopedViewModelStoreOwner(parent) }
+    DisposableEffect(owner) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) {
+                owner.viewModelStore.clear()
+            }
+        }
+    }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
 }

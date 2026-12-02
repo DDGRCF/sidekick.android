@@ -56,6 +56,7 @@ class RelayForegroundService : Service() {
     private val callbackRegistered = AtomicBoolean(false)
     @Volatile
     private var activeDefaultNetwork: Network? = null
+    private val initialNetworkSeen = AtomicBoolean(false)
     private var wakeLock: PowerManager.WakeLock? = null
     private val discoveryStarted = AtomicBoolean(false)
 
@@ -94,8 +95,12 @@ class RelayForegroundService : Service() {
             override fun onAvailable(network: Network) {
                 val prev = activeDefaultNetwork
                 activeDefaultNetwork = network
-                if (prev != null && prev != network) {
-                    socketManager.reconnectNow(resetActiveSocket = true)
+                if (!initialNetworkSeen.compareAndSet(false, true)) {
+                    if (prev == null) {
+                        socketManager.reconnectNow(resetActiveSocket = false)
+                    } else if (prev != network) {
+                        socketManager.reconnectNow(resetActiveSocket = true)
+                    }
                 }
             }
 

@@ -302,6 +302,10 @@ class SessionRepository @Inject constructor(
                     )
                 }.messages
                 tailBody?.messages?.takeIf { it.isNotEmpty() }?.let { tailMsgs ->
+                    // Clear potentially stale mid-history segment when jumping to tail so
+                    // minSeq reflects the newest contiguous window and scrolling up can backfill.
+                    db.messageDao().resetMessages(bridgeId, convId)
+                    wasReset = true
                     db.messageDao().upsertAll(tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
                 }
             }
@@ -334,11 +338,6 @@ class SessionRepository @Inject constructor(
         if (body.messages.isEmpty()) return false
         db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
         return true
-    }
-
-    suspend fun saveIncomingMessage(bridgeId: String, convId: String, sid: String = "", msg: Message) {
-        if (convId.isBlank()) return
-        db.messageDao().upsertAll(listOf(msg.toEntity(bridgeId, convId, sid)))
     }
 
     suspend fun saveIncomingMessages(bridgeId: String, convId: String, sid: String = "", msgs: List<Message>) {
@@ -467,20 +466,6 @@ class SessionRepository @Inject constructor(
             )
         }
         return resp.open_in_nvim_resp
-    }
-
-    suspend fun subscribe(bridgeId: String, sid: String, streams: List<Stream>, afterSeq: Long) {
-        socketManager.request(bridgeId) { id ->
-            Frame(id = id, subscribe = SubscribeRequest(session_id = sid, streams = streams, after_seq = afterSeq))
-        }
-    }
-
-    suspend fun unsubscribe(bridgeId: String, sid: String) {
-        runCatching {
-            socketManager.request(bridgeId) { id ->
-                Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
-            }
-        }
     }
 
     suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean) {

@@ -64,5 +64,12 @@ class DatabaseTest {
         assertEquals(2, dao.observeMessages("b1", "conv-real").first().size)
         assertEquals(0, dao.observeMessages("b1", "_pending_s1").first().size)
         assertEquals(1L, dao.minSeq("b1", "conv-real"))
+
+        // Overlapping seq values in destination conversation must upsert safely rather than crash.
+        dao.upsertAll(listOf(MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", """[{"type":"text","text":"new"}]""", 250L, null, sid = "s1")))
+        dao.rebindConversation("b1", "s1", "_pending_s1", "conv-real")
+        val merged = dao.observeMessages("b1", "conv-real").first()
+        assertEquals(2, merged.size)
+        assertEquals(0, dao.observeMessages("b1", "_pending_s1").first().size)
     }
 }

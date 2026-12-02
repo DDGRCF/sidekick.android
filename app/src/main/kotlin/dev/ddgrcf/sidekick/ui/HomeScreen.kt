@@ -87,7 +87,9 @@ fun HomeScreen(
     val pullRefreshing by vm.pullRefreshing.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
 
-    // Background notifications are the whole point of remote monitoring — ask for
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        vm.refresh(userInitiated = false)
+    }
     // the runtime permission once, right after the user lands on the home screen.
     // The system dialog appears at most twice; a denied user is never nagged again.
     val context = androidx.compose.ui.platform.LocalContext.current

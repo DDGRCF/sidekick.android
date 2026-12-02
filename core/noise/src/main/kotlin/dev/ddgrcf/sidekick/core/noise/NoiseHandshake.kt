@@ -5,11 +5,14 @@ import java.util.Arrays
 class CipherState(key: ByteArray? = null) {
     private var k: ByteArray? = key?.copyOf()
     private var n: Long = 0L
+    @Volatile
+    private var destroyed: Boolean = false
 
-    fun hasKey(): Boolean = k != null
+    fun hasKey(): Boolean = k != null && !destroyed
 
     @Synchronized
     fun encryptWithAd(ad: ByteArray, plaintext: ByteArray): ByteArray {
+        if (destroyed) throw NoiseCryptoException("cipher destroyed")
         val key = k ?: return plaintext.copyOf()
         val ct = NoisePrimitives.encryptChaChaPoly(key, n, ad, plaintext)
         n++
@@ -18,13 +21,16 @@ class CipherState(key: ByteArray? = null) {
 
     @Synchronized
     fun decryptWithAd(ad: ByteArray, ciphertext: ByteArray): ByteArray {
+        if (destroyed) throw NoiseCryptoException("cipher destroyed")
         val key = k ?: return ciphertext.copyOf()
         val pt = NoisePrimitives.decryptChaChaPoly(key, n, ad, ciphertext)
         n++
         return pt
     }
 
+    @Synchronized
     fun destroy() {
+        destroyed = true
         k?.let { Arrays.fill(it, 0) }
         k = null
     }

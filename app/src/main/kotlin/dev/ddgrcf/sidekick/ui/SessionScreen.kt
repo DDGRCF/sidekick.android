@@ -311,10 +311,19 @@ fun SessionScreen(
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
     LaunchedEffect(bridgeId, sid) {
         vm.attach(bridgeId, sid, tool, convId, structuredHistory)
     }
-    val context = LocalContext.current
+    DisposableEffect(bridgeId, sid) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) {
+                vm.detach(bridgeId, sid)
+            }
+        }
+    }
+    val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
     val connState by vm.connectionState.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
@@ -400,7 +409,7 @@ fun SessionScreen(
         onFormatContextInjection = vm::formatContextInjection,
         onOpenInNvim = { vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession) },
         onDismissResumeCommand = vm::clearResumeCommand,
-        onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && convId.isNotBlank()) {
+        onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
             { vm.takeOverAsRpc(onOpenSession) }
         } else {
             null
@@ -1985,7 +1994,8 @@ private fun ChatView(
 
     // Auto-follow newly added items or in-turn content growth while anchored at bottom,
     // and force-jump when the user submits a new prompt even if they had scrolled up earlier.
-    var seenItems by remember { mutableIntStateOf(totalItems) }
+    val currentTailKey = optimisticUserMessages.lastOrNull()?.let { "opt-${it.id}" } ?: turns.lastOrNull()?.key
+    var lastTailKey by remember { mutableStateOf(currentTailKey) }
     LaunchedEffect(
         totalItems,
         lastTurnGrowthKey,
@@ -1995,9 +2005,9 @@ private fun ChatView(
         streamingDraft.thinking.length / 80,
     ) {
         if (totalItems <= 0) return@LaunchedEffect
-        val appended = totalItems > seenItems
-        seenItems = totalItems
-        val appendedUserTurn = appended &&
+        val tailChanged = currentTailKey != null && currentTailKey != lastTailKey
+        lastTailKey = currentTailKey
+        val appendedUserTurn = tailChanged &&
             (optimisticUserMessages.isNotEmpty() || turns.lastOrNull() is ChatTurn.User)
         if (appendedUserTurn) {
             programmaticScrollJob?.cancel()
@@ -3323,86 +3333,6 @@ private fun UserPromptTurn(
 }
 
 @Composable
-private fun AssistantTurn(
-    tool: String,
-    model: String?,
-    parts: List<UiPart>,
-    fetchedMediaPaths: Map<String, String>,
-    onCopyText: (String, String) -> Unit,
-    onQuote: (String, String) -> Unit,
-    onAutoFetchMedia: (UiPart.Media) -> Unit,
-    onOpenImage: (UiPart.Media) -> Unit,
-    onOpenVideo: (UiPart.Media) -> Unit,
-) {
-    val plainText = remember(parts) {
-        parts.filterIsInstance<UiPart.Text>().joinToString("\n\n") { it.text }
-    }
-    val authorLabel = model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ToolIcon(tool = tool, size = 22.dp, contentDescription = null)
-            Text(
-                text = authorLabel,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        parts.forEach { p ->
-            when (p) {
-                is UiPart.Text -> MarkdownContent(
-                    md = p.text,
-                    textColor = MaterialTheme.colorScheme.onBackground,
-                    onCopyCode = { code -> onCopyText(code, "代码") },
-                )
-                is UiPart.Thinking -> InlineThinkingDisclosure(p.text)
-                is UiPart.ToolCall -> InlineToolDisclosure(
-                    title = "${p.name} (${p.status.removePrefix("TOOL_CALL_STATUS_")})",
-                    body = p.inputJson,
-                    isError = p.status.contains("ERROR", ignoreCase = true) ||
-                        p.status.contains("FAILED", ignoreCase = true),
-                    isResult = false,
-                    onCopyBody = { onCopyText(it, "参数") },
-                )
-                is UiPart.ToolResult -> InlineToolDisclosure(
-                    title = if (p.isError) "工具执行出错" else "工具输出",
-                    body = p.output,
-                    isError = p.isError,
-                    isResult = true,
-                    onCopyBody = { onCopyText(it, "输出") },
-                )
-                is UiPart.Media -> MediaPartCard(
-                    media = p,
-                    resolvedPath = fetchedMediaPaths[p.mediaId],
-                    onAutoFetch = { onAutoFetchMedia(p) },
-                    onOpenImage = { onOpenImage(p) },
-                    onOpenVideo = { onOpenVideo(p) },
-                )
-            }
-        }
-
-        if (plainText.isNotBlank()) {
-            MessageActionRow(
-                copyContentDescription = "复制回复",
-                quoteContentDescription = "引用回复",
-                onCopy = { onCopyText(plainText, "回复") },
-                onQuote = { onQuote(authorLabel, summarizeExcerpt(plainText)) },
-            )
-        }
-    }
-}
-
-@Composable
 private fun MessageActionRow(
     copyContentDescription: String,
     quoteContentDescription: String,
@@ -3562,150 +3492,6 @@ private fun LiveThinkingBlock(
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun InlineThinkingDisclosure(text: String) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { expanded = !expanded }
-                .padding(vertical = 8.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Psychology,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                text = "思考过程",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        AnimatedVisibility(visible = expanded && text.isNotBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .padding(start = 6.dp, top = 4.dp, bottom = 4.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(1.dp)),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineToolDisclosure(
-    title: String,
-    body: String,
-    isError: Boolean,
-    isResult: Boolean,
-    onCopyBody: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val extras = SidekickThemeExtras.colors
-    val accent = when {
-        isError -> MaterialTheme.colorScheme.error
-        isResult -> extras.success
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val icon = when {
-        isError -> Icons.Rounded.ErrorOutline
-        isResult -> Icons.Rounded.CheckCircle
-        else -> Icons.Rounded.Build
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            onClick = { if (body.isNotBlank()) expanded = !expanded },
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (body.isNotBlank()) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-        AnimatedVisibility(visible = expanded && body.isNotBlank()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = extras.codeBg,
-            ) {
-                Box(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
-                    Text(
-                        text = body,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = extras.codeText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(end = 44.dp, top = 4.dp, bottom = 4.dp),
-                    )
-                    IconButton(
-                        onClick = { onCopyBody(body) },
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "复制",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -5483,8 +5269,6 @@ private fun SessionComposer(
     slashCommands: List<SlashCommandSuggestion>,
     screenLines: List<AnsiLine>,
     onPopupVisibleChanged: (Boolean) -> Unit = {},
-    onOpenDiffSheet: () -> Unit = {},
-    onOpenNvimSheet: () -> Unit = {},
     onSearchFiles: (String) -> Unit,
     onClearQuote: () -> Unit,
     onAddAttachment: (PendingAttachment) -> Unit,

@@ -13,7 +13,9 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -59,6 +61,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
     // inside synchronized blocks; reconciliation itself is serialized on `mu`.
     private val mu = Any()
     private val applied = HashMap<String, List<Stream>>()
+    private val offlineBridges = HashSet<String>()
     private var wasConnected = false
 
     fun start() {
@@ -76,6 +79,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
                             // Bridge-side subscriptions are tied to the noise connection;
                             // everything must be re-applied on the next connect.
                             applied.clear()
+                            offlineBridges.clear()
                             wasConnected = false
                             return@collect
                         }
@@ -91,7 +95,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
 
     /** Force a reconciliation pass even when no demand changed (retry after failures). */
     fun reconcileNow() {
-        reconcileTrigger.value += 1
+        reconcileTrigger.update { it + 1 }
     }
 
     /**
@@ -107,27 +111,55 @@ class SessionSubscriptionCoordinator @Inject constructor(
         synchronized(mu) {
             val prefix = "$bridgeId:"
             applied.keys.filter { it.startsWith(prefix) }.forEach { applied.remove(it) }
+            if (online) {
+                offlineBridges.remove(bridgeId)
+            } else {
+                offlineBridges.add(bridgeId)
+            }
         }
-        reconcileNow()
+        if (online) {
+            reconcileNow()
+        }
     }
 
     fun setContentDemand(bridgeId: String, sid: String, streams: List<Stream>, convId: String) {
         if (bridgeId.isBlank() || sid.isBlank()) return
         val key = key(bridgeId, sid)
-        contentDemands.value = contentDemands.value + (key to ContentDemand(bridgeId, sid, streams, convId))
+        contentDemands.update { it + (key to ContentDemand(bridgeId, sid, streams, convId)) }
     }
 
     fun clearContentDemand(bridgeId: String, sid: String) {
         val key = key(bridgeId, sid)
-        if (contentDemands.value.containsKey(key)) {
-            contentDemands.value = contentDemands.value - key
-        }
+        contentDemands.update { cur -> if (cur.containsKey(key)) cur - key else cur }
     }
 
     /** Replaces the notify-demand session set for one bridge (discovery loop output). */
     fun setNotifyDemands(bridgeId: String, sids: Set<String>) {
         if (bridgeId.isBlank()) return
-        notifyDemandsByBridge.value = notifyDemandsByBridge.value + (bridgeId to sids)
+        notifyDemandsByBridge.update { it + (bridgeId to sids) }
+    }
+
+    fun clearBridge(bridgeId: String) {
+        if (bridgeId.isBlank()) return
+        val prefix = "$bridgeId:"
+        notifyDemandsByBridge.update { cur -> if (cur.containsKey(bridgeId)) cur - bridgeId else cur }
+        contentDemands.update { cur ->
+            val filtered = cur.filterKeys { !it.startsWith(prefix) }
+            if (filtered.size == cur.size) cur else filtered
+        }
+        synchronized(mu) {
+            applied.keys.filter { it.startsWith(prefix) }.forEach { applied.remove(it) }
+            offlineBridges.remove(bridgeId)
+        }
+    }
+
+    fun clearAll() {
+        notifyDemandsByBridge.value = emptyMap()
+        contentDemands.value = emptyMap()
+        synchronized(mu) {
+            applied.clear()
+            offlineBridges.clear()
+        }
     }
 
     private fun key(bridgeId: String, sid: String) = "$bridgeId:$sid"
@@ -165,29 +197,42 @@ class SessionSubscriptionCoordinator @Inject constructor(
     private suspend fun reconcile(content: Map<String, ContentDemand>, notifyByBridge: Map<String, Set<String>>) {
         val notifyKeys = notifyByBridge.flatMap { (bid, sids) -> sids.map { key(bid, it) } }.toSet()
         val wantedKeys = content.keys + notifyKeys
-
-        // 1. Prioritize active UI content streams so a slow background unsubscribe/notify
-        //    never stalls the chat session the user is staring at.
-        for (key in content.keys) {
-            applySubscription(key, content[key])
-        }
-
-        // 2. Drop obsolete subscriptions quickly.
         val stale = synchronized(mu) { applied.keys.toSet() - wantedKeys }
-        for (key in stale) {
-            val (bridgeId, sid) = splitKey(key)
-            if (sid.isBlank()) continue
-            runCatching {
-                socketManager.request(bridgeId, timeoutMs = 5_000L) { id ->
-                    Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
+        val offlineSnapshot = synchronized(mu) { offlineBridges.toSet() }
+
+        val bridges = buildSet {
+            content.keys.forEach { add(splitKey(it).first) }
+            stale.forEach { add(splitKey(it).first) }
+            notifyKeys.forEach { add(splitKey(it).first) }
+        }.filter { it.isNotBlank() && it !in offlineSnapshot }
+
+        coroutineScope {
+            bridges.forEach { bid ->
+                launch {
+                    val prefix = "$bid:"
+                    for (key in content.keys) {
+                        if (key.startsWith(prefix)) {
+                            applySubscription(key, content[key])
+                        }
+                    }
+                    for (key in stale) {
+                        if (!key.startsWith(prefix)) continue
+                        val (_, sid) = splitKey(key)
+                        if (sid.isBlank()) continue
+                        runCatching {
+                            socketManager.request(bid, timeoutMs = 5_000L) { id ->
+                                Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
+                            }
+                        }
+                        synchronized(mu) { applied.remove(key) }
+                    }
+                    for (key in notifyKeys - content.keys) {
+                        if (key.startsWith(prefix)) {
+                            applySubscription(key, null)
+                        }
+                    }
                 }
             }
-            synchronized(mu) { applied.remove(key) }
-        }
-
-        // 3. Apply remaining background notify-only listeners.
-        for (key in notifyKeys - content.keys) {
-            applySubscription(key, null)
         }
     }
 }

@@ -21,11 +21,16 @@ class TokenManager(
         if (cur.accessToken.isNotEmpty() && cur.accessExpiresAtMs - nowMs() > 60_000L) {
             return cur.accessToken
         }
-        return forceRefresh()
+        return refreshInternal(onlyIfExpiring = true)
     }
 
-    suspend fun forceRefresh(): String = mutex.withLock {
+    suspend fun forceRefresh(): String = refreshInternal(onlyIfExpiring = false)
+
+    private suspend fun refreshInternal(onlyIfExpiring: Boolean): String = mutex.withLock {
         val cur = secretStore.current()
+        if (onlyIfExpiring && cur.accessToken.isNotEmpty() && cur.accessExpiresAtMs - nowMs() > 60_000L) {
+            return cur.accessToken
+        }
         if (cur.refreshToken.isBlank() || cur.relayUrl.isBlank()) {
             secretStore.clearAuth()
             _logoutEvents.tryEmit(Unit)

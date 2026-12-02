@@ -130,4 +130,49 @@ class NoiseInteropTest {
         assertNotNull(reassembled)
         assertArrayEquals(big, reassembled)
     }
+
+    @Test
+    fun destroyedCipherAndClosedSessionRefusePlaintextFallback() {
+        val cs = CipherState(ByteArray(32) { 7 })
+        cs.destroy()
+        assertFalse(cs.hasKey())
+
+        var encFailed = false
+        try {
+            cs.encryptWithAd(ByteArray(0), "secret".toByteArray())
+        } catch (_: NoiseCryptoException) {
+            encFailed = true
+        }
+        assertTrue("destroyed CipherState must throw instead of returning plaintext", encFailed)
+
+        val phone = NoiseSession.generateKeyPair()
+        val bridge = NoiseSession.generateKeyPair()
+        val pKK = NoiseSession.kk(true, phone, bridge.publicKey)
+        val bKK = NoiseSession.kk(false, bridge, phone.publicKey)
+        bKK.readHandshake(pKK.writeHandshake().first)
+        pKK.readHandshake(bKK.writeHandshake().first)
+        val pkt = pKK.encryptFrame("hello".toByteArray()).single()
+
+        pKK.close()
+        bKK.close()
+        var sessionEncFailed = false
+        try {
+            pKK.encryptFrame("after-close".toByteArray())
+        } catch (_: IllegalStateException) {
+            sessionEncFailed = true
+        } catch (_: NoiseCryptoException) {
+            sessionEncFailed = true
+        }
+        assertTrue("closed NoiseSession must reject encryptFrame", sessionEncFailed)
+
+        var sessionDecFailed = false
+        try {
+            bKK.decryptChunk(pkt)
+        } catch (_: IllegalStateException) {
+            sessionDecFailed = true
+        } catch (_: NoiseCryptoException) {
+            sessionDecFailed = true
+        }
+        assertTrue("closed NoiseSession must reject decryptChunk", sessionDecFailed)
+    }
 }

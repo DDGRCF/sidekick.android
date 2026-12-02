@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -264,34 +265,6 @@ fun SessionActivityBadge(
 }
 
 @Composable
-fun LiveBadge(modifier: Modifier = Modifier) {
-    val extras = SidekickThemeExtras.colors
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = extras.successContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Sensors,
-                contentDescription = null,
-                tint = extras.onSuccessContainer,
-                modifier = Modifier.size(12.dp),
-            )
-            Text(
-                text = "LIVE",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = extras.onSuccessContainer,
-            )
-        }
-    }
-}
-
-@Composable
 fun SectionHeader(
     title: String,
     trailing: String? = null,
@@ -421,10 +394,12 @@ internal fun SwipeRevealActionRow(
     val actionWidthDp = 84.dp
     val actionWidthPx = with(LocalDensity.current) { actionWidthDp.toPx() }
     val offsetX = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
-    LaunchedEffect(revealed) {
+    LaunchedEffect(revealed, isDragging) {
+        if (isDragging) return@LaunchedEffect
         val target = if (revealed) -actionWidthPx else 0f
         if (abs(offsetX.value - target) > 0.5f) {
             offsetX.animateTo(target, tween(180))
@@ -481,8 +456,14 @@ internal fun SwipeRevealActionRow(
                         val next = (offsetX.value + delta).coerceIn(-actionWidthPx, 0f)
                         scope.launch { offsetX.snapTo(next) }
                     },
-                    onDragStarted = { onRevealChange(true) },
+                    onDragStarted = {
+                        isDragging = true
+                        if (revealed) {
+                            onRevealChange(true)
+                        }
+                    },
                     onDragStopped = {
+                        isDragging = false
                         val open = offsetX.value <= -actionWidthPx * 0.45f
                         onRevealChange(open)
                         scope.launch { offsetX.animateTo(if (open) -actionWidthPx else 0f, tween(180)) }

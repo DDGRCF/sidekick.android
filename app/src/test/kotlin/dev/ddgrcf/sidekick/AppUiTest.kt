@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
@@ -56,7 +57,7 @@ import dev.ddgrcf.sidekick.ui.PairContent
 import dev.ddgrcf.sidekick.ui.SessionContent
 import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
-import dev.ddgrcf.sidekick.ui.WorkspaceDiffSheet
+import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
@@ -1889,6 +1890,7 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w390dp-h844dp")
     fun workspaceDiffSheetExpandsPerFileDiffAndOpensFullscreenPreview() {
         val rawDiff = """
             diff --git a/lua/one.lua b/lua/one.lua
@@ -1916,11 +1918,13 @@ class AppUiTest {
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
-                WorkspaceDiffSheet(
+                WorkspaceContextSheet(
                     workspaceContext = wc,
                     loading = false,
-                    onRefresh = {},
-                    onAttachSummary = {},
+                    initialTab = "diff",
+                    onRefresh = { _ -> },
+                    onAttachDiffSummary = {},
+                    onInsertNvimSnippet = {},
                     onDismiss = {},
                 )
             }
@@ -3252,6 +3256,91 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("恢复跟随后的最新尾行标记", substring = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun homeWorkstationSwipeRightDoesNotRevealDeleteButton() {
+        val bridges = listOf(
+            RelayDevice(id = "b-on", kind = "bridge", name = "mac-studio", pubkey = "AAAA", online = true),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                HomeContent(
+                    connectionState = ConnectionState.CONNECTED,
+                    bridges = bridges,
+                    pairedBridgeIds = setOf("b-on"),
+                    refreshing = false,
+                    error = null,
+                    onRefresh = {},
+                    onOpenBridge = {},
+                    onOpenPair = {},
+                    onOpenSettings = {},
+                    onDeleteBridge = {},
+                    onUnpairBridge = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("mac-studio").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("swipe_action_删除工作站 b-on").assertCountEquals(0)
+    }
+
+    @Test
+    fun prependingOlderMessagesDoesNotSnapBackToBottomWhenLastTurnIsUser() {
+        val messagesState = androidx.compose.runtime.mutableStateOf(
+            (10..30).flatMap { idx ->
+                listOf(
+                    MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
+                    MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-3-pro"),
+                )
+            } + MessageEntity("b1", "c1", 61L, "ROLE_USER", "u_last", 62L, null),
+        )
+        val parts = (9..30).associate { idx -> "u$idx" to listOf(UiPart.Text("用户问题 $idx\n" + "内容行 ".repeat(8))) } +
+            (9..30).associate { idx -> "a$idx" to listOf(UiPart.Text("助手回复 $idx\n" + "详细说明 ".repeat(10))) } +
+            mapOf("u_last" to listOf(UiPart.Text("最后一条用户提问标记")))
+
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messagesState.value,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("用户问题 10", substring = true).assertIsDisplayed()
+
+        // Prepend older turn while user is reading top; must NOT snap back to bottom.
+        messagesState.value = listOf(
+            MessageEntity("b1", "c1", 17L, "ROLE_USER", "u9", 17L, null),
+            MessageEntity("b1", "c1", 18L, "ROLE_ASSISTANT", "a9", 18L, "gemini-3-pro"),
+        ) + messagesState.value
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("用户问题 10", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("最后一条用户提问标记").assertDoesNotExist()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("用户问题 9", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
     }
 
 }

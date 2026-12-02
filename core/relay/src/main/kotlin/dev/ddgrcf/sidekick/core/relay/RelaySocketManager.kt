@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -88,7 +88,7 @@ class RelaySocketManager(
     private val _peerStatus = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 16)
     val peerStatus: SharedFlow<Pair<String, Boolean>> = _peerStatus.asSharedFlow()
 
-    private val reconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val reconnectSignal = Channel<Unit>(Channel.CONFLATED)
     private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val noiseSessions = ConcurrentHashMap<String, NoiseSession>()
     private val pendingHandshakes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -116,7 +116,7 @@ class RelaySocketManager(
         if (resetActiveSocket) {
             activeSocket?.cancel()
         }
-        reconnectSignal.tryEmit(Unit)
+        reconnectSignal.trySend(Unit)
     }
 
     internal fun expireLastRxForTest(ageMs: Long = 20_000L) {
@@ -158,7 +158,7 @@ class RelaySocketManager(
                 val prefs = secretStore.current()
                 if (prefs.relayUrl.isBlank() || prefs.deviceId.isBlank() || prefs.refreshToken.isBlank()) {
                     _connectionState.value = ConnectionState.OFFLINE
-                    withTimeoutOrNull(1_000L) { reconnectSignal.first() }
+                    withTimeoutOrNull(1_000L) { reconnectSignal.receive() }
                     continue
                 }
                 _connectionState.value = ConnectionState.CONNECTING
@@ -179,7 +179,7 @@ class RelaySocketManager(
                 }
                 val jitter = 0.8 + Random.nextDouble() * 0.4
                 val sleepMs = (backoffMs * jitter).toLong()
-                val woken = withTimeoutOrNull(sleepMs) { reconnectSignal.first() } != null
+                val woken = withTimeoutOrNull(sleepMs) { reconnectSignal.receive() } != null
                 backoffMs = if (woken) 500L else minOf(backoffMs * 2L, 12_000L)
             }
         }
@@ -416,17 +416,34 @@ class RelaySocketManager(
             ?: throw IllegalArgumentException("无效的 PSK，拒绝建立连接")
         require(psk.size == 32) { "PSK 必须为 32 字节，禁止无 PSK 降级" }
 
-        if (!expectedBridgePubB64.isNullOrBlank()) {
-            expectedBridgePub[bridgeId] = Base64.getDecoder().decode(expectedBridgePubB64.trim())
-        }
         val kp = secretStore.ensureNoiseKeyPair()
-        val sess = NoiseSession.xxPsk3(initiator = true, staticKey = kp, psk = psk)
-        val ready = CompletableDeferred<Unit>()
-        noiseSessions[bridgeId] = sess
-        pendingHandshakes[bridgeId] = ready
-        val (m1, _) = sess.writeHandshake()
-        sendBinary(bridgeId, m1)
-        withTimeout(15_000L) { ready.await() }
+        val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
+        val (sess, ready) = lock.withLock {
+            pendingHandshakes.remove(bridgeId)?.cancel()
+            noiseSessions.remove(bridgeId)?.close()
+            if (!expectedBridgePubB64.isNullOrBlank()) {
+                expectedBridgePub[bridgeId] = Base64.getDecoder().decode(expectedBridgePubB64.trim())
+            } else {
+                expectedBridgePub.remove(bridgeId)
+            }
+            val newSess = NoiseSession.xxPsk3(initiator = true, staticKey = kp, psk = psk)
+            val newReady = CompletableDeferred<Unit>()
+            noiseSessions[bridgeId] = newSess
+            pendingHandshakes[bridgeId] = newReady
+            newSess to newReady
+        }
+        try {
+            val (m1, _) = sess.writeHandshake()
+            sendBinary(bridgeId, m1)
+            withTimeout(15_000L) { ready.await() }
+        } catch (t: Throwable) {
+            pendingHandshakes.remove(bridgeId, ready)
+            if (noiseSessions.remove(bridgeId, sess)) {
+                sess.close()
+            }
+            expectedBridgePub.remove(bridgeId)
+            throw t
+        }
     }
 
     suspend fun ensureSession(bridgeId: String) {

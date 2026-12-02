@@ -60,8 +60,9 @@ class NoiseSession private constructor(
         return payload to (res != null)
     }
 
+    @Synchronized
     fun encryptFrame(frameBytes: ByteArray): List<ByteArray> {
-        val cs = synchronized(this) { sendCipher ?: error("noise handshake incomplete") }
+        val cs = sendCipher ?: error("noise handshake incomplete")
         val chunks = framer.chunk(frameBytes)
         return chunks.map { chunk ->
             val ct = cs.encryptWithAd(ByteArray(0), chunk)
@@ -72,11 +73,12 @@ class NoiseSession private constructor(
         }
     }
 
+    @Synchronized
     fun decryptChunk(packet: ByteArray): ByteArray? {
         if (packet.isEmpty() || packet[0] != NoisePackets.TYPE_TRANSPORT) {
             throw NoiseCryptoException("unexpected transport packet type: ${packet.firstOrNull()}")
         }
-        val cs = synchronized(this) { recvCipher ?: error("noise handshake incomplete") }
+        val cs = recvCipher ?: error("noise handshake incomplete")
         val plain = cs.decryptWithAd(ByteArray(0), packet.copyOfRange(1, packet.size))
         return reassembler.feed(plain)
     }

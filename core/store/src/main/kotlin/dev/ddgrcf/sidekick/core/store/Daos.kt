@@ -42,9 +42,22 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid ORDER BY seq ASC")
     fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>>
 
-    /** Re-home cached rows once the real conversation id arrives. */
-    @Query("UPDATE messages SET convId = :toConvId WHERE bridgeId = :bridgeId AND sid = :sid AND convId = :fromConvId")
-    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String)
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid AND convId = :fromConvId ORDER BY seq ASC")
+    suspend fun listBySidAndConv(bridgeId: String, sid: String, fromConvId: String): List<MessageEntity>
+
+    @Query("DELETE FROM messages WHERE bridgeId = :bridgeId AND sid = :sid AND convId = :fromConvId")
+    suspend fun deleteBySidAndConv(bridgeId: String, sid: String, fromConvId: String)
+
+    /** Re-home cached rows once the real conversation id arrives without failing on overlapping seq keys. */
+    @androidx.room3.Transaction
+    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String) {
+        if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
+        val rows = listBySidAndConv(bridgeId, sid, fromConvId)
+        if (rows.isNotEmpty()) {
+            upsertAll(rows.map { it.copy(convId = toConvId) })
+            deleteBySidAndConv(bridgeId, sid, fromConvId)
+        }
+    }
 
     @Query("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun maxSeq(bridgeId: String, convId: String): Long

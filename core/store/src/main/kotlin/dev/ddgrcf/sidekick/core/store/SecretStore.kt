@@ -5,6 +5,7 @@ import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.tink.AeadSerializer
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeyTemplates
@@ -104,15 +105,20 @@ class SecretStore(
     }
 
     suspend fun ensureNoiseKeyPair(): DHKeyPair {
-        val cur = current()
-        if (cur.noiseStaticPrivB64.isNotEmpty()) {
-            val priv = Base64.getDecoder().decode(cur.noiseStaticPrivB64)
-            return NoiseSession.keyPairFromPrivate(priv)
+        var result: DHKeyPair? = null
+        dataStore.updateData { cur ->
+            if (cur.noiseStaticPrivB64.isNotEmpty()) {
+                val priv = Base64.getDecoder().decode(cur.noiseStaticPrivB64)
+                result = NoiseSession.keyPairFromPrivate(priv)
+                cur
+            } else {
+                val kp = NoiseSession.generateKeyPair()
+                result = kp
+                val privB64 = Base64.getEncoder().encodeToString(kp.privateKey)
+                cur.copy(noiseStaticPrivB64 = privB64)
+            }
         }
-        val kp = NoiseSession.generateKeyPair()
-        val privB64 = Base64.getEncoder().encodeToString(kp.privateKey)
-        dataStore.updateData { it.copy(noiseStaticPrivB64 = privB64) }
-        return kp
+        return result ?: error("failed to initialize noise key pair")
     }
 
     suspend fun pinPeer(deviceId: String, pubkey: ByteArray) {
@@ -169,6 +175,7 @@ class SecretStore(
             val aead = keysetHandle.getPrimitive(Aead::class.java)
             val ds = DataStoreFactory.create(
                 serializer = AeadSerializer(aead, SecretPrefsSerializer),
+                corruptionHandler = ReplaceFileCorruptionHandler { SecretPrefs() },
                 produceFile = { File(context.applicationContext.filesDir, "sidekick_secrets.pb") },
             )
             return SecretStore(ds)

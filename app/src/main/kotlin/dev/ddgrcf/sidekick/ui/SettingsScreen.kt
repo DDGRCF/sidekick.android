@@ -99,6 +99,10 @@ fun SettingsScreen(
     val recoveryCodes by vm.recoveryCodes.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        vm.refreshDevices()
+    }
+
     SettingsContent(
         themeModeKey = prefs.themeMode,
         relayUrl = prefs.relayUrl,

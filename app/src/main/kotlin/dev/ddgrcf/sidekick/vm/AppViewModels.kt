@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -512,6 +513,7 @@ class HomeViewModel @Inject constructor(
     private val socketManager: RelaySocketManager,
     private val secretStore: SecretStore,
     private val db: SidekickDatabase,
+    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = socketManager.connectionState
 
@@ -572,6 +574,7 @@ class HomeViewModel @Inject constructor(
                 }
                 secretStore.removePeerPin(dev.id)
                 socketManager.removeBridge(dev.id)
+                coordinator.clearBridge(dev.id)
                 db.sessionDao().deleteByBridge(dev.id)
                 db.historyDao().deleteByBridge(dev.id)
                 db.messageDao().deleteByBridge(dev.id)
@@ -588,6 +591,7 @@ class HomeViewModel @Inject constructor(
             runCatching {
                 secretStore.removePeerPin(dev.id)
                 socketManager.disconnectPeer(dev.id)
+                coordinator.clearBridge(dev.id)
                 db.sessionDao().deleteByBridge(dev.id)
                 db.historyDao().deleteByBridge(dev.id)
                 db.messageDao().deleteByBridge(dev.id)
@@ -957,6 +961,9 @@ class SessionViewModel @Inject constructor(
     private var sessionCwd: String = ""
     private var structured: Boolean = true
     private val _activeConvId = MutableStateFlow("")
+    val activeConvId: StateFlow<String> = _activeConvId
+        .map { if (it.startsWith("_pending_")) "" else it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
     private var lastPromptMaxSeq: Long = 0L
     private var lastCommittedTurnAssistantText: String? = null
     private var activeJob: Job? = null
@@ -1048,7 +1055,7 @@ class SessionViewModel @Inject constructor(
         android.util.Log.i(
             "SidekickAttach",
             "attach bridge=$bridgeId sid=$sid convId='$convId' structured=$structuredHistory " +
-                "currentBridge=$this.bridgeId currentSid=$this.sid currentConv=$this.convId",
+                "currentBridge=${this.bridgeId} currentSid=${this.sid} currentConv=${this.convId}",
         )
         if (this.bridgeId == bridgeId && this.sid == sid) {
             if (convId.isNotBlank() && _activeConvId.value.startsWith("_pending_")) {
@@ -1075,7 +1082,19 @@ class SessionViewModel @Inject constructor(
             return
         }
         nvimHandoverJob?.cancel()
+        val previousBridgeId = this.bridgeId
         val previousSid = this.sid
+        if (previousBridgeId.isNotBlank() && previousSid.isNotBlank() && (previousBridgeId != bridgeId || previousSid != sid)) {
+            dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(previousBridgeId, previousSid)
+            if (!_nvimHandover.value.active) {
+                coordinator.clearContentDemand(previousBridgeId, previousSid)
+            }
+            _pendingAttachments.value = emptyList()
+            mediaFetchJobs.values.forEach { it.cancel() }
+            mediaFetchJobs.clear()
+            _loadingMediaIds.value = emptySet()
+            _mediaDownloadProgress.value = emptyMap()
+        }
         this.bridgeId = bridgeId
         this.sid = sid
         this.tool = tool
@@ -1156,16 +1175,21 @@ class SessionViewModel @Inject constructor(
                     // when a conversation is created, not when an existing one is opened.
                     val knownConv = self?.convId?.takeIf { it.isNotBlank() }
                     if (knownConv != null && _activeConvId.value.startsWith("_pending_")) {
+                        val prevPending = _activeConvId.value
                         this@SessionViewModel.convId = knownConv
                         _activeConvId.value = knownConv
                         _pendingConvAwaiting.value = false
                         _syncingHistory.value = true
-                        viewModelScope.launch {
+                        launch {
                             try {
-                                // Re-home the rows cached under the pending key so the switch to the
-                                // real conversation does not blank the screen for a frame.
-                                repo.rebindConversation(bridgeId, sid, convId.ifBlank { "_pending_$sid" }, knownConv)
-                                repo.fetchMessages(bridgeId, tool, knownConv, sid = sid)
+                                runCatching {
+                                    // Re-home the rows cached under the pending key so the switch to the
+                                    // real conversation does not blank the screen for a frame.
+                                    repo.rebindConversation(bridgeId, sid, prevPending, knownConv)
+                                    repo.fetchMessages(bridgeId, tool, knownConv, sid = sid)
+                                }.onFailure {
+                                    android.util.Log.w("SidekickAttach", "late conv rebind/fetch failed", it)
+                                }
                             } finally {
                                 _syncingHistory.value = false
                             }
@@ -1300,7 +1324,8 @@ class SessionViewModel @Inject constructor(
                                 _toast.value = "历史已刷新"
                                 _syncingHistory.value = true
                                 try {
-                                    repo.fetchMessages(bridgeId, tool, realCid, sid = sid)
+                                    runCatching { repo.fetchMessages(bridgeId, tool, realCid, sid = sid) }
+                                        .onFailure { android.util.Log.w("SidekickAttach", "reset fetchMessages failed", it) }
                                 } finally {
                                     _syncingHistory.value = false
                                 }
@@ -2141,9 +2166,9 @@ class SessionViewModel @Inject constructor(
             return
         }
         if (_loadingMediaIds.value.contains(media.mediaId)) return
-        _loadingMediaIds.value = _loadingMediaIds.value + media.mediaId
+        _loadingMediaIds.update { it + media.mediaId }
         if (media.sizeBytes > 0L) {
-            _mediaDownloadProgress.value = _mediaDownloadProgress.value + (media.mediaId to (0L to media.sizeBytes))
+            _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes)) }
         }
         val job = viewModelScope.launch {
             try {
@@ -2154,9 +2179,9 @@ class SessionViewModel @Inject constructor(
                     filename = media.name,
                     expectedSizeBytes = media.sizeBytes,
                 ) { done, total ->
-                    _mediaDownloadProgress.value = _mediaDownloadProgress.value + (media.mediaId to (done to total))
+                    _mediaDownloadProgress.update { it + (media.mediaId to (done to total)) }
                 }
-                _fetchedMediaPaths.value = _fetchedMediaPaths.value + (media.mediaId to file.absolutePath)
+                _fetchedMediaPaths.update { it + (media.mediaId to file.absolutePath) }
                 onReady?.invoke(file)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -2164,8 +2189,8 @@ class SessionViewModel @Inject constructor(
                 _toast.value = t.message ?: "加载文件失败"
             } finally {
                 mediaFetchJobs.remove(media.mediaId)
-                _loadingMediaIds.value = _loadingMediaIds.value - media.mediaId
-                _mediaDownloadProgress.value = _mediaDownloadProgress.value - media.mediaId
+                _loadingMediaIds.update { it - media.mediaId }
+                _mediaDownloadProgress.update { it - media.mediaId }
             }
         }
         mediaFetchJobs[media.mediaId] = job
@@ -2286,8 +2311,21 @@ class SessionViewModel @Inject constructor(
         _slashCommands.value = merged.values.toList()
     }
 
+    fun detach(expectedBridgeId: String = bridgeId, expectedSid: String = sid) {
+        if (expectedBridgeId.isBlank() || expectedSid.isBlank()) return
+        if (bridgeId != expectedBridgeId || sid != expectedSid) return
+        nvimHandoverJob?.cancel()
+        activeJob?.cancel()
+        dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(expectedBridgeId, expectedSid)
+        if (!_nvimHandover.value.active) {
+            coordinator.clearContentDemand(expectedBridgeId, expectedSid)
+        }
+    }
+
     override fun onCleared() {
         nvimHandoverJob?.cancel()
+        mediaFetchJobs.values.forEach { it.cancel() }
+        mediaFetchJobs.clear()
         val bid = bridgeId
         val s = sid
         if (bid.isNotBlank() && s.isNotBlank()) {
@@ -2346,6 +2384,10 @@ class PairViewModel @Inject constructor(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    fun consumePairedSuccess() {
+        _pairedSuccess.value = false
+    }
 
     fun pairWithQrJson(rawJson: String) {
         val qr = runCatching { json.decodeFromString<QrPairingPayload>(rawJson) }.getOrNull()
@@ -2413,6 +2455,7 @@ class SettingsViewModel @Inject constructor(
     private val tokenManager: TokenManager,
     private val secretStore: SecretStore,
     private val socketManager: RelaySocketManager,
+    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
     val prefs = secretStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, dev.ddgrcf.sidekick.core.store.SecretPrefs())
 
@@ -2475,6 +2518,7 @@ class SettingsViewModel @Inject constructor(
                 tokenManager.withValidToken { url, tok -> api.revokeDevice(url, tok, deviceId) }
                 secretStore.removePeerPin(deviceId)
                 socketManager.removeBridge(deviceId)
+                coordinator.clearBridge(deviceId)
                 refreshDevices()
             }.onFailure { _message.value = it.message }
         }
@@ -2484,6 +2528,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val cur = secretStore.current()
             api.logout(cur.relayUrl, cur.refreshToken)
+            coordinator.clearAll()
             socketManager.stop()
             secretStore.clearAuth()
             onDone()
