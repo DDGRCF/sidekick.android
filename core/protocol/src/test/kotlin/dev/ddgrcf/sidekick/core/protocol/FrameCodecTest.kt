@@ -8,6 +8,8 @@ import dev.ddgrcf.sidekick.proto.v1.Part
 import dev.ddgrcf.sidekick.proto.v1.ProtocolVersion
 import dev.ddgrcf.sidekick.proto.v1.Role
 import dev.ddgrcf.sidekick.proto.v1.TextPart
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -66,5 +68,17 @@ class FrameCodecTest {
         val gzOut = ByteArrayOutputStream()
         GZIPOutputStream(gzOut).use { it.write(huge) }
         assertNull(FrameCodec.decode(gzOut.toByteArray()))
+    }
+
+    @Test
+    fun rpcClientSupportsPerRequestTimeoutOverride() = runBlocking {
+        val neverAnswered = CompletableDeferred<Unit>()
+        val client = RpcClient(timeoutMs = 60_000L) {
+            neverAnswered.complete(Unit)
+        }
+        val err = runCatching {
+            client.request(timeoutMs = 50L) { id -> Frame(id = id, ack = Ack()) }
+        }.exceptionOrNull()
+        assertTrue("expected RpcTimeoutException, got $err", err is RpcTimeoutException)
     }
 }

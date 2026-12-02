@@ -10,18 +10,25 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -30,16 +37,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +71,7 @@ import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.HomeViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
@@ -94,6 +116,8 @@ fun HomeScreen(
         onOpenBridge = onOpenBridge,
         onOpenPair = onOpenPair,
         onOpenSettings = onOpenSettings,
+        onDeleteBridge = vm::deleteBridge,
+        onUnpairBridge = vm::unpairBridge,
     )
 }
 
@@ -111,6 +135,8 @@ fun HomeContent(
     isDemo: Boolean = false,
     pairedBridgeIds: Set<String>? = null,
     pullRefreshing: Boolean = false,
+    onDeleteBridge: (RelayDevice) -> Unit = {},
+    onUnpairBridge: ((RelayDevice) -> Unit)? = null,
 ) {
     val pairedBridges = if (isDemo || pairedBridgeIds == null) {
         bridges
@@ -123,8 +149,23 @@ fun HomeContent(
         bridges.filterNot { it.id in pairedBridgeIds }
     }
 
+    val listState = rememberLazyListState()
+    var revealedKey by remember { mutableStateOf<String?>(null) }
+    var sheetTarget by remember { mutableStateOf<Pair<RelayDevice, Boolean>?>(null) }
+    var pendingDeleteTarget by remember { mutableStateOf<Pair<RelayDevice, Boolean>?>(null) }
+    var pendingUnpairTarget by remember { mutableStateOf<RelayDevice?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) revealedKey = null
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -190,6 +231,7 @@ fun HomeContent(
                     .fillMaxWidth(),
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                 ) {
@@ -246,11 +288,33 @@ fun HomeContent(
                                     HairlineDivider()
                                 }
                                 itemsIndexed(pairedBridges, key = { _, it -> it.id }) { idx, dev ->
-                                    BridgeDeviceRow(
-                                        dev = dev,
-                                        paired = true,
+                                    val rowKey = "p::${dev.id}"
+                                    val rowBg = if (dev.online) {
+                                        MaterialTheme.colorScheme.background
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    }
+                                    SwipeRevealActionRow(
+                                        revealed = revealedKey == rowKey,
+                                        actionLabel = "删除",
+                                        actionContentDescription = "删除工作站 ${dev.id}",
+                                        onRevealChange = { open ->
+                                            revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
+                                        },
                                         onClick = { onOpenBridge(dev) },
-                                    )
+                                        onLongClick = { sheetTarget = dev to true },
+                                        onAction = {
+                                            revealedKey = null
+                                            pendingDeleteTarget = dev to true
+                                        },
+                                        clickEnabled = dev.online,
+                                        backgroundColor = rowBg,
+                                    ) {
+                                        BridgeDeviceRow(
+                                            dev = dev,
+                                            paired = true,
+                                        )
+                                    }
                                     val nextOnline = pairedBridges.getOrNull(idx + 1)?.online
                                     if (idx < pairedBridges.lastIndex && dev.online && nextOnline == true) {
                                         HairlineDivider(Modifier.padding(start = 54.dp))
@@ -279,11 +343,26 @@ fun HomeContent(
                                     HairlineDivider()
                                 }
                                 itemsIndexed(unpairedBridges, key = { _, it -> "unpaired-${it.id}" }) { idx, dev ->
-                                    BridgeDeviceRow(
-                                        dev = dev,
-                                        paired = false,
+                                    val rowKey = "u::${dev.id}"
+                                    SwipeRevealActionRow(
+                                        revealed = revealedKey == rowKey,
+                                        actionLabel = "删除",
+                                        actionContentDescription = "删除工作站 ${dev.id}",
+                                        onRevealChange = { open ->
+                                            revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
+                                        },
                                         onClick = onOpenPair,
-                                    )
+                                        onLongClick = { sheetTarget = dev to false },
+                                        onAction = {
+                                            revealedKey = null
+                                            pendingDeleteTarget = dev to false
+                                        },
+                                    ) {
+                                        BridgeDeviceRow(
+                                            dev = dev,
+                                            paired = false,
+                                        )
+                                    }
                                     if (idx < unpairedBridges.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 54.dp))
                                     } else {
@@ -296,6 +375,154 @@ fun HomeContent(
                 }
             }
         }
+    }
+
+    sheetTarget?.let { (dev, paired) ->
+        val fp = SecretStore.fingerprintFromBase64(dev.pubkey)
+        val statusLabel = when {
+            !paired -> "待配对"
+            dev.online -> "在线"
+            else -> "离线"
+        }
+        val subtitleText = if (fp.isNotBlank()) "指纹 $fp · $statusLabel" else "${dev.id} · $statusLabel"
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { sheetTarget = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = dev.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (paired && dev.online) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.Computer,
+                        label = "进入工作站",
+                        onClick = {
+                            sheetTarget = null
+                            onOpenBridge(dev)
+                        },
+                    )
+                } else if (!paired) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.QrCodeScanner,
+                        label = "扫码配对",
+                        onClick = {
+                            sheetTarget = null
+                            onOpenPair()
+                        },
+                    )
+                }
+                SheetActionRow(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "复制设备 ID",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(dev.id))
+                        sheetTarget = null
+                        scope.launch { snackbarHostState.showSnackbar("已复制设备 ID") }
+                    },
+                )
+                if (fp.isNotBlank()) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.Fingerprint,
+                        label = "复制公钥指纹",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(fp))
+                            sheetTarget = null
+                            scope.launch { snackbarHostState.showSnackbar("已复制公钥指纹") }
+                        },
+                    )
+                }
+                if (paired && onUnpairBridge != null && !isDemo) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.LinkOff,
+                        label = "取消本机配对",
+                        onClick = {
+                            sheetTarget = null
+                            pendingUnpairTarget = dev
+                        },
+                    )
+                }
+                SheetActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "删除工作站",
+                    destructive = true,
+                    onClick = {
+                        sheetTarget = null
+                        pendingDeleteTarget = dev to paired
+                    },
+                )
+            }
+        }
+    }
+
+    pendingDeleteTarget?.let { (target, paired) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTarget = null },
+            title = { Text("删除工作站？") },
+            text = {
+                Text(
+                    if (paired) {
+                        "将从账号中移除并吊销「${target.name}」，同时清除本机的加密配对记录与本地会话缓存。如需再次使用需重新配对。"
+                    } else {
+                        "将从账号中移除并吊销待配对工作站「${target.name}」。如需再次使用需重新注册配对。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteTarget = null
+                        onDeleteBridge(target)
+                    },
+                ) {
+                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    pendingUnpairTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingUnpairTarget = null },
+            title = { Text("取消本机配对？") },
+            text = { Text("将清除「${target.name}」在本机的加密配对记录与本地缓存，但保留账号下的设备注册。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingUnpairTarget = null
+                        onUnpairBridge?.invoke(target)
+                    },
+                ) {
+                    Text("取消配对", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnpairTarget = null }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -319,7 +546,6 @@ internal fun DemoTag(modifier: Modifier = Modifier) {
 private fun BridgeDeviceRow(
     dev: RelayDevice,
     paired: Boolean,
-    onClick: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
     val fp = SecretStore.fingerprintFromBase64(dev.pubkey)
@@ -332,8 +558,6 @@ private fun BridgeDeviceRow(
     val mutedVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        onClick = onClick,
-        enabled = enabled,
         color = rowBg,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -341,6 +565,7 @@ private fun BridgeDeviceRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 68.dp)
+                .semantics { if (!enabled) disabled() }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

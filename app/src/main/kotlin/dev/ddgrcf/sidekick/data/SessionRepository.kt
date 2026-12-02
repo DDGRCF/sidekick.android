@@ -241,20 +241,24 @@ class SessionRepository @Inject constructor(
         tool: String,
         convId: String,
         sid: String = "",
+        forceTailRefresh: Boolean = false,
     ): Boolean {
         val cachedMax = db.messageDao().maxSeq(bridgeId, convId)
         val tailPage = cachedMax == 0L
         var after = if (tailPage) 0L else cachedMax
         if (!tailPage) {
+            if (forceTailRefresh) {
+                after = minOf(after, (cachedMax - 10L).coerceAtLeast(0L))
+            }
             // Re-fetch any trailing messages still marked RUNNING/PENDING locally so
             // backend updates (e.g. a background command or completed tool) overwrite stale status.
-            val recentTail = db.messageDao().observeMessages(bridgeId, convId).first().takeLast(40)
+            val recentTail = db.messageDao().latestMessages(bridgeId, convId, 40).asReversed()
             val earliestRunningSeq = recentTail.firstOrNull { entity ->
                 entity.partsJson.contains("TOOL_CALL_STATUS_RUNNING") ||
                     entity.partsJson.contains("TOOL_CALL_STATUS_PENDING")
             }?.seq
             if (earliestRunningSeq != null) {
-                after = minOf(cachedMax, (earliestRunningSeq - 1L).coerceAtLeast(0L))
+                after = minOf(after, (earliestRunningSeq - 1L).coerceAtLeast(0L))
             }
         }
         val resp = socketManager.request(bridgeId) { id ->
@@ -276,13 +280,31 @@ class SessionRepository @Inject constructor(
             db.messageDao().resetMessages(bridgeId, convId)
             wasReset = true
             val full = socketManager.request(bridgeId) { id ->
-                Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = FULL_PAGE_LIMIT))
+                Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = FIRST_PAGE_LIMIT))
             }.messages
             full?.messages?.let { msgs ->
                 db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
             }
         } else if (body.messages.isNotEmpty()) {
             db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
+            if (!tailPage && body.has_more) {
+                // Skip multi-page incremental catch-up: jump directly to the newest tail window so
+                // reconnecting or resuming after long gaps renders in one round trip.
+                val tailBody = socketManager.request(bridgeId) { id ->
+                    Frame(
+                        id = id,
+                        get_messages = GetMessagesRequest(
+                            tool = tool,
+                            conversation_id = convId,
+                            after_seq = 0L,
+                            limit = FIRST_PAGE_LIMIT,
+                        ),
+                    )
+                }.messages
+                tailBody?.messages?.takeIf { it.isNotEmpty() }?.let { tailMsgs ->
+                    db.messageDao().upsertAll(tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
+                }
+            }
         }
         return wasReset
     }

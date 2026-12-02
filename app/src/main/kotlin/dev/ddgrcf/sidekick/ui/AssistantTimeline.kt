@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import kotlinx.coroutines.delay
@@ -85,6 +87,7 @@ internal fun AssistantTimeline(
     modifier: Modifier = Modifier,
     answeredByDock: Boolean = false,
     renderUnansweredQuestion: (@Composable (ChatQuestionPrompt) -> Unit)? = null,
+    renderMedia: (@Composable (UiPart.Media) -> Unit)? = null,
 ) {
     // Two independent disclosure sets: reasoning and commands each remember their own expanded
     // rows, so collapsing the work log never silently opens a thinking block (and vice versa).
@@ -185,6 +188,7 @@ internal fun AssistantTimeline(
                     onToggleExpanded = {
                         thinkingExpanded["think-$index"] = thinkingExpanded["think-$index"] != true
                     },
+                    onLongPress = { onLongPress(anyActivityExpanded, false) },
                 )
                 is TurnWorkStep.Activity -> ToolActivityRow(
                     activity = step.activity,
@@ -214,6 +218,7 @@ internal fun AssistantTimeline(
                         else -> renderUnansweredQuestion?.invoke(prompt)
                     }
                 }
+                is TurnWorkStep.Media -> renderMedia?.invoke(step.media)
             }
         }
         // Live reasoning and live prose belong to the same timeline, appended after the steps
@@ -227,11 +232,12 @@ internal fun AssistantTimeline(
                 onToggleExpanded = {
                     thinkingExpanded["think-live"] = thinkingExpanded["think-live"] != true
                 },
+                onLongPress = { onLongPress(anyActivityExpanded, false) },
             )
         }
         val hasRunningStep = steps.any { it is TurnWorkStep.Activity && it.activity.isRunning }
         val liveStatusLabel = liveDraft?.status?.trim().orEmpty()
-        if (liveDraft?.active == true && liveThinking.isEmpty() && (!hasRunningStep || chainCollapsed)) {
+        if (liveDraft?.active == true && liveThinking.isEmpty() && (liveStatusLabel.isNotBlank() || !hasRunningStep || chainCollapsed)) {
             LiveTurnStatusRow(label = liveStatusLabel.ifEmpty { "正在处理…" })
         }
     }
@@ -346,16 +352,18 @@ private fun ToolActivityRow(
 
     val canDisclose = activity.detailOutput.isNotBlank() || activity.detailDiff.isNotBlank()
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("timeline_tool_row")
-            .combinedClickable(
-                onClick = { if (canDisclose) onToggleExpanded(!rowExpanded) },
-                onLongClick = { onLongPress(rowExpanded) },
-            ),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .testTag("timeline_tool_row")
+                .combinedClickable(
+                    onClick = { if (canDisclose) onToggleExpanded(!rowExpanded) },
+                    onLongClick = { onLongPress(rowExpanded) },
+                )
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -452,22 +460,23 @@ private fun ToolActivityRow(
         if (rowExpanded && activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && !outputExpanded) {
             // Commands that produced no output still need their invocation visible, otherwise a
             // failed run shows a verb and a target with no explanation of what it actually ran.
-            Text(
-                text = if (activity.kind == ToolActivityKind.COMMAND) {
-                    "$ ${activity.detailInput.take(240)}"
-                } else {
-                    activity.detailInput.take(240)
-                },
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 21.dp, top = 3.dp),
-            )
+            SelectionContainer(modifier = Modifier.padding(start = 21.dp, top = 3.dp)) {
+                Text(
+                    text = if (activity.kind == ToolActivityKind.COMMAND) {
+                        "$ ${activity.detailInput.take(240)}"
+                    } else {
+                        activity.detailInput.take(240)
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -508,7 +517,7 @@ private fun GutteredOutput(
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.fillMaxWidth()) {
-            SelectionContainer {
+            SelectionContainer(modifier = Modifier.testTag("timeline_tool_output")) {
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodySmall.copy(
@@ -570,12 +579,14 @@ private fun DiffDisclosure(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThinkingRow(
     text: String,
     isStreaming: Boolean,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val clean = remember(text) { text.trim() }
     if (clean.isEmpty()) return
@@ -583,8 +594,12 @@ private fun ThinkingRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggleExpanded)
+                .clip(RoundedCornerShape(6.dp))
                 .testTag("timeline_thinking_row")
+                .combinedClickable(
+                    onClick = onToggleExpanded,
+                    onLongClick = onLongPress,
+                )
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

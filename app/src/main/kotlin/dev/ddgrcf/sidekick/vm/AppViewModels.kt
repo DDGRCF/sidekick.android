@@ -11,12 +11,14 @@ import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.QrPairingPayload
 import dev.ddgrcf.sidekick.core.relay.RelayApi
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
+import dev.ddgrcf.sidekick.core.relay.RelayHttpException
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.core.relay.TokenManager
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
@@ -509,6 +511,7 @@ class HomeViewModel @Inject constructor(
     private val tokenManager: TokenManager,
     private val socketManager: RelaySocketManager,
     private val secretStore: SecretStore,
+    private val db: SidekickDatabase,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = socketManager.connectionState
 
@@ -555,6 +558,42 @@ class HomeViewModel @Inject constructor(
             }
             _refreshing.value = false
             _pullRefreshing.value = false
+        }
+    }
+
+    fun deleteBridge(dev: RelayDevice) {
+        viewModelScope.launch {
+            _error.value = null
+            runCatching {
+                try {
+                    tokenManager.withValidToken { url, tok -> api.revokeDevice(url, tok, dev.id) }
+                } catch (e: RelayHttpException) {
+                    if (e.statusCode != 404) throw e
+                }
+                secretStore.removePeerPin(dev.id)
+                socketManager.removeBridge(dev.id)
+                db.sessionDao().deleteByBridge(dev.id)
+                db.historyDao().deleteByBridge(dev.id)
+                db.messageDao().deleteByBridge(dev.id)
+                _bridges.value = _bridges.value.filterNot { it.id == dev.id }
+            }.onFailure { e ->
+                _error.value = e.message ?: "删除工作站失败"
+            }
+        }
+    }
+
+    fun unpairBridge(dev: RelayDevice) {
+        viewModelScope.launch {
+            _error.value = null
+            runCatching {
+                secretStore.removePeerPin(dev.id)
+                socketManager.disconnectPeer(dev.id)
+                db.sessionDao().deleteByBridge(dev.id)
+                db.historyDao().deleteByBridge(dev.id)
+                db.messageDao().deleteByBridge(dev.id)
+            }.onFailure { e ->
+                _error.value = e.message ?: "取消配对失败"
+            }
         }
     }
 }
@@ -1012,7 +1051,27 @@ class SessionViewModel @Inject constructor(
                 "currentBridge=$this.bridgeId currentSid=$this.sid currentConv=$this.convId",
         )
         if (this.bridgeId == bridgeId && this.sid == sid) {
-            android.util.Log.i("SidekickAttach", "attach EARLY-RETURN (same sid) — convId change ignored")
+            if (convId.isNotBlank() && _activeConvId.value.startsWith("_pending_")) {
+                android.util.Log.i("SidekickAttach", "attach late-binding convId='$convId' on active sid=$sid")
+                this.convId = convId
+                _activeConvId.value = convId
+                _pendingConvAwaiting.value = false
+                if (structuredHistory) {
+                    _syncingHistory.value = true
+                    viewModelScope.launch {
+                        try {
+                            runCatching {
+                                repo.rebindConversation(bridgeId, sid, "_pending_$sid", convId)
+                                repo.fetchMessages(bridgeId, tool, convId, sid = sid)
+                            }
+                        } finally {
+                            _syncingHistory.value = false
+                        }
+                    }
+                }
+            } else {
+                android.util.Log.i("SidekickAttach", "attach EARLY-RETURN (same sid) — convId change ignored")
+            }
             return
         }
         nvimHandoverJob?.cancel()
@@ -1169,10 +1228,12 @@ class SessionViewModel @Inject constructor(
                                     android.util.Log.i("SidekickAttach", "updated event: convId '$prevCid' -> '$updatedCid'")
                                     _activeConvId.value = updatedCid
                                     _syncingHistory.value = true
-                                    try {
-                                        runCatching { repo.fetchMessages(bridgeId, tool, updatedCid, sid = sid) }
-                                    } finally {
-                                        _syncingHistory.value = false
+                                    launch {
+                                        try {
+                                            runCatching { repo.fetchMessages(bridgeId, tool, updatedCid, sid = sid) }
+                                        } finally {
+                                            _syncingHistory.value = false
+                                        }
                                     }
                                 }
                             }
@@ -1399,12 +1460,13 @@ class SessionViewModel @Inject constructor(
         if (_loadingOlder.value || _historyExhausted.value) return
         _loadingOlder.value = true
         viewModelScope.launch {
-            val added = runCatching { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
+            runCatching { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
+                .onSuccess { added ->
+                    // Stop asking only when the provider actually confirmed there is nothing
+                    // left to send; transient RPC/network failures must remain retryable.
+                    if (!added) _historyExhausted.value = true
+                }
                 .onFailure { _toast.value = it.message ?: "加载更早消息失败" }
-                .getOrDefault(false)
-            // Stop asking once the provider has nothing left to send; otherwise every scroll to
-            // the top would fire another round trip for a page that comes back empty.
-            if (!added) _historyExhausted.value = true
             _loadingOlder.value = false
         }
     }
@@ -1556,7 +1618,15 @@ class SessionViewModel @Inject constructor(
             return
         }
         val tail = msgs.lastOrNull() ?: return
-        if (tail.seq <= lastPromptMaxSeq || !tail.role.contains("ASSISTANT", ignoreCase = true)) {
+        if (tail.seq <= lastPromptMaxSeq) {
+            return
+        }
+        if (tail.role.contains("USER", ignoreCase = true)) {
+            lastPromptMaxSeq = latestSeq
+            lastCommittedTurnAssistantText = null
+            return
+        }
+        if (!tail.role.contains("ASSISTANT", ignoreCase = true)) {
             return
         }
         val parts = repo.decodeParts(tail.partsJson)
@@ -1590,8 +1660,13 @@ class SessionViewModel @Inject constructor(
         if (!_isRpcSession.value) {
             val trimmed = text.trim()
             val committedText = lastCommittedTurnAssistantText
-            if (committedText != null && thinking.isBlank() && (trimmed.isEmpty() || committedText == trimmed || committedText.endsWith(trimmed))) {
-                return
+            if (committedText != null && thinking.isBlank()) {
+                if (trimmed.isNotEmpty() && (committedText == trimmed || committedText.endsWith(trimmed))) {
+                    return
+                }
+                if (trimmed.isEmpty() && status.isBlank()) {
+                    return
+                }
             }
         }
         val effectiveModel = model.ifBlank {
@@ -1981,12 +2056,39 @@ class SessionViewModel @Inject constructor(
     }
 
     fun refreshMessages() {
-        if (!structured || bridgeId.isBlank() || convId.isBlank()) return
+        if (!structured || bridgeId.isBlank()) return
+        if (_syncingHistory.value) return
+        _historyExhausted.value = false
         viewModelScope.launch {
-            runCatching {
-                val reset = repo.fetchMessages(bridgeId, tool, convId)
+            _syncingHistory.value = true
+            try {
+                var targetCid = convId
+                if (targetCid.isBlank() && sid.isNotBlank()) {
+                    val sessions = runCatching { repo.refreshSessions(bridgeId) }.getOrNull().orEmpty()
+                    val matched = sessions.firstOrNull { it.id == sid }?.conversation?.id.orEmpty()
+                    if (matched.isNotBlank()) {
+                        val prevCid = _activeConvId.value
+                        convId = matched
+                        _pendingConvAwaiting.value = false
+                        if (prevCid.startsWith("_pending_") && prevCid != matched) {
+                            repo.migratePendingConvMessages(bridgeId, prevCid, matched)
+                        }
+                        _activeConvId.value = matched
+                        targetCid = matched
+                    }
+                }
+                coordinator.reconcileNow()
+                if (targetCid.isBlank()) {
+                    _toast.value = "当前会话暂无可同步的历史记录"
+                    return@launch
+                }
+                val reset = repo.fetchMessages(bridgeId, tool, targetCid, sid = sid, forceTailRefresh = true)
                 _toast.value = if (reset) "历史已刷新" else "历史已同步"
-            }.onFailure { _toast.value = it.message ?: "刷新失败" }
+            } catch (t: Throwable) {
+                _toast.value = t.message ?: "刷新失败"
+            } finally {
+                _syncingHistory.value = false
+            }
         }
     }
 
@@ -2371,6 +2473,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 tokenManager.withValidToken { url, tok -> api.revokeDevice(url, tok, deviceId) }
+                secretStore.removePeerPin(deviceId)
+                socketManager.removeBridge(deviceId)
                 refreshDevices()
             }.onFailure { _message.value = it.message }
         }

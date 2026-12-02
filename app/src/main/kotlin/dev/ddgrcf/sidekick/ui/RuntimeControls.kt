@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,6 +37,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
@@ -74,7 +75,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -112,7 +113,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.AnnotatedString
@@ -1759,6 +1763,114 @@ fun DockedUserInputCard(
 }
 
 @Composable
+fun HeaderWorkspacePill(
+    workspaceContext: WorkspaceContextUi?,
+    turnStartedMs: Long?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (workspaceContext == null && turnStartedMs == null) return
+    val extras = SidekickThemeExtras.colors
+    var nowMs by remember(turnStartedMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(turnStartedMs) {
+        if (turnStartedMs != null) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+    }
+
+    val showGit = workspaceContext != null &&
+        (workspaceContext.gitBranch.isNotBlank() || workspaceContext.changedFiles.isNotEmpty() || workspaceContext.cwd.isNotBlank())
+    val showNvim = workspaceContext != null && workspaceContext.nvimConnected
+    val showTimer = turnStartedMs != null
+    if (!showGit && !showNvim && !showTimer) return
+
+    val changedCount = workspaceContext?.changedFiles?.size ?: 0
+    val errCount = remember(workspaceContext?.diagnostics) {
+        workspaceContext?.diagnostics?.count { it.severity.equals("error", ignoreCase = true) } ?: 0
+    }
+    val secsText = if (turnStartedMs != null) {
+        "${((nowMs - turnStartedMs).coerceAtLeast(0L) / 1000L)}s"
+    } else {
+        ""
+    }
+    val branchBase = when {
+        workspaceContext == null -> ""
+        workspaceContext.gitBranch.isNotBlank() -> workspaceContext.gitBranch
+        workspaceContext.cwd.isNotBlank() -> workspaceContext.cwd.substringAfterLast('/')
+        showNvim -> workspaceContext.nvimFile.substringAfterLast('/').ifBlank { "Neovim" }
+        else -> ""
+    }
+    val label = buildList {
+        if (branchBase.isNotBlank()) add(branchBase)
+        if (changedCount > 0) add("$changedCount 改动")
+        if (errCount > 0) add("${errCount}错")
+        if (secsText.isNotBlank()) add(secsText)
+    }.joinToString(" · ").ifBlank { "工作区" }
+
+    val icon = when {
+        errCount > 0 -> Icons.Rounded.ErrorOutline
+        changedCount > 0 || showGit -> Icons.Rounded.Edit
+        showNvim -> Icons.Rounded.Code
+        else -> Icons.Rounded.Schedule
+    }
+    val iconTint = when {
+        errCount > 0 -> MaterialTheme.colorScheme.error
+        changedCount > 0 -> MaterialTheme.colorScheme.primary
+        showNvim -> extras.success
+        showTimer && !showGit -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClickLabel = "查看分支改动与 Neovim 上下文", onClick = onClick)
+            .testTag("header_workspace_pill"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, extras.hairline),
+            modifier = Modifier.widthIn(max = 176.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (errCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (showNvim && errCount == 0 && (showGit || changedCount > 0)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = extras.success,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SidekickContextBar(
     workspaceContext: WorkspaceContextUi?,
     turnStartedMs: Long?,
@@ -1933,20 +2045,6 @@ fun WorkspaceDiffSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val extras = SidekickThemeExtras.colors
-    val primaryColor = MaterialTheme.colorScheme.primary
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val parsedByFile = remember(workspaceContext.gitDiff) {
-        parseUnifiedDiffByFile(workspaceContext.gitDiff)
-    }
-    var expandedFile by rememberSaveable(workspaceContext.cwd, workspaceContext.changedFiles.size) {
-        mutableStateOf(
-            if (workspaceContext.changedFiles.size == 1) workspaceContext.changedFiles.first().path else null,
-        )
-    }
-    var fullscreenPayload by remember { mutableStateOf<Triple<String, String, List<DiffLine>>?>(null) }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1998,148 +2096,186 @@ fun WorkspaceDiffSheet(
                 }
             }
 
-            if (workspaceContext.changedFiles.isNotEmpty() || workspaceContext.gitDiff.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (workspaceContext.changedFiles.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                onAttachSummary()
-                                onDismiss()
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text("将改动摘要插入输入框")
-                        }
-                    }
-                    if (workspaceContext.gitDiff.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                val allLines = parseSinglePatchSnippet(workspaceContext.gitDiff)
-                                fullscreenPayload = Triple(
-                                    "全部变更 (${workspaceContext.gitBranch.ifBlank { "HEAD" }})",
-                                    "${workspaceContext.changedFiles.size} 个文件",
-                                    allLines,
-                                )
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text("全屏查看全部")
-                        }
-                    }
-                }
-            }
-
-            LazyColumn(
+            WorkspaceDiffContent(
+                workspaceContext = workspaceContext,
+                loading = loading,
+                onAttachSummary = onAttachSummary,
+                onDismiss = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .testTag("workspace_diff_sheet"),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .weight(1f, fill = false),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceDiffContent(
+    workspaceContext: WorkspaceContextUi,
+    loading: Boolean,
+    onAttachSummary: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val parsedByFile = remember(workspaceContext.gitDiff) {
+        parseUnifiedDiffByFile(workspaceContext.gitDiff)
+    }
+    var expandedFile by rememberSaveable(workspaceContext.cwd, workspaceContext.changedFiles.size) {
+        mutableStateOf(
+            if (workspaceContext.changedFiles.size == 1) workspaceContext.changedFiles.first().path else null,
+        )
+    }
+    var fullscreenPayload by remember { mutableStateOf<Triple<String, String, List<DiffLine>>?>(null) }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (workspaceContext.changedFiles.isNotEmpty() || workspaceContext.gitDiff.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (workspaceContext.changedFiles.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            text = "当前工作区干净，暂无未提交改动",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    workspaceContext.changedFiles.forEachIndexed { idx, f ->
-                        val fileDiff = parsedByFile[f.path]
-                        val isExpanded = expandedFile == f.path
-                        item(key = "file-${f.path}") {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Surface(
+                if (workspaceContext.changedFiles.isNotEmpty()) {
+                    WorkspaceActionButton(
+                        icon = Icons.Rounded.Edit,
+                        label = "插入改动摘要",
+                        emphasized = true,
+                        onClick = {
+                            onAttachSummary()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (workspaceContext.gitDiff.isNotBlank()) {
+                    WorkspaceActionButton(
+                        icon = Icons.Rounded.OpenInFull,
+                        label = "全屏查看全部",
+                        emphasized = workspaceContext.changedFiles.isEmpty(),
+                        onClick = {
+                            val allLines = parseSinglePatchSnippet(workspaceContext.gitDiff)
+                            fullscreenPayload = Triple(
+                                "全部变更 (${workspaceContext.gitBranch.ifBlank { "HEAD" }})",
+                                "${workspaceContext.changedFiles.size} 个文件",
+                                allLines,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            HairlineDivider()
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .testTag("workspace_diff_sheet"),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (workspaceContext.changedFiles.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        text = "当前工作区干净，暂无未提交改动",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                workspaceContext.changedFiles.forEachIndexed { idx, f ->
+                    val fileDiff = parsedByFile[f.path]
+                    val isExpanded = expandedFile == f.path
+                    item(key = "file-${f.path}") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clickable {
+                                        expandedFile = if (isExpanded) null else f.path
+                                    }
+                                    .testTag("diff_file_row_${f.path}"),
+                                color = if (isExpanded) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clickable {
-                                            expandedFile = if (isExpanded) null else f.path
-                                        }
-                                        .testTag("diff_file_row_${f.path}"),
-                                    color = if (isExpanded) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-                                    } else {
-                                        Color.Transparent
-                                    },
+                                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = f.status,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Bold,
-                                            ),
-                                            color = primaryColor,
-                                        )
-                                        Text(
-                                            text = f.path,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        DiffStatText(added = f.added, removed = f.removed)
-                                        Icon(
-                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = if (isExpanded) "收起文件 Diff" else "展开文件 Diff",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                if (idx < workspaceContext.changedFiles.lastIndex && !isExpanded) {
-                                    HairlineDivider()
+                                    Text(
+                                        text = f.status,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = primaryColor,
+                                    )
+                                    Text(
+                                        text = f.path,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    DiffStatText(added = f.added, removed = f.removed)
+                                    Icon(
+                                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (isExpanded) "收起文件 Diff" else "展开文件 Diff",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
+                            if (idx < workspaceContext.changedFiles.lastIndex && !isExpanded) {
+                                HairlineDivider()
+                            }
                         }
-                        if (isExpanded) {
-                            item(key = "diff-${f.path}") {
-                                if (fileDiff != null && fileDiff.lines.isNotEmpty()) {
-                                    DiffCodeBlock(
-                                        lines = fileDiff.lines,
-                                        maxLines = 80,
-                                        onCopyDiff = {
-                                            clipboard.setText(AnnotatedString(fileDiff.lines.joinToString("\n") { it.text }))
-                                        },
-                                        onOpenFullscreen = {
-                                            fullscreenPayload = Triple(
-                                                f.path,
-                                                formatDiffStats(fileDiff.added, fileDiff.removed),
-                                                fileDiff.lines,
-                                            )
-                                        },
-                                    )
-                                } else {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                loading -> "正在加载该文件的 Diff 预览…"
-                                                f.status == "D" -> "该文件已删除"
-                                                else -> "暂无可预览文本差异（可能是二进制文件、空文件或超过单次 Diff 上限）"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(12.dp),
+                    }
+                    if (isExpanded) {
+                        item(key = "diff-${f.path}") {
+                            if (fileDiff != null && fileDiff.lines.isNotEmpty()) {
+                                DiffCodeBlock(
+                                    lines = fileDiff.lines,
+                                    maxLines = 80,
+                                    onCopyDiff = {
+                                        clipboard.setText(AnnotatedString(fileDiff.lines.joinToString("\n") { it.text }))
+                                    },
+                                    onOpenFullscreen = {
+                                        fullscreenPayload = Triple(
+                                            f.path,
+                                            formatDiffStats(fileDiff.added, fileDiff.removed),
+                                            fileDiff.lines,
                                         )
-                                    }
+                                    },
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ) {
+                                    Text(
+                                        text = when {
+                                            loading -> "正在加载该文件的 Diff 预览…"
+                                            f.status == "D" -> "该文件已删除"
+                                            else -> "暂无可预览文本差异（可能是二进制文件、空文件或超过单次 Diff 上限）"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
                                 }
                             }
                         }
@@ -2162,7 +2298,7 @@ fun WorkspaceDiffSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NvimContextSheet(
     workspaceContext: WorkspaceContextUi,
@@ -2219,122 +2355,475 @@ fun NvimContextSheet(
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            NvimContextContent(
+                workspaceContext = workspaceContext,
+                onInsertSnippet = onInsertSnippet,
+                onOpenInNvim = onOpenInNvim,
+                onDismiss = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NvimContextContent(
+    workspaceContext: WorkspaceContextUi,
+    onInsertSnippet: (kind: String) -> Unit,
+    onOpenInNvim: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!workspaceContext.nvimConnected &&
+            workspaceContext.nvimFile.isBlank() &&
+            workspaceContext.openBuffers.isEmpty() &&
+            workspaceContext.diagnostics.isEmpty()
+        ) {
+            Text(
+                text = "当前工作区未检测到运行中的 Neovim 实例",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        val hasSnippetActions = workspaceContext.nvimFile.isNotBlank() ||
+            workspaceContext.diagnostics.isNotEmpty() ||
+            workspaceContext.changedFiles.isNotEmpty()
+        val hasActions = onOpenInNvim != null || hasSnippetActions
+        if (hasActions) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (onOpenInNvim != null) {
-                    FilledTonalButton(
+                    WorkspaceActionButton(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        label = "在 Neovim 打开当前会话",
+                        emphasized = true,
                         onClick = {
                             onDismiss()
                             onOpenInNvim()
                         },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (hasSnippetActions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("在 Neovim 打开当前会话")
+                        if (workspaceContext.nvimFile.isNotBlank()) {
+                            WorkspaceActionButton(
+                                icon = Icons.Rounded.Description,
+                                label = "插入当前文件",
+                                emphasized = false,
+                                onClick = {
+                                    onInsertSnippet("file")
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (workspaceContext.diagnostics.isNotEmpty()) {
+                            WorkspaceActionButton(
+                                icon = Icons.Rounded.ErrorOutline,
+                                label = "诊断 (${workspaceContext.diagnostics.size})",
+                                emphasized = false,
+                                onClick = {
+                                    onInsertSnippet("diagnostics")
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (workspaceContext.changedFiles.isNotEmpty()) {
+                            WorkspaceActionButton(
+                                icon = Icons.Rounded.Code,
+                                label = "Git 改动",
+                                emphasized = false,
+                                onClick = {
+                                    onInsertSnippet("git_diff")
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
-                if (workspaceContext.nvimFile.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            onInsertSnippet("file")
-                            onDismiss()
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            }
+            HairlineDivider()
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .testTag("nvim_context_sheet"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (workspaceContext.openBuffers.isNotEmpty()) {
+                item(key = "buffers-hdr") {
+                    Text(
+                        text = "已打开缓冲区 (${workspaceContext.openBuffers.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                items(workspaceContext.openBuffers, key = { "buf-$it" }) { b ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("插入当前文件")
+                        Icon(
+                            Icons.Rounded.Description,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = b,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                if (workspaceContext.diagnostics.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            onInsertSnippet("diagnostics")
-                            onDismiss()
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            }
+            if (workspaceContext.diagnostics.isNotEmpty()) {
+                item(key = "diag-hdr") {
+                    Text(
+                        text = "LSP 诊断 (${workspaceContext.diagnostics.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                itemsIndexed(
+                    workspaceContext.diagnostics,
+                    key = { idx, d -> "diag-$idx-${d.file}-${d.line}-${d.col}" },
+                ) { idx, d ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("插入诊断报错 (${workspaceContext.diagnostics.size})")
+                        Text(
+                            text = "${d.file}:${d.line}:${d.col} · ${d.severity}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = if (d.severity.equals("error", ignoreCase = true)) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Text(
+                            text = d.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (idx < workspaceContext.diagnostics.lastIndex) {
+                        HairlineDivider()
                     }
                 }
-                if (workspaceContext.changedFiles.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            onInsertSnippet("git_diff")
-                            onDismiss()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkspaceContextSheet(
+    workspaceContext: WorkspaceContextUi,
+    loading: Boolean,
+    initialTab: String = "diff",
+    onRefresh: (includeDiff: Boolean) -> Unit,
+    onAttachDiffSummary: () -> Unit,
+    onInsertNvimSnippet: (kind: String) -> Unit,
+    onOpenInNvim: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    val changedCount = workspaceContext.changedFiles.size
+    val errCount = remember(workspaceContext.diagnostics) {
+        workspaceContext.diagnostics.count { it.severity.equals("error", ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(max = 580.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = buildString {
+                            append("工作区")
+                            if (workspaceContext.gitBranch.isNotBlank()) {
+                                append(" · ")
+                                append(workspaceContext.gitBranch)
+                            }
                         },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("插入 Git 改动")
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val subtitle = when {
+                        selectedTab == "nvim" && workspaceContext.nvimFile.isNotBlank() ->
+                            "${workspaceContext.nvimFile}:${workspaceContext.nvimLine}"
+                        workspaceContext.cwd.isNotBlank() -> workspaceContext.cwd
+                        else -> ""
                     }
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = if (selectedTab == "nvim" && workspaceContext.nvimFile.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    IconButton(
+                        onClick = { onRefresh(selectedTab == "diff") },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新工作区上下文")
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭工作区")
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .testTag("nvim_context_sheet"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (workspaceContext.openBuffers.isNotEmpty()) {
-                    item(key = "buffers-hdr") {
-                        Text(
-                            text = "已打开缓冲区 (${workspaceContext.openBuffers.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+            WorkspaceSheetSegmentedTabs(
+                selectedTab = selectedTab,
+                changedCount = changedCount,
+                nvimConnected = workspaceContext.nvimConnected,
+                errCount = errCount,
+                onSelectDiff = {
+                    selectedTab = "diff"
+                    if (workspaceContext.gitDiff.isBlank()) {
+                        onRefresh(true)
                     }
-                    items(workspaceContext.openBuffers, key = { "buf-$it" }) { b ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = b,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                if (workspaceContext.diagnostics.isNotEmpty()) {
-                    item(key = "diag-hdr") {
-                        Text(
-                            text = "LSP 诊断 (${workspaceContext.diagnostics.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    itemsIndexed(workspaceContext.diagnostics, key = { idx, d -> "diag-$idx-${d.file}-${d.line}-${d.col}" }) { idx, d ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "${d.file}:${d.line}:${d.col} · ${d.severity}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (d.severity.equals("error", ignoreCase = true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = d.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        if (idx < workspaceContext.diagnostics.lastIndex) {
-                            HairlineDivider()
-                        }
-                    }
-                }
+                },
+                onSelectNvim = { selectedTab = "nvim" },
+            )
+
+            if (selectedTab == "nvim") {
+                NvimContextContent(
+                    workspaceContext = workspaceContext,
+                    onInsertSnippet = onInsertNvimSnippet,
+                    onOpenInNvim = onOpenInNvim,
+                    onDismiss = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                )
+            } else {
+                WorkspaceDiffContent(
+                    workspaceContext = workspaceContext,
+                    loading = loading,
+                    onAttachSummary = onAttachDiffSummary,
+                    onDismiss = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSheetSegmentedTabs(
+    selectedTab: String,
+    changedCount: Int,
+    nvimConnected: Boolean,
+    errCount: Int,
+    onSelectDiff: () -> Unit,
+    onSelectNvim: () -> Unit,
+) {
+    val extras = SidekickThemeExtras.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, extras.hairline),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val diffSelected = selectedTab == "diff"
+            val nvimSelected = selectedTab == "nvim"
+            WorkspaceSegmentTab(
+                label = if (changedCount > 0) "变更 Diff ($changedCount)" else "变更 Diff",
+                icon = Icons.Rounded.Code,
+                selected = diffSelected,
+                onClick = onSelectDiff,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("workspace_sheet_tab_diff"),
+            )
+            WorkspaceSegmentTab(
+                label = when {
+                    errCount > 0 -> "Neovim · $errCount 错误"
+                    nvimConnected -> "Neovim · 已连接"
+                    else -> "Neovim"
+                },
+                icon = Icons.Rounded.Description,
+                selected = nvimSelected,
+                onClick = onSelectNvim,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("workspace_sheet_tab_nvim"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSegmentTab(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .semantics {
+                this.selected = selected
+                this.role = Role.Tab
+            },
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        border = if (selected) BorderStroke(0.5.dp, extras.hairline) else null,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceActionButton(
+    icon: ImageVector,
+    label: String,
+    emphasized: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    val containerColor = if (emphasized) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = if (emphasized) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (emphasized) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    } else {
+        extras.hairline
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(0.5.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

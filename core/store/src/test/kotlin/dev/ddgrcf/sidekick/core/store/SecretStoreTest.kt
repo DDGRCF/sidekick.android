@@ -37,14 +37,23 @@ class SecretStoreTest {
         store.updateRelayUrl("https://relay.example.com/")
         store.updateTokens("acc-secret-123", 999999L, "ref-secret-456", "u1", "d1")
         store.updateThemeMode("light")
+        store.updateLastBridgeId("bridge-1")
         val kp = store.ensureNoiseKeyPair()
         store.pinPeer("bridge-1", kp.publicKey)
+        store.pinPeer("bridge-2", kp.publicKey)
 
         val prefs = store.prefs.first()
         assertEquals("https://relay.example.com", prefs.relayUrl)
         assertEquals("ref-secret-456", prefs.refreshToken)
         assertEquals("light", prefs.themeMode)
         assertNotNull(store.getPeerPin("bridge-1"))
+        assertNotNull(store.getPeerPin("bridge-2"))
+
+        store.removePeerPin("bridge-1")
+        val afterRemove = store.current()
+        assertEquals(null, afterRemove.peerPins["bridge-1"])
+        assertNotNull(afterRemove.peerPins["bridge-2"])
+        assertEquals("", afterRemove.lastBridgeId)
 
         val rawBytes = file.readBytes().toString(Charsets.ISO_8859_1)
         assertFalse("plaintext token must not appear on disk", rawBytes.contains("ref-secret-456"))

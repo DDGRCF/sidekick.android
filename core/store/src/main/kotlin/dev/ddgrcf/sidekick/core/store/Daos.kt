@@ -31,6 +31,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId ORDER BY seq ASC")
     fun observeMessages(bridgeId: String, convId: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId ORDER BY seq DESC LIMIT :limit")
+    suspend fun latestMessages(bridgeId: String, convId: String, limit: Int): List<MessageEntity>
+
     /**
      * Local history for a session whose provider conversation id is not known yet. The screen
      * shows these messages immediately instead of waiting for the bridge round trip that resolves
@@ -54,6 +57,9 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun resetMessages(bridgeId: String, convId: String)
+
+    @Query("DELETE FROM messages WHERE bridgeId = :bridgeId")
+    suspend fun deleteByBridge(bridgeId: String)
 }
 
 @Dao

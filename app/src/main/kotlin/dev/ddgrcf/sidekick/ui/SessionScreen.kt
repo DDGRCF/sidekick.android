@@ -10,6 +10,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.view.HapticFeedbackConstants
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -17,21 +18,30 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,6 +49,9 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -143,6 +156,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -156,10 +170,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -252,6 +268,7 @@ import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -521,11 +538,19 @@ fun SessionContent(
     var headerPinned by rememberSaveable(sessionId) { mutableStateOf(false) }
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
     var showOverflow by remember { mutableStateOf(false) }
+    var showAttachmentsSheet by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
     var showHandoverSheet by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
-    var showDiffSheet by rememberSaveable { mutableStateOf(false) }
-    var showNvimSheet by rememberSaveable { mutableStateOf(false) }
+    var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
+    var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
+    var jumpToAttachmentRequest by remember { mutableStateOf<Triple<Int, Int, String>?>(null) }
+    val turns = remember(messages, decodeParts) {
+        groupMessagesIntoChatTurns(messages, decodeParts)
+    }
+    val sessionAttachments = remember(turns, tool) {
+        collectSessionAttachments(turns, ToolVisuals.label(tool))
+    }
     var pendingInsertSnippet by remember { mutableStateOf<Pair<Int, String>?>(null) }
     val stateJson = remember { Json { ignoreUnknownKeys = true } }
     var lightboxMedia by rememberSaveable(
@@ -706,8 +731,23 @@ fun SessionContent(
                     }
                 },
                 onBack = onBack,
+                workspaceContext = workspaceContext,
+                turnStartedMs = turnStartedMs,
+                onOpenWorkspaceSheet = {
+                    val wcNow = workspaceContext
+                    val hasGitInfo = wcNow != null && (wcNow.gitBranch.isNotBlank() || wcNow.changedFiles.isNotEmpty() || wcNow.cwd.isNotBlank())
+                    workspaceSheetInitialTab = if (!hasGitInfo && wcNow?.nvimConnected == true) "nvim" else "diff"
+                    showWorkspaceSheet = true
+                    onRefreshWorkspaceContext(true)
+                },
                 onOpenOverflow = { showOverflow = true },
                 onDismissOverflow = { showOverflow = false },
+                attachmentCount = sessionAttachments.size,
+                onOpenAttachments = if (structuredHistory) {
+                    { showAttachmentsSheet = true }
+                } else {
+                    null
+                },
                 onRefreshMessages = onRefreshMessages,
                 onOpenModelPicker = if (sessionConfig == null && live && structuredHistory) {
                     if (!isRpcSession && onTakeOverAsRpc != null) {
@@ -751,14 +791,6 @@ fun SessionContent(
                 slashCommands = slashCommands,
                 screenLines = screenLines,
                 onPopupVisibleChanged = { hasComposerPopup = it },
-                onOpenDiffSheet = {
-                    showDiffSheet = true
-                    onRefreshWorkspaceContext(true)
-                },
-                onOpenNvimSheet = {
-                    showNvimSheet = true
-                    onRefreshWorkspaceContext(false)
-                },
                 onSearchFiles = onSearchFiles,
                 onClearQuote = { quotedMessage = null },
                 onAddAttachment = onAddAttachment,
@@ -953,6 +985,8 @@ fun SessionContent(
                     onOpenFile = onOpenFile,
                     onCancelFileDownload = onCancelFileDownload,
                     scrollToBottomSignal = jumpToPendingSignal,
+                    precomputedTurns = turns,
+                    jumpToAttachmentRequest = jumpToAttachmentRequest,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
                     // A live runtime request is answered by the docked card above the composer;
@@ -1146,32 +1180,59 @@ fun SessionContent(
     }
 
     val wc = workspaceContext
-    if (showDiffSheet && wc != null) {
-        WorkspaceDiffSheet(
+    if (showWorkspaceSheet && wc != null) {
+        WorkspaceContextSheet(
             workspaceContext = wc,
             loading = workspaceContextLoading,
-            onRefresh = { onRefreshWorkspaceContext(true) },
-            onAttachSummary = {
+            initialTab = workspaceSheetInitialTab,
+            onRefresh = onRefreshWorkspaceContext,
+            onAttachDiffSummary = {
                 val snippet = onFormatContextInjection("git_diff")
                 if (snippet.isNotBlank()) {
                     pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to snippet
                 }
             },
-            onDismiss = { showDiffSheet = false },
-        )
-    }
-    if (showNvimSheet && wc != null) {
-        NvimContextSheet(
-            workspaceContext = wc,
-            onRefresh = { onRefreshWorkspaceContext(false) },
-            onInsertSnippet = { kind ->
+            onInsertNvimSnippet = { kind ->
                 val snippet = onFormatContextInjection(kind)
                 if (snippet.isNotBlank()) {
                     pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to snippet
                 }
             },
             onOpenInNvim = onOpenInNvim,
-            onDismiss = { showNvimSheet = false },
+            onDismiss = { showWorkspaceSheet = false },
+        )
+    }
+
+    if (showAttachmentsSheet) {
+        SessionAttachmentsSheet(
+            attachments = sessionAttachments,
+            fetchedMediaPaths = fetchedMediaPaths,
+            onLocate = { entry ->
+                showAttachmentsSheet = false
+                val seq = (jumpToAttachmentRequest?.first ?: 0) + 1
+                jumpToAttachmentRequest = Triple(seq, entry.turnIndex, entry.media.mediaId)
+            },
+            onOpenMedia = { media ->
+                showAttachmentsSheet = false
+                when (media.kind.lowercase()) {
+                    "image" -> {
+                        onRequestMedia(media)
+                        lightboxMedia = media
+                    }
+                    "video" -> {
+                        onRequestMedia(media)
+                        videoPlayerMedia = media
+                    }
+                    "audio" -> {
+                        onRequestMedia(media)
+                        val seq = (jumpToAttachmentRequest?.first ?: 0) + 1
+                        val idx = sessionAttachments.firstOrNull { it.media.mediaId == media.mediaId }?.turnIndex ?: 0
+                        jumpToAttachmentRequest = Triple(seq, idx, media.mediaId)
+                    }
+                    else -> onOpenFile(media)
+                }
+            },
+            onDismiss = { showAttachmentsSheet = false },
         )
     }
 }
@@ -1186,8 +1247,13 @@ private fun SessionAdaptiveHeader(
     canHandover: Boolean = false,
     onToggleExpanded: () -> Unit,
     onBack: () -> Unit,
+    workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
+    turnStartedMs: Long? = null,
+    onOpenWorkspaceSheet: (() -> Unit)? = null,
     onOpenOverflow: () -> Unit,
     onDismissOverflow: () -> Unit,
+    attachmentCount: Int = 0,
+    onOpenAttachments: (() -> Unit)? = null,
     onRefreshMessages: () -> Unit,
     onOpenModelPicker: (() -> Unit)? = null,
     modelPickerLabel: String = "切换模型 (/model)",
@@ -1236,6 +1302,14 @@ private fun SessionAdaptiveHeader(
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (onOpenWorkspaceSheet != null) {
+                    HeaderWorkspacePill(
+                        workspaceContext = workspaceContext,
+                        turnStartedMs = turnStartedMs,
+                        onClick = onOpenWorkspaceSheet,
                     )
                 }
 
@@ -1293,6 +1367,20 @@ private fun SessionAdaptiveHeader(
                             )
                         }
                         if (structuredHistory) {
+                            if (onOpenAttachments != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (attachmentCount > 0) "查看会话附件 ($attachmentCount)" else "查看会话附件",
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenAttachments()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("同步消息历史") },
                                 leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
@@ -1407,25 +1495,104 @@ private fun ScrollToBottomButton(
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "scroll_to_bottom_scale",
+    )
+    val arrowOffsetY by animateDpAsState(
+        targetValue = if (pressed) 2.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "scroll_to_bottom_arrow_offset",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (pressed) 0.dp else 2.dp,
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_elevation",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            pressed && hasLiveActivity -> MaterialTheme.colorScheme.primary
+            pressed || hasLiveActivity -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_container_color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            pressed && hasLiveActivity -> MaterialTheme.colorScheme.onPrimary
+            pressed || hasLiveActivity -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_content_color",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (pressed || hasLiveActivity) MaterialTheme.colorScheme.primary else extras.hairline,
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_border_color",
+    )
+
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .testTag("scroll_to_bottom_button")
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "回到底部",
+                onClick = {
+                    if (!hapticFiredOnPress) {
+                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    }
+                    hapticFiredOnPress = false
+                    onClick()
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            onClick = onClick,
             shape = CircleShape,
-            color = if (hasLiveActivity) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (hasLiveActivity) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 1.dp,
-            border = BorderStroke(0.5.dp, if (hasLiveActivity) MaterialTheme.colorScheme.primary else extras.hairline),
-            modifier = Modifier.size(40.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = elevation,
+            border = BorderStroke(
+                width = if (pressed) 1.25.dp else if (hasLiveActivity) 0.75.dp else 0.5.dp,
+                color = borderColor,
+            ),
+            modifier = Modifier
+                .size(42.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .indication(interactionSource, ripple(bounded = true)),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,
                     contentDescription = "回到底部",
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .offset(y = arrowOffsetY),
                 )
             }
         }
@@ -1434,14 +1601,49 @@ private fun ScrollToBottomButton(
 
 private suspend fun scrollToListEnd(listState: LazyListState, lastIndex: Int) {
     if (lastIndex < 0) return
-    listState.scrollToItem(lastIndex)
-    val updated = listState.layoutInfo
-    val lastInfo = updated.visibleItemsInfo.lastOrNull()
-    if (lastInfo != null && lastInfo.index == lastIndex) {
-        val gap = (lastInfo.offset + lastInfo.size) - updated.viewportEndOffset
-        if (gap > 0) {
-            listState.scrollBy(gap.toFloat())
+    val alreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == lastIndex }
+    if (!alreadyVisible) {
+        listState.scrollToItem(lastIndex)
+    }
+    repeat(3) {
+        if (!listState.canScrollForward) return
+        val updated = listState.layoutInfo
+        val lastInfo = updated.visibleItemsInfo.lastOrNull() ?: return
+        if (lastInfo.index != lastIndex) {
+            listState.scrollToItem(lastIndex)
+            return@repeat
         }
+        val gap = (lastInfo.offset + lastInfo.size + updated.afterContentPadding) - updated.viewportEndOffset
+        if (gap <= 1) return
+        listState.scrollBy(gap.toFloat())
+    }
+}
+
+private suspend fun smoothScrollToListEnd(listState: LazyListState, lastIndex: Int) {
+    if (lastIndex < 0) return
+    val visibleNow = listState.layoutInfo.visibleItemsInfo.any { it.index == lastIndex }
+    if (!visibleNow) {
+        val firstVisible = listState.firstVisibleItemIndex
+        if (lastIndex - firstVisible > 4) {
+            listState.scrollToItem((lastIndex - 3).coerceAtLeast(0))
+        }
+        listState.animateScrollToItem(lastIndex)
+    }
+    repeat(3) { pass ->
+        if (!listState.canScrollForward) return
+        val updated = listState.layoutInfo
+        val lastInfo = updated.visibleItemsInfo.lastOrNull() ?: return
+        if (lastInfo.index != lastIndex) {
+            listState.animateScrollToItem(lastIndex)
+            return@repeat
+        }
+        val gap = (lastInfo.offset + lastInfo.size + updated.afterContentPadding) - updated.viewportEndOffset
+        if (gap <= 1) return
+        val duration = if (pass == 0) 220 else 140
+        listState.animateScrollBy(
+            gap.toFloat(),
+            animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
+        )
     }
 }
 
@@ -1565,8 +1767,10 @@ private fun ChatView(
     onLoadOlder: () -> Unit = {},
     modifier: Modifier = Modifier,
     scrollToBottomSignal: Int = 0,
+    precomputedTurns: List<ChatTurn>? = null,
+    jumpToAttachmentRequest: Triple<Int, Int, String>? = null,
 ) {
-    val turns = remember(messages, decodeParts) {
+    val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
     }
 
@@ -1662,53 +1866,155 @@ private fun ChatView(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val showJumpToBottom by remember {
-        derivedStateOf { listState.canScrollForward }
-    }
     var followBottom by remember { mutableStateOf(true) }
+    val showJumpToBottom by remember {
+        derivedStateOf { !followBottom && listState.canScrollForward }
+    }
+    var programmaticScrolling by remember { mutableStateOf(false) }
+    var programmaticScrollJob by remember { mutableStateOf<Job?>(null) }
     val mergeStreamingIntoLastTurn = streamingDraft.active &&
         optimisticUserMessages.isEmpty() &&
         turns.lastOrNull() is ChatTurn.Assistant
     val showStandaloneStreaming = streamingDraft.active && !mergeStreamingIntoLastTurn
     val totalItems = turns.size + optimisticUserMessages.size + if (showStandaloneStreaming) 1 else 0
 
-    fun isAtBottomPx(): Boolean {
+    fun bottomGapPx(): Int {
         val info = listState.layoutInfo
-        if (info.totalItemsCount <= 0) return true
-        val last = info.visibleItemsInfo.lastOrNull() ?: return true
-        return last.index >= info.totalItemsCount - 1 &&
-            (last.offset + last.size) - info.viewportEndOffset <= 48
+        if (info.totalItemsCount <= 0) return 0
+        val last = info.visibleItemsInfo.lastOrNull() ?: return 0
+        if (last.index < info.totalItemsCount - 1) return Int.MAX_VALUE
+        return ((last.offset + last.size + info.afterContentPadding) - info.viewportEndOffset).coerceAtLeast(0)
     }
 
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to isAtBottomPx() }
-            .collect { (scrolling, atBottom) ->
-                if (scrolling && !atBottom) {
-                    followBottom = false
-                } else if (!scrolling && atBottom) {
-                    followBottom = true
+    fun isAtBottomPx(): Boolean = bottomGapPx() <= 48
+
+    val lastTurnGrowthKey = when (val last = turns.lastOrNull()) {
+        is ChatTurn.Assistant -> {
+            val timelineChars = last.timeline.sumOf { step ->
+                when (step) {
+                    is TurnWorkStep.Prose -> step.text.length
+                    is TurnWorkStep.Thinking -> step.text.length
+                    is TurnWorkStep.Note -> step.text.length
+                    is TurnWorkStep.Activity -> step.activity.detailOutput.length +
+                        step.activity.detailDiff.length +
+                        step.activity.statusLabel.length +
+                        if (step.activity.isRunning) 1 else 0
+                    is TurnWorkStep.Question -> step.prompt.question.length +
+                        if (step.prompt.answered) 1 else 0
+                    is TurnWorkStep.Media -> 1
                 }
             }
+            Triple(
+                last.key,
+                last.timeline.size * 31 + last.activities.size * 7 + last.mediaParts.size + last.questions.size,
+                timelineChars + last.textBlocks.sumOf { it.length } + last.thinkingBlocks.sumOf { it.length },
+            )
+        }
+        is ChatTurn.User -> Triple(
+            last.key,
+            last.mediaParts.size,
+            last.textParts.sumOf { it.text.length },
+        )
+        null -> null
+    }
+    val isStreamingActive by rememberUpdatedState(streamingDraft.active)
+
+    LaunchedEffect(listState) {
+        val initialInfo = listState.layoutInfo
+        val initialFirst = initialInfo.visibleItemsInfo.firstOrNull()
+        val initialLast = initialInfo.visibleItemsInfo.lastOrNull()
+        var prevIndex = initialFirst?.index ?: listState.firstVisibleItemIndex
+        var prevOffset = initialFirst?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
+        var prevLastIdx = initialLast?.index ?: -1
+        var prevLastSize = initialLast?.size ?: 0
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val firstVisible = info.visibleItemsInfo.firstOrNull()
+            val idx = firstVisible?.index ?: listState.firstVisibleItemIndex
+            val off = firstVisible?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
+            val scrolling = listState.isScrollInProgress
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val lastIdx = lastVisible?.index ?: -1
+            val lastSize = lastVisible?.size ?: 0
+            val itemCount = info.totalItemsCount
+            val gap = bottomGapPx()
+            val atBottom = gap <= 48
+            listOf(idx, off, if (scrolling) 1 else 0, lastIdx, lastSize, itemCount, gap, if (atBottom) 1 else 0)
+        }.collect { snap ->
+            val idx = snap[0]
+            val off = snap[1]
+            val scrolling = snap[2] == 1
+            val lastIdx = snap[3]
+            val lastSize = snap[4]
+            val itemCount = snap[5]
+            val gap = snap[6]
+            val atBottom = snap[7] == 1
+            val scrolledUp = idx < prevIndex || (idx == prevIndex && off < prevOffset - 4)
+            val lastItemGrew = itemCount > 0 && lastIdx == itemCount - 1 && prevLastIdx == itemCount - 1 && lastSize > prevLastSize
+            prevIndex = idx
+            prevOffset = off
+            prevLastIdx = lastIdx
+            prevLastSize = lastSize
+            if (programmaticScrolling) return@collect
+
+            if ((scrolling || scrolledUp) && !atBottom) {
+                followBottom = false
+                return@collect
+            }
+            if (!scrolling && atBottom) {
+                followBottom = true
+            }
+            if (isStreamingActive && followBottom && !scrolling && !scrolledUp && lastItemGrew && gap > 2) {
+                programmaticScrolling = true
+                try {
+                    scrollToListEnd(listState, itemCount - 1)
+                    withFrameNanos {}
+                    val latestInfo = listState.layoutInfo
+                    val latestFirst = latestInfo.visibleItemsInfo.firstOrNull()
+                    val latestLast = latestInfo.visibleItemsInfo.lastOrNull()
+                    prevIndex = latestFirst?.index ?: listState.firstVisibleItemIndex
+                    prevOffset = latestFirst?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
+                    prevLastIdx = latestLast?.index ?: -1
+                    prevLastSize = latestLast?.size ?: 0
+                } finally {
+                    programmaticScrolling = false
+                }
+            }
+        }
     }
 
-    // Follow the bottom only while the reader is already there. A sent prompt no longer pins the
-    // list to the end: scrolling up to re-read an earlier reply used to be undone one frame later,
-    // which is what made the thread feel stuck to the newest message. The single exception is a
-    // freshly appended user message — the reader just acted, so the answer must not land below the
-    // fold.
+    // Auto-follow newly added items or in-turn content growth while anchored at bottom,
+    // and force-jump when the user submits a new prompt even if they had scrolled up earlier.
     var seenItems by remember { mutableIntStateOf(totalItems) }
-    LaunchedEffect(totalItems, streamingDraft.text.length / 40, streamingDraft.thinking.length / 80) {
+    LaunchedEffect(
+        totalItems,
+        lastTurnGrowthKey,
+        streamingDraft.active,
+        streamingDraft.status,
+        streamingDraft.text.length / 40,
+        streamingDraft.thinking.length / 80,
+    ) {
         if (totalItems <= 0) return@LaunchedEffect
         val appended = totalItems > seenItems
         seenItems = totalItems
         val appendedUserTurn = appended &&
-            (optimisticUserMessages.size > turns.count { it !is ChatTurn.User } ||
-                turns.lastOrNull() is ChatTurn.User)
+            (optimisticUserMessages.isNotEmpty() || turns.lastOrNull() is ChatTurn.User)
         if (appendedUserTurn) {
+            programmaticScrollJob?.cancel()
             followBottom = true
-            scrollToListEnd(listState, totalItems - 1)
-        } else if (followBottom && !listState.isScrollInProgress) {
-            scrollToListEnd(listState, totalItems - 1)
+        }
+        if (appendedUserTurn || (followBottom && !listState.isScrollInProgress)) {
+            programmaticScrolling = true
+            try {
+                scrollToListEnd(listState, totalItems - 1)
+                withFrameNanos {}
+                if (followBottom && !listState.isScrollInProgress && bottomGapPx() > 2) {
+                    scrollToListEnd(listState, totalItems - 1)
+                    withFrameNanos {}
+                }
+            } finally {
+                programmaticScrolling = false
+            }
         }
     }
 
@@ -1723,8 +2029,33 @@ private fun ChatView(
 
     LaunchedEffect(scrollToBottomSignal) {
         if (scrollToBottomSignal > 0 && totalItems > 0) {
+            programmaticScrollJob?.cancel()
             followBottom = true
-            scrollToListEnd(listState, totalItems - 1)
+            programmaticScrolling = true
+            try {
+                scrollToListEnd(listState, totalItems - 1)
+                withFrameNanos {}
+            } finally {
+                programmaticScrolling = false
+            }
+        }
+    }
+
+    var highlightedMediaId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(jumpToAttachmentRequest) {
+        val req = jumpToAttachmentRequest ?: return@LaunchedEffect
+        val (_, turnIndex, mediaId) = req
+        if (turns.isEmpty()) return@LaunchedEffect
+        followBottom = false
+        val targetIndex = turnIndex.coerceIn(0, turns.lastIndex)
+        listState.animateScrollToItem(targetIndex)
+        if (mediaId.isNotBlank()) {
+            highlightedMediaId = mediaId
+            delay(2_000L)
+            if (highlightedMediaId == mediaId) {
+                highlightedMediaId = null
+            }
         }
     }
 
@@ -1769,6 +2100,7 @@ private fun ChatView(
                                 parts = turn.textParts + turn.mediaParts,
                                 fetchedMediaPaths = fetchedMediaPaths,
                                 mediaDownloadProgress = mediaDownloadProgress,
+                                highlightedMediaId = highlightedMediaId,
                                 onLongPressText = { text -> bubbleMenuText = text },
                                 onAutoFetchMedia = onAutoFetchMedia,
                                 onOpenImage = onOpenImage,
@@ -1793,6 +2125,7 @@ private fun ChatView(
                                 onLongPressTurn = { target -> assistantMenuTarget = target },
                                 fetchedMediaPaths = fetchedMediaPaths,
                                 mediaDownloadProgress = mediaDownloadProgress,
+                                highlightedMediaId = highlightedMediaId,
                                 onCopyText = onCopyText,
                                 onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
                                 onAutoFetchMedia = onAutoFetchMedia,
@@ -1833,16 +2166,29 @@ private fun ChatView(
             }
         }
 
-        if (showJumpToBottom && totalItems > 0) {
+        AnimatedVisibility(
+            visible = showJumpToBottom && totalItems > 0,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(12.dp),
+        ) {
             ScrollToBottomButton(
                 hasLiveActivity = streamingDraft.active,
                 onClick = {
+                    programmaticScrollJob?.cancel()
                     followBottom = true
-                    scope.launch { scrollToListEnd(listState, totalItems - 1) }
+                    programmaticScrollJob = scope.launch {
+                        programmaticScrolling = true
+                        try {
+                            smoothScrollToListEnd(listState, totalItems - 1)
+                            withFrameNanos {}
+                        } finally {
+                            programmaticScrolling = false
+                        }
+                    }
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp),
             )
         }
     }
@@ -2018,6 +2364,7 @@ private fun ModernAssistantTurn(
     onLongPressTurn: (AssistantTurnMenuTarget) -> Unit = {},
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String) -> Unit,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
@@ -2043,6 +2390,7 @@ private fun ModernAssistantTurn(
     // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
     // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
     val hasVisibleQuestions = turn.questions.any { it.answered || !answeredByDock }
+    val hasTimelineMedia = turn.timeline.any { it is TurnWorkStep.Media }
     val hasWorkLog = turn.timeline.any { it !is TurnWorkStep.Prose && it !is TurnWorkStep.Question } ||
         hasVisibleQuestions ||
         turn.thinkingBlocks.isNotEmpty() ||
@@ -2145,6 +2493,29 @@ private fun ModernAssistantTurn(
                         },
                     )
                 },
+                renderMedia = { media ->
+                    val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+                    Box(
+                        modifier = if (isHighlighted) {
+                            Modifier
+                                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                                .padding(2.dp)
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        MediaPartCard(
+                            media = media,
+                            resolvedPath = fetchedMediaPaths[media.mediaId],
+                            downloadProgress = mediaDownloadProgress[media.mediaId],
+                            onAutoFetch = { onAutoFetchMedia(media) },
+                            onOpenImage = { onOpenImage(media) },
+                            onOpenVideo = { onOpenVideo(media) },
+                            onOpenFile = { onOpenFile(media) },
+                            onCancelFileDownload = { onCancelFileDownload(media.mediaId) },
+                        )
+                    }
+                },
             )
         }
 
@@ -2183,17 +2554,30 @@ private fun ModernAssistantTurn(
                 }
         }
 
-        turn.mediaParts.forEach { media ->
-            MediaPartCard(
-                media = media,
-                resolvedPath = fetchedMediaPaths[media.mediaId],
-                downloadProgress = mediaDownloadProgress[media.mediaId],
-                onAutoFetch = { onAutoFetchMedia(media) },
-                onOpenImage = { onOpenImage(media) },
-                onOpenVideo = { onOpenVideo(media) },
-                onOpenFile = { onOpenFile(media) },
-                onCancelFileDownload = { onCancelFileDownload(media.mediaId) },
-            )
+        if (!hasTimelineMedia) {
+            turn.mediaParts.forEach { media ->
+                val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+                Box(
+                    modifier = if (isHighlighted) {
+                        Modifier
+                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                            .padding(2.dp)
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    MediaPartCard(
+                        media = media,
+                        resolvedPath = fetchedMediaPaths[media.mediaId],
+                        downloadProgress = mediaDownloadProgress[media.mediaId],
+                        onAutoFetch = { onAutoFetchMedia(media) },
+                        onOpenImage = { onOpenImage(media) },
+                        onOpenVideo = { onOpenVideo(media) },
+                        onOpenFile = { onOpenFile(media) },
+                        onCancelFileDownload = { onCancelFileDownload(media.mediaId) },
+                    )
+                }
+            }
         }
 
         if (liveDraft == null && plainText.isNotBlank()) {
@@ -2855,6 +3239,7 @@ private fun UserPromptTurn(
     parts: List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    highlightedMediaId: String? = null,
     onLongPressText: (String) -> Unit,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
@@ -2874,7 +3259,20 @@ private fun UserPromptTurn(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         mediaParts.forEach { media ->
-            Box(modifier = Modifier.widthIn(max = 280.dp)) {
+            val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .then(
+                        if (isHighlighted) {
+                            Modifier
+                                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                                .padding(2.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
                 MediaPartCard(
                     media = media,
                     resolvedPath = fetchedMediaPaths[media.mediaId],
@@ -3789,6 +4187,228 @@ private fun MediaPartCard(
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp)),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionAttachmentsSheet(
+    attachments: List<SessionAttachmentEntry>,
+    fetchedMediaPaths: Map<String, String>,
+    onLocate: (SessionAttachmentEntry) -> Unit,
+    onOpenMedia: (UiPart.Media) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var filterKind by remember { mutableStateOf("all") }
+    val reversed = remember(attachments) { attachments.asReversed() }
+    val filtered = remember(reversed, filterKind) {
+        when (filterKind) {
+            "all" -> reversed
+            "image" -> reversed.filter { it.media.kind.equals("image", ignoreCase = true) }
+            "video" -> reversed.filter { it.media.kind.equals("video", ignoreCase = true) }
+            "audio" -> reversed.filter { it.media.kind.equals("audio", ignoreCase = true) }
+            else -> reversed.filter {
+                val k = it.media.kind.lowercase()
+                k != "image" && k != "video" && k != "audio"
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "会话附件 (${attachments.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                }
+            }
+
+            if (attachments.isNotEmpty()) {
+                val filterOptions = listOf(
+                    "all" to "全部",
+                    "image" to "图片",
+                    "video" to "视频",
+                    "audio" to "音频",
+                    "file" to "文件",
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(filterOptions, key = { it.first }) { (key, label) ->
+                        FilterChip(
+                            selected = filterKind == key,
+                            onClick = { filterKind = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (attachments.isEmpty()) "当前已加载的对话中暂无附件" else "该分类下暂无附件",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(
+                        filtered,
+                        key = { idx, e -> "${e.turnKey}-${e.media.mediaId}-$idx" },
+                    ) { _, entry ->
+                        val media = entry.media
+                        val isImage = media.kind.equals("image", ignoreCase = true)
+                        val isVideo = media.kind.equals("video", ignoreCase = true)
+                        val isAudio = media.kind.equals("audio", ignoreCase = true)
+                        val icon = when {
+                            isImage -> Icons.Rounded.Image
+                            isVideo -> Icons.Rounded.Videocam
+                            isAudio -> Icons.Rounded.AudioFile
+                            isApkMedia(media.mimeType, media.name) -> Icons.Rounded.ArrowDownward
+                            else -> Icons.Rounded.Description
+                        }
+                        val thumbPath = fetchedMediaPaths[media.mediaId]
+                        val thumbBmp by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            thumbPath,
+                            media.localUri,
+                            media.thumbnailB64,
+                            isImage,
+                        ) {
+                            value = if (isImage) {
+                                withContext(Dispatchers.IO) {
+                                    decodeMediaBitmap(thumbPath, media.localUri, media.thumbnailB64, maxDim = 256)
+                                }
+                            } else {
+                                null
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onLocate(entry) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (thumbBmp != null) {
+                                            Image(
+                                                bitmap = thumbBmp!!,
+                                                contentDescription = media.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = media.name.ifBlank {
+                                            when {
+                                                isImage -> "图片"
+                                                isVideo -> "视频"
+                                                isAudio -> "语音"
+                                                else -> "文件"
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta = buildList {
+                                        add(entry.senderLabel)
+                                        if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                        if (media.durationMs > 0L) add(formatDuration(media.durationMs))
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (entry.contextExcerpt.isNotBlank()) {
+                                        Text(
+                                            text = entry.contextExcerpt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { onOpenMedia(media) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "打开附件",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -5010,7 +5630,20 @@ private fun SessionComposer(
         } else {
             null
         }
+        val trimmedCmd = payload.trim().lowercase()
+        val isSettingsSlashCmd = pendingApproval == null &&
+            pendingUserInput == null &&
+            pendingAttachments.isEmpty() &&
+            quotedMessage == null &&
+            sessionConfig != null &&
+            trimmedCmd in setOf("/model", "/models", "/thinking", "/settings", "/config")
         when {
+            isSettingsSlashCmd -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                livePtySlashMode = false
+                clearComposer()
+                onOpenSettingsSheet()
+            }
             payload.isNotEmpty() && pendingApproval != null -> {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onRespondApproval(pendingApproval.requestId, "decline", payload)
@@ -5155,13 +5788,6 @@ private fun SessionComposer(
                 }
             }
         }
-
-        SidekickContextBar(
-            workspaceContext = workspaceContext,
-            turnStartedMs = turnStartedMs,
-            onOpenDiff = onOpenDiffSheet,
-            onOpenNvim = onOpenNvimSheet,
-        )
 
         // Composer: one line when idle (field + send), and a bottom action row once the user is
         // typing. The send affordance always sits on the last row so a prompt that grew to four
@@ -5586,20 +6212,57 @@ private fun KeycapChip(
     onClick: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "keycap_scale",
+    )
+
     Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                role = Role.Button,
+                onClick = {
+                    if (!hapticFiredOnPress) {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    hapticFiredOnPress = false
+                    onClick()
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = if (danger) extras.keycapDangerBg else extras.keycapBg,
             border = BorderStroke(
-                width = 1.dp,
-                color = if (danger) MaterialTheme.colorScheme.error.copy(alpha = 0.45f) else extras.keycapBorder,
+                width = if (pressed) 1.5.dp else 1.dp,
+                color = when {
+                    danger -> MaterialTheme.colorScheme.error.copy(alpha = if (pressed) 0.85f else 0.45f)
+                    pressed -> MaterialTheme.colorScheme.primary
+                    else -> extras.keycapBorder
+                },
             ),
+            modifier = Modifier.graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
         ) {
             Box(
                 modifier = Modifier

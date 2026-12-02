@@ -21,7 +21,7 @@ class RpcClient(
     private val nextId = AtomicLong(0L)
     private val inflight = ConcurrentHashMap<Long, CompletableDeferred<Frame>>()
 
-    suspend fun request(build: (Long) -> Frame): Frame {
+    suspend fun request(timeoutMs: Long = this.timeoutMs, build: (Long) -> Frame): Frame {
         val id = nextId.incrementAndGet()
         val deferred = CompletableDeferred<Frame>()
         inflight[id] = deferred

@@ -137,46 +137,57 @@ class SessionSubscriptionCoordinator @Inject constructor(
         return if (idx >= 0) key.substring(0, idx) to key.substring(idx + 1) else key to ""
     }
 
+    private suspend fun applySubscription(key: String, demand: ContentDemand?) {
+        val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
+        val current = synchronized(mu) { applied[key] }
+        if (current == desired) return
+        val (bridgeId, sid) = splitKey(key)
+        if (bridgeId.isBlank() || sid.isBlank()) return
+        val convId = demand?.convId.orEmpty()
+        val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
+            runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val ok = runCatching {
+            socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
+                Frame(
+                    id = id,
+                    subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq),
+                )
+            }
+        }.isSuccess
+        if (ok) {
+            synchronized(mu) { applied[key] = desired }
+        }
+    }
+
     private suspend fun reconcile(content: Map<String, ContentDemand>, notifyByBridge: Map<String, Set<String>>) {
         val notifyKeys = notifyByBridge.flatMap { (bid, sids) -> sids.map { key(bid, it) } }.toSet()
         val wantedKeys = content.keys + notifyKeys
 
+        // 1. Prioritize active UI content streams so a slow background unsubscribe/notify
+        //    never stalls the chat session the user is staring at.
+        for (key in content.keys) {
+            applySubscription(key, content[key])
+        }
+
+        // 2. Drop obsolete subscriptions quickly.
         val stale = synchronized(mu) { applied.keys.toSet() - wantedKeys }
         for (key in stale) {
             val (bridgeId, sid) = splitKey(key)
             if (sid.isBlank()) continue
             runCatching {
-                socketManager.request(bridgeId) { id ->
+                socketManager.request(bridgeId, timeoutMs = 5_000L) { id ->
                     Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
                 }
             }
             synchronized(mu) { applied.remove(key) }
         }
 
-        for (key in wantedKeys) {
-            val demand = content[key]
-            val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
-            val current = synchronized(mu) { applied[key] }
-            if (current == desired) continue
-            val (bridgeId, sid) = splitKey(key)
-            if (bridgeId.isBlank() || sid.isBlank()) continue
-            val convId = demand?.convId.orEmpty()
-            val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
-                runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val ok = runCatching {
-                socketManager.request(bridgeId) { id ->
-                    Frame(
-                        id = id,
-                        subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq),
-                    )
-                }
-            }.isSuccess
-            if (ok) {
-                synchronized(mu) { applied[key] = desired }
-            }
+        // 3. Apply remaining background notify-only listeners.
+        for (key in notifyKeys - content.keys) {
+            applySubscription(key, null)
         }
     }
 }

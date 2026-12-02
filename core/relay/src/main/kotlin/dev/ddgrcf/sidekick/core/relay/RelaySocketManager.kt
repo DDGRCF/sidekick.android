@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -37,6 +39,8 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 enum class ConnectionState {
@@ -88,8 +92,11 @@ class RelaySocketManager(
     private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val noiseSessions = ConcurrentHashMap<String, NoiseSession>()
     private val pendingHandshakes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val handshakeLocks = ConcurrentHashMap<String, Mutex>()
     private val expectedBridgePub = ConcurrentHashMap<String, ByteArray>()
     private val rpcs = ConcurrentHashMap<String, RpcClient>()
+    private val lastRxMs = AtomicLong(0L)
+    private val pongWaiter = AtomicReference<CompletableDeferred<Unit>?>(null)
 
     // Serializes Noise encryption together with the websocket write so nonce
     // allocation order always equals wire order. Noise is an ordered AEAD
@@ -112,9 +119,34 @@ class RelaySocketManager(
         reconnectSignal.tryEmit(Unit)
     }
 
+    internal fun expireLastRxForTest(ageMs: Long = 20_000L) {
+        lastRxMs.set(System.currentTimeMillis() - ageMs)
+    }
+
     fun onAppForeground() {
         if (_connectionState.value != ConnectionState.CONNECTED) {
             reconnectNow(resetActiveSocket = false)
+            return
+        }
+        val ws = activeSocket ?: return
+        val rxBefore = lastRxMs.get()
+        if (rxBefore > 0L && System.currentTimeMillis() - rxBefore < 15_000L) {
+            return
+        }
+        val waiter = CompletableDeferred<Unit>()
+        pongWaiter.getAndSet(waiter)?.cancel()
+        val sent = runCatching { ws.send("""{"ping":true}""") }.getOrDefault(false)
+        if (!sent) {
+            pongWaiter.compareAndSet(waiter, null)
+            reconnectNow(resetActiveSocket = true)
+            return
+        }
+        prewarmScope.launch {
+            val got = withTimeoutOrNull(3_000L) { waiter.await() }
+            pongWaiter.compareAndSet(waiter, null)
+            if (got == null && activeSocket === ws && lastRxMs.get() == rxBefore) {
+                reconnectNow(resetActiveSocket = true)
+            }
         }
     }
 
@@ -163,6 +195,7 @@ class RelaySocketManager(
     }
 
     private fun clearSessions() {
+        pongWaiter.getAndSet(null)?.cancel()
         noiseSessions.values.forEach { it.close() }
         noiseSessions.clear()
         pendingHandshakes.values.forEach { it.cancel() }
@@ -181,15 +214,18 @@ class RelaySocketManager(
 
         val ws = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                lastRxMs.set(System.currentTimeMillis())
                 val hs = json.encodeToString(L1Handshake(device_id = deviceId, kind = "phone", protocol_version = 1))
                 webSocket.send(hs)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                lastRxMs.set(System.currentTimeMillis())
                 handleControlText(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                lastRxMs.set(System.currentTimeMillis())
                 handleBinary(bytes.toByteArray())
             }
 
@@ -220,6 +256,10 @@ class RelaySocketManager(
     private fun handleControlText(text: String) {
         runCatching {
             val msg = json.decodeFromString<ControlTextMsg>(text)
+            if (msg.pong) {
+                pongWaiter.getAndSet(null)?.complete(Unit)
+                return
+            }
             if (msg.ok) {
                 _connectionState.value = ConnectionState.CONNECTED
                 val bridgeList = msg.paired_devices.filter { it.kind == "bridge" }
@@ -273,6 +313,17 @@ class RelaySocketManager(
         rpcs.remove(bridgeId)?.failAll(IllegalStateException(reason))
     }
 
+    fun disconnectPeer(bridgeId: String) {
+        failPeer(bridgeId, "bridge unpaired")
+        expectedBridgePub.remove(bridgeId)
+    }
+
+    fun removeBridge(bridgeId: String) {
+        failPeer(bridgeId, "bridge removed")
+        expectedBridgePub.remove(bridgeId)
+        _bridges.value = _bridges.value.filterNot { it.id == bridgeId }
+    }
+
     private fun handleBinary(raw: ByteArray) {
         if (raw.size < 17) return
         val bb = ByteBuffer.wrap(raw, 0, 16)
@@ -292,7 +343,9 @@ class RelaySocketManager(
                         onHandshakeComplete(bridgeId, sess, pkt[0] == NoisePackets.TYPE_XX_PSK3)
                     }
                 } catch (e: Throwable) {
-                    noiseSessions.remove(bridgeId)?.close()
+                    if (noiseSessions.remove(bridgeId, sess)) {
+                        sess.close()
+                    }
                     pendingHandshakes.remove(bridgeId)?.completeExceptionally(e)
                 }
             }
@@ -323,9 +376,18 @@ class RelaySocketManager(
         val remoteStatic = sess.remoteStatic ?: ByteArray(0)
         val expected = expectedBridgePub.remove(bridgeId)
         if (expected != null && !remoteStatic.contentEquals(expected)) {
-            noiseSessions.remove(bridgeId)?.close()
+            if (noiseSessions.remove(bridgeId, sess)) {
+                sess.close()
+            }
             _pinMismatches.tryEmit(bridgeId)
             pendingHandshakes.remove(bridgeId)?.completeExceptionally(PinMismatchException(bridgeId))
+            return
+        }
+        if (!isXX && expected != null) {
+            // Pin was already validated against SecretStore before sending m1.
+            // Complete synchronously on the WebSocket reader thread to avoid an
+            // extra dispatch race before queued RPCs start sending.
+            pendingHandshakes.remove(bridgeId)?.complete(Unit)
             return
         }
         CoroutineScope(Dispatchers.IO).launch {
@@ -334,7 +396,9 @@ class RelaySocketManager(
             } else {
                 val pinned = secretStore.getPeerPin(bridgeId)
                 if (pinned == null || !pinned.contentEquals(remoteStatic)) {
-                    noiseSessions.remove(bridgeId)?.close()
+                    if (noiseSessions.remove(bridgeId, sess)) {
+                        sess.close()
+                    }
                     _pinMismatches.tryEmit(bridgeId)
                     pendingHandshakes.remove(bridgeId)?.completeExceptionally(PinMismatchException(bridgeId))
                     return@launch
@@ -367,33 +431,61 @@ class RelaySocketManager(
 
     suspend fun ensureSession(bridgeId: String) {
         val existing = noiseSessions[bridgeId]
-        if (existing != null && existing.isReady) return
+        if (existing != null && existing.isReady && !pendingHandshakes.containsKey(bridgeId)) return
 
-        val pending = pendingHandshakes[bridgeId]
-        if (pending != null) {
-            withTimeout(15_000L) { pending.await() }
-            return
+        val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
+        var initiatedSess: NoiseSession? = null
+        val ready = lock.withLock {
+            val cur = noiseSessions[bridgeId]
+            if (cur != null && cur.isReady && !pendingHandshakes.containsKey(bridgeId)) {
+                return
+            }
+            pendingHandshakes[bridgeId]?.let { return@withLock it }
+
+            if (activeSocket == null) {
+                error("relay websocket offline")
+            }
+            val pinned = secretStore.getPeerPin(bridgeId)
+                ?: throw IllegalStateException("Bridge $bridgeId is not paired yet")
+            expectedBridgePub[bridgeId] = pinned
+            val kp = secretStore.ensureNoiseKeyPair()
+            val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
+            val createdReady = CompletableDeferred<Unit>()
+            noiseSessions[bridgeId] = sess
+            pendingHandshakes[bridgeId] = createdReady
+            try {
+                val (m1, _) = sess.writeHandshake()
+                sendBinary(bridgeId, m1)
+            } catch (t: Throwable) {
+                pendingHandshakes.remove(bridgeId, createdReady)
+                if (noiseSessions.remove(bridgeId, sess)) {
+                    sess.close()
+                }
+                throw t
+            }
+            initiatedSess = sess
+            createdReady
         }
 
-        val pinned = secretStore.getPeerPin(bridgeId)
-            ?: throw IllegalStateException("Bridge $bridgeId is not paired yet")
-        expectedBridgePub[bridgeId] = pinned
-        val kp = secretStore.ensureNoiseKeyPair()
-        val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
-        val ready = CompletableDeferred<Unit>()
-        noiseSessions[bridgeId] = sess
-        pendingHandshakes[bridgeId] = ready
-        val (m1, _) = sess.writeHandshake()
-        sendBinary(bridgeId, m1)
-        withTimeout(15_000L) { ready.await() }
+        try {
+            withTimeout(15_000L) { ready.await() }
+        } catch (t: Throwable) {
+            if (initiatedSess != null) {
+                pendingHandshakes.remove(bridgeId, ready)
+                if (noiseSessions.remove(bridgeId, initiatedSess)) {
+                    initiatedSess.close()
+                }
+            }
+            throw t
+        }
     }
 
-    suspend fun request(bridgeId: String, build: (Long) -> Frame): Frame {
+    suspend fun request(bridgeId: String, timeoutMs: Long = 60_000L, build: (Long) -> Frame): Frame {
         ensureSession(bridgeId)
         val rpc = rpcs.getOrPut(bridgeId) {
             RpcClient(60_000L) { frame -> sendFrame(bridgeId, frame) }
         }
-        return rpc.request(build)
+        return rpc.request(timeoutMs, build)
     }
 
     suspend fun sendFrame(bridgeId: String, frame: Frame) {
@@ -445,6 +537,7 @@ class RelaySocketManager(
     @Serializable
     private data class ControlTextMsg(
         val ok: Boolean = false,
+        val pong: Boolean = false,
         val paired_devices: List<RelayDevice> = emptyList(),
         val event: String = "",
         val device_id: String = "",

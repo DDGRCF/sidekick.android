@@ -15,6 +15,8 @@ import dev.ddgrcf.sidekick.proto.v1.MediaKind
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.UploadMediaRequest
 import dev.ddgrcf.sidekick.proto.v1.UploadMediaResponse
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -398,5 +401,179 @@ class RelaySocketAndApiIntegrationTest {
         System.arraycopy(peerUuidBytes, 0, out, 0, 16)
         System.arraycopy(payload, 0, out, 16, payload.size)
         return out.toByteString()
+    }
+
+    @Test
+    fun concurrentRequestsSingleFlightKKHandshake() = runBlocking {
+        val bridgeId = UUID.randomUUID().toString()
+        val phoneId = UUID.randomUUID().toString()
+        val bridgeKp = NoiseSession.generateKeyPair()
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = testStore(storeScope)
+        val phoneKp = store.ensureNoiseKeyPair()
+        val bridgePubB64 = Base64.getEncoder().encodeToString(bridgeKp.publicKey)
+
+        val kkCount = AtomicInteger(0)
+        var serverSession: NoiseSession? = null
+        var serverSocket: WebSocket? = null
+
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        serverSocket = webSocket
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        webSocket.send(
+                            """{"ok":true,"paired_devices":[{"id":"$bridgeId","kind":"bridge","name":"ws-bridge","pubkey":"$bridgePubB64","online":true}]}""",
+                        )
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        val raw = bytes.toByteArray()
+                        val peerBytes = raw.copyOfRange(0, 16)
+                        val pkt = raw.copyOfRange(16, raw.size)
+                        when (pkt[0]) {
+                            NoisePackets.TYPE_KK -> {
+                                kkCount.incrementAndGet()
+                                val sess = NoiseSession.kk(
+                                    initiator = false,
+                                    staticKey = bridgeKp,
+                                    peerStatic = phoneKp.publicKey,
+                                )
+                                serverSession = sess
+                                val (_, fin) = sess.readHandshake(pkt)
+                                if (!fin) {
+                                    val (reply, _) = sess.writeHandshake()
+                                    webSocket.send(wrapWithPeer(peerBytes, reply))
+                                }
+                            }
+                            NoisePackets.TYPE_TRANSPORT -> {
+                                val sess = serverSession!!
+                                val pt = sess.decryptChunk(pkt) ?: return
+                                val req = FrameCodec.decode(pt)!!
+                                val resp = Frame(
+                                    id = 900L + req.id,
+                                    reply_to = req.id,
+                                    sessions = dev.ddgrcf.sidekick.proto.v1.ListSessionsResponse(
+                                        sessions = listOf(Session(id = "s-${req.id}", tool = "codex", live = true)),
+                                    ),
+                                )
+                                sess.encryptFrame(FrameCodec.encode(resp)).forEach { chunk ->
+                                    webSocket.send(wrapWithPeer(peerBytes, chunk))
+                                }
+                            }
+                        }
+                    }
+                },
+            ),
+        )
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        store.updateRelayUrl(baseUrl)
+        store.pinPeer(bridgeId, bridgeKp.publicKey)
+        store.updateTokens("tok-valid", System.currentTimeMillis() + 3_600_000L, "rt-valid", "user-1", phoneId)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val wsClient = OkHttpClient()
+        val tm = TokenManager(RelayApi(wsClient), store)
+        val mgr = RelaySocketManager(wsClient, tm, store)
+        // Skip L1 prewarm race by pinning first, then firing 6 concurrent requests once CONNECTED.
+        mgr.start(managerScope)
+
+        try {
+            withTimeout(15_000L) {
+                mgr.connectionState.first { it == ConnectionState.CONNECTED }
+                val results = (1..6).map {
+                    async {
+                        mgr.request(bridgeId) { id ->
+                            Frame(id = id, list_sessions = dev.ddgrcf.sidekick.proto.v1.ListSessionsRequest())
+                        }
+                    }
+                }.awaitAll()
+                assertEquals(6, results.size)
+                assertTrue(results.all { it.sessions?.sessions?.size == 1 })
+                assertEquals(1, kkCount.get())
+            }
+        } finally {
+            mgr.stop()
+            serverSocket?.close(1000, "done")
+            managerScope.cancel()
+            storeScope.cancel()
+            wsClient.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test
+    fun foregroundStaleSocketWithoutPongTriggersReconnect() = runBlocking {
+        val bridgeId = UUID.randomUUID().toString()
+        val phoneId = UUID.randomUUID().toString()
+        val bridgeKp = NoiseSession.generateKeyPair()
+        val bridgePubB64 = Base64.getEncoder().encodeToString(bridgeKp.publicKey)
+        val pingCount = AtomicInteger(0)
+        val connectCount = AtomicInteger(0)
+        val serverSockets = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
+
+        fun enqueueWs(respondPong: Boolean) {
+            server.enqueue(
+                MockResponse().withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSockets.add(webSocket)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            if (text.contains(""""ping":true""")) {
+                                pingCount.incrementAndGet()
+                                if (respondPong) {
+                                    webSocket.send("""{"pong":true}""")
+                                }
+                            } else {
+                                connectCount.incrementAndGet()
+                                webSocket.send(
+                                    """{"ok":true,"paired_devices":[{"id":"$bridgeId","kind":"bridge","name":"ws-bridge","pubkey":"$bridgePubB64","online":true}]}""",
+                                )
+                            }
+                        }
+                    },
+                ),
+            )
+        }
+        // First connection ignores ping (simulating half-open NAT socket); reconnect upgrades to second socket.
+        enqueueWs(respondPong = false)
+        enqueueWs(respondPong = true)
+
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = testStore(storeScope)
+        val baseUrl = server.url("").toString().trimEnd('/')
+        store.updateRelayUrl(baseUrl)
+        store.updateTokens("tok-valid", System.currentTimeMillis() + 3_600_000L, "rt-valid", "user-1", phoneId)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val wsClient = OkHttpClient()
+        val tm = TokenManager(RelayApi(wsClient), store)
+        val mgr = RelaySocketManager(wsClient, tm, store)
+        mgr.start(managerScope)
+
+        try {
+            withTimeout(15_000L) {
+                mgr.connectionState.first { it == ConnectionState.CONNECTED }
+                mgr.expireLastRxForTest()
+                mgr.onAppForeground()
+                while (connectCount.get() < 2) {
+                    kotlinx.coroutines.delay(100L)
+                }
+                assertTrue(pingCount.get() >= 1)
+                assertTrue(connectCount.get() >= 2)
+            }
+        } finally {
+            mgr.stop()
+            serverSockets.forEach { runCatching { it.close(1000, "done") } }
+            managerScope.cancel()
+            storeScope.cancel()
+            wsClient.dispatcher.executorService.shutdown()
+            wsClient.connectionPool.evictAll()
+        }
     }
 }

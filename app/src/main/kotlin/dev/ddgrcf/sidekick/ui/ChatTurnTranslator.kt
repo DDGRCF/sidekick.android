@@ -67,7 +67,17 @@ sealed interface TurnWorkStep {
     data class Note(val text: String) : TurnWorkStep
     data class Activity(val activity: TranslatedToolActivity) : TurnWorkStep
     data class Question(val prompt: ChatQuestionPrompt) : TurnWorkStep
+    data class Media(val media: UiPart.Media) : TurnWorkStep
 }
+
+data class SessionAttachmentEntry(
+    val turnIndex: Int,
+    val turnKey: String,
+    val senderLabel: String,
+    val isUser: Boolean,
+    val media: UiPart.Media,
+    val contextExcerpt: String,
+)
 
 sealed interface ChatTurn {
     val key: String
@@ -214,6 +224,7 @@ fun groupMessagesIntoChatTurns(
                         timeline += TurnWorkStep.Prose(t)
                     }
                 }
+                is UiPart.Media -> timeline += TurnWorkStep.Media(entry)
             }
         }
         for (oa in orphanActivities) {
@@ -329,12 +340,68 @@ fun groupMessagesIntoChatTurns(
                         rawOrder += UiPart.Text(t)
                     }
                 }
-                is UiPart.Media -> pendingMedia += p
+                is UiPart.Media -> {
+                    pendingMedia += p
+                    rawOrder += p
+                }
             }
         }
     }
     flushAssistant(isFinalTurn = true)
     return turns
+}
+
+private fun attachmentExcerpt(raw: String, maxChars: Int = 48): String {
+    val compact = raw.replace(Regex("\\s+"), " ").trim()
+    if (compact.length <= maxChars) return compact
+    return compact.take(maxChars - 1).trimEnd() + "…"
+}
+
+fun collectSessionAttachments(
+    turns: List<ChatTurn>,
+    fallbackAssistantLabel: String = "Agent",
+): List<SessionAttachmentEntry> {
+    val out = mutableListOf<SessionAttachmentEntry>()
+    turns.forEachIndexed { turnIndex, turn ->
+        when (turn) {
+            is ChatTurn.User -> {
+                if (turn.mediaParts.isEmpty()) return@forEachIndexed
+                val excerpt = attachmentExcerpt(turn.textParts.firstOrNull { it.text.isNotBlank() }?.text.orEmpty())
+                turn.mediaParts.forEach { media ->
+                    out += SessionAttachmentEntry(
+                        turnIndex = turnIndex,
+                        turnKey = turn.key,
+                        senderLabel = "我",
+                        isUser = true,
+                        media = media,
+                        contextExcerpt = excerpt,
+                    )
+                }
+            }
+            is ChatTurn.Assistant -> {
+                val timelineMedia = turn.timeline.mapNotNull { (it as? TurnWorkStep.Media)?.media }
+                val rawMedia = if (timelineMedia.isNotEmpty()) timelineMedia else turn.mediaParts
+                if (rawMedia.isEmpty()) return@forEachIndexed
+                val sender = turn.model?.takeIf { it.isNotBlank() } ?: fallbackAssistantLabel
+                val excerpt = attachmentExcerpt(turn.textBlocks.firstOrNull { it.isNotBlank() }.orEmpty())
+                val seenIds = HashSet<String>()
+                rawMedia.forEach { media ->
+                    val dedupKey = media.mediaId.ifBlank { "${media.name}:${media.sizeBytes}" }
+                    if (seenIds.add(dedupKey)) {
+                        out += SessionAttachmentEntry(
+                            turnIndex = turnIndex,
+                            turnKey = turn.key,
+                            senderLabel = sender,
+                            isUser = false,
+                            media = media,
+                            contextExcerpt = excerpt,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    return out
 }
 
 /**
@@ -403,14 +470,20 @@ private fun translateToolActivity(
     }
 
     val kind = classifyToolKind(normName)
-    val verb = when (kind) {
-        ToolActivityKind.COMMAND -> "运行命令"
-        ToolActivityKind.READ -> "读取文件"
-        ToolActivityKind.EDIT -> if (normName.contains("write") || normName.contains("create")) "写入文件" else "修改文件"
-        ToolActivityKind.SEARCH -> if (normName.contains("list") || normName.contains("dir")) "查看目录" else "搜索代码"
-        ToolActivityKind.WEB -> "检索网页"
-        ToolActivityKind.AGENT -> "委派子任务"
-        ToolActivityKind.OTHER -> normName.ifBlank { "工具调用" }
+    val verb = when {
+        normName == "update_steps" -> "推进步骤"
+        normName == "exit_plan_mode" -> "提交计划"
+        normName == "enter_plan_mode" -> "进入规划"
+        normName == "manage_task" -> "后台任务"
+        else -> when (kind) {
+            ToolActivityKind.COMMAND -> "运行命令"
+            ToolActivityKind.READ -> "读取文件"
+            ToolActivityKind.EDIT -> if (normName.contains("write") || normName.contains("create")) "写入文件" else "修改文件"
+            ToolActivityKind.SEARCH -> if (normName.contains("list") || normName.contains("dir")) "查看目录" else "搜索代码"
+            ToolActivityKind.WEB -> "检索网页"
+            ToolActivityKind.AGENT -> "委派子任务"
+            ToolActivityKind.OTHER -> normName.ifBlank { "工具调用" }
+        }
     }
 
     val target = extractToolTarget(kind, normName, obj, call.inputJson)
@@ -571,7 +644,27 @@ private fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Jso
         }
         ToolActivityKind.WEB -> extractStringArg(obj, "query", "url", "Url")
         ToolActivityKind.AGENT -> extractStringArg(obj, "Role", "role", "description", "Prompt")
-        ToolActivityKind.OTHER -> extractStringArg(obj, "toolSummary", "path", "query", "command", "name")
+        ToolActivityKind.OTHER -> when (normName) {
+            "update_steps" -> {
+                val stepArr = obj?.get("steps") as? JsonArray
+                val inProg = stepArr?.firstNotNullOfOrNull { el ->
+                    val sObj = el as? JsonObject ?: return@firstNotNullOfOrNull null
+                    if (extractStringArg(sObj, "status")?.equals("in_progress", ignoreCase = true) == true) {
+                        extractStringArg(sObj, "title")
+                    } else {
+                        null
+                    }
+                }
+                val lastDone = stepArr?.lastOrNull()?.let { el ->
+                    extractStringArg(el as? JsonObject, "title")
+                }
+                inProg ?: lastDone ?: "更新进度"
+            }
+            "exit_plan_mode" -> "开始执行"
+            "enter_plan_mode" -> "分析与设计"
+            "manage_task" -> extractStringArg(obj, "Action", "action") ?: "查看状态"
+            else -> extractStringArg(obj, "toolSummary", "path", "query", "command", "name")
+        }
     }
 
     val cleaned = candidate

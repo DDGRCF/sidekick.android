@@ -6,6 +6,7 @@ import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.ToolActivityKind
 import dev.ddgrcf.sidekick.ui.TurnWorkStep
 import dev.ddgrcf.sidekick.ui.cleanUserPromptText
+import dev.ddgrcf.sidekick.ui.collectSessionAttachments
 import dev.ddgrcf.sidekick.ui.groupMessagesIntoChatTurns
 import dev.ddgrcf.sidekick.ui.sanitizeStreamingDraftText
 import dev.ddgrcf.sidekick.ui.summarizeTurnWorkLog
@@ -166,6 +167,7 @@ class ChatTurnTranslatorTest {
                 is TurnWorkStep.Note -> "note"
                 is TurnWorkStep.Activity -> "activity"
                 is TurnWorkStep.Question -> "question"
+                is TurnWorkStep.Media -> "media"
             }
         }
         assertEquals(
@@ -302,6 +304,7 @@ class PulseAndCurrentActionTest {
                 is TurnWorkStep.Note -> "note"
                 is TurnWorkStep.Activity -> "activity"
                 is TurnWorkStep.Question -> "question"
+                is TurnWorkStep.Media -> "media"
             }
         }
         assertEquals(listOf("prose", "question", "activity", "prose"), kinds)
@@ -424,5 +427,92 @@ class PulseAndCurrentActionTest {
         val secondAsst = turns[2] as ChatTurn.Assistant
         assertFalse(secondAsst.activities[0].isRunning)
         assertTrue(secondAsst.activities[1].isRunning)
+    }
+
+    @Test
+    fun keepsMediaInlineInTimelineAndCollectsSessionAttachmentsWithTurnIndex() {
+        val uImg = UiPart.Media("m-user", "image", "image/png", "shot.png", sizeBytes = 1024L)
+        val aImg = UiPart.Media("m-asst", "image", "image/png", "chart.png", sizeBytes = 2048L)
+        val aVid = UiPart.Media("m-vid", "video", "video/mp4", "clip.mp4", sizeBytes = 4096L)
+        val partsByKey = mapOf(
+            "u1" to listOf(UiPart.Text("看这张截图"), uImg),
+            "a1" to listOf(
+                UiPart.Text("第一段解释"),
+                aImg,
+                UiPart.ToolCall("c1", "run_command", """{"command":"echo ok"}""", "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+            "t1" to listOf(
+                UiPart.ToolResult("c1", "ok", isError = false, truncated = false),
+                aVid,
+            ),
+            "a2" to listOf(UiPart.Text("最后总结")),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", 10L, null),
+                MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", 20L, "claude"),
+                MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", 25L, null),
+                MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", 30L, "claude"),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        assertEquals(2, turns.size)
+        val asst = turns[1] as ChatTurn.Assistant
+        val stepKinds = asst.timeline.map {
+            when (it) {
+                is TurnWorkStep.Prose -> "prose:${it.text}"
+                is TurnWorkStep.Media -> "media:${it.media.mediaId}"
+                is TurnWorkStep.Activity -> "act:${it.activity.callId}"
+                is TurnWorkStep.Thinking -> "think"
+                is TurnWorkStep.Question -> "q"
+                is TurnWorkStep.Note -> "note"
+            }
+        }
+        assertEquals(
+            listOf("prose:第一段解释", "media:m-asst", "act:c1", "media:m-vid", "prose:最后总结"),
+            stepKinds,
+        )
+
+        val entries = collectSessionAttachments(turns, "Claude")
+        assertEquals(3, entries.size)
+        assertEquals(0, entries[0].turnIndex)
+        assertEquals("m-user", entries[0].media.mediaId)
+        assertEquals("我", entries[0].senderLabel)
+        assertEquals(1, entries[1].turnIndex)
+        assertEquals("m-asst", entries[1].media.mediaId)
+        assertEquals("claude", entries[1].senderLabel)
+        assertEquals(1, entries[2].turnIndex)
+        assertEquals("m-vid", entries[2].media.mediaId)
+    }
+
+    @Test
+    fun translatesAgyWorkflowStepsIntoReadableLabels() {
+        val partsByKey = mapOf(
+            "u1" to listOf(UiPart.Text("开始")),
+            "a1" to listOf(
+                UiPart.ToolCall(
+                    "s1",
+                    "update_steps",
+                    """{"steps":[{"title":"读取代码","status":"done"},{"title":"修改逻辑","status":"in_progress"}]}""",
+                    "TOOL_CALL_STATUS_COMPLETED",
+                ),
+                UiPart.ToolCall("e1", "exit_plan_mode", """{"plan":"do it"}""", "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolCall("m1", "manage_task", """{"Action":"status","TaskId":"t1"}""", "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
+                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
+            ),
+        ) { partsByKey[it].orEmpty() }
+        val asst = turns[1] as ChatTurn.Assistant
+        assertEquals(3, asst.activities.size)
+        assertEquals("推进步骤", asst.activities[0].verb)
+        assertEquals("修改逻辑", asst.activities[0].target)
+        assertEquals("提交计划", asst.activities[1].verb)
+        assertEquals("开始执行", asst.activities[1].target)
+        assertEquals("后台任务", asst.activities[2].verb)
+        assertEquals("status", asst.activities[2].target)
     }
 }

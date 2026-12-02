@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.vm.MediaKind
@@ -212,6 +213,9 @@ fun DemoPreviewFlow(
         else DemoSampleData.sampleFiles.filter { it.relPath.lowercase().contains(q) }
     }
 
+    val demoBridges = remember {
+        mutableStateListOf<RelayDevice>().apply { addAll(DemoSampleData.bridges) }
+    }
     val demoFetchedMediaPaths = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(context) {
         val wavFile = withContext(Dispatchers.IO) { ensureDemoAudioWavFile(context) }
@@ -234,7 +238,7 @@ fun DemoPreviewFlow(
         DemoPage.Home -> {
             HomeContent(
                 connectionState = ConnectionState.CONNECTED,
-                bridges = DemoSampleData.bridges,
+                bridges = demoBridges,
                 refreshing = false,
                 error = null,
                 isDemo = true,
@@ -246,6 +250,7 @@ fun DemoPreviewFlow(
                     page = DemoPage.Pair
                 },
                 onOpenSettings = { page = DemoPage.Settings },
+                onDeleteBridge = { dev -> demoBridges.removeAll { it.id == dev.id } },
             )
         }
         DemoPage.Pair -> {

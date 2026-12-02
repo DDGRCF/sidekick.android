@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
@@ -784,6 +785,116 @@ class AppUiTest {
     }
 
     @Test
+    fun homeWorkstationSwipeLeftRevealsDeleteAndConfirmsRemoval() {
+        val deletedIds = mutableListOf<String>()
+        val bridges = listOf(
+            RelayDevice(id = "b-on", kind = "bridge", name = "mac-studio", pubkey = "AAAA", online = true),
+            RelayDevice(id = "b-off", kind = "bridge", name = "ubuntu-workstation", pubkey = "BBBB", online = false),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                HomeContent(
+                    connectionState = ConnectionState.CONNECTED,
+                    bridges = bridges,
+                    pairedBridgeIds = setOf("b-on", "b-off"),
+                    refreshing = false,
+                    error = null,
+                    onRefresh = {},
+                    onOpenBridge = {},
+                    onOpenPair = {},
+                    onOpenSettings = {},
+                    onDeleteBridge = { deletedIds += it.id },
+                    onUnpairBridge = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("mac-studio").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipe_action_删除工作站 b-on").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除工作站？").assertIsDisplayed()
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("ubuntu-workstation").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipe_action_删除工作站 b-off").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除工作站？").assertIsDisplayed()
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("b-on", "b-off"), deletedIds)
+    }
+
+    @Test
+    fun homeWorkstationLongPressOpensOptionsSheetForPairedAndUnpaired() {
+        val unpairedIds = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+        val bridges = listOf(
+            RelayDevice(id = "b-on", kind = "bridge", name = "mac-studio", pubkey = "AAAA", online = true),
+            RelayDevice(id = "b-off", kind = "bridge", name = "ubuntu-workstation", pubkey = "BBBB", online = false),
+            RelayDevice(id = "b-unpaired", kind = "bridge", name = "fedora", pubkey = "CCCC", online = true),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                HomeContent(
+                    connectionState = ConnectionState.CONNECTED,
+                    bridges = bridges,
+                    pairedBridgeIds = setOf("b-on", "b-off"),
+                    refreshing = false,
+                    error = null,
+                    onRefresh = {},
+                    onOpenBridge = {},
+                    onOpenPair = {},
+                    onOpenSettings = {},
+                    onDeleteBridge = { deletedIds += it.id },
+                    onUnpairBridge = { unpairedIds += it.id },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Paired & online workstation shows enter, copy ID/fingerprint, unpair, and delete.
+        composeRule.onNodeWithText("mac-studio").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("进入工作站").assertIsDisplayed()
+        composeRule.onNodeWithText("复制设备 ID").assertIsDisplayed()
+        composeRule.onNodeWithText("复制公钥指纹").assertIsDisplayed()
+        composeRule.onNodeWithText("取消本机配对").assertIsDisplayed()
+        composeRule.onNodeWithText("删除工作站").assertIsDisplayed()
+        composeRule.onNodeWithText("取消本机配对").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("取消本机配对？").assertIsDisplayed()
+        composeRule.onNodeWithText("取消配对").performClick()
+        composeRule.waitForIdle()
+
+        // Paired & offline workstation omits enter, keeps unpair and delete.
+        composeRule.onNodeWithText("ubuntu-workstation").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("进入工作站").assertDoesNotExist()
+        composeRule.onNodeWithText("取消本机配对").assertIsDisplayed()
+        composeRule.onNodeWithText("删除工作站").assertIsDisplayed()
+        composeRule.onNodeWithText("删除工作站").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除工作站？").assertIsDisplayed()
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitForIdle()
+
+        // Unpaired workstation shows scan-to-pair & delete (no unpair action).
+        composeRule.onNodeWithText("fedora").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("扫码配对").assertIsDisplayed()
+        composeRule.onNodeWithText("取消本机配对").assertDoesNotExist()
+        composeRule.onNodeWithText("删除工作站").assertIsDisplayed()
+
+        assertEquals(listOf("b-on"), unpairedIds)
+        assertEquals(listOf("b-off"), deletedIds)
+    }
+
+    @Test
     fun settingsContentShowsOfflineTagOnOfflineDevices() {
         val devices = listOf(
             RelayDevice(id = "p1", kind = "phone", name = "Pixel", pubkey = "AAAA", online = true),
@@ -1456,11 +1567,10 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("context_bar_git_pill").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sidekick_context_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("header_workspace_pill").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("workspace_diff_sheet").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("关闭变更").performClick()
-
-        composeRule.onNodeWithTag("context_bar_nvim_pill").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("nvim_context_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("插入当前文件").performClick()
         composeRule.onNodeWithContentDescription("发送").performClick()
@@ -2776,6 +2886,372 @@ class AppUiTest {
         fetchedState.value = mapOf("apk-sha-1" to "/tmp/app-release.apk")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("安装").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun toolRowLongPressOnlyTriggersOnTitleNotExpandedOutput() {
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
+        )
+        val parts = mapOf(
+            "u1" to listOf(UiPart.Text("检查测试输出")),
+            "a1" to listOf(
+                UiPart.Thinking("第1轮思考详情内容"),
+                UiPart.ToolCall("tc1", "run_command", """{"command":"echo step1"}""", "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolResult("tc1", "step1 output line 1\nstep1 output line 2", isError = false, truncated = false),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Expand both thinking body and tool output body.
+        composeRule.onNodeWithTag("timeline_thinking_row").performClick()
+        composeRule.onNodeWithTag("timeline_tool_row").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("timeline_thinking_body").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeline_tool_output").assertIsDisplayed()
+
+        // Long-pressing expanded output or thinking text must NOT open the chain-collapse menu.
+        composeRule.onNodeWithTag("timeline_tool_output").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("收拢当前调用链路").assertCountEquals(0)
+        composeRule.onAllNodesWithText("收拢全部调用链路").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("timeline_thinking_body").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("收拢当前调用链路").assertCountEquals(0)
+        composeRule.onAllNodesWithText("收拢全部调用链路").assertCountEquals(0)
+
+        // Long-pressing the tool title row DOES open the menu.
+        composeRule.onNodeWithTag("timeline_tool_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("收拢当前调用链路").assertIsDisplayed()
+        composeRule.onNodeWithText("收拢全部调用链路").assertIsDisplayed()
+
+        // Collapse and re-expand to dismiss the menu, then verify long-pressing the thinking title row also opens it.
+        composeRule.onNodeWithText("收拢当前调用链路").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("timeline_collapsed_summary").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("展开当前调用链路").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("timeline_thinking_row").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("收拢当前调用链路").assertIsDisplayed()
+        composeRule.onNodeWithText("收拢全部调用链路").assertIsDisplayed()
+    }
+
+    @Test
+    fun scrollToBottomButtonAppearsWhenScrolledUpAndReturnsToLatestMessageOnTap() {
+        val messages = (1..20).flatMap { idx ->
+            listOf(
+                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
+                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-3-pro"),
+            )
+        }
+        val parts = (1..20).associate { idx -> "u$idx" to listOf(UiPart.Text("用户问题 $idx\n" + "内容行 ".repeat(12))) } +
+            (1..20).associate { idx -> "a$idx" to listOf(UiPart.Text("助手回复 $idx\n" + "详细说明 ".repeat(16))) }
+
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Scroll up to the very first message so the scroll-to-bottom button appears.
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+
+        // Tapping the full 48dp button smoothly scrolls back to the bottom and hides the button.
+        composeRule.onNodeWithTag("scroll_to_bottom_button").performClick()
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("助手回复 20", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun typingThinkingSlashCommandOpensNativeSettingsSheetWhenConfigAvailable() {
+        var sentInput: Pair<String, Boolean>? = null
+        val cfg = SessionConfigUi(
+            sessionId = "pi-rpc-2",
+            model = "deepseek/deepseek-v4.1-flash",
+            thinkingLevel = "high",
+            runtimeMode = RuntimeModeUi.FULL_ACCESS,
+            availableModels = listOf(
+                ModelOptionUi(
+                    id = "deepseek/deepseek-v4.1-flash",
+                    provider = "commandcode",
+                    name = "DeepSeek V4.1 Flash",
+                    reasoning = true,
+                    thinkingLevels = listOf("off", "low", "medium", "high"),
+                    current = true,
+                ),
+            ),
+            availableThinkingLevels = listOf("off", "low", "medium", "high"),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "pi session",
+                    tool = "pi",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = emptyList(),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    sessionConfig = cfg,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { text, submit -> sentInput = text to submit },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/thinking")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_send_button").performClick()
+        composeRule.waitForIdle()
+
+        assertNull(sentInput)
+        composeRule.onNodeWithTag("session_settings_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("模型与思考控制").assertIsDisplayed()
+    }
+
+    @Test
+    fun scrollToBottomButtonScrollsTallLastTurnToBottomWithoutBouncingUp() {
+        val longReply = (1..80).joinToString("\n\n") { idx ->
+            "第 $idx 段超长回复内容，用于验证最后一条高消息顶部已在视口内时点击回到底部按钮不会先反弹回该条消息顶部。"
+        }
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
+        )
+        val parts = mapOf(
+            "u1" to listOf(UiPart.Text("总结全部细节")),
+            "a1" to listOf(UiPart.Text("$longReply\n\n最终收尾总结行")),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Scroll back to top of the single tall assistant turn (lastIndex is already visible at index 1!).
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+
+        // Tapping ↓ must smoothly scroll directly down to the bottom of the tall turn.
+        composeRule.onNodeWithTag("scroll_to_bottom_button").performClick()
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("最终收尾总结行", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun liveTurnStatusRowShowsAgyPhaseEvenWhileRunningToolExists() {
+        val parts = mapOf(
+            "u1" to listOf(UiPart.Text("开始排查")),
+            "a1" to listOf(
+                UiPart.ToolCall("tc1", "read_file", """{"Path":"/repo/SessionScreen.kt"}""", "TOOL_CALL_STATUS_RUNNING"),
+            ),
+        )
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-4-neon"),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    streamingDraft = StreamingMessageState(
+                        active = true,
+                        status = "Writing response...",
+                        model = "gemini-4-neon",
+                    ),
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("timeline_live_status_row").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Writing response...").assertCountEquals(2)
+        composeRule.onAllNodesWithText("Writing response...").onLast().assertIsDisplayed()
+    }
+
+    @Test
+    fun chatTimelineAutoFollowsGrowingAssistantTurnWithoutShowingJumpToBottom() {
+        val partsState = androidx.compose.runtime.mutableStateOf<Map<String, List<UiPart>>>(
+            mapOf(
+                "u1" to listOf(UiPart.Text("开始排查工作流")),
+                "a1" to listOf(
+                    UiPart.ToolCall("tc1", "read_file", """{"Path":"/repo/A.kt"}""", "TOOL_CALL_STATUS_COMPLETED"),
+                    UiPart.ToolResult("tc1", "ok", isError = false, truncated = false),
+                ),
+            ),
+        )
+        val messagesState = androidx.compose.runtime.mutableStateOf(
+            listOf(
+                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
+                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-4-neon"),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messagesState.value,
+                    decodeParts = { partsState.value[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+
+        // Append many steps & tall prose into the SAME assistant turn (turns count stays 2)
+        // so the last item grows taller than the viewport.
+        val longTail = (1..60).joinToString("\n\n") { "第 $it 步分析结论：验证底部自动跟随。" }
+        partsState.value = partsState.value + (
+            "a2" to listOf(
+                UiPart.ToolCall("tc2", "run_command", """{"CommandLine":"go test ./..."}""", "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolResult("tc2", "PASS", isError = false, truncated = false),
+                UiPart.Text("$longTail\n\n最新实时尾行标记"),
+            )
+            )
+        messagesState.value = messagesState.value +
+            MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", 3L, "gemini-4-neon")
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("最新实时尾行标记", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+
+        // Scrolling up pauses auto-follow and surfaces the jump-to-bottom button;
+        // appending further content to the same assistant turn must NOT yank back down.
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+
+        partsState.value = partsState.value + (
+            "a3" to listOf(
+                UiPart.Text("追加的新阶段总结\n\n用户上滑后不应自动拉回的尾行"),
+            )
+            )
+        messagesState.value = messagesState.value +
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a3", 4L, "gemini-4-neon")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+        composeRule.onNodeWithText("开始排查工作流").assertIsDisplayed()
+
+        // Tapping jump-to-bottom scrolls down, hides the button, and resumes auto-follow.
+        composeRule.onNodeWithTag("scroll_to_bottom_button").performClick()
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("用户上滑后不应自动拉回的尾行", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+
+        partsState.value = partsState.value + (
+            "a4" to listOf(
+                UiPart.Text("恢复跟随后的最新尾行标记"),
+            )
+            )
+        messagesState.value = messagesState.value +
+            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a4", 5L, "gemini-4-neon")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("恢复跟随后的最新尾行标记", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
     }
 
 }

@@ -127,6 +127,15 @@ class SecretStore(
         return Base64.getDecoder().decode(b64)
     }
 
+    suspend fun removePeerPin(deviceId: String) {
+        dataStore.updateData { cur ->
+            cur.copy(
+                peerPins = cur.peerPins - deviceId,
+                lastBridgeId = if (cur.lastBridgeId == deviceId) "" else cur.lastBridgeId,
+            )
+        }
+    }
+
     suspend fun clearAuth() {
         dataStore.updateData { cur ->
             SecretPrefs(

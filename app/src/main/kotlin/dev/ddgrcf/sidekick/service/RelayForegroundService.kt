@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.work.Constraints
@@ -56,7 +54,8 @@ class RelayForegroundService : Service() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val callbackRegistered = AtomicBoolean(false)
-    private val initialNetworkSeen = AtomicBoolean(false)
+    @Volatile
+    private var activeDefaultNetwork: Network? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val discoveryStarted = AtomicBoolean(false)
 
@@ -91,21 +90,24 @@ class RelayForegroundService : Service() {
     private fun registerNetworkObserver() {
         if (!callbackRegistered.compareAndSet(false, true)) return
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val req = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (initialNetworkSeen.compareAndSet(false, true)) return
-                socketManager.reconnectNow(resetActiveSocket = true)
+                val prev = activeDefaultNetwork
+                activeDefaultNetwork = network
+                if (prev != null && prev != network) {
+                    socketManager.reconnectNow(resetActiveSocket = true)
+                }
             }
 
             override fun onLost(network: Network) {
-                socketManager.reconnectNow(resetActiveSocket = true)
+                if (activeDefaultNetwork == network) {
+                    activeDefaultNetwork = null
+                    socketManager.reconnectNow(resetActiveSocket = true)
+                }
             }
         }
         runCatching {
-            cm.registerNetworkCallback(req, cb)
+            cm.registerDefaultNetworkCallback(cb)
             connectivityManager = cm
             networkCallback = cb
         }
@@ -175,6 +177,7 @@ class RelayForegroundService : Service() {
         }
         connectivityManager = null
         networkCallback = null
+        activeDefaultNetwork = null
         callbackRegistered.set(false)
         socketManager.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
