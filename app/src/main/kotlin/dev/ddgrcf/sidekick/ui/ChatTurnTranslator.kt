@@ -141,7 +141,7 @@ fun groupMessagesIntoChatTurns(
     // ("thinking" -> text, "text" -> text, "call" -> ToolCall)
     val rawOrder = mutableListOf<Any>()
 
-    fun flushAssistant() {
+    fun flushAssistant(isFinalTurn: Boolean) {
         val startSeq = pendingStartSeq ?: return
         val activities = mutableListOf<TranslatedToolActivity>()
         val questions = mutableListOf<ChatQuestionPrompt>()
@@ -156,9 +156,18 @@ fun groupMessagesIntoChatTurns(
                 questions += extractedQuestions
                 questionsByCall[call] = extractedQuestions
             } else {
+                val callIdx = rawOrder.indexOfFirst { it === call }
+                val hasLaterTextOrThinking = callIdx >= 0 && rawOrder.drop(callIdx + 1).any {
+                    it is UiPart.Text || it is UiPart.Thinking
+                }
+                val hasLaterToolCall = callIdx >= 0 && rawOrder.drop(callIdx + 1).any {
+                    it is UiPart.ToolCall
+                }
+                val superseded = !isFinalTurn || hasLaterTextOrThinking || (res != null && hasLaterToolCall)
                 val translated = translateToolActivity(
                     call,
                     res,
+                    superseded = superseded,
                     startedMs = callStartMs[call] ?: 0,
                     endedMs = resultMsByCallId[call.callId] ?: 0,
                 )
@@ -276,7 +285,7 @@ fun groupMessagesIntoChatTurns(
             if (cleanedTexts.isEmpty() && media.isEmpty()) {
                 continue
             }
-            flushAssistant()
+            flushAssistant(isFinalTurn = false)
             turns += ChatTurn.User(
                 key = "user-${msg.seq}",
                 textParts = cleanedTexts,
@@ -324,7 +333,7 @@ fun groupMessagesIntoChatTurns(
             }
         }
     }
-    flushAssistant()
+    flushAssistant(isFinalTurn = true)
     return turns
 }
 
@@ -378,13 +387,14 @@ fun summarizeTurnWorkLog(thinkingCount: Int, activities: List<TranslatedToolActi
 private fun translateToolActivity(
     call: UiPart.ToolCall,
     result: UiPart.ToolResult?,
+    superseded: Boolean = false,
     startedMs: Long = 0,
     endedMs: Long = 0,
 ): TranslatedToolActivity {
     val normName = normalizeToolName(call.name)
     val obj = parseJsonObject(call.inputJson)
     val statusRaw = call.status.uppercase()
-    val isRunning = statusRaw.contains("RUNNING") || statusRaw.contains("PENDING")
+    val isRunning = !superseded && (statusRaw.contains("RUNNING") || statusRaw.contains("PENDING"))
     val isError = (!isRunning && result?.isError == true) || statusRaw.contains("ERROR") || statusRaw.contains("FAILED")
     val statusLabel = when {
         isError -> "失败"
@@ -539,6 +549,17 @@ private fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Jso
                 ?: (obj?.get("edits") as? JsonArray)?.mapNotNull { el ->
                     extractStringArg(el as? JsonObject, "path")?.substringAfterLast('/')
                 }?.distinct()?.take(2)?.joinToString(", ")
+                ?: (extractStringArg(obj, "patch", "diff") ?: rawInput)
+                    .lineSequence()
+                    .map { it.trim() }
+                    .firstNotNullOfOrNull { line ->
+                        when {
+                            line.startsWith("*** Update File:") -> line.removePrefix("*** Update File:").trim()
+                            line.startsWith("*** Add File:") -> line.removePrefix("*** Add File:").trim()
+                            line.startsWith("*** Delete File:") -> line.removePrefix("*** Delete File:").trim()
+                            else -> null
+                        }
+                    }
             p?.substringAfterLast('/')
         }
         ToolActivityKind.SEARCH -> {
@@ -577,8 +598,8 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
         return Triple(patch.trim(), added, removed)
     }
 
-    val oldText = extractStringArg(obj, "Target", "old_string", "TargetContent", "old_str")
-    val newText = extractStringArg(obj, "Replacement", "new_string", "ReplacementContent", "new_str")
+    val oldText = extractStringArg(obj, "Target", "old_string", "oldText", "TargetContent", "old_str")
+    val newText = extractStringArg(obj, "Replacement", "new_string", "newText", "ReplacementContent", "new_str")
     if (oldText != null || newText != null) {
         val oldLines = oldText?.lines().orEmpty()
         val newLines = newText?.lines().orEmpty()
@@ -589,6 +610,69 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
             if (newLines.size > 40) appendLine("+ … (${newLines.size - 40} more lines)")
         }.trim()
         return Triple(diff, newLines.size, oldLines.size)
+    }
+
+    val editsArr = obj?.get("edits") as? JsonArray
+    if (!editsArr.isNullOrEmpty()) {
+        var added = 0
+        var removed = 0
+        val previewLines = mutableListOf<String>()
+        val multipleFiles = editsArr.size > 1
+        var truncatedPreview = false
+        fun appendPreview(line: String) {
+            if (previewLines.size < 40) {
+                previewLines += line
+            } else {
+                truncatedPreview = true
+            }
+        }
+        fun appendDiffPair(oldStr: String, newStr: String) {
+            if (oldStr.isNotEmpty()) {
+                val lines = oldStr.lines()
+                removed += lines.size
+                lines.forEach { appendPreview("- $it") }
+            }
+            if (newStr.isNotEmpty()) {
+                val lines = newStr.lines()
+                added += lines.size
+                lines.forEach { appendPreview("+ $it") }
+            }
+        }
+        for (el in editsArr) {
+            val editObj = el as? JsonObject ?: continue
+            val fileLabel = extractStringArg(editObj, "path", "Path", "file_path")?.substringAfterLast('/')
+            if (multipleFiles && !fileLabel.isNullOrBlank()) {
+                appendPreview("// $fileLabel")
+            }
+            val hunks = editObj["hunks"] as? JsonArray
+            if (hunks != null) {
+                hunks.forEach { hunkEl ->
+                    val hunk = hunkEl as? JsonObject ?: return@forEach
+                    appendDiffPair(
+                        extractStringArg(hunk, "target", "Target", "old_string", "oldText", "old_str").orEmpty(),
+                        extractStringArg(hunk, "replacement", "Replacement", "new_string", "newText", "new_str").orEmpty(),
+                    )
+                }
+            } else {
+                appendDiffPair(
+                    extractStringArg(editObj, "old_string", "oldText", "old_str", "target", "Target").orEmpty(),
+                    extractStringArg(editObj, "new_string", "newText", "new_str", "replacement", "Replacement").orEmpty(),
+                )
+            }
+            val created = extractStringArg(editObj, "create")
+            if (!created.isNullOrEmpty()) {
+                val lines = created.lines()
+                added += lines.size
+                lines.forEach { appendPreview("+ $it") }
+            }
+        }
+        if (previewLines.isNotEmpty() || added > 0 || removed > 0) {
+            val text = buildString {
+                previewLines.forEach { appendLine(it) }
+                if (truncatedPreview) appendLine("… (更多变更已折叠)")
+            }.trim()
+            return Triple(text, added, removed)
+        }
     }
 
     val content = extractStringArg(obj, "Content", "content", "CodeContent")

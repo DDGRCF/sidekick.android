@@ -309,4 +309,120 @@ class PulseAndCurrentActionTest {
         assertTrue(qStep.prompt.answered)
         assertEquals("方案 A", qStep.prompt.answerSummary)
     }
+
+    @Test
+    fun extractsDiffStatsFromFastApplyEditsArray() {
+        val applyJson = """
+            {
+              "edits": [
+                {
+                  "path": "/repo/src/a.kt",
+                  "hunks": [
+                    {"target": "old1\nold2", "replacement": "new1\nnew2\nnew3"}
+                  ]
+                },
+                {
+                  "path": "/repo/src/b.kt",
+                  "create": "line1\nline2"
+                }
+              ]
+            }
+        """.trimIndent()
+        val partsByKey = mapOf(
+            "a1" to listOf(
+                UiPart.ToolCall("c1", "mcp_agy-fast_fast_apply_edits", applyJson, "TOOL_CALL_STATUS_RUNNING"),
+            ),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        val act = (turns.single() as ChatTurn.Assistant).activities.single()
+        assertEquals("a.kt, b.kt", act.target)
+        assertTrue(act.isRunning)
+        assertEquals(5, act.addedLines)
+        assertEquals(2, act.removedLines)
+        assertTrue(act.detailDiff.contains("// a.kt"))
+        assertTrue(act.detailDiff.contains("- old1"))
+        assertTrue(act.detailDiff.contains("+ new1"))
+        assertTrue(act.detailDiff.contains("+ line1"))
+    }
+
+    @Test
+    fun extractsDiffAndTargetsForPiEditClaudeMultiEditAndCodexApplyPatch() {
+        val piEdit = """{"path":"/repo/src/app.ts","oldText":"const a = 1","newText":"const a = 2\nconst b = 3"}"""
+        val claudeMultiEdit = """{"file_path":"/repo/src/main.kt","edits":[{"old_string":"oldA","new_string":"newA"},{"old_string":"oldB\noldC","new_string":"newB"}]}"""
+        val codexPatch = """
+            *** Begin Patch
+            *** Update File: pkg/foo.go
+            @@
+            -oldLine
+            +newLine1
+            +newLine2
+            *** End Patch
+        """.trimIndent()
+        val partsByKey = mapOf(
+            "a1" to listOf(
+                UiPart.ToolCall("c-pi", "edit", piEdit, "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolCall("c-cl", "MultiEdit", claudeMultiEdit, "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolCall("c-cx", "apply_patch", codexPatch, "TOOL_CALL_STATUS_COMPLETED"),
+            ),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "model")),
+        ) { partsByKey[it].orEmpty() }
+
+        val acts = (turns.single() as ChatTurn.Assistant).activities
+        assertEquals(3, acts.size)
+        // Pi edit
+        assertEquals("app.ts", acts[0].target)
+        assertEquals(2, acts[0].addedLines)
+        assertEquals(1, acts[0].removedLines)
+        // Claude MultiEdit
+        assertEquals("main.kt", acts[1].target)
+        assertEquals(2, acts[1].addedLines)
+        assertEquals(3, acts[1].removedLines)
+        assertTrue(acts[1].detailDiff.contains("- oldA"))
+        assertTrue(acts[1].detailDiff.contains("+ newB"))
+        // Codex apply_patch
+        assertEquals("foo.go", acts[2].target)
+        assertEquals(2, acts[2].addedLines)
+        assertEquals(1, acts[2].removedLines)
+    }
+
+    @Test
+    fun supersededRunningToolCallsStopSpinningOnceTurnOrConversationMovesOn() {
+        val partsByKey = mapOf(
+            // Turn 1: stale RUNNING followed by later final prose -> must not remain running
+            "a1" to listOf(
+                UiPart.ToolCall("c-stale", "run_command", """{"command":"echo hi"}""", "TOOL_CALL_STATUS_RUNNING"),
+                UiPart.Text("命令已完成。"),
+            ),
+            // Turn 2: parallel tools where c-done has result + later c-live, c-live at tail has no later step
+            "u2" to listOf(UiPart.Text("继续构建")),
+            "a2" to listOf(
+                UiPart.ToolCall("c-done", "run_command", """{"command":"echo 1"}""", "TOOL_CALL_STATUS_RUNNING"),
+                UiPart.ToolCall("c-live", "run_command", """{"command":"./gradlew test"}""", "TOOL_CALL_STATUS_RUNNING"),
+            ),
+            "t2" to listOf(UiPart.ToolResult("c-done", "1", isError = false, truncated = false)),
+        )
+        val turns = groupMessagesIntoChatTurns(
+            listOf(
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
+                MessageEntity("b1", "conv1", 2, "ROLE_USER", "u2", 20L, null),
+                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", 30L, "gemini-3-pro"),
+                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", 35L, null),
+            ),
+        ) { partsByKey[it].orEmpty() }
+
+        val firstAsst = turns[0] as ChatTurn.Assistant
+        assertFalse(firstAsst.activities.single().isRunning)
+        assertEquals("完成", firstAsst.activities.single().statusLabel)
+
+        val secondAsst = turns[2] as ChatTurn.Assistant
+        assertFalse(secondAsst.activities[0].isRunning)
+        assertTrue(secondAsst.activities[1].isRunning)
+    }
 }

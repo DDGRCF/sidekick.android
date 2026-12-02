@@ -52,23 +52,32 @@ import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okio.ByteString.Companion.toByteString
 import java.io.File
-import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -111,6 +120,7 @@ class SessionRepository @Inject constructor(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val rpcSessionKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val helloCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<ToolInfo>, List<Workspace>>>()
     private val uiPrefs by lazy { context.getSharedPreferences("sidekick_ui_prefs", Context.MODE_PRIVATE) }
     private val hiddenHistoryKeys by lazy {
         MutableStateFlow(uiPrefs.getStringSet("hidden_history_keys", emptySet())?.toSet() ?: emptySet())
@@ -155,12 +165,19 @@ class SessionRepository @Inject constructor(
     fun decodeParts(partsJson: String): List<UiPart> =
         runCatching { json.decodeFromString<List<UiPart>>(partsJson) }.getOrDefault(emptyList())
 
+    fun cachedTools(bridgeId: String): List<ToolInfo>? = helloCache[bridgeId]?.first
+
+    suspend fun getCachedSession(bridgeId: String, sid: String): SessionEntity? =
+        db.sessionDao().getOne(bridgeId, sid)
+
     suspend fun hello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>> {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, hello = Hello(agent = "sidekick-android/0.1.0", capabilities = listOf("terminal", "history")))
         }
         val h = resp.hello
-        return (h?.tools ?: emptyList()) to (h?.workspaces ?: emptyList())
+        val result = (h?.tools ?: emptyList()) to (h?.workspaces ?: emptyList())
+        helloCache[bridgeId] = result
+        return result
     }
 
     suspend fun refreshSessions(bridgeId: String): List<Session> {
@@ -227,7 +244,19 @@ class SessionRepository @Inject constructor(
     ): Boolean {
         val cachedMax = db.messageDao().maxSeq(bridgeId, convId)
         val tailPage = cachedMax == 0L
-        val after = if (tailPage) 0L else cachedMax
+        var after = if (tailPage) 0L else cachedMax
+        if (!tailPage) {
+            // Re-fetch any trailing messages still marked RUNNING/PENDING locally so
+            // backend updates (e.g. a background command or completed tool) overwrite stale status.
+            val recentTail = db.messageDao().observeMessages(bridgeId, convId).first().takeLast(40)
+            val earliestRunningSeq = recentTail.firstOrNull { entity ->
+                entity.partsJson.contains("TOOL_CALL_STATUS_RUNNING") ||
+                    entity.partsJson.contains("TOOL_CALL_STATUS_PENDING")
+            }?.seq
+            if (earliestRunningSeq != null) {
+                after = minOf(cachedMax, (earliestRunningSeq - 1L).coerceAtLeast(0L))
+            }
+        }
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
                 id = id,
@@ -288,6 +317,11 @@ class SessionRepository @Inject constructor(
     suspend fun saveIncomingMessage(bridgeId: String, convId: String, sid: String = "", msg: Message) {
         if (convId.isBlank()) return
         db.messageDao().upsertAll(listOf(msg.toEntity(bridgeId, convId, sid)))
+    }
+
+    suspend fun saveIncomingMessages(bridgeId: String, convId: String, sid: String = "", msgs: List<Message>) {
+        if (convId.isBlank() || msgs.isEmpty()) return
+        db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
     }
 
     suspend fun resetMessages(bridgeId: String, convId: String) {
@@ -567,56 +601,133 @@ class SessionRepository @Inject constructor(
         return resp.commands?.commands ?: emptyList()
     }
 
-    suspend fun fetchMedia(bridgeId: String, mediaId: String, mimeType: String, filename: String): File =
-        withContext(Dispatchers.IO) {
-            val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "media" }
-            val ext = resolveMediaExtension(mimeType, filename)
-            val cacheDir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
-            val target = File(cacheDir, "$safeId.$ext")
-            if (target.exists() && target.length() > 0L) {
-                return@withContext target
+    fun getCachedMediaPath(
+        mediaId: String,
+        mimeType: String,
+        filename: String,
+        expectedSizeBytes: Long = 0L,
+    ): String? {
+        if (mediaId.isBlank()) return null
+        val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "media" }
+        val ext = resolveMediaExtension(mimeType, filename)
+        val cacheDir = File(context.cacheDir, "sidekick_media")
+        val target = File(cacheDir, "$safeId.$ext")
+        return if (target.exists() && target.length() > 0L && (expectedSizeBytes <= 0L || target.length() == expectedSizeBytes)) {
+            target.absolutePath
+        } else {
+            null
+        }
+    }
+
+    suspend fun fetchMedia(
+        bridgeId: String,
+        mediaId: String,
+        mimeType: String,
+        filename: String,
+        expectedSizeBytes: Long = 0L,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): File = withContext(Dispatchers.IO) {
+        val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "media" }
+        val ext = resolveMediaExtension(mimeType, filename)
+        val cacheDir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
+        val target = File(cacheDir, "$safeId.$ext")
+        val cachedLen = target.length()
+        if (target.exists() && cachedLen > 0L && (expectedSizeBytes <= 0L || cachedLen == expectedSizeBytes)) {
+            onProgress?.invoke(cachedLen, cachedLen)
+            return@withContext target
+        }
+
+        val isLargeBinary = expectedSizeBytes >= 512L * 1024L ||
+            ext == "apk" ||
+            mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+            !mimeType.startsWith("image/", ignoreCase = true)
+        val chunkLimit = if (isLargeBinary) LARGE_MEDIA_CHUNK_BYTES else MEDIA_CHUNK_BYTES
+
+        val tmp = File(cacheDir, "$safeId.$ext.tmp.${UUID.randomUUID()}")
+        try {
+            val firstResp = socketManager.request(bridgeId) { id ->
+                Frame(
+                    id = id,
+                    get_media = GetMediaRequest(media_id = mediaId, offset = 0L, limit = chunkLimit),
+                )
+            }.media ?: error("empty media response")
+
+            val firstBytes = firstResp.data_.toByteArray()
+            val totalSize = firstResp.total_size.takeIf { it > 0L } ?: firstBytes.size.toLong()
+            val expectedSha = firstResp.sha256_plain.toByteArray().takeIf { it.isNotEmpty() }
+
+            RandomAccessFile(tmp, "rw").use { raf ->
+                if (totalSize > 0L) {
+                    raf.setLength(totalSize)
+                }
+                if (firstBytes.isNotEmpty()) {
+                    raf.seek(0L)
+                    raf.write(firstBytes)
+                }
+                val downloaded = AtomicLong(firstBytes.size.toLong())
+                onProgress?.invoke(downloaded.get(), totalSize)
+
+                if (!firstResp.eof && firstBytes.isNotEmpty() && totalSize > firstResp.next_offset) {
+                    val fileMutex = Mutex()
+                    val sem = Semaphore(MEDIA_PIPELINE_CONCURRENCY)
+                    val chunkStep = chunkLimit.toLong()
+                    val remainingOffsets = generateSequence(firstResp.next_offset) { it + chunkStep }
+                        .takeWhile { it < totalSize }
+                        .toList()
+                    coroutineScope {
+                        remainingOffsets.map { chunkOff ->
+                            async {
+                                sem.withPermit {
+                                    val resp = socketManager.request(bridgeId) { id ->
+                                        Frame(
+                                            id = id,
+                                            get_media = GetMediaRequest(
+                                                media_id = mediaId,
+                                                offset = chunkOff,
+                                                limit = chunkLimit,
+                                            ),
+                                        )
+                                    }.media ?: error("empty media chunk at $chunkOff")
+                                    val bytes = resp.data_.toByteArray()
+                                    if (bytes.isNotEmpty()) {
+                                        fileMutex.withLock {
+                                            raf.seek(chunkOff)
+                                            raf.write(bytes)
+                                        }
+                                        val done = downloaded.addAndGet(bytes.size.toLong())
+                                        onProgress?.invoke(done.coerceAtMost(totalSize), totalSize)
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                raf.fd.sync()
             }
 
-            val tmp = File(cacheDir, "$safeId.$ext.tmp")
-            val digest = MessageDigest.getInstance("SHA-256")
-            var offset = 0L
-            var expectedSha: ByteArray? = null
-            try {
-                FileOutputStream(tmp).use { out ->
+            if (expectedSha != null) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(64 * 1024)
+                FileInputStream(tmp).use { fis ->
                     while (true) {
-                        val resp = socketManager.request(bridgeId) { id ->
-                            Frame(
-                                id = id,
-                                get_media = GetMediaRequest(media_id = mediaId, offset = offset, limit = MEDIA_CHUNK_BYTES),
-                            )
-                        }.media ?: error("empty media response")
-                        val bytes = resp.data_.toByteArray()
-                        if (bytes.isNotEmpty()) {
-                            out.write(bytes)
-                            digest.update(bytes)
-                        }
-                        if (expectedSha == null && resp.sha256_plain.size > 0) {
-                            expectedSha = resp.sha256_plain.toByteArray()
-                        }
-                        if (resp.eof || bytes.isEmpty()) break
-                        offset = resp.next_offset
+                        val n = fis.read(buf)
+                        if (n <= 0) break
+                        digest.update(buf, 0, n)
                     }
-                    out.flush()
                 }
-                if (expectedSha != null && expectedSha.isNotEmpty()) {
-                    val actualSha = digest.digest()
-                    require(actualSha.contentEquals(expectedSha)) { "media sha256 mismatch" }
-                }
-                if (!tmp.renameTo(target)) {
-                    tmp.copyTo(target, overwrite = true)
-                    tmp.delete()
-                }
-                target
-            } catch (t: Throwable) {
-                tmp.delete()
-                throw t
+                val actualSha = digest.digest()
+                require(actualSha.contentEquals(expectedSha)) { "media sha256 mismatch" }
             }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            target
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
         }
+    }
 
     suspend fun uploadMedia(
         bridgeId: String,
@@ -699,6 +810,9 @@ class SessionRepository @Inject constructor(
         }
         val m = mimeType.lowercase()
         return when {
+            m.contains("android.package-archive") -> "apk"
+            m.contains("zip") -> "zip"
+            m.contains("pdf") -> "pdf"
             m.contains("png") -> "png"
             m.contains("webp") -> "webp"
             m.contains("gif") -> "gif"
@@ -712,20 +826,23 @@ class SessionRepository @Inject constructor(
             m.contains("opus") -> "opus"
             m.contains("ogg") -> "ogg"
             m.contains("flac") -> "flac"
-            else -> "jpg"
+            else -> "bin"
         }
     }
 
     companion object {
         /** Enough to paint the tail of a conversation without downloading all of it. */
-        const val FIRST_PAGE_LIMIT: Int = 60
+        const val FIRST_PAGE_LIMIT: Int = 40
         const val FULL_PAGE_LIMIT: Int = 500
         private const val MEDIA_CHUNK_BYTES = 262_144
+        private const val LARGE_MEDIA_CHUNK_BYTES = 1_048_576
+        private const val MEDIA_PIPELINE_CONCURRENCY = 4
         private const val MAX_UPLOAD_MEDIA_BYTES = 16L * 1024 * 1024
         private val SUPPORTED_MEDIA_EXTENSIONS = setOf(
             "png", "jpg", "jpeg", "webp", "gif",
             "mp4", "mov", "webm", "mkv",
             "mp3", "m4a", "wav", "ogg", "opus", "aac", "flac",
+            "apk", "zip", "pdf",
         )
     }
 
@@ -762,10 +879,17 @@ class SessionRepository @Inject constructor(
                     val thumb = mp.thumbnail.toByteArray()
                     val thumbB64 = if (thumb.isNotEmpty()) Base64.getEncoder().encodeToString(thumb) else null
                     val shaHex = mp.sha256_plain.toByteArray().joinToString("") { "%02x".format(it) }
+                    val extLower = mp.filename.substringAfterLast('.', "").lowercase()
+                    val mimeLower = mp.mime_type.lowercase()
                     val kindStr = when (mp.kind.name) {
+                        "MEDIA_KIND_IMAGE" -> "image"
                         "MEDIA_KIND_VIDEO" -> "video"
                         "MEDIA_KIND_AUDIO" -> "audio"
-                        else -> "image"
+                        else -> if (mimeLower.startsWith("image/") || extLower in setOf("png", "jpg", "jpeg", "webp", "gif")) {
+                            "image"
+                        } else {
+                            "file"
+                        }
                     }
                     UiPart.Media(
                         mediaId = mp.media_id,

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,8 +78,10 @@ internal fun AssistantTimeline(
     liveDraft: StreamingMessageState?,
     lastEventMs: Long,
     collapseAllSignal: Int,
+    turnWorkLogCommand: Pair<Int, Boolean>? = null,
+    onChainCollapsedChange: (Boolean) -> Unit = {},
     onCopyText: (String, String) -> Unit,
-    onLongPress: (expanded: Boolean) -> Unit,
+    onLongPress: (expanded: Boolean, chainCollapsed: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     answeredByDock: Boolean = false,
     renderUnansweredQuestion: (@Composable (ChatQuestionPrompt) -> Unit)? = null,
@@ -90,18 +93,80 @@ internal fun AssistantTimeline(
     val thinkingExpanded = remember { mutableStateMapOf<String, Boolean>() }
     val activityExpanded = remember { mutableStateMapOf<String, Boolean>() }
     val questionExpanded = remember { mutableStateMapOf<String, Boolean>() }
-    LaunchedEffect(collapseAllSignal) {
-        if (collapseAllSignal > 0) {
-            thinkingExpanded.clear()
-            activityExpanded.clear()
-            questionExpanded.clear()
+    var chainCollapsed by remember { mutableStateOf(false) }
+    var lastCommandSeq by remember { mutableIntStateOf(0) }
+
+    fun isCollapsibleWorkStep(step: TurnWorkStep): Boolean =
+        step is TurnWorkStep.Thinking ||
+            step is TurnWorkStep.Activity ||
+            (step is TurnWorkStep.Question && step.prompt.answered)
+
+    fun collapseAllRows() {
+        thinkingExpanded.clear()
+        questionExpanded.clear()
+        // Explicitly store `false` so running activities do not fall back to `?: activity.isRunning`.
+        steps.forEach { step ->
+            if (step is TurnWorkStep.Activity) {
+                activityExpanded[step.activity.callId] = false
+            }
+        }
+        if (steps.any(::isCollapsibleWorkStep)) {
+            chainCollapsed = true
+            onChainCollapsedChange(true)
         }
     }
+
+    fun expandAllRows() {
+        chainCollapsed = false
+        onChainCollapsedChange(false)
+        steps.forEach { step ->
+            if (step is TurnWorkStep.Activity) {
+                activityExpanded[step.activity.callId] = true
+            }
+        }
+    }
+
+    LaunchedEffect(collapseAllSignal) {
+        if (collapseAllSignal > 0) {
+            collapseAllRows()
+        }
+    }
+    LaunchedEffect(turnWorkLogCommand) {
+        val cmd = turnWorkLogCommand ?: return@LaunchedEffect
+        if (cmd.first != lastCommandSeq) {
+            lastCommandSeq = cmd.first
+            if (cmd.second) expandAllRows() else collapseAllRows()
+        }
+    }
+
+    val anyActivityExpanded = steps.any {
+        it is TurnWorkStep.Activity && (activityExpanded[it.activity.callId] ?: it.activity.isRunning)
+    }
+    val firstCollapsibleIdx = remember(steps) { steps.indexOfFirst(::isCollapsibleWorkStep) }
+    val collapsedSummary = remember(steps) {
+        val thinkingCount = steps.count { it is TurnWorkStep.Thinking }
+        val activities = steps.mapNotNull { (it as? TurnWorkStep.Activity)?.activity }
+        summarizeTurnWorkLog(thinkingCount, activities)
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         steps.forEachIndexed { index, step ->
+            if (chainCollapsed && isCollapsibleWorkStep(step)) {
+                if (index == firstCollapsibleIdx) {
+                    CollapsedWorkChainSummaryRow(
+                        summary = collapsedSummary,
+                        onExpand = {
+                            chainCollapsed = false
+                            onChainCollapsedChange(false)
+                        },
+                        onLongPress = { onLongPress(false, true) },
+                    )
+                }
+                return@forEachIndexed
+            }
             when (step) {
                 is TurnWorkStep.Prose -> MarkdownContent(
                     md = step.text,
@@ -130,8 +195,8 @@ internal fun AssistantTimeline(
                     lastEventMs = lastEventMs,
                     onCopyText = onCopyText,
                     onLongPress = {
-                        // The menu acts on the whole chain, so report whether anything is open.
-                        onLongPress(activityExpanded.values.any { it })
+                        // Report live timeline expansion state so the menu matches what is visible.
+                        onLongPress(anyActivityExpanded, false)
                     },
                 )
                 is TurnWorkStep.Question -> {
@@ -141,6 +206,7 @@ internal fun AssistantTimeline(
                         prompt.answered -> AnsweredQuestionRow(
                             prompt = prompt,
                             expanded = questionExpanded["q-$index"] == true,
+                            onCopyText = onCopyText,
                             onToggleExpanded = {
                                 questionExpanded["q-$index"] = questionExpanded["q-$index"] != true
                             },
@@ -163,6 +229,79 @@ internal fun AssistantTimeline(
                 },
             )
         }
+        val hasRunningStep = steps.any { it is TurnWorkStep.Activity && it.activity.isRunning }
+        val liveStatusLabel = liveDraft?.status?.trim().orEmpty()
+        if (liveDraft?.active == true && liveThinking.isEmpty() && (!hasRunningStep || chainCollapsed)) {
+            LiveTurnStatusRow(label = liveStatusLabel.ifEmpty { "正在处理…" })
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CollapsedWorkChainSummaryRow(
+    summary: String,
+    onExpand: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_collapsed_summary")
+            .combinedClickable(
+                onClick = onExpand,
+                onLongClick = onLongPress,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveTurnStatusRow(label: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .testTag("timeline_live_status_row"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(12.dp),
+            strokeWidth = 1.6.dp,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -517,6 +656,7 @@ private fun ThinkingRow(
 private fun AnsweredQuestionRow(
     prompt: ChatQuestionPrompt,
     expanded: Boolean,
+    onCopyText: (String, String) -> Unit,
     onToggleExpanded: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -579,13 +719,10 @@ private fun AnsweredQuestionRow(
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (prompt.question.isNotBlank()) {
-                        Text(
-                            text = prompt.question,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                        MarkdownContent(
+                            md = prompt.question,
+                            textColor = MaterialTheme.colorScheme.onSurface,
+                            onCopyCode = { code -> onCopyText(code, "代码") },
                         )
                     }
                     prompt.options.forEach { opt ->

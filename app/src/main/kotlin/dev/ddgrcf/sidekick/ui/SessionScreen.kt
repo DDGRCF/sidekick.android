@@ -109,6 +109,8 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -246,6 +248,7 @@ import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SessionViewModel
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
+import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import kotlinx.coroutines.Dispatchers
@@ -294,6 +297,7 @@ fun SessionScreen(
     LaunchedEffect(bridgeId, sid) {
         vm.attach(bridgeId, sid, tool, convId, structuredHistory)
     }
+    val context = LocalContext.current
     val connState by vm.connectionState.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
@@ -301,12 +305,14 @@ fun SessionScreen(
     val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
+    val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
     val fileSuggestions by vm.fileSuggestions.collectAsStateWithLifecycle()
     val slashCommands by vm.slashCommands.collectAsStateWithLifecycle()
     val availableTools by vm.availableTools.collectAsStateWithLifecycle()
     val otherSessions by vm.otherSessions.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val syncingHistory by vm.syncingHistory.collectAsStateWithLifecycle()
+    val transcriptLoadState by vm.transcriptLoadState.collectAsStateWithLifecycle()
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
     val streamingDraft by vm.streamingDraft.collectAsStateWithLifecycle()
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
@@ -332,6 +338,7 @@ fun SessionScreen(
         connectionState = connState,
         messages = messages,
         syncingHistory = syncingHistory,
+        transcriptLoadState = transcriptLoadState,
         loadingOlder = loadingOlder,
         onLoadOlder = vm::loadOlderMessages,
         streamingDraft = streamingDraft,
@@ -351,6 +358,7 @@ fun SessionScreen(
         pendingAttachments = pendingAttachments,
         fetchedMediaPaths = fetchedMediaPaths,
         loadingMediaIds = loadingMediaIds,
+        mediaDownloadProgress = mediaDownloadProgress,
         fileSuggestions = fileSuggestions,
         slashCommands = slashCommands,
         availableTools = availableTools,
@@ -385,8 +393,20 @@ fun SessionScreen(
         onAddAttachment = vm::addAttachment,
         onRemoveAttachment = vm::removeAttachment,
         onRefreshMessages = vm::refreshMessages,
+        onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
         onStopSession = { vm.stopSession(onBack) },
         onRequestMedia = vm::fetchMediaIfNeeded,
+        onOpenFile = { media ->
+            val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
+            if (cached != null) {
+                openOrInstallMediaFile(context, File(cached), media.mimeType, media.name)?.let(vm::showToast)
+            } else {
+                vm.fetchMediaAndOpen(media) { downloaded ->
+                    openOrInstallMediaFile(context, downloaded, media.mimeType, media.name)?.let(vm::showToast)
+                }
+            }
+        },
+        onCancelFileDownload = vm::cancelMediaFetch,
         onHandoverSession = { targetTool, targetSid, note, includeCtx ->
             vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
         },
@@ -419,6 +439,12 @@ fun SessionContent(
     isRpcSession: Boolean = false,
     isDemo: Boolean = false,
     syncingHistory: Boolean = false,
+    transcriptLoadState: TranscriptLoadState = when {
+        messages.isNotEmpty() -> TranscriptLoadState.READY
+        connectionState != ConnectionState.CONNECTED -> TranscriptLoadState.CONNECTING
+        syncingHistory -> TranscriptLoadState.SYNCING
+        else -> TranscriptLoadState.READY
+    },
     streamingDraft: StreamingMessageState = StreamingMessageState(),
     interactiveDialog: InteractiveDialogState? = null,
     sessionConfig: SessionConfigUi? = null,
@@ -432,6 +458,7 @@ fun SessionContent(
     pendingAttachments: List<PendingAttachment> = emptyList(),
     fetchedMediaPaths: Map<String, String> = emptyMap(),
     loadingMediaIds: Set<String> = emptySet(),
+    mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
     slashCommands: List<SlashCommandSuggestion> = remember(tool) { coreBuiltinSlashCommands(tool) },
     availableTools: List<ToolInfo> = emptyList(),
@@ -482,10 +509,14 @@ fun SessionContent(
     onAddAttachment: (PendingAttachment) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onRefreshMessages: () -> Unit = {},
+    onToggleLivePtyStream: (Boolean) -> Unit = {},
     onStopSession: () -> Unit = {},
     onRequestMedia: (UiPart.Media) -> Unit = {},
+    onOpenFile: (UiPart.Media) -> Unit = {},
+    onCancelFileDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
 ) {
+    val context = LocalContext.current
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
     var headerPinned by rememberSaveable(sessionId) { mutableStateOf(false) }
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -735,6 +766,7 @@ fun SessionContent(
                 onSendInput = onSendInput,
                 onSendKey = onSendKey,
                 onInterruptTurn = onInterruptTurn,
+                onToggleLivePtyStream = onToggleLivePtyStream,
                 onOpenSettingsSheet = { showSettingsSheet = true },
                 onRespondApproval = onRespondApproval,
                 onRespondUserInput = onRespondUserInput,
@@ -891,11 +923,13 @@ fun SessionContent(
                     isRpcSession = isRpcSession,
                     messages = messages,
                     syncingHistory = syncingHistory,
+                    transcriptLoadState = transcriptLoadState,
                     optimisticUserMessages = optimisticUserMessages,
                     streamingDraft = streamingDraft,
                     lastEventMs = lastEventMs,
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
+                    mediaDownloadProgress = mediaDownloadProgress,
                     onCopyText = { txt, label ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         clipboard.setText(AnnotatedString(txt))
@@ -916,6 +950,8 @@ fun SessionContent(
                         onRequestMedia(media)
                         videoPlayerMedia = media
                     },
+                    onOpenFile = onOpenFile,
+                    onCancelFileDownload = onCancelFileDownload,
                     scrollToBottomSignal = jumpToPendingSignal,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
@@ -1410,22 +1446,119 @@ private suspend fun scrollToListEnd(listState: LazyListState, lastIndex: Int) {
 }
 
 @Composable
+private fun ConversationLoadingSkeleton(
+    tool: String,
+    modifier: Modifier = Modifier,
+) {
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val subtleColor = MaterialTheme.colorScheme.surfaceContainer
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        // User prompt placeholder aligned to end
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .height(38.dp)
+                    .background(barColor, RoundedCornerShape(14.dp)),
+            )
+        }
+        // Assistant turn placeholder
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ToolIcon(tool = tool, size = 18.dp, contentDescription = null)
+                Box(
+                    modifier = Modifier
+                        .width(88.dp)
+                        .height(12.dp)
+                        .background(barColor, RoundedCornerShape(6.dp)),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(14.dp)
+                    .background(barColor, RoundedCornerShape(6.dp)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .height(14.dp)
+                    .background(subtleColor, RoundedCornerShape(6.dp)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.48f)
+                    .height(28.dp)
+                    .background(subtleColor, RoundedCornerShape(8.dp)),
+            )
+        }
+        // Second user/assistant pair
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.45f)
+                    .height(32.dp)
+                    .background(subtleColor, RoundedCornerShape(14.dp)),
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .height(14.dp)
+                    .background(barColor, RoundedCornerShape(6.dp)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.58f)
+                    .height(14.dp)
+                    .background(subtleColor, RoundedCornerShape(6.dp)),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ChatView(
     tool: String,
     isRpcSession: Boolean = false,
     messages: List<MessageEntity>,
     syncingHistory: Boolean,
+    transcriptLoadState: TranscriptLoadState = if (syncingHistory) TranscriptLoadState.SYNCING else TranscriptLoadState.READY,
     optimisticUserMessages: List<OptimisticUserMessage>,
     streamingDraft: StreamingMessageState,
     lastEventMs: Long = 0L,
     decodeParts: (String) -> List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
+    mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String) -> Unit,
     onReeditMessage: (String) -> Unit = {},
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
+    onOpenFile: (UiPart.Media) -> Unit = {},
+    onCancelFileDownload: (String) -> Unit = {},
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
     answeredByDock: Boolean = false,
     loadingOlder: Boolean = false,
@@ -1439,37 +1572,89 @@ private fun ChatView(
 
     if (turns.isEmpty() && optimisticUserMessages.isEmpty() && !streamingDraft.active) {
         Box(modifier = modifier.fillMaxSize()) {
-            if (syncingHistory) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .align(Alignment.TopCenter),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ToolIcon(tool = tool, size = 36.dp, contentDescription = null)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = if (syncingHistory) "正在同步 ${ToolVisuals.label(tool)} 对话…" else "已连接到 ${ToolVisuals.label(tool)} 会话",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = when {
-                        isRpcSession -> "直接发送指令即可开始原生流式对话"
-                        syncingHistory -> "历史消息加载中，你可以直接开始输入"
-                        else -> "直接发送指令即可开始流式对话，运行中支持随时插队引导"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            when (transcriptLoadState) {
+                TranscriptLoadState.LOADING_CACHE -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .align(Alignment.TopCenter),
+                    )
+                }
+                TranscriptLoadState.CONNECTING -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .align(Alignment.TopCenter),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToolIcon(tool = tool, size = 36.dp, contentDescription = null)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "正在连接 ${ToolVisuals.label(tool)} 会话…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "建立加密通道后将自动同步对话内容",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                TranscriptLoadState.SYNCING -> {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .align(Alignment.TopCenter),
+                    )
+                    ConversationLoadingSkeleton(
+                        tool = tool,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    Text(
+                        text = "正在同步对话内容…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 24.dp),
+                    )
+                }
+                TranscriptLoadState.READY -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToolIcon(tool = tool, size = 36.dp, contentDescription = null)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "已连接到 ${ToolVisuals.label(tool)} 会话",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (isRpcSession) {
+                                "直接发送指令即可开始原生流式对话"
+                            } else {
+                                "直接发送指令即可开始流式对话，运行中支持随时插队引导"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
         return
@@ -1544,7 +1729,9 @@ private fun ChatView(
     }
 
     var bubbleMenuText by remember { mutableStateOf<String?>(null) }
-    val workLogExpandedOverrides = remember { mutableStateMapOf<String, Boolean>() }
+    val workLogCommands = remember { mutableStateMapOf<String, Pair<Int, Boolean>>() }
+    var workLogCommandSeq by remember { mutableIntStateOf(0) }
+    val chainCollapsedByTurn = remember { mutableStateMapOf<String, Boolean>() }
     var collapseAllSignal by remember { mutableIntStateOf(0) }
     var assistantMenuTarget by remember { mutableStateOf<AssistantTurnMenuTarget?>(null) }
     val anyAssistantHasWorkLog = remember(turns, mergeStreamingIntoLastTurn, streamingDraft.thinking) {
@@ -1581,26 +1768,38 @@ private fun ChatView(
                             is ChatTurn.User -> UserPromptTurn(
                                 parts = turn.textParts + turn.mediaParts,
                                 fetchedMediaPaths = fetchedMediaPaths,
+                                mediaDownloadProgress = mediaDownloadProgress,
                                 onLongPressText = { text -> bubbleMenuText = text },
                                 onAutoFetchMedia = onAutoFetchMedia,
                                 onOpenImage = onOpenImage,
                                 onOpenVideo = onOpenVideo,
+                                onOpenFile = onOpenFile,
+                                onCancelFileDownload = onCancelFileDownload,
                             )
                             is ChatTurn.Assistant -> ModernAssistantTurn(
                                 tool = tool,
                                 turn = turn,
                                 liveDraft = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) streamingDraft else null,
                                 lastEventMs = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) lastEventMs else 0L,
-                                workLogExpandedOverride = workLogExpandedOverrides[turn.key],
+                                turnWorkLogCommand = workLogCommands[turn.key],
+                                chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
                                 collapseAllSignal = collapseAllSignal,
-                                onToggleWorkLog = { next -> workLogExpandedOverrides[turn.key] = next },
+                                onChainCollapsedChange = { collapsed ->
+                                    chainCollapsedByTurn[turn.key] = collapsed
+                                    if (!collapsed && workLogCommands[turn.key]?.second == false) {
+                                        workLogCommands.remove(turn.key)
+                                    }
+                                },
                                 onLongPressTurn = { target -> assistantMenuTarget = target },
                                 fetchedMediaPaths = fetchedMediaPaths,
+                                mediaDownloadProgress = mediaDownloadProgress,
                                 onCopyText = onCopyText,
                                 onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
                                 onAutoFetchMedia = onAutoFetchMedia,
                                 onOpenImage = onOpenImage,
                                 onOpenVideo = onOpenVideo,
+                                onOpenFile = onOpenFile,
+                                onCancelFileDownload = onCancelFileDownload,
                                 onSelectQuestionOption = onSelectQuestionOption,
                                 answeredByDock = answeredByDock,
                             )
@@ -1612,10 +1811,13 @@ private fun ChatView(
                         UserPromptTurn(
                             parts = listOf(UiPart.Text(opt.text)),
                             fetchedMediaPaths = fetchedMediaPaths,
+                            mediaDownloadProgress = mediaDownloadProgress,
                             onLongPressText = { text -> bubbleMenuText = text },
                             onAutoFetchMedia = onAutoFetchMedia,
                             onOpenImage = onOpenImage,
                             onOpenVideo = onOpenVideo,
+                            onOpenFile = onOpenFile,
+                            onCancelFileDownload = onCancelFileDownload,
                         )
                     }
                 }
@@ -1670,18 +1872,23 @@ private fun ChatView(
     assistantMenuTarget?.let { target ->
         val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
             if (target.hasWorkLog) {
-                if (target.workLogExpanded) {
-                    add(
-                        Triple(Icons.Rounded.UnfoldLess, "收拢当前调用链路") {
-                            assistantMenuTarget = null
-                            workLogExpandedOverrides[target.turnKey] = false
-                        },
-                    )
-                } else {
+                if (!target.workLogExpanded || target.chainCollapsed) {
                     add(
                         Triple(Icons.Rounded.UnfoldMore, "展开当前调用链路") {
                             assistantMenuTarget = null
-                            workLogExpandedOverrides[target.turnKey] = true
+                            workLogCommandSeq++
+                            workLogCommands[target.turnKey] = workLogCommandSeq to true
+                            chainCollapsedByTurn[target.turnKey] = false
+                        },
+                    )
+                }
+                if (target.workLogExpanded || !target.chainCollapsed) {
+                    add(
+                        Triple(Icons.Rounded.UnfoldLess, "收拢当前调用链路") {
+                            assistantMenuTarget = null
+                            workLogCommandSeq++
+                            workLogCommands[target.turnKey] = workLogCommandSeq to false
+                            chainCollapsedByTurn[target.turnKey] = true
                         },
                     )
                 }
@@ -1690,8 +1897,10 @@ private fun ChatView(
                 add(
                     Triple(Icons.Rounded.ExpandLess, "收拢全部调用链路") {
                         assistantMenuTarget = null
+                        workLogCommandSeq++
                         turns.filterIsInstance<ChatTurn.Assistant>().forEach { t ->
-                            workLogExpandedOverrides[t.key] = false
+                            workLogCommands[t.key] = workLogCommandSeq to false
+                            chainCollapsedByTurn[t.key] = true
                         }
                         collapseAllSignal++
                     },
@@ -1792,6 +2001,7 @@ private data class AssistantTurnMenuTarget(
     val plainText: String,
     val hasWorkLog: Boolean,
     val workLogExpanded: Boolean,
+    val chainCollapsed: Boolean = false,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1801,16 +2011,20 @@ private fun ModernAssistantTurn(
     turn: ChatTurn.Assistant,
     liveDraft: StreamingMessageState? = null,
     lastEventMs: Long = 0L,
-    workLogExpandedOverride: Boolean? = null,
+    turnWorkLogCommand: Pair<Int, Boolean>? = null,
+    chainCollapsedOverride: Boolean = false,
     collapseAllSignal: Int = 0,
-    onToggleWorkLog: (Boolean) -> Unit = {},
+    onChainCollapsedChange: (Boolean) -> Unit = {},
     onLongPressTurn: (AssistantTurnMenuTarget) -> Unit = {},
     fetchedMediaPaths: Map<String, String>,
+    mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String) -> Unit,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
+    onOpenFile: (UiPart.Media) -> Unit = {},
+    onCancelFileDownload: (String) -> Unit = {},
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
     answeredByDock: Boolean = false,
 ) {
@@ -1840,7 +2054,7 @@ private fun ModernAssistantTurn(
     val isWorkLogRunning = (liveDraft?.active == true) || remember(turn.activities) {
         turn.activities.any { it.isRunning }
     }
-    val workLogExpanded = workLogExpandedOverride ?: isWorkLogRunning
+    val workLogExpanded = !chainCollapsedOverride && isWorkLogRunning
     val triggerLongPress: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onLongPressTurn(
@@ -1850,6 +2064,7 @@ private fun ModernAssistantTurn(
                 plainText = plainText,
                 hasWorkLog = hasWorkLog,
                 workLogExpanded = workLogExpanded,
+                chainCollapsed = chainCollapsedOverride,
             ),
         )
     }
@@ -1903,9 +2118,11 @@ private fun ModernAssistantTurn(
                 liveDraft = liveDraft,
                 lastEventMs = lastEventMs,
                 collapseAllSignal = collapseAllSignal,
+                turnWorkLogCommand = turnWorkLogCommand,
+                onChainCollapsedChange = onChainCollapsedChange,
                 onCopyText = onCopyText,
-                onLongPress = { expanded ->
-                    // Report the row's own state so the menu offers the matching collapse action.
+                onLongPress = { expanded, collapsed ->
+                    // Report live expansion and collapse state so the menu offers matching actions.
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongPressTurn(
                         AssistantTurnMenuTarget(
@@ -1914,6 +2131,7 @@ private fun ModernAssistantTurn(
                             plainText = plainText,
                             hasWorkLog = hasWorkLog,
                             workLogExpanded = expanded,
+                            chainCollapsed = collapsed,
                         ),
                     )
                 },
@@ -1969,9 +2187,12 @@ private fun ModernAssistantTurn(
             MediaPartCard(
                 media = media,
                 resolvedPath = fetchedMediaPaths[media.mediaId],
+                downloadProgress = mediaDownloadProgress[media.mediaId],
                 onAutoFetch = { onAutoFetchMedia(media) },
                 onOpenImage = { onOpenImage(media) },
                 onOpenVideo = { onOpenVideo(media) },
+                onOpenFile = { onOpenFile(media) },
+                onCancelFileDownload = { onCancelFileDownload(media.mediaId) },
             )
         }
 
@@ -1986,6 +2207,7 @@ private fun ModernAssistantTurn(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InteractiveQuestionCard(
     prompt: ChatQuestionPrompt,
@@ -2000,6 +2222,7 @@ private fun InteractiveQuestionCard(
     var pickedCustom by remember(prompt.callId, prompt.question) { mutableStateOf(false) }
     var customText by remember(prompt.callId, prompt.question) { mutableStateOf("") }
     var submitted by remember(prompt.callId, prompt.question) { mutableStateOf(false) }
+    var hoverPreview by remember { mutableStateOf<QuestionHoverPreview?>(null) }
     val locked = answered || submitted
     val customTrimmed = customText.trim()
     val canConfirm = !locked && when {
@@ -2008,6 +2231,12 @@ private fun InteractiveQuestionCard(
         else -> false
     }
     val extras = SidekickThemeExtras.colors
+    val haptic = LocalHapticFeedback.current
+    val hasLongContent = remember(prompt) {
+        prompt.question.length > 60 || prompt.options.any { o ->
+            o.label.length > 48 || o.description.isNotBlank()
+        }
+    }
     // Read through the state holders inside the callback instead of closing over the values
     // composed into `submit()`: a local function captures the frame it was created in, so a
     // lambda built on the first composition kept seeing `canConfirm == false` and silently
@@ -2022,13 +2251,19 @@ private fun InteractiveQuestionCard(
             }
         }
     }
+    hoverPreview?.let { preview ->
+        QuestionDetailHoverDialog(
+            preview = preview,
+            onDismiss = { hoverPreview = null },
+        )
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("interactive_question_card"),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, extras.hairline),
     ) {
         Column(
             modifier = Modifier
@@ -2040,10 +2275,19 @@ private fun InteractiveQuestionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .background(
+                            if (locked) extras.success else MaterialTheme.colorScheme.primary,
+                            RoundedCornerShape(2.dp),
+                        ),
+                )
                 if (prompt.header.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                     ) {
                         Text(
                             text = prompt.header,
@@ -2063,15 +2307,27 @@ private fun InteractiveQuestionCard(
                     color = if (locked) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                text = prompt.question,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            hoverPreview = QuestionHoverPreview(
+                                header = prompt.header,
+                                question = prompt.question,
+                            )
+                        },
+                    ),
+            ) {
+                MarkdownContent(
+                    md = prompt.question,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    onCopyCode = {},
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 prompt.options.forEachIndexed { idx, opt ->
                     val isPicked = !pickedCustom && selectedIdx == idx
@@ -2080,36 +2336,61 @@ private fun InteractiveQuestionCard(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("interactive_question_option_$idx")
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = canSelect && !locked) {
-                                selectedIdx = idx
-                                pickedCustom = false
-                            },
-                        shape = RoundedCornerShape(10.dp),
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                enabled = canSelect || hasLongContent,
+                                onClick = {
+                                    if (canSelect && !locked) {
+                                        selectedIdx = idx
+                                        pickedCustom = false
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    hoverPreview = QuestionHoverPreview(
+                                        header = prompt.header,
+                                        question = prompt.question,
+                                        optionIndex = idx,
+                                        optionLabel = opt.label,
+                                        optionDescription = opt.description,
+                                        canSelect = canSelect && !locked,
+                                        isSelected = isPicked,
+                                        onSelect = {
+                                            selectedIdx = idx
+                                            pickedCustom = false
+                                        },
+                                    )
+                                },
+                            ),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isPicked) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
                         border = BorderStroke(
                             width = if (isPicked) 1.dp else 0.5.dp,
-                            color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            color = if (isPicked) MaterialTheme.colorScheme.primary else extras.hairline,
                         ),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "${idx + 1}.",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
+                            Icon(
+                                imageVector = if (isPicked) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (isPicked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                },
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(18.dp),
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -2117,28 +2398,33 @@ private fun InteractiveQuestionCard(
                             ) {
                                 Text(
                                     text = opt.label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (opt.description.isNotBlank()) {
                                     Text(
                                         text = opt.description,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                            if (canSelect && !locked) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
                             }
                         }
                     }
                 }
+            }
+            if (hasLongContent) {
+                Text(
+                    text = "长按选项或提问可查看完整内容",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
             }
             // Free-form answer, reachable even when the agent listed options: some questions have
             // no correct choice in the list, and forcing one of them would be a wrong answer.
@@ -2568,10 +2854,13 @@ private fun InteractiveDialogOverlay(
 private fun UserPromptTurn(
     parts: List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
+    mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     onLongPressText: (String) -> Unit,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
+    onOpenFile: (UiPart.Media) -> Unit = {},
+    onCancelFileDownload: (String) -> Unit = {},
 ) {
     val extras = SidekickThemeExtras.colors
     val haptic = LocalHapticFeedback.current
@@ -2589,9 +2878,12 @@ private fun UserPromptTurn(
                 MediaPartCard(
                     media = media,
                     resolvedPath = fetchedMediaPaths[media.mediaId],
+                    downloadProgress = mediaDownloadProgress[media.mediaId],
                     onAutoFetch = { onAutoFetchMedia(media) },
                     onOpenImage = { onOpenImage(media) },
                     onOpenVideo = { onOpenVideo(media) },
+                    onOpenFile = { onOpenFile(media) },
+                    onCancelFileDownload = { onCancelFileDownload(media.mediaId) },
                 )
             }
         }
@@ -3024,9 +3316,12 @@ private fun InlineToolDisclosure(
 private fun MediaPartCard(
     media: UiPart.Media,
     resolvedPath: String?,
+    downloadProgress: Pair<Long, Long>? = null,
     onAutoFetch: () -> Unit,
     onOpenImage: () -> Unit,
     onOpenVideo: () -> Unit,
+    onOpenFile: () -> Unit = {},
+    onCancelFileDownload: () -> Unit = {},
 ) {
     val extras = SidekickThemeExtras.colors
 
@@ -3393,49 +3688,107 @@ private fun MediaPartCard(
             }
         }
         else -> {
+            val isApk = remember(media.mimeType, media.name) {
+                isApkMedia(media.mimeType, media.name)
+            }
+            val isDownloading = downloadProgress != null
+            val downloadedBytes = downloadProgress?.first ?: 0L
+            val totalBytes = (downloadProgress?.second ?: media.sizeBytes).coerceAtLeast(1L)
+            val progressFraction = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            val progressPct = (progressFraction * 100f).toInt().coerceIn(0, 100)
+            val isCached = !resolvedPath.isNullOrBlank()
+
             Surface(
+                onClick = if (isDownloading) ({}) else onOpenFile,
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(0.5.dp, extras.hairline),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("media_file_card"),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = media.name.ifBlank { "文件附件" },
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Icon(
+                            imageVector = if (isApk) Icons.Rounded.ArrowDownward else Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
-                        val meta = buildList {
-                            if (media.mimeType.isNotBlank()) add(media.mimeType)
-                            if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                        }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = meta,
+                                text = media.name.ifBlank { "文件附件" },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = when {
+                                isDownloading -> "${formatByteSize(downloadedBytes)} / ${formatByteSize(totalBytes)} · $progressPct%"
+                                isCached -> buildList {
+                                    if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                    add(if (isApk) "已缓存，点击安装" else "已缓存，点击打开")
+                                }.joinToString(" · ")
+                                else -> buildList {
+                                    if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                    add(if (isApk) "点击下载并安装" else "点击下载")
+                                }.joinToString(" · ")
+                            }
+                            Text(
+                                text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (isDownloading) {
+                            TextButton(
+                                onClick = onCancelFileDownload,
+                                modifier = Modifier.testTag("media_file_cancel"),
+                            ) {
+                                Text("取消")
+                            }
+                        } else {
+                            val actionLabel = when {
+                                isCached && isApk -> "安装"
+                                isCached -> "打开"
+                                isApk -> "下载安装"
+                                else -> "下载"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = actionLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                        )
                     }
                 }
             }
@@ -4519,6 +4872,7 @@ private fun SessionComposer(
     onSendInput: (String, Boolean) -> Unit,
     onSendKey: (Key) -> Unit,
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
+    onToggleLivePtyStream: (Boolean) -> Unit = {},
     onOpenSettingsSheet: () -> Unit = {},
     onRespondApproval: (requestId: String, decision: String, feedback: String) -> Unit = { _, _, _ -> },
     onRespondUserInput: (requestId: String, answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit = { _, _, _ -> },
@@ -4736,6 +5090,7 @@ private fun SessionComposer(
                 onToggleLivePty = {
                     val next = !livePtySlashMode
                     livePtySlashMode = next
+                    onToggleLivePtyStream(next)
                     if (next) {
                         onSendInput("/", false)
                     } else {

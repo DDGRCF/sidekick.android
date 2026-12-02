@@ -114,9 +114,10 @@ class RelayForegroundService : Service() {
     /**
      * Background session discovery: without it the phone only learns about sessions
      * while the user browses the bridge screen, so agents started from the terminal
-     * could finish without ever reaching the notifier. Live RPC sessions get a
-     * lightweight STREAM_NOTIFY subscription through the coordinator; mux sessions
-     * have no structured lifecycle signals and are skipped entirely.
+     * could finish without ever reaching the notifier. Every live session gets a
+     * lightweight STREAM_NOTIFY subscription through the coordinator (RPC sessions
+     * stream runtime lifecycle events; mux sessions only watch metadata/hooks
+     * without PTY or message traffic).
      */
     private fun startSessionDiscovery() {
         if (!discoveryStarted.compareAndSet(false, true)) return
@@ -154,11 +155,11 @@ class RelayForegroundService : Service() {
         val bridgeIds = secretStore.current().peerPins.keys
         for (bridgeId in bridgeIds) {
             val sessions = runCatching { repository.refreshSessions(bridgeId) }.getOrNull() ?: continue
-            val rpcLive = sessions
-                .filter { it.live && it.backend == dev.ddgrcf.sidekick.proto.v1.Backend.BACKEND_RPC }
+            val liveIds = sessions
+                .filter { it.live }
                 .map { it.id }
                 .toSet()
-            coordinator.setNotifyDemands(bridgeId, rpcLive)
+            coordinator.setNotifyDemands(bridgeId, liveIds)
         }
         // A bridge that was offline during an earlier pass yields no demand-set
         // change once it returns, so StateFlow alone would never retry its

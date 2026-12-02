@@ -48,6 +48,7 @@ import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
+import dev.ddgrcf.sidekick.ui.DockedUserInputCard
 import dev.ddgrcf.sidekick.ui.HomeContent
 import dev.ddgrcf.sidekick.ui.LoginContent
 import dev.ddgrcf.sidekick.ui.PairContent
@@ -75,6 +76,7 @@ import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SlashCommandSourceUi
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
+import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
 import dev.ddgrcf.sidekick.vm.ChangedFileUi
 import dev.ddgrcf.sidekick.vm.DiagnosticItemUi
@@ -2559,6 +2561,221 @@ class AppUiTest {
         composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun dockedQuestionOptionLongPressOpensHoverPreviewAndSelects() {
+        val longOption = "完整方案说明：保留本地缓存并在后台增量补拉最新历史消息，同时通过压缩通道减少弱网传输体积以避免长时间白屏。"
+        val submitted = mutableListOf<List<RuntimeAnswerInput>>()
+        val req = RuntimeRequestUi(
+            requestId = "req-long-1",
+            kind = RuntimeRequestKindUi.USER_INPUT,
+            title = "选择同步策略",
+            questions = listOf(
+                RuntimeQuestionUi(
+                    id = "q-sync",
+                    header = "同步策略",
+                    question = "当本地暂无缓存时，应该采用哪种 **首屏同步** 方案？",
+                    options = listOf(
+                        RuntimeRequestOptionUi(id = "opt-a", label = longOption, description = "推荐方案，兼顾首屏速度与流量"),
+                        RuntimeRequestOptionUi(id = "opt-b", label = "全量同步"),
+                    ),
+                ),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                DockedUserInputCard(
+                    request = req,
+                    onSubmit = { answers, _ -> submitted += answers },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("docked_question_option_0").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("question_hover_preview_dialog").assertIsDisplayed()
+        composeRule.onAllNodesWithText("推荐方案，兼顾首屏速度与流量").onLast().assertIsDisplayed()
+        composeRule.onNodeWithText("选择此项").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("question_hover_preview_dialog").assertDoesNotExist()
+        composeRule.onNodeWithText("提交回答").assertIsEnabled().performClick()
+        assertEquals(1, submitted.size)
+        assertEquals(listOf("opt-a"), submitted.first().first().selectedValues)
+    }
+
+    @Test
+    fun sessionContentRendersConnectingAndSyncingStatesWithoutFalseConnectedEmptyPage() {
+        val loadState = androidx.compose.runtime.mutableStateOf(TranscriptLoadState.CONNECTING)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "pi session",
+                    tool = "pi",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTING,
+                    transcriptLoadState = loadState.value,
+                    messages = emptyList(),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 0L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("正在连接 pi 会话…").assertIsDisplayed()
+        composeRule.onAllNodesWithText("已连接到 pi 会话").assertCountEquals(0)
+
+        loadState.value = TranscriptLoadState.SYNCING
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("正在同步对话内容…").assertIsDisplayed()
+        composeRule.onAllNodesWithText("已连接到 pi 会话").assertCountEquals(0)
+    }
+
+    @Test
+    fun longPressCollapseCurrentAndAllWorkLogChainsActuallyCollapsesAndExpands() {
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 3L, null),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 4L, "gemini-3-pro"),
+        )
+        val parts = mapOf(
+            "u1" to listOf(UiPart.Text("第1轮问题")),
+            "a1" to listOf(
+                UiPart.ToolCall("tc1", "run_command", """{"command":"echo step1"}""", "TOOL_CALL_STATUS_COMPLETED"),
+                UiPart.ToolResult("tc1", "step1", isError = false, truncated = false),
+            ),
+            "u2" to listOf(UiPart.Text("第2轮问题")),
+            "a2" to listOf(
+                UiPart.ToolCall("tc2", "run_command", """{"command":"echo step2"}""", "TOOL_CALL_STATUS_RUNNING"),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("timeline_tool_row").assertCountEquals(2)
+
+        // Collapse Turn 2 (running command) via long-press -> 收拢当前调用链路.
+        composeRule.onAllNodesWithTag("timeline_tool_row").onLast().performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("收拢当前调用链路").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithTag("timeline_collapsed_summary").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("timeline_tool_row").assertCountEquals(1)
+
+        // Long-press collapsed summary to expand Turn 2 back -> 展开当前调用链路.
+        composeRule.onNodeWithTag("timeline_collapsed_summary").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("展开当前调用链路").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("timeline_collapsed_summary").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("timeline_tool_row").assertCountEquals(2)
+
+        // Long-press Turn 1 and collapse ALL chains -> 收拢全部调用链路.
+        composeRule.onAllNodesWithTag("timeline_tool_row").onFirst().performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("收拢全部调用链路").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("timeline_collapsed_summary").assertCountEquals(2)
+        composeRule.onAllNodesWithTag("timeline_tool_row").assertCountEquals(0)
+    }
+
+    @Test
+    fun apkFileCardDoesNotAutoFetchAndShowsDownloadProgressAndInstallStates() {
+        var autoFetchCalls = 0
+        var openCalls = 0
+        var cancelledId: String? = null
+        val progressState = androidx.compose.runtime.mutableStateOf<Map<String, Pair<Long, Long>>>(emptyMap())
+        val fetchedState = androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap())
+
+        val apkMedia = UiPart.Media(
+            mediaId = "apk-sha-1",
+            kind = "file",
+            mimeType = "application/vnd.android.package-archive",
+            name = "app-release.apk",
+            sizeBytes = 3_565_158L,
+        )
+        val parts = mapOf(
+            "a1" to listOf(
+                UiPart.Text("构建完成。"),
+                apkMedia,
+            ),
+        )
+        val messages = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "agy",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    fetchedMediaPaths = fetchedState.value,
+                    mediaDownloadProgress = progressState.value,
+                    onRequestMedia = { autoFetchCalls++ },
+                    onOpenFile = { openCalls++ },
+                    onCancelFileDownload = { cancelledId = it },
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, autoFetchCalls)
+        composeRule.onNodeWithTag("media_file_card").assertIsDisplayed()
+        composeRule.onNodeWithText("app-release.apk").assertIsDisplayed()
+        composeRule.onNodeWithText("下载安装").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("media_file_card").performClick()
+        assertEquals(1, openCalls)
+
+        progressState.value = mapOf("apk-sha-1" to (1_782_579L to 3_565_158L))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("50%", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("media_file_cancel").performClick()
+        assertEquals("apk-sha-1", cancelledId)
+
+        progressState.value = emptyMap()
+        fetchedState.value = mapOf("apk-sha-1" to "/tmp/app-release.apk")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("安装").assertIsDisplayed()
     }
 
 }

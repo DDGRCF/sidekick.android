@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,6 +85,7 @@ class RelaySocketManager(
     val peerStatus: SharedFlow<Pair<String, Boolean>> = _peerStatus.asSharedFlow()
 
     private val reconnectSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val noiseSessions = ConcurrentHashMap<String, NoiseSession>()
     private val pendingHandshakes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val expectedBridgePub = ConcurrentHashMap<String, ByteArray>()
@@ -220,7 +222,9 @@ class RelaySocketManager(
             val msg = json.decodeFromString<ControlTextMsg>(text)
             if (msg.ok) {
                 _connectionState.value = ConnectionState.CONNECTED
-                _bridges.value = msg.paired_devices.filter { it.kind == "bridge" }
+                val bridgeList = msg.paired_devices.filter { it.kind == "bridge" }
+                _bridges.value = bridgeList
+                prewarmBridges(bridgeList.filter { it.online }.map { it.id })
                 return
             }
             if (msg.event == "updated" && msg.device_id.isNotEmpty() && msg.kind == "bridge") {
@@ -228,7 +232,9 @@ class RelaySocketManager(
                     if (it.id == msg.device_id) it.copy(online = msg.online) else it
                 }
                 _peerStatus.tryEmit(msg.device_id to msg.online)
-                if (!msg.online) {
+                if (msg.online) {
+                    prewarmBridges(listOf(msg.device_id))
+                } else {
                     failPeer(msg.device_id, "bridge offline")
                 }
             }
@@ -243,6 +249,20 @@ class RelaySocketManager(
                 }
                 _peerStatus.tryEmit(msg.to_device_id to false)
                 failPeer(msg.to_device_id, "peer offline")
+            }
+        }
+    }
+
+    private fun prewarmBridges(bridgeIds: List<String>) {
+        if (bridgeIds.isEmpty()) return
+        prewarmScope.launch {
+            for (bid in bridgeIds) {
+                if (bid.isBlank()) continue
+                runCatching {
+                    if (secretStore.getPeerPin(bid) != null) {
+                        ensureSession(bid)
+                    }
+                }
             }
         }
     }

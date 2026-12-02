@@ -12,8 +12,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -22,10 +24,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +48,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -51,7 +57,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -60,6 +69,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,8 +105,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -109,6 +121,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.ModelOptionUi
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
@@ -426,7 +440,7 @@ fun ThinkingEffortSlider(
                 }
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val lvls = currentLevels
                         if (lvls.isEmpty()) return@awaitEachGesture
                         val localMaxIdx = (lvls.size - 1).coerceAtLeast(0)
@@ -449,7 +463,7 @@ fun ThinkingEffortSlider(
                         }
 
                         while (true) {
-                            val event = awaitPointerEvent()
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
                                 ?: event.changes.firstOrNull()
                                 ?: break
@@ -1133,6 +1147,179 @@ fun DockedApprovalCard(
     }
 }
 
+internal data class QuestionHoverPreview(
+    val header: String = "",
+    val question: String = "",
+    val optionIndex: Int? = null,
+    val optionLabel: String? = null,
+    val optionDescription: String? = null,
+    val optionPreview: String? = null,
+    val canSelect: Boolean = false,
+    val isSelected: Boolean = false,
+    val onSelect: (() -> Unit)? = null,
+)
+
+@Composable
+internal fun QuestionDetailHoverDialog(
+    preview: QuestionHoverPreview,
+    onDismiss: () -> Unit,
+    onCopyCode: (String) -> Unit = {},
+) {
+    val extras = SidekickThemeExtras.colors
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 540.dp)
+                .testTag("question_hover_preview_dialog"),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, extras.hairline),
+            shadowElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val badgeText = when {
+                        preview.optionIndex != null -> "选项 ${preview.optionIndex + 1}"
+                        preview.header.isNotBlank() -> preview.header.trim()
+                        else -> "问题详情"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (preview.optionIndex != null && preview.header.isNotBlank()) {
+                        Text(
+                            text = preview.header.trim(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                SelectionContainer(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (!preview.optionLabel.isNullOrBlank()) {
+                            Text(
+                                text = preview.optionLabel,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (!preview.optionDescription.isNullOrBlank()) {
+                            Text(
+                                text = preview.optionDescription,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!preview.optionPreview.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, extras.hairline),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = preview.optionPreview,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 18.sp,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                        if (preview.question.isNotBlank()) {
+                            if (!preview.optionLabel.isNullOrBlank()) {
+                                HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
+                                Text(
+                                    text = "所属提问",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            MarkdownContent(
+                                md = preview.question,
+                                textColor = if (preview.optionLabel.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                onCopyCode = onCopyCode,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("关闭")
+                    }
+                    if (preview.canSelect && preview.onSelect != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                preview.onSelect.invoke()
+                                onDismiss()
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            Text(if (preview.isSelected) "已选中" else "选择此项")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DockedUserInputCard(
     request: RuntimeRequestUi,
@@ -1140,17 +1327,326 @@ fun DockedUserInputCard(
     modifier: Modifier = Modifier,
     expandSignal: Int = 0,
 ) {
+    val extras = SidekickThemeExtras.colors
+    val haptic = LocalHapticFeedback.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(220.dp, 380.dp)
+
     var collapsed by rememberSaveable(request.requestId) { mutableStateOf(false) }
+    var expandedSheet by rememberSaveable(request.requestId) { mutableStateOf(false) }
+    var hoverPreview by remember { mutableStateOf<QuestionHoverPreview?>(null) }
+
     val selectedMap = remember(request.requestId) { mutableStateMapOf<String, Set<String>>() }
     val customMap = remember(request.requestId) { mutableStateMapOf<String, String>() }
     val answeredCount = request.questions.count { q ->
         !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
     }
     val canSubmit = request.questions.isEmpty() || answeredCount > 0
+    val hasLongContent = remember(request.questions) {
+        request.questions.any { q ->
+            q.question.length > 60 || q.options.any { o ->
+                o.label.length > 48 || o.description.isNotBlank() || o.preview.isNotBlank()
+            }
+        }
+    }
 
     LaunchedEffect(expandSignal) {
         if (expandSignal > 0) {
             collapsed = false
+        }
+    }
+
+    hoverPreview?.let { preview ->
+        QuestionDetailHoverDialog(
+            preview = preview,
+            onDismiss = { hoverPreview = null },
+        )
+    }
+
+    @Composable
+    fun QuestionsListBody(listModifier: Modifier) {
+        LazyColumn(
+            modifier = listModifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(request.questions, key = { it.id }) { q ->
+                val chosen = selectedMap[q.id].orEmpty()
+                val customText = customMap[q.id].orEmpty()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (q.header.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        ) {
+                            Text(
+                                text = q.header.trim(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    hoverPreview = QuestionHoverPreview(
+                                        header = q.header,
+                                        question = q.question,
+                                    )
+                                },
+                            ),
+                    ) {
+                        MarkdownContent(
+                            md = q.question,
+                            textColor = MaterialTheme.colorScheme.onSurface,
+                            onCopyCode = {},
+                        )
+                    }
+                    q.options.forEachIndexed { optIdx, opt ->
+                        val value = opt.id.ifBlank { opt.label }
+                        val isPicked = value in chosen
+                        val pickOption = {
+                            selectedMap[q.id] = if (q.multiSelect) {
+                                if (isPicked) chosen - value else chosen + value
+                            } else {
+                                setOf(value)
+                            }
+                            if (!q.multiSelect) {
+                                customMap.remove(q.id)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("docked_question_option_$optIdx")
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = pickOption,
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        hoverPreview = QuestionHoverPreview(
+                                            header = q.header,
+                                            question = q.question,
+                                            optionIndex = optIdx,
+                                            optionLabel = opt.label,
+                                            optionDescription = opt.description,
+                                            optionPreview = opt.preview,
+                                            canSelect = true,
+                                            isSelected = isPicked,
+                                            onSelect = {
+                                                if (!isPicked || !q.multiSelect) {
+                                                    pickOption()
+                                                }
+                                            },
+                                        )
+                                    },
+                                ),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isPicked) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (isPicked) 1.dp else 0.5.dp,
+                                color = if (isPicked) MaterialTheme.colorScheme.primary else extras.hairline,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        q.multiSelect && isPicked -> Icons.Rounded.CheckBox
+                                        q.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
+                                        isPicked -> Icons.Rounded.RadioButtonChecked
+                                        else -> Icons.Rounded.RadioButtonUnchecked
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isPicked) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    },
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(18.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = opt.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (opt.description.isNotBlank()) {
+                                        Text(
+                                            text = opt.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (opt.preview.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(0.5.dp, extras.hairline),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = opt.preview,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (q.allowCustomAnswer || q.options.isEmpty()) {
+                        OutlinedTextField(
+                            value = customText,
+                            onValueChange = {
+                                customMap[q.id] = it
+                                if (!q.multiSelect && it.isNotBlank()) {
+                                    selectedMap.remove(q.id)
+                                }
+                            },
+                            placeholder = { Text("或输入自定义回答…") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ActionBar() {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (request.dismissible) {
+                TextButton(
+                    onClick = { onSubmit(emptyList(), true) },
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                ) {
+                    Text("取消")
+                }
+            }
+            if (hasLongContent) {
+                Text(
+                    text = "长按选项可查看完整内容",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Button(
+                enabled = canSubmit,
+                onClick = {
+                    val answers = request.questions.map { q ->
+                        RuntimeAnswerInput(
+                            questionId = q.id,
+                            selectedValues = selectedMap[q.id].orEmpty().toList(),
+                            customText = customMap[q.id].orEmpty(),
+                        )
+                    }
+                    onSubmit(answers, false)
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+            ) {
+                Text("提交回答")
+            }
+        }
+    }
+
+    if (expandedSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { expandedSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+                    )
+                    Text(
+                        text = request.title.ifBlank { "等待你的回答" },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (request.questions.size > 1) {
+                        Text(
+                            text = "$answeredCount / ${request.questions.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { expandedSheet = false },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "收起全屏作答")
+                    }
+                }
+                QuestionsListBody(
+                    listModifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                )
+                ActionBar()
+            }
         }
     }
 
@@ -1162,8 +1658,8 @@ fun DockedUserInputCard(
                 .defaultMinSize(minHeight = 48.dp)
                 .testTag("pending_user_input_pill"),
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
         ) {
             Row(
                 modifier = Modifier
@@ -1194,9 +1690,8 @@ fun DockedUserInputCard(
             .fillMaxWidth()
             .testTag("pending_user_input_card"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-        shadowElevation = 3.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, extras.hairline),
     ) {
         Column(
             modifier = Modifier
@@ -1209,6 +1704,12 @@ fun DockedUserInputCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+                )
                 Text(
                     text = request.title.ifBlank { "等待你的回答" },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1223,6 +1724,17 @@ fun DockedUserInputCard(
                     )
                 }
                 IconButton(
+                    onClick = { expandedSheet = true },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "全屏展开作答",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
                     onClick = { collapsed = true },
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
@@ -1234,161 +1746,14 @@ fun DockedUserInputCard(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
+            QuestionsListBody(
+                listModifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 190.dp)
+                    .heightIn(max = maxListHeight)
                     .testTag("user_input_questions_list"),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(request.questions, key = { it.id }) { q ->
-                    val chosen = selectedMap[q.id].orEmpty()
-                    val customText = customMap[q.id].orEmpty()
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (q.header.isNotBlank()) {
-                            Text(
-                                text = q.header.trim(),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Text(
-                            text = q.question,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        q.options.forEachIndexed { optIdx, opt ->
-                            val value = opt.id.ifBlank { opt.label }
-                            val isPicked = value in chosen
-                            Surface(
-                                onClick = {
-                                    selectedMap[q.id] = if (q.multiSelect) {
-                                        if (isPicked) chosen - value else chosen + value
-                                    } else {
-                                        setOf(value)
-                                    }
-                                    if (!q.multiSelect) {
-                                        customMap.remove(q.id)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("docked_question_option_$optIdx"),
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isPicked) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                border = BorderStroke(
-                                    width = if (isPicked) 1.dp else 0.5.dp,
-                                    color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = opt.label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        if (opt.description.isNotBlank()) {
-                                            Text(
-                                                text = opt.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (opt.preview.isNotBlank()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text(
-                                                    text = opt.preview,
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        fontFamily = FontFamily.Monospace,
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 4,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (isPicked) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (q.allowCustomAnswer || q.options.isEmpty()) {
-                            OutlinedTextField(
-                                value = customText,
-                                onValueChange = {
-                                    customMap[q.id] = it
-                                    if (!q.multiSelect && it.isNotBlank()) {
-                                        selectedMap.remove(q.id)
-                                    }
-                                },
-                                placeholder = { Text("或输入自定义回答…") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (request.dismissible) {
-                    TextButton(
-                        onClick = { onSubmit(emptyList(), true) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("取消")
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Button(
-                    enabled = canSubmit,
-                    onClick = {
-                        val answers = request.questions.map { q ->
-                            RuntimeAnswerInput(
-                                questionId = q.id,
-                                selectedValues = selectedMap[q.id].orEmpty().toList(),
-                                customText = customMap[q.id].orEmpty(),
-                            )
-                        }
-                        onSubmit(answers, false)
-                    },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("提交回答")
-                }
-            }
+            ActionBar()
         }
     }
 }
