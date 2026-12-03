@@ -158,6 +158,20 @@ fun groupMessagesIntoChatTurns(
         val usedResultIds = HashSet<String>()
         val translatedByCall = IdentityHashMap<UiPart.ToolCall, TranslatedToolActivity>()
         val questionsByCall = IdentityHashMap<UiPart.ToolCall, List<ChatQuestionPrompt>>()
+        val hasLaterTextOrThinkingByCall = IdentityHashMap<UiPart.ToolCall, Boolean>()
+        val hasLaterToolCallByCall = IdentityHashMap<UiPart.ToolCall, Boolean>()
+        var seenTextOrThinkingAfter = false
+        var seenToolCallAfter = false
+        for (idx in rawOrder.lastIndex downTo 0) {
+            when (val entry = rawOrder[idx]) {
+                is UiPart.Text, is UiPart.Thinking -> seenTextOrThinkingAfter = true
+                is UiPart.ToolCall -> {
+                    if (seenTextOrThinkingAfter) hasLaterTextOrThinkingByCall[entry] = true
+                    if (seenToolCallAfter) hasLaterToolCallByCall[entry] = true
+                    seenToolCallAfter = true
+                }
+            }
+        }
         for (call in pendingCalls) {
             val res = if (call.callId.isNotBlank()) pendingResultsById[call.callId] else null
             if (res != null) usedResultIds += call.callId
@@ -166,13 +180,8 @@ fun groupMessagesIntoChatTurns(
                 questions += extractedQuestions
                 questionsByCall[call] = extractedQuestions
             } else {
-                val callIdx = rawOrder.indexOfFirst { it === call }
-                val hasLaterTextOrThinking = callIdx >= 0 && rawOrder.drop(callIdx + 1).any {
-                    it is UiPart.Text || it is UiPart.Thinking
-                }
-                val hasLaterToolCall = callIdx >= 0 && rawOrder.drop(callIdx + 1).any {
-                    it is UiPart.ToolCall
-                }
+                val hasLaterTextOrThinking = hasLaterTextOrThinkingByCall[call] == true
+                val hasLaterToolCall = hasLaterToolCallByCall[call] == true
                 val superseded = !isFinalTurn || hasLaterTextOrThinking || (res != null && hasLaterToolCall)
                 val translated = translateToolActivity(
                     call,
@@ -351,8 +360,10 @@ fun groupMessagesIntoChatTurns(
     return turns
 }
 
+private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
+
 private fun attachmentExcerpt(raw: String, maxChars: Int = 48): String {
-    val compact = raw.replace(Regex("\\s+"), " ").trim()
+    val compact = raw.replace(WHITESPACE_COLLAPSE_REGEX, " ").trim()
     if (compact.length <= maxChars) return compact
     return compact.take(maxChars - 1).trimEnd() + "…"
 }

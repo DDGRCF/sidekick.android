@@ -175,4 +175,58 @@ class NoiseInteropTest {
         }
         assertTrue("closed NoiseSession must reject decryptChunk", sessionDecFailed)
     }
+
+    @Test
+    fun concurrentSendAndReceiveUseIndependentLocksWithoutCorruption() {
+        val phone = NoiseSession.generateKeyPair()
+        val bridge = NoiseSession.generateKeyPair()
+        val pKK = NoiseSession.kk(true, phone, bridge.publicKey)
+        val bKK = NoiseSession.kk(false, bridge, phone.publicKey)
+        bKK.readHandshake(pKK.writeHandshake().first)
+        pKK.readHandshake(bKK.writeHandshake().first)
+
+        val count = 100
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val pRecv = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+        val bRecv = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+
+        // Pre-encrypt bridge->phone and phone->bridge in two separate threads concurrently while also decrypting.
+        val t1 = Thread {
+            try {
+                for (i in 0 until count) {
+                    val payload = "p2b-$i".toByteArray()
+                    val pkts = pKK.encryptFrame(payload)
+                    for (p in pkts) {
+                        bKK.decryptChunk(p)?.let { bRecv[i] = it }
+                    }
+                }
+            } catch (t: Throwable) {
+                errors.add(t)
+            }
+        }
+        val t2 = Thread {
+            try {
+                for (i in 0 until count) {
+                    val payload = "b2p-$i".toByteArray()
+                    val pkts = bKK.encryptFrame(payload)
+                    for (p in pkts) {
+                        pKK.decryptChunk(p)?.let { pRecv[i] = it }
+                    }
+                }
+            } catch (t: Throwable) {
+                errors.add(t)
+            }
+        }
+        t1.start()
+        t2.start()
+        t1.join(5_000)
+        t2.join(5_000)
+        assertTrue("unexpected errors: $errors", errors.isEmpty())
+        assertEquals(count, bRecv.size)
+        assertEquals(count, pRecv.size)
+        for (i in 0 until count) {
+            assertEquals("p2b-$i", String(bRecv[i]!!))
+            assertEquals("b2p-$i", String(pRecv[i]!!))
+        }
+    }
 }

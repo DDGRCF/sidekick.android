@@ -289,7 +289,11 @@ fun HomeContent(
                                     )
                                     HairlineDivider()
                                 }
-                                itemsIndexed(pairedBridges, key = { _, it -> it.id }) { idx, dev ->
+                                itemsIndexed(
+                                    pairedBridges,
+                                    key = { _, it -> it.id },
+                                    contentType = { _, _ -> "paired_bridge" },
+                                ) { idx, dev ->
                                     val rowKey = "p::${dev.id}"
                                     val rowBg = if (dev.online) {
                                         MaterialTheme.colorScheme.background
@@ -344,7 +348,11 @@ fun HomeContent(
                                     )
                                     HairlineDivider()
                                 }
-                                itemsIndexed(unpairedBridges, key = { _, it -> "unpaired-${it.id}" }) { idx, dev ->
+                                itemsIndexed(
+                                    unpairedBridges,
+                                    key = { _, it -> "unpaired-${it.id}" },
+                                    contentType = { _, _ -> "unpaired_bridge" },
+                                ) { idx, dev ->
                                     val rowKey = "u::${dev.id}"
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
@@ -550,7 +558,9 @@ private fun BridgeDeviceRow(
     paired: Boolean,
 ) {
     val extras = SidekickThemeExtras.colors
-    val fp = SecretStore.fingerprintFromBase64(dev.pubkey)
+    val fp = androidx.compose.runtime.remember(dev.pubkey) {
+        SecretStore.fingerprintFromBase64(dev.pubkey)
+    }
     val enabled = if (paired) dev.online else true
     val rowBg = if (enabled) {
         MaterialTheme.colorScheme.background

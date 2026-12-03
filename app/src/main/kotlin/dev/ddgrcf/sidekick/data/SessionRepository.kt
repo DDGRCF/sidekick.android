@@ -163,9 +163,16 @@ class SessionRepository @Inject constructor(
         db.messageDao().observeMessages(bridgeId, convId)
 
     fun decodeParts(partsJson: String): List<UiPart> =
-        runCatching { json.decodeFromString<List<UiPart>>(partsJson) }.getOrDefault(emptyList())
+        dev.ddgrcf.sidekick.ui.RenderCaches.getOrDecodeParts(partsJson) { raw ->
+            runCatching { json.decodeFromString<List<UiPart>>(raw) }.getOrDefault(emptyList())
+        }
 
     fun cachedTools(bridgeId: String): List<ToolInfo>? = helloCache[bridgeId]?.first
+
+    fun cachedHello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>>? = helloCache[bridgeId]
+
+    suspend fun hasCachedMessages(bridgeId: String, convId: String): Boolean =
+        convId.isNotBlank() && !convId.startsWith("_pending_") && db.messageDao().maxSeq(bridgeId, convId) > 0L
 
     suspend fun getCachedSession(bridgeId: String, sid: String): SessionEntity? =
         db.sessionDao().getOne(bridgeId, sid)
@@ -188,8 +195,7 @@ class SessionRepository @Inject constructor(
         list.forEach { recordBackend(bridgeId, it) }
         notifier.seedFromSessions(bridgeId, list)
         val now = System.currentTimeMillis()
-        db.sessionDao().deleteByBridge(bridgeId)
-        db.sessionDao().upsertAll(list.map { s -> s.toEntity(bridgeId, now) })
+        db.sessionDao().replaceByBridge(bridgeId, list.map { s -> s.toEntity(bridgeId, now) })
         return list
     }
 
@@ -199,8 +205,8 @@ class SessionRepository @Inject constructor(
         }
         val entries = resp.history?.entries ?: emptyList()
         val hidden = hiddenHistoryKeys.value
-        db.historyDao().deleteByBridge(bridgeId)
-        db.historyDao().upsertAll(
+        db.historyDao().replaceByBridge(
+            bridgeId,
             entries.mapNotNull { e ->
                 val cid = e.conversation?.id ?: return@mapNotNull null
                 if (historyHideKey(bridgeId, cid) in hidden) return@mapNotNull null
@@ -277,14 +283,15 @@ class SessionRepository @Inject constructor(
         val body = resp.messages ?: return false
         var wasReset = false
         if (body.reset) {
-            db.messageDao().resetMessages(bridgeId, convId)
-            wasReset = true
             val full = socketManager.request(bridgeId) { id ->
                 Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = FIRST_PAGE_LIMIT))
             }.messages
-            full?.messages?.let { msgs ->
-                db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
+            if (full != null) {
+                db.messageDao().replaceMessages(bridgeId, convId, full.messages.map { it.toEntity(bridgeId, convId, sid) })
+            } else {
+                db.messageDao().resetMessages(bridgeId, convId)
             }
+            wasReset = true
         } else if (body.messages.isNotEmpty()) {
             db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
             if (!tailPage && body.has_more) {
@@ -302,11 +309,10 @@ class SessionRepository @Inject constructor(
                     )
                 }.messages
                 tailBody?.messages?.takeIf { it.isNotEmpty() }?.let { tailMsgs ->
-                    // Clear potentially stale mid-history segment when jumping to tail so
-                    // minSeq reflects the newest contiguous window and scrolling up can backfill.
-                    db.messageDao().resetMessages(bridgeId, convId)
+                    // Clear potentially stale mid-history segment in one transaction so
+                    // minSeq reflects the newest contiguous window without empty-list flicker.
+                    db.messageDao().replaceMessages(bridgeId, convId, tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
                     wasReset = true
-                    db.messageDao().upsertAll(tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
                 }
             }
         }
@@ -608,6 +614,9 @@ class SessionRepository @Inject constructor(
         return resp.commands?.commands ?: emptyList()
     }
 
+    private val safeIdRegex = Regex("[^a-zA-Z0-9_-]")
+    private val mediaPathCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun getCachedMediaPath(
         mediaId: String,
         mimeType: String,
@@ -615,12 +624,13 @@ class SessionRepository @Inject constructor(
         expectedSizeBytes: Long = 0L,
     ): String? {
         if (mediaId.isBlank()) return null
-        val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "media" }
+        mediaPathCache[mediaId]?.let { return it }
+        val safeId = mediaId.replace(safeIdRegex, "_").ifBlank { "media" }
         val ext = resolveMediaExtension(mimeType, filename)
         val cacheDir = File(context.cacheDir, "sidekick_media")
         val target = File(cacheDir, "$safeId.$ext")
         return if (target.exists() && target.length() > 0L && (expectedSizeBytes <= 0L || target.length() == expectedSizeBytes)) {
-            target.absolutePath
+            target.absolutePath.also { mediaPathCache[mediaId] = it }
         } else {
             null
         }

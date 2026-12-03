@@ -26,9 +26,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -160,13 +162,19 @@ class RelayForegroundService : Service() {
 
     private suspend fun discoverSessions() {
         val bridgeIds = secretStore.current().peerPins.keys
-        for (bridgeId in bridgeIds) {
-            val sessions = runCatching { repository.refreshSessions(bridgeId) }.getOrNull() ?: continue
-            val liveIds = sessions
-                .filter { it.live }
-                .map { it.id }
-                .toSet()
-            coordinator.setNotifyDemands(bridgeId, liveIds)
+        coroutineScope {
+            for (bridgeId in bridgeIds) {
+                launch {
+                    val sessions = withTimeoutOrNull(10_000L) {
+                        runCatching { repository.refreshSessions(bridgeId) }.getOrNull()
+                    } ?: return@launch
+                    val liveIds = sessions
+                        .filter { it.live }
+                        .map { it.id }
+                        .toSet()
+                    coordinator.setNotifyDemands(bridgeId, liveIds)
+                }
+            }
         }
         // A bridge that was offline during an earlier pass yields no demand-set
         // change once it returns, so StateFlow alone would never retry its

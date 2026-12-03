@@ -98,13 +98,26 @@ class RelaySocketManager(
     private val lastRxMs = AtomicLong(0L)
     private val pongWaiter = AtomicReference<CompletableDeferred<Unit>?>(null)
 
-    // Serializes Noise encryption together with the websocket write so nonce
-    // allocation order always equals wire order. Noise is an ordered AEAD
-    // stream: concurrent senders (parallel RPCs, presence events, media chunks)
-    // that interleave encrypt/write steps corrupt the stream and force a
-    // reconnect. The critical section never suspends (CPU-bound encrypt plus a
-    // non-blocking queue insert), so a plain monitor is the right primitive.
-    private val noiseWriteLock = Any()
+    // Per-bridge monitor serializing Noise encryption + ws.send so nonce allocation
+    // matches wire order without blocking sends to other bridges.
+    private val noiseWriteLocks = ConcurrentHashMap<String, Any>()
+    // Per-bridge sequential frame decode queues so expensive gzip/protobuf decoding
+    // runs off the single OkHttp WebSocket reader thread while preserving frame order.
+    private val decodeQueues = ConcurrentHashMap<String, Channel<ByteArray>>()
+
+    private fun decodeQueueFor(bridgeId: String): Channel<ByteArray> =
+        decodeQueues.getOrPut(bridgeId) {
+            val ch = Channel<ByteArray>(Channel.UNLIMITED)
+            prewarmScope.launch(Dispatchers.Default) {
+                for (frameBytes in ch) {
+                    val frame = FrameCodec.decode(frameBytes) ?: continue
+                    val rpc = rpcs[bridgeId]
+                    if (rpc != null && rpc.onFrame(frame)) continue
+                    _events.tryEmit(PeerFrameEvent(bridgeId, frame))
+                }
+            }
+            ch
+        }
 
     @Volatile
     private var activeSocket: WebSocket? = null
@@ -142,7 +155,7 @@ class RelaySocketManager(
             return
         }
         prewarmScope.launch {
-            val got = withTimeoutOrNull(3_000L) { waiter.await() }
+            val got = withTimeoutOrNull(1_000L) { waiter.await() }
             pongWaiter.compareAndSet(waiter, null)
             if (got == null && activeSocket === ws && lastRxMs.get() == rxBefore) {
                 reconnectNow(resetActiveSocket = true)
@@ -295,9 +308,9 @@ class RelaySocketManager(
 
     private fun prewarmBridges(bridgeIds: List<String>) {
         if (bridgeIds.isEmpty()) return
-        prewarmScope.launch {
-            for (bid in bridgeIds) {
-                if (bid.isBlank()) continue
+        for (bid in bridgeIds) {
+            if (bid.isBlank()) continue
+            prewarmScope.launch {
                 runCatching {
                     if (secretStore.getPeerPin(bid) != null) {
                         ensureSession(bid)
@@ -364,10 +377,7 @@ class RelaySocketManager(
                     reconnectNow(resetActiveSocket = true)
                     return
                 } ?: return // partial chunk reassembly; wait for the rest
-                val frame = FrameCodec.decode(frameBytes) ?: return
-                val rpc = rpcs[bridgeId]
-                if (rpc != null && rpc.onFrame(frame)) return
-                _events.tryEmit(PeerFrameEvent(bridgeId, frame))
+                decodeQueueFor(bridgeId).trySend(frameBytes)
             }
         }
     }
@@ -516,7 +526,7 @@ class RelaySocketManager(
         // Encrypt and write atomically: the receiver decrypts in wire order, so
         // ciphertext chunks must be transmitted in the exact order the sender
         // nonce counter produced them. See noiseWriteLock.
-        synchronized(noiseWriteLock) {
+        synchronized(noiseWriteLocks.getOrPut(bridgeId) { Any() }) {
             val pkts = sess.encryptFrame(bytes)
             for (p in pkts) {
                 sendBinary(bridgeId, p)

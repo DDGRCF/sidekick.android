@@ -107,7 +107,10 @@ internal class LiveSessionActivityRegistry {
     }
 
     private fun publishActivitiesLocked() {
-        _liveActivities.value = watches.mapValues { (_, w) -> deriveActivityLocked(w) }
+        val next = watches.mapValues { (_, w) -> deriveActivityLocked(w) }
+        if (next != _liveActivities.value) {
+            _liveActivities.value = next
+        }
     }
 
     fun seedFromSessions(bridgeId: String, sessions: List<Session>) {

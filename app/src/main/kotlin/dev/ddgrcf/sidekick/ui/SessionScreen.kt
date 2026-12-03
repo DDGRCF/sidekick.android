@@ -270,6 +270,9 @@ import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -282,6 +285,19 @@ import java.util.UUID
 // Execution-pulse silence threshold: past this much time without any session
 // event, the work-log summary promotes a "no new events" warning.
 private const val SILENCE_WARN_MS = 75_000L
+
+private val COMPOSER_AT_MENTION_REGEX = Regex("(?:^|\\s)@([^\\s]*)$")
+
+private data class ChatListScrollSnap(
+    val idx: Int,
+    val off: Int,
+    val scrolling: Boolean,
+    val lastIdx: Int,
+    val lastSize: Int,
+    val itemCount: Int,
+    val gap: Int,
+    val atBottom: Boolean,
+)
 
 private object SessionDraftCache {
     private const val MAX_ENTRIES = 40
@@ -310,11 +326,13 @@ fun SessionScreen(
     vm: SessionViewModel,
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
+    pendingResume: Boolean = false,
+    resumeCwd: String = "",
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     LaunchedEffect(bridgeId, sid) {
-        vm.attach(bridgeId, sid, tool, convId, structuredHistory)
+        vm.attach(bridgeId, sid, tool, convId, structuredHistory, pendingResume = pendingResume, resumeCwd = resumeCwd)
     }
     DisposableEffect(bridgeId, sid) {
         onDispose {
@@ -326,6 +344,9 @@ fun SessionScreen(
     val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
     val connState by vm.connectionState.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
+    val precomputedTurns by vm.turns.collectAsStateWithLifecycle()
+    val precomputedAttachments by vm.sessionAttachments.collectAsStateWithLifecycle()
+    val isStreamingActive by vm.isStreamingActive.collectAsStateWithLifecycle()
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
     val screenRev by vm.screenRevision.collectAsStateWithLifecycle()
     val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
@@ -340,7 +361,6 @@ fun SessionScreen(
     val syncingHistory by vm.syncingHistory.collectAsStateWithLifecycle()
     val transcriptLoadState by vm.transcriptLoadState.collectAsStateWithLifecycle()
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
-    val streamingDraft by vm.streamingDraft.collectAsStateWithLifecycle()
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
     val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
@@ -349,7 +369,6 @@ fun SessionScreen(
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
     val workspaceContextLoading by vm.workspaceContextLoading.collectAsStateWithLifecycle()
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
-    val lastEventMs by vm.lastEventMs.collectAsStateWithLifecycle()
     val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
@@ -363,11 +382,15 @@ fun SessionScreen(
         isRpcSession = isRpcSession,
         connectionState = connState,
         messages = messages,
+        precomputedTurns = precomputedTurns,
+        precomputedAttachments = precomputedAttachments,
         syncingHistory = syncingHistory,
         transcriptLoadState = transcriptLoadState,
         loadingOlder = loadingOlder,
         onLoadOlder = vm::loadOlderMessages,
-        streamingDraft = streamingDraft,
+        streamingDraft = if (isStreamingActive) StreamingMessageState(active = true) else StreamingMessageState(),
+        streamingDraftFlow = vm.streamingDraft,
+        lastEventMsFlow = vm.lastEventMs,
         interactiveDialog = interactiveDialog,
         sessionConfig = sessionConfig,
         pendingRuntimeRequests = pendingRuntimeRequests,
@@ -375,7 +398,7 @@ fun SessionScreen(
         workspaceContext = workspaceContext,
         workspaceContextLoading = workspaceContextLoading,
         turnStartedMs = turnStartedMs,
-        lastEventMs = lastEventMs,
+        lastEventMs = 0L,
         lastResumeCommand = lastResumeCommand,
         nvimHandover = nvimHandover,
         decodeParts = vm::decodeParts,
@@ -541,6 +564,10 @@ fun SessionContent(
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
+    precomputedTurns: List<ChatTurn>? = null,
+    precomputedAttachments: List<SessionAttachmentEntry>? = null,
+    streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
+    lastEventMsFlow: StateFlow<Long>? = null,
 ) {
     val context = LocalContext.current
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
@@ -554,10 +581,10 @@ fun SessionContent(
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
     var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
     var jumpToAttachmentRequest by remember { mutableStateOf<Triple<Int, Int, String>?>(null) }
-    val turns = remember(messages, decodeParts) {
+    val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
     }
-    val sessionAttachments = remember(turns, tool) {
+    val sessionAttachments = precomputedAttachments ?: remember(turns, tool) {
         collectSessionAttachments(turns, ToolVisuals.label(tool))
     }
     var pendingInsertSnippet by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -967,7 +994,9 @@ fun SessionContent(
                     transcriptLoadState = transcriptLoadState,
                     optimisticUserMessages = optimisticUserMessages,
                     streamingDraft = streamingDraft,
+                    streamingDraftFlow = streamingDraftFlow,
                     lastEventMs = lastEventMs,
+                    lastEventMsFlow = lastEventMsFlow,
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
@@ -1778,6 +1807,8 @@ private fun ChatView(
     scrollToBottomSignal: Int = 0,
     precomputedTurns: List<ChatTurn>? = null,
     jumpToAttachmentRequest: Triple<Int, Int, String>? = null,
+    streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
+    lastEventMsFlow: StateFlow<Long>? = null,
 ) {
     val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
@@ -1897,34 +1928,36 @@ private fun ChatView(
 
     fun isAtBottomPx(): Boolean = bottomGapPx() <= 48
 
-    val lastTurnGrowthKey = when (val last = turns.lastOrNull()) {
-        is ChatTurn.Assistant -> {
-            val timelineChars = last.timeline.sumOf { step ->
-                when (step) {
-                    is TurnWorkStep.Prose -> step.text.length
-                    is TurnWorkStep.Thinking -> step.text.length
-                    is TurnWorkStep.Note -> step.text.length
-                    is TurnWorkStep.Activity -> step.activity.detailOutput.length +
-                        step.activity.detailDiff.length +
-                        step.activity.statusLabel.length +
-                        if (step.activity.isRunning) 1 else 0
-                    is TurnWorkStep.Question -> step.prompt.question.length +
-                        if (step.prompt.answered) 1 else 0
-                    is TurnWorkStep.Media -> 1
+    val lastTurnGrowthKey = remember(turns) {
+        when (val last = turns.lastOrNull()) {
+            is ChatTurn.Assistant -> {
+                val timelineChars = last.timeline.sumOf { step ->
+                    when (step) {
+                        is TurnWorkStep.Prose -> step.text.length
+                        is TurnWorkStep.Thinking -> step.text.length
+                        is TurnWorkStep.Note -> step.text.length
+                        is TurnWorkStep.Activity -> step.activity.detailOutput.length +
+                            step.activity.detailDiff.length +
+                            step.activity.statusLabel.length +
+                            if (step.activity.isRunning) 1 else 0
+                        is TurnWorkStep.Question -> step.prompt.question.length +
+                            if (step.prompt.answered) 1 else 0
+                        is TurnWorkStep.Media -> 1
+                    }
                 }
+                Triple(
+                    last.key,
+                    last.timeline.size * 31 + last.activities.size * 7 + last.mediaParts.size + last.questions.size,
+                    timelineChars + last.textBlocks.sumOf { it.length } + last.thinkingBlocks.sumOf { it.length },
+                )
             }
-            Triple(
+            is ChatTurn.User -> Triple(
                 last.key,
-                last.timeline.size * 31 + last.activities.size * 7 + last.mediaParts.size + last.questions.size,
-                timelineChars + last.textBlocks.sumOf { it.length } + last.thinkingBlocks.sumOf { it.length },
+                last.mediaParts.size,
+                last.textParts.sumOf { it.text.length },
             )
+            null -> null
         }
-        is ChatTurn.User -> Triple(
-            last.key,
-            last.mediaParts.size,
-            last.textParts.sumOf { it.text.length },
-        )
-        null -> null
     }
     val isStreamingActive by rememberUpdatedState(streamingDraft.active)
 
@@ -1948,16 +1981,16 @@ private fun ChatView(
             val itemCount = info.totalItemsCount
             val gap = bottomGapPx()
             val atBottom = gap <= 48
-            listOf(idx, off, if (scrolling) 1 else 0, lastIdx, lastSize, itemCount, gap, if (atBottom) 1 else 0)
+            ChatListScrollSnap(idx, off, scrolling, lastIdx, lastSize, itemCount, gap, atBottom)
         }.collect { snap ->
-            val idx = snap[0]
-            val off = snap[1]
-            val scrolling = snap[2] == 1
-            val lastIdx = snap[3]
-            val lastSize = snap[4]
-            val itemCount = snap[5]
-            val gap = snap[6]
-            val atBottom = snap[7] == 1
+            val idx = snap.idx
+            val off = snap.off
+            val scrolling = snap.scrolling
+            val lastIdx = snap.lastIdx
+            val lastSize = snap.lastSize
+            val itemCount = snap.itemCount
+            val gap = snap.gap
+            val atBottom = snap.atBottom
             val scrolledUp = idx < prevIndex || (idx == prevIndex && off < prevOffset - 4)
             val lastItemGrew = itemCount > 0 && lastIdx == itemCount - 1 && prevLastIdx == itemCount - 1 && lastSize > prevLastSize
             prevIndex = idx
@@ -1996,13 +2029,23 @@ private fun ChatView(
     // and force-jump when the user submits a new prompt even if they had scrolled up earlier.
     val currentTailKey = optimisticUserMessages.lastOrNull()?.let { "opt-${it.id}" } ?: turns.lastOrNull()?.key
     var lastTailKey by remember { mutableStateOf(currentTailKey) }
+    var streamGrowthBucket by remember { mutableIntStateOf(0) }
+    if (streamingDraftFlow != null) {
+        LaunchedEffect(streamingDraftFlow) {
+            streamingDraftFlow
+                .map { Triple(it.active, it.status, it.text.length / 40 + it.thinking.length / 80) }
+                .distinctUntilChanged()
+                .collect { (_, _, bucket) ->
+                    streamGrowthBucket = bucket
+                }
+        }
+    }
     LaunchedEffect(
         totalItems,
         lastTurnGrowthKey,
         streamingDraft.active,
-        streamingDraft.status,
-        streamingDraft.text.length / 40,
-        streamingDraft.thinking.length / 80,
+        if (streamingDraftFlow != null) "" else streamingDraft.status,
+        if (streamingDraftFlow != null) streamGrowthBucket else (streamingDraft.text.length / 40 + streamingDraft.thinking.length / 80),
     ) {
         if (totalItems <= 0) return@LaunchedEffect
         val tailChanged = currentTailKey != null && currentTailKey != lastTailKey
@@ -2103,7 +2146,11 @@ private fun ChatView(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
-                itemsIndexed(turns, key = { _, t -> t.key }) { idx, turn ->
+                itemsIndexed(
+                    turns,
+                    key = { _, t -> t.key },
+                    contentType = { _, t -> if (t is ChatTurn.User) "user_turn" else "assistant_turn" },
+                ) { idx, turn ->
                     Box(modifier = Modifier.animateItem()) {
                         when (turn) {
                             is ChatTurn.User -> UserPromptTurn(
@@ -2118,12 +2165,16 @@ private fun ChatView(
                                 onOpenFile = onOpenFile,
                                 onCancelFileDownload = onCancelFileDownload,
                             )
-                            is ChatTurn.Assistant -> ModernAssistantTurn(
-                                tool = tool,
-                                turn = turn,
-                                liveDraft = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) streamingDraft else null,
-                                lastEventMs = if (mergeStreamingIntoLastTurn && idx == turns.lastIndex) lastEventMs else 0L,
-                                turnWorkLogCommand = workLogCommands[turn.key],
+                            is ChatTurn.Assistant -> {
+                                val attachLiveFlows = mergeStreamingIntoLastTurn && idx == turns.lastIndex
+                                ModernAssistantTurn(
+                                    tool = tool,
+                                    turn = turn,
+                                    liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
+                                    lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
+                                    liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
+                                    lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
+                                    turnWorkLogCommand = workLogCommands[turn.key],
                                 chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
                                 collapseAllSignal = collapseAllSignal,
                                 onChainCollapsedChange = { collapsed ->
@@ -2146,10 +2197,15 @@ private fun ChatView(
                                 onSelectQuestionOption = onSelectQuestionOption,
                                 answeredByDock = answeredByDock,
                             )
+                            }
                         }
                     }
                 }
-                items(optimisticUserMessages, key = { "opt-${it.id}" }) { opt ->
+                items(
+                    optimisticUserMessages,
+                    key = { "opt-${it.id}" },
+                    contentType = { "opt_user_turn" },
+                ) { opt ->
                     Box(modifier = Modifier.animateItem()) {
                         UserPromptTurn(
                             parts = listOf(UiPart.Text(opt.text)),
@@ -2165,10 +2221,11 @@ private fun ChatView(
                     }
                 }
                 if (showStandaloneStreaming) {
-                    item(key = "streaming-assistant-draft") {
+                    item(key = "streaming-assistant-draft", contentType = "streaming_turn") {
                         StreamingAssistantTurn(
                             tool = tool,
                             draft = streamingDraft,
+                            draftFlow = streamingDraftFlow,
                             onCopyText = onCopyText,
                         )
                     }
@@ -2367,6 +2424,8 @@ private fun ModernAssistantTurn(
     turn: ChatTurn.Assistant,
     liveDraft: StreamingMessageState? = null,
     lastEventMs: Long = 0L,
+    liveDraftFlow: StateFlow<StreamingMessageState>? = null,
+    lastEventMsFlow: StateFlow<Long>? = null,
     turnWorkLogCommand: Pair<Int, Boolean>? = null,
     chainCollapsedOverride: Boolean = false,
     collapseAllSignal: Int = 0,
@@ -2385,18 +2444,21 @@ private fun ModernAssistantTurn(
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
     answeredByDock: Boolean = false,
 ) {
+    val flowDraft = liveDraftFlow?.collectAsStateWithLifecycle()?.value
+    val activeDraft = flowDraft ?: liveDraft
+    val effectiveLastEventMs = lastEventMsFlow?.collectAsStateWithLifecycle()?.value ?: lastEventMs
     val haptic = LocalHapticFeedback.current
     val plainText = remember(turn.textBlocks) { turn.textBlocks.joinToString("\n\n") }
     val authorLabel = turn.model?.takeIf { it.isNotBlank() }
-        ?: liveDraft?.model?.takeIf { it.isNotBlank() }
+        ?: activeDraft?.model?.takeIf { it.isNotBlank() }
         ?: ToolVisuals.label(tool)
-    val liveText = remember(liveDraft?.text) {
-        sanitizeStreamingDraftText(liveDraft?.text.orEmpty())
+    val liveText = remember(activeDraft?.text) {
+        sanitizeStreamingDraftText(activeDraft?.text.orEmpty())
     }
     // Only agent-reported statuses (e.g. context compaction) are shown next to
     // the model's loading spinner — synthetic "thinking/generating" labels are
     // pure noise the spinner already covers.
-    val liveStatus = liveDraft?.status.orEmpty()
+    val liveStatus = activeDraft?.status.orEmpty()
     // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
     // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
     val hasVisibleQuestions = turn.questions.any { it.answered || !answeredByDock }
@@ -2405,11 +2467,11 @@ private fun ModernAssistantTurn(
         hasVisibleQuestions ||
         turn.thinkingBlocks.isNotEmpty() ||
         turn.activities.isNotEmpty() ||
-        !liveDraft?.thinking.isNullOrBlank()
+        !activeDraft?.thinking.isNullOrBlank()
     // The work log starts collapsed: a finished turn should read as prose, not as a wall of tool
     // rows. A running turn keeps its activity visible so the live step is never hidden behind a
     // disclosure the reader has to hunt for.
-    val isWorkLogRunning = (liveDraft?.active == true) || remember(turn.activities) {
+    val isWorkLogRunning = (activeDraft?.active == true) || remember(turn.activities) {
         turn.activities.any { it.isRunning }
     }
     val workLogExpanded = !chainCollapsedOverride && isWorkLogRunning
@@ -2452,7 +2514,7 @@ private fun ModernAssistantTurn(
                 ),
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            if (liveDraft != null && liveDraft.active) {
+            if (activeDraft != null && activeDraft.active) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 1.8.dp,
@@ -2473,8 +2535,8 @@ private fun ModernAssistantTurn(
         if (hasWorkLog) {
             AssistantTimeline(
                 steps = turn.timeline,
-                liveDraft = liveDraft,
-                lastEventMs = lastEventMs,
+                liveDraft = activeDraft,
+                lastEventMs = effectiveLastEventMs,
                 collapseAllSignal = collapseAllSignal,
                 turnWorkLogCommand = turnWorkLogCommand,
                 onChainCollapsedChange = onChainCollapsedChange,
@@ -2540,7 +2602,7 @@ private fun ModernAssistantTurn(
             )
         }
 
-        if (liveDraft != null && liveDraft.active && liveText.isNotBlank() && liveText != plainText) {
+        if (activeDraft != null && activeDraft.active && liveText.isNotBlank() && liveText != plainText) {
             val renderedMd = remember(liveText) { "${liveText.trimEnd('\n')} ▍" }
             MarkdownContent(
                 md = renderedMd,
@@ -2943,13 +3005,15 @@ private fun InteractiveQuestionCard(
 private fun StreamingAssistantTurn(
     tool: String,
     draft: StreamingMessageState,
+    draftFlow: StateFlow<StreamingMessageState>? = null,
     onCopyText: (String, String) -> Unit,
 ) {
-    val authorLabel = draft.model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
+    val activeDraft = draftFlow?.collectAsStateWithLifecycle()?.value ?: draft
+    val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
-    val visibleText = remember(draft.text) { sanitizeStreamingDraftText(draft.text) }
-    val liveThinking = remember(draft.thinking) { draft.thinking.trim() }
-    val statusLabel = draft.status
+    val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
+    val liveThinking = remember(activeDraft.thinking) { activeDraft.thinking.trim() }
+    val statusLabel = activeDraft.status
 
     Column(
         modifier = Modifier
@@ -2994,9 +3058,9 @@ private fun StreamingAssistantTurn(
             )
         }
         if (visibleText.isNotBlank()) {
-            val renderedMd = remember(visibleText, draft.active) {
+            val renderedMd = remember(visibleText, activeDraft.active) {
                 val clean = visibleText.trimEnd('\n')
-                if (draft.active && clean.isNotEmpty()) "$clean ▍" else clean
+                if (activeDraft.active && clean.isNotEmpty()) "$clean ▍" else clean
             }
             MarkdownContent(
                 md = renderedMd,
@@ -3521,14 +3585,21 @@ private fun MediaPartCard(
 
     when (media.kind.lowercase()) {
         "image" -> {
+            val cachedBmp = remember(resolvedPath, media.localUri, media.thumbnailB64) {
+                peekMediaBitmapCache(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 1080)
+            }
             val previewBmp by produceState<ImageBitmap?>(
-                initialValue = null,
+                initialValue = cachedBmp,
                 resolvedPath,
                 media.localUri,
                 media.thumbnailB64,
             ) {
-                value = withContext(Dispatchers.IO) {
-                    decodeMediaBitmap(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 1080)
+                if (cachedBmp != null) {
+                    value = cachedBmp
+                } else {
+                    value = withContext(Dispatchers.IO) {
+                        decodeMediaBitmap(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 1080)
+                    }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3619,14 +3690,21 @@ private fun MediaPartCard(
         }
         "video" -> {
             val context = LocalContext.current
+            val cachedPoster = remember(resolvedPath, media.localUri, media.thumbnailB64) {
+                peekVideoPosterBitmapCache(resolvedPath, media.localUri, media.thumbnailB64)
+            }
             val videoThumb by produceState<ImageBitmap?>(
-                initialValue = null,
+                initialValue = cachedPoster,
                 resolvedPath,
                 media.localUri,
                 media.thumbnailB64,
             ) {
-                value = withContext(Dispatchers.IO) {
-                    decodeVideoPosterBitmap(context, resolvedPath, media.localUri, media.thumbnailB64)
+                if (cachedPoster != null) {
+                    value = cachedPoster
+                } else {
+                    value = withContext(Dispatchers.IO) {
+                        decodeVideoPosterBitmap(context, resolvedPath, media.localUri, media.thumbnailB64)
+                    }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -4706,12 +4784,35 @@ private fun MediaLightboxDialog(
     }
 }
 
+private fun mediaBitmapCacheKey(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+    maxDim: Int,
+): String? {
+    val filePath = localPath ?: localUri?.takeIf { it.startsWith("/") }
+    if (!filePath.isNullOrBlank()) return "img:f:$filePath:$maxDim"
+    if (!thumbnailB64.isNullOrBlank()) return "img:b:${thumbnailB64.hashCode()}:${thumbnailB64.length}:$maxDim"
+    return null
+}
+
+private fun peekMediaBitmapCache(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+    maxDim: Int,
+): ImageBitmap? = mediaBitmapCacheKey(localPath, localUri, thumbnailB64, maxDim)?.let(RenderCaches::getBitmap)
+
 private fun decodeMediaBitmap(
     localPath: String?,
     localUri: String?,
     thumbnailB64: String?,
     maxDim: Int,
 ): ImageBitmap? {
+    val cacheKey = mediaBitmapCacheKey(localPath, localUri, thumbnailB64, maxDim)
+    if (cacheKey != null) {
+        RenderCaches.getBitmap(cacheKey)?.let { return it }
+    }
     val filePath = localPath ?: localUri?.takeIf { it.startsWith("/") }
     if (!filePath.isNullOrBlank()) {
         runCatching {
@@ -4723,16 +4824,36 @@ private fun decodeMediaBitmap(
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
             BitmapFactory.decodeFile(filePath, decodeOpts)?.asImageBitmap()
-        }.getOrNull()?.let { return it }
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
     }
     if (!thumbnailB64.isNullOrBlank()) {
         return runCatching {
             val raw = Base64.getDecoder().decode(thumbnailB64)
             BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
-        }.getOrNull()
+        }.getOrNull()?.also { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+        }
     }
     return null
 }
+
+private fun videoPosterCacheKey(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+): String? {
+    val id = localPath ?: localUri ?: thumbnailB64?.let { "${it.hashCode()}:${it.length}" }
+    return id?.let { "vid:$it" }
+}
+
+private fun peekVideoPosterBitmapCache(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+): ImageBitmap? = videoPosterCacheKey(localPath, localUri, thumbnailB64)?.let(RenderCaches::getBitmap)
 
 private fun decodeVideoPosterBitmap(
     context: Context,
@@ -4740,7 +4861,14 @@ private fun decodeVideoPosterBitmap(
     localUri: String?,
     thumbnailB64: String?,
 ): ImageBitmap? {
-    decodeMediaBitmap(localPath = null, localUri = null, thumbnailB64 = thumbnailB64, maxDim = 960)?.let { return it }
+    val cacheKey = videoPosterCacheKey(localPath, localUri, thumbnailB64)
+    if (cacheKey != null) {
+        RenderCaches.getBitmap(cacheKey)?.let { return it }
+    }
+    decodeMediaBitmap(localPath = null, localUri = null, thumbnailB64 = thumbnailB64, maxDim = 960)?.let { bmp ->
+        cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+        return bmp
+    }
     val path = localPath ?: localUri?.takeIf { it.startsWith("/") }
     if (!path.isNullOrBlank()) {
         runCatching {
@@ -4751,7 +4879,10 @@ private fun decodeVideoPosterBitmap(
             } finally {
                 r.release()
             }
-        }.getOrNull()?.let { return it }
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
     }
     if (!localUri.isNullOrBlank() && localUri.startsWith("content://")) {
         runCatching {
@@ -4762,7 +4893,10 @@ private fun decodeVideoPosterBitmap(
             } finally {
                 r.release()
             }
-        }.getOrNull()?.let { return it }
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
     }
     return null
 }
@@ -4773,7 +4907,7 @@ internal fun MarkdownContent(
     textColor: Color,
     onCopyCode: (String) -> Unit,
 ) {
-    val blocks = remember(md) { parseMarkdownBlocks(md) }
+    val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
     MarkdownBlocks(
         blocks = blocks,
         textColor = textColor,
@@ -5080,8 +5214,10 @@ private fun CodeBlockCard(
             copiedRecently = false
         }
     }
-    val highlighted = remember(code, lang, extras.isDark, extras.codeText) {
-        highlightCode(code, lang, extras.isDark, extras.codeText)
+    val highlighted = remember(code, lang, extras.isDark) {
+        RenderCaches.getOrHighlightCode(code, lang, extras.isDark) {
+            highlightCode(code, lang, extras.isDark)
+        }
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -5131,6 +5267,7 @@ private fun CodeBlockCard(
             SelectionContainer {
                 Text(
                     text = highlighted,
+                    color = extras.codeText,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.5.sp,
                     lineHeight = 20.sp,
@@ -5156,11 +5293,10 @@ private val CODE_KEYWORDS = setOf(
     "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "CREATE", "TABLE", "DELETE", "UPDATE",
 )
 
-private fun highlightCode(
+internal fun highlightCode(
     code: String,
     lang: String,
     isDark: Boolean,
-    defaultColor: Color,
 ): AnnotatedString {
     val kwColor = if (isDark) Color(0xFFFF7B72) else Color(0xFFCF222E)
     val strColor = if (isDark) Color(0xFFA5D6FF) else Color(0xFF0A3069)
@@ -5235,14 +5371,12 @@ private fun highlightCode(
                     word.first().isUpperCase() -> withStyle(SpanStyle(color = numColor)) {
                         append(word)
                     }
-                    else -> withStyle(SpanStyle(color = defaultColor)) {
-                        append(word)
-                    }
+                    else -> append(word)
                 }
                 i = j
                 continue
             }
-            withStyle(SpanStyle(color = defaultColor)) { append(c) }
+            append(c)
             i++
         }
     }
@@ -5290,7 +5424,7 @@ private fun SessionComposer(
     val text = fieldState.text
     val slashQuery = remember(text) { extractLeadingSlashQuery(text) }
     val atMatch = remember(text, slashQuery) {
-        if (slashQuery == null) Regex("(?:^|\\s)@([^\\s]*)$").find(text) else null
+        if (slashQuery == null) COMPOSER_AT_MENTION_REGEX.find(text) else null
     }
     val atQuery = atMatch?.groupValues?.getOrNull(1)
 
@@ -5600,7 +5734,7 @@ private fun SessionComposer(
                             fieldState = next
                             val nextSlash = extractLeadingSlashQuery(next.text)
                             val nextAt = if (nextSlash == null) {
-                                Regex("(?:^|\\s)@([^\\s]*)$").find(next.text)?.groupValues?.getOrNull(1)
+                                COMPOSER_AT_MENTION_REGEX.find(next.text)?.groupValues?.getOrNull(1)
                             } else {
                                 null
                             }

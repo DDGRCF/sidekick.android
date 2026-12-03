@@ -7,6 +7,7 @@ import dev.ddgrcf.sidekick.proto.v1.Frame
 import dev.ddgrcf.sidekick.proto.v1.Stream
 import dev.ddgrcf.sidekick.proto.v1.SubscribeRequest
 import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,6 +18,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Single owner of all bridge session subscriptions.
@@ -62,35 +67,55 @@ class SessionSubscriptionCoordinator @Inject constructor(
     private val mu = Any()
     private val applied = HashMap<String, List<Stream>>()
     private val offlineBridges = HashSet<String>()
+    private val sessionLocks = ConcurrentHashMap<String, Mutex>()
     private var wasConnected = false
+
+    private fun lockFor(key: String): Mutex = sessionLocks.getOrPut(key) { Mutex() }
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        // High-priority lane: foreground content subscriptions run immediately on their own
+        // collector so background discovery / notify batches never head-of-line block them.
         scope.launch {
             combine(
                 socketManager.connectionState,
                 contentDemands,
-                notifyDemandsByBridge,
                 reconcileTrigger,
-            ) { conn, content, notify, _ -> Triple(conn, content, notify) }
-                .collect { (conn, content, notify) ->
-                    synchronized(mu) {
-                        if (conn != ConnectionState.CONNECTED) {
-                            // Bridge-side subscriptions are tied to the noise connection;
-                            // everything must be re-applied on the next connect.
-                            applied.clear()
-                            offlineBridges.clear()
-                            wasConnected = false
-                            return@collect
-                        }
-                        if (!wasConnected) {
-                            applied.clear()
-                            wasConnected = true
-                        }
-                    }
-                    reconcile(content, notify)
+            ) { conn, content, _ -> conn to content }
+                .collect { (conn, content) ->
+                    if (!handleConnectionState(conn)) return@collect
+                    reconcileContent(content)
                 }
         }
+        // Background lane: live-session notify subscriptions and stale cleanup run concurrently
+        // with bounded parallelism per bridge.
+        scope.launch {
+            combine(
+                socketManager.connectionState,
+                notifyDemandsByBridge,
+                reconcileTrigger,
+            ) { conn, notify, _ -> conn to notify }
+                .collect { (conn, notify) ->
+                    if (!handleConnectionState(conn)) return@collect
+                    reconcileNotifyAndStale(contentDemands.value, notify)
+                }
+        }
+    }
+
+    private fun handleConnectionState(conn: ConnectionState): Boolean = synchronized(mu) {
+        if (conn != ConnectionState.CONNECTED) {
+            // Bridge-side subscriptions are tied to the noise connection;
+            // everything must be re-applied on the next connect.
+            applied.clear()
+            offlineBridges.clear()
+            wasConnected = false
+            return@synchronized false
+        }
+        if (!wasConnected) {
+            applied.clear()
+            wasConnected = true
+        }
+        true
     }
 
     /** Force a reconciliation pass even when no demand changed (retry after failures). */
@@ -169,39 +194,57 @@ class SessionSubscriptionCoordinator @Inject constructor(
         return if (idx >= 0) key.substring(0, idx) to key.substring(idx + 1) else key to ""
     }
 
-    private suspend fun applySubscription(key: String, demand: ContentDemand?) {
-        val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
-        val current = synchronized(mu) { applied[key] }
-        if (current == desired) return
-        val (bridgeId, sid) = splitKey(key)
-        if (bridgeId.isBlank() || sid.isBlank()) return
-        val convId = demand?.convId.orEmpty()
-        val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
-            runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-        val ok = runCatching {
-            socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
-                Frame(
-                    id = id,
-                    subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq),
-                )
+    private suspend fun applySubscription(key: String, demand: ContentDemand?, isBackgroundNotify: Boolean = false) {
+        lockFor(key).withLock {
+            if (isBackgroundNotify && contentDemands.value.containsKey(key)) {
+                return
             }
-        }.isSuccess
-        if (ok) {
-            synchronized(mu) { applied[key] = desired }
+            val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
+            val current = synchronized(mu) { applied[key] }
+            if (current == desired) return
+            val (bridgeId, sid) = splitKey(key)
+            if (bridgeId.isBlank() || sid.isBlank()) return
+            val convId = demand?.convId.orEmpty()
+            val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
+                runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val ok = runCatching {
+                socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
+                    Frame(
+                        id = id,
+                        subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq),
+                    )
+                }
+            }.isSuccess
+            if (ok) {
+                synchronized(mu) { applied[key] = desired }
+            }
         }
     }
 
-    private suspend fun reconcile(content: Map<String, ContentDemand>, notifyByBridge: Map<String, Set<String>>) {
+    private suspend fun reconcileContent(content: Map<String, ContentDemand>) {
+        if (content.isEmpty()) {
+            // Re-evaluate notify lane so a session leaving foreground returns to STREAM_NOTIFY if still live.
+            return
+        }
+        val offlineSnapshot = synchronized(mu) { offlineBridges.toSet() }
+        coroutineScope {
+            for ((k, demand) in content) {
+                if (demand.bridgeId.isBlank() || demand.bridgeId in offlineSnapshot) continue
+                launch { applySubscription(k, demand, isBackgroundNotify = false) }
+            }
+        }
+    }
+
+    private suspend fun reconcileNotifyAndStale(content: Map<String, ContentDemand>, notifyByBridge: Map<String, Set<String>>) {
         val notifyKeys = notifyByBridge.flatMap { (bid, sids) -> sids.map { key(bid, it) } }.toSet()
         val wantedKeys = content.keys + notifyKeys
         val stale = synchronized(mu) { applied.keys.toSet() - wantedKeys }
         val offlineSnapshot = synchronized(mu) { offlineBridges.toSet() }
 
         val bridges = buildSet {
-            content.keys.forEach { add(splitKey(it).first) }
             stale.forEach { add(splitKey(it).first) }
             notifyKeys.forEach { add(splitKey(it).first) }
         }.filter { it.isNotBlank() && it !in offlineSnapshot }
@@ -209,26 +252,34 @@ class SessionSubscriptionCoordinator @Inject constructor(
         coroutineScope {
             bridges.forEach { bid ->
                 launch {
+                    val sem = Semaphore(6)
                     val prefix = "$bid:"
-                    for (key in content.keys) {
-                        if (key.startsWith(prefix)) {
-                            applySubscription(key, content[key])
-                        }
-                    }
-                    for (key in stale) {
-                        if (!key.startsWith(prefix)) continue
-                        val (_, sid) = splitKey(key)
-                        if (sid.isBlank()) continue
-                        runCatching {
-                            socketManager.request(bid, timeoutMs = 5_000L) { id ->
-                                Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
+                    coroutineScope {
+                        for (key in stale) {
+                            if (!key.startsWith(prefix)) continue
+                            launch {
+                                sem.withPermit {
+                                    lockFor(key).withLock {
+                                        if (contentDemands.value.containsKey(key)) return@withLock
+                                        val (_, sid) = splitKey(key)
+                                        if (sid.isBlank()) return@withLock
+                                        runCatching {
+                                            socketManager.request(bid, timeoutMs = 5_000L) { id ->
+                                                Frame(id = id, unsubscribe = UnsubscribeRequest(session_id = sid))
+                                            }
+                                        }
+                                        synchronized(mu) { applied.remove(key) }
+                                    }
+                                }
                             }
                         }
-                        synchronized(mu) { applied.remove(key) }
-                    }
-                    for (key in notifyKeys - content.keys) {
-                        if (key.startsWith(prefix)) {
-                            applySubscription(key, null)
+                        for (key in notifyKeys - content.keys) {
+                            if (!key.startsWith(prefix)) continue
+                            launch {
+                                sem.withPermit {
+                                    applySubscription(key, null, isBackgroundNotify = true)
+                                }
+                            }
                         }
                     }
                 }

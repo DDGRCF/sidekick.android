@@ -10,11 +10,31 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE bridgeId = :bridgeId ORDER BY live DESC, lastActivityMs DESC")
     fun observeByBridge(bridgeId: String): Flow<List<SessionEntity>>
 
+    @Query("SELECT * FROM sessions WHERE bridgeId = :bridgeId")
+    suspend fun listByBridge(bridgeId: String): List<SessionEntity>
+
     @Upsert
     suspend fun upsertAll(items: List<SessionEntity>)
 
     @Query("DELETE FROM sessions WHERE bridgeId = :bridgeId")
     suspend fun deleteByBridge(bridgeId: String)
+
+    @androidx.room3.Transaction
+    suspend fun replaceByBridge(bridgeId: String, items: List<SessionEntity>) {
+        val current = listByBridge(bridgeId)
+        val curNormalized = current.associate { it.sid to it.copy(updatedMs = 0L) }
+        val nextNormalized = items.associate { it.sid to it.copy(updatedMs = 0L) }
+        if (curNormalized == nextNormalized) return
+        val nextIds = nextNormalized.keys
+        for (old in current) {
+            if (old.sid !in nextIds) {
+                deleteBySid(bridgeId, old.sid)
+            }
+        }
+        if (items.isNotEmpty()) {
+            upsertAll(items)
+        }
+    }
 
     @Query("UPDATE sessions SET live = 0 WHERE bridgeId = :bridgeId AND sid = :sid")
     suspend fun markClosed(bridgeId: String, sid: String)
@@ -71,6 +91,14 @@ interface MessageDao {
     @Query("DELETE FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun resetMessages(bridgeId: String, convId: String)
 
+    @androidx.room3.Transaction
+    suspend fun replaceMessages(bridgeId: String, convId: String, items: List<MessageEntity>) {
+        resetMessages(bridgeId, convId)
+        if (items.isNotEmpty()) {
+            upsertAll(items)
+        }
+    }
+
     @Query("DELETE FROM messages WHERE bridgeId = :bridgeId")
     suspend fun deleteByBridge(bridgeId: String)
 }
@@ -80,11 +108,24 @@ interface HistoryDao {
     @Query("SELECT * FROM history WHERE bridgeId = :bridgeId ORDER BY updatedMs DESC")
     fun observeByBridge(bridgeId: String): Flow<List<HistoryEntity>>
 
+    @Query("SELECT * FROM history WHERE bridgeId = :bridgeId")
+    suspend fun listByBridge(bridgeId: String): List<HistoryEntity>
+
     @Upsert
     suspend fun upsertAll(items: List<HistoryEntity>)
 
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId")
     suspend fun deleteByBridge(bridgeId: String)
+
+    @androidx.room3.Transaction
+    suspend fun replaceByBridge(bridgeId: String, items: List<HistoryEntity>) {
+        val current = listByBridge(bridgeId)
+        if (current.associateBy { it.convId } == items.associateBy { it.convId }) return
+        deleteByBridge(bridgeId)
+        if (items.isNotEmpty()) {
+            upsertAll(items)
+        }
+    }
 
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun deleteByConvId(bridgeId: String, convId: String)

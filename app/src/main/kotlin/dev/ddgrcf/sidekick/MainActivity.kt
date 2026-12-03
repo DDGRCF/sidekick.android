@@ -12,18 +12,21 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.nav.SidekickNavHost
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
 import dev.ddgrcf.sidekick.vm.AuthViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject
-    lateinit var socketManager: RelaySocketManager
+    lateinit var socketManagerProvider: dagger.Lazy<RelaySocketManager>
 
     private val authViewModel: AuthViewModel by viewModels()
 
@@ -64,7 +67,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         dev.ddgrcf.sidekick.nav.ActiveSessionTracker.appForeground = true
-        socketManager.onAppForeground()
+        lifecycleScope.launch(Dispatchers.IO) {
+            socketManagerProvider.get().onAppForeground()
+        }
     }
 
     override fun onPause() {

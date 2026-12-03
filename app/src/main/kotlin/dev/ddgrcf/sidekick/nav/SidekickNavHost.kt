@@ -240,6 +240,20 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                                 ),
                             )
                         },
+                        onOpenPendingHistory = { historyEntry, structured ->
+                            backStack.add(
+                                AppRoute.SessionRoute(
+                                    bridgeId = route.bridgeId,
+                                    sid = "_resume_${historyEntry.convId}",
+                                    tool = historyEntry.tool,
+                                    title = historyEntry.title ?: historyEntry.convId,
+                                    convId = historyEntry.convId,
+                                    structuredHistory = structured,
+                                    pendingResume = true,
+                                    resumeCwd = historyEntry.cwd,
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -252,6 +266,8 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         title = route.title,
                         convId = route.convId,
                         structuredHistory = route.structuredHistory,
+                        pendingResume = route.pendingResume,
+                        resumeCwd = route.resumeCwd,
                         vm = hiltViewModel(),
                         onBack = popBack,
                         onOpenSession = { targetSid, targetTool, targetTitle, targetConvId, targetStructured ->

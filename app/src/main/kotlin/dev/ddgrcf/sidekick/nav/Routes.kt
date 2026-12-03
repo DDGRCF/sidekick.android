@@ -24,6 +24,8 @@ sealed interface AppRoute {
         val title: String,
         val convId: String,
         val structuredHistory: Boolean,
+        val pendingResume: Boolean = false,
+        val resumeCwd: String = "",
     ) : AppRoute
 
     @Serializable

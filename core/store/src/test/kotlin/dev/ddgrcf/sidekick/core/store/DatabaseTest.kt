@@ -72,4 +72,35 @@ class DatabaseTest {
         assertEquals(2, merged.size)
         assertEquals(0, dao.observeMessages("b1", "_pending_s1").first().size)
     }
+
+    @Test
+    fun replaceByBridgeAndReplaceMessagesSkipNoOpsAndSwapAtomically() = runTest {
+        val sessDao = db.sessionDao()
+        val s1 = SessionEntity("b1", "s1", "codex", "/repo", "T1", "c1", true, 100L, 10L)
+        sessDao.replaceByBridge("b1", listOf(s1))
+        assertEquals(1, sessDao.listByBridge("b1").size)
+        // Updating only updatedMs should be skipped by replaceByBridge diff check.
+        sessDao.replaceByBridge("b1", listOf(s1.copy(updatedMs = 999L)))
+        assertEquals(10L, sessDao.getOne("b1", "s1")?.updatedMs)
+
+        // Removing stale sessions and adding a new one swaps atomically.
+        val s2 = SessionEntity("b1", "s2", "claude", "/repo", "T2", "c2", true, 200L, 20L)
+        sessDao.replaceByBridge("b1", listOf(s2))
+        val afterSess = sessDao.listByBridge("b1")
+        assertEquals(listOf("s2"), afterSess.map { it.sid })
+
+        val msgDao = db.messageDao()
+        msgDao.upsertAll(
+            listOf(
+                MessageEntity("b1", "c1", 1L, "USER", "[]", 100L, null, sid = "s1"),
+                MessageEntity("b1", "c1", 2L, "ASSISTANT", "[]", 101L, null, sid = "s1"),
+            ),
+        )
+        msgDao.replaceMessages(
+            "b1",
+            "c1",
+            listOf(MessageEntity("b1", "c1", 10L, "ASSISTANT", "[]", 200L, null, sid = "s1")),
+        )
+        assertEquals(listOf(10L), msgDao.observeMessages("b1", "c1").first().map { it.seq })
+    }
 }

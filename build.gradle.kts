@@ -17,4 +17,13 @@ subprojects {
             },
         )
     }
+    tasks.withType<Test>().configureEach {
+        maxParallelForks = 1
+        jvmArgs(
+            "-XX:ActiveProcessorCount=2",
+            "-XX:ParallelGCThreads=2",
+            "-XX:ConcGCThreads=1",
+            "-XX:CICompilerCount=2",
+        )
+    }
 }

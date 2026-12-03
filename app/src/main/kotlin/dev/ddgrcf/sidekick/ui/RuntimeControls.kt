@@ -365,25 +365,32 @@ fun ThinkingEffortSlider(
         label = "thinkingLiveAccent",
     )
 
-    val shimmerTransition = rememberInfiniteTransition(label = "aiPrismAurora")
-    val shimmerPhase by shimmerTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerPhase",
-    )
-    val auraBreath by shimmerTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auraBreath",
-    )
+    val shimmerPhase: Float
+    val auraBreath: Float
+    if (liveIsOff) {
+        shimmerPhase = 0f
+        auraBreath = 1f
+    } else {
+        val shimmerTransition = rememberInfiniteTransition(label = "aiPrismAurora")
+        shimmerPhase = shimmerTransition.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "shimmerPhase",
+        ).value
+        auraBreath = shimmerTransition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "auraBreath",
+        ).value
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1881,8 +1888,21 @@ private fun WorkspaceDiffContent(
     val primaryColor = MaterialTheme.colorScheme.primary
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val parsedByFile = remember(workspaceContext.gitDiff) {
-        parseUnifiedDiffByFile(workspaceContext.gitDiff)
+    val parsedByFile by androidx.compose.runtime.produceState(
+        initialValue = if (workspaceContext.gitDiff.length < 8192) {
+            parseUnifiedDiffByFile(workspaceContext.gitDiff)
+        } else {
+            emptyMap()
+        },
+        workspaceContext.gitDiff,
+    ) {
+        if (workspaceContext.gitDiff.length >= 8192) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                parseUnifiedDiffByFile(workspaceContext.gitDiff)
+            }
+        } else {
+            value = parseUnifiedDiffByFile(workspaceContext.gitDiff)
+        }
     }
     var expandedFile by rememberSaveable(workspaceContext.cwd, workspaceContext.changedFiles.size) {
         mutableStateOf(

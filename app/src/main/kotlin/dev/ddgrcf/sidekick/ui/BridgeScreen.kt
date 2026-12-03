@@ -92,13 +92,19 @@ fun BridgeScreen(
     vm: BridgeViewModel,
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
+    onOpenPendingHistory: ((HistoryEntity, Boolean) -> Unit)? = null,
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, bridgeId) {
+        var skipInitialResume = true
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                vm.refreshSessionsQuietly(bridgeId)
+                if (skipInitialResume) {
+                    skipInitialResume = false
+                } else {
+                    vm.refreshSessionsQuietly(bridgeId)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -137,6 +143,8 @@ fun BridgeScreen(
         onClickHistory = { h ->
             if (!h.liveSid.isNullOrBlank()) {
                 onOpenSession(h.liveSid!!, h.tool, h.title ?: h.convId, h.convId, vm.isStructured(h.tool))
+            } else if (onOpenPendingHistory != null) {
+                onOpenPendingHistory(h, vm.isStructured(h.tool))
             } else {
                 vm.startOrResume(h.tool, h.cwd, h.convId) { sid, convId, structured ->
                     onOpenSession(sid, h.tool, h.title ?: sid, convId, structured)
@@ -346,7 +354,11 @@ fun BridgeContent(
                                 }
                             }
                             sessions.isNotEmpty() -> {
-                                itemsIndexed(sessions, key = { _, it -> it.sid }) { idx, s ->
+                                itemsIndexed(
+                                    sessions,
+                                    key = { _, it -> it.sid },
+                                    contentType = { _, _ -> "live_session" },
+                                ) { idx, s ->
                                     val rowKey = "s::${s.sid}"
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
@@ -449,7 +461,11 @@ fun BridgeContent(
                                 }
                             }
                             history.isNotEmpty() -> {
-                                itemsIndexed(history, key = { _, it -> it.convId }) { idx, h ->
+                                itemsIndexed(
+                                    history,
+                                    key = { _, it -> it.convId },
+                                    contentType = { _, _ -> "history_entry" },
+                                ) { idx, h ->
                                     val rowKey = "h::${h.convId}"
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
@@ -920,7 +936,11 @@ private fun StartSessionSheet(
     }
 }
 
+private val HISTORY_TIME_FORMAT = ThreadLocal.withInitial {
+    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+}
+
 private fun formatTime(ms: Long): String {
     if (ms <= 0L) return ""
-    return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+    return HISTORY_TIME_FORMAT.get()?.format(Date(ms)).orEmpty()
 }

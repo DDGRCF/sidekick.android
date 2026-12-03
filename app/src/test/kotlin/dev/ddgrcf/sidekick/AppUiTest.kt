@@ -3343,4 +3343,53 @@ class AppUiTest {
         composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
     }
 
+    @Test
+    fun highlightCodeAvoidsPerCharacterDefaultSpansWhileStylingKeywords() {
+        val code = "val foo = bar_baz + 123\n// comment here\nreturn foo"
+        val highlighted = dev.ddgrcf.sidekick.ui.highlightCode(code, "kotlin", isDark = true)
+        assertEquals(code, highlighted.text)
+        // Only keyword ("val", "return"), number ("123"), and comment should emit SpanStyle ranges;
+        // spaces, punctuation, "+", and lowercase identifiers ("foo", "bar_baz") emit zero spans.
+        assertTrue(
+            "expected minimal SpanStyles instead of per-character spans, got ${highlighted.spanStyles.size}",
+            highlighted.spanStyles.size <= 4,
+        )
+    }
+
+    @Test
+    fun bridgeScreenPendingHistoryClickDelegatesImmediately() {
+        var openedHistoryId = ""
+        val h1 = HistoryEntity(
+            bridgeId = "b1",
+            convId = "conv-fast-1",
+            tool = "codex",
+            cwd = "/repo",
+            title = "Fast Resume Item",
+            preview = "cached preview",
+            updatedMs = 1_000L,
+            liveSid = null,
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BridgeContent(
+                    bridgeName = "mac-mini",
+                    sessions = emptyList(),
+                    history = listOf(h1),
+                    tools = emptyList(),
+                    workspaces = emptyList(),
+                    error = null,
+                    onBack = {},
+                    onRefresh = {},
+                    onClickSession = {},
+                    onClickHistory = { h -> openedHistoryId = h.convId },
+                    onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (1)").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Fast Resume Item").performClick()
+        assertEquals("conv-fast-1", openedHistoryId)
+    }
+
 }

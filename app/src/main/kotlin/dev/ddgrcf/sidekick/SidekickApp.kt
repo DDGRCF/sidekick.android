@@ -4,11 +4,27 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import dagger.hilt.android.HiltAndroidApp
+import dev.ddgrcf.sidekick.core.store.SecretStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 @HiltAndroidApp
 class SidekickApp : Application() {
+    @Inject
+    lateinit var secretStoreProvider: dagger.Lazy<SecretStore>
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
+        // Warm up Tink/KeyStore and DataStore off the main thread so the first UI frame
+        // does not stall waiting on SecretStore initialization.
+        appScope.launch {
+            runCatching { secretStoreProvider.get().current() }
+        }
         val nm = getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
             NotificationChannel(
