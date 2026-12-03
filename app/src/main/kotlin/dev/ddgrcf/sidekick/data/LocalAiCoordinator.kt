@@ -9,6 +9,7 @@ import dev.ddgrcf.sidekick.core.llm.BriefingSessionDigest
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
 import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
 import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
+import dev.ddgrcf.sidekick.core.llm.LlmGenerationResult
 import dev.ddgrcf.sidekick.core.llm.LlmTaskPriority
 import dev.ddgrcf.sidekick.core.llm.LocalBackendPreference
 import dev.ddgrcf.sidekick.core.llm.LocalLlmEngine
@@ -16,12 +17,14 @@ import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.llm.LocalModelStorage
 import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
 import dev.ddgrcf.sidekick.core.store.MessageEntity
+import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import dev.ddgrcf.sidekick.ui.extractToolTargetSummary
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -35,13 +38,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+
+enum class AiRefreshMode {
+    OPEN,
+    INCREMENTAL,
+    FULL,
+}
 
 data class ModelTransferState(
     val activeModelId: String = "",
@@ -61,8 +69,10 @@ data class SummaryStreamState(
     val fetchingMessages: Boolean = false,
     val streaming: Boolean = false,
     val cachedUsed: Boolean = false,
+    val updatingIncremental: Boolean = false,
     val hasPendingNewMessages: Boolean = false,
     val newMessageCount: Int = 0,
+    val updatedMs: Long = 0L,
     val smartTitle: String = "",
     val markdown: String = "",
     val touchedFiles: List<String> = emptyList(),
@@ -70,6 +80,7 @@ data class SummaryStreamState(
     val backendUsed: String = "",
     val speedCharsPerSec: Float = 0f,
     val ttftMs: Long = 0L,
+    val gpuFallbackReason: String? = null,
     val missingModel: Boolean = false,
     val error: String? = null,
 )
@@ -77,6 +88,10 @@ data class SummaryStreamState(
 data class BriefingStreamState(
     val loadingModel: Boolean = false,
     val streaming: Boolean = false,
+    val cachedUsed: Boolean = false,
+    val updatingIncremental: Boolean = false,
+    val hasPendingUpdates: Boolean = false,
+    val cachedUpdatedMs: Long = 0L,
     val markdown: String = "",
     val sessionCount: Int = 0,
     val approvalCount: Int = 0,
@@ -85,7 +100,9 @@ data class BriefingStreamState(
     val idleCount: Int = 0,
     val sessions: List<SessionEntity> = emptyList(),
     val modelId: String = "",
+    val backendUsed: String = "",
     val speedCharsPerSec: Float = 0f,
+    val gpuFallbackReason: String? = null,
     val missingModel: Boolean = false,
     val error: String? = null,
 )
@@ -105,6 +122,7 @@ data class LlmBenchmarkUiState(
     val ttftMs: Long = 0L,
     val charsPerSec: Float = 0f,
     val sampleText: String = "",
+    val gpuFallbackReason: String? = null,
     val error: String? = null,
 )
 
@@ -139,12 +157,17 @@ class LocalAiCoordinator @Inject constructor(
     private val inFlightTitleKeys = ConcurrentHashMap.newKeySet<String>()
     private var transferJob: Job? = null
 
+    companion object {
+        private const val WORKSTATION_BRIEFING_KEY = "__workstation_briefing__"
+    }
+
     fun aiSessionKey(convId: String, sid: String): String =
         convId.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: sid
 
     fun observeMetaByBridge(bridgeId: String): Flow<Map<String, SessionAiMetaEntity>> =
         db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
-            list.associateBy { it.sessionKey }
+            list.filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
+                .associateBy { it.sessionKey }
         }
 
     fun observeMetaForSession(bridgeId: String, convId: String, sid: String): Flow<SessionAiMetaEntity?> =
@@ -176,7 +199,42 @@ class LocalAiCoordinator @Inject constructor(
         }
     }
 
+    /**
+     * Throttles streaming deltas to [intervalMs] while always letting a reset
+     * through.
+     *
+     * An empty [accumulated] string is how the engine says "the backend fell back
+     * and the text restarts from zero" (GPU -> CPU retry). Dropping that frame
+     * would leave the UI showing the abandoned prefix until the next chunk lands,
+     * so it is emitted immediately instead of being rate limited.
+     */
+    private class DeltaThrottle(private val intervalMs: Long = 50L) {
+        private var lastEmitMs = 0L
+
+        fun tryEmit(accumulated: String, emit: () -> Unit) {
+            if (accumulated.isEmpty()) {
+                lastEmitMs = System.currentTimeMillis()
+                emit()
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastEmitMs >= intervalMs) {
+                lastEmitMs = now
+                emit()
+            }
+        }
+    }
+
     fun unloadModelNow() {
+        scope.launch { engine.unload() }
+    }
+
+    fun clearGpuFallbackFlag() {
+        engine.resetGpuProbe()
+    }
+
+    fun onBackendPreferenceChanged() {
+        engine.resetGpuProbe()
         scope.launch { engine.unload() }
     }
 
@@ -234,6 +292,7 @@ class LocalAiCoordinator @Inject constructor(
                     ttftMs = res.ttftMs,
                     charsPerSec = res.charsPerSec,
                     sampleText = res.text,
+                    gpuFallbackReason = res.gpuFallbackReason,
                 )
             }.onFailure { err ->
                 _benchmarkState.value = LlmBenchmarkUiState(
@@ -310,6 +369,19 @@ class LocalAiCoordinator @Inject constructor(
         }
     }
 
+    private suspend fun loadRecentRows(bridgeId: String, convId: String, sid: String, limit: Int = 8): List<MessageEntity> {
+        val byConv = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+            db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
+        } else {
+            emptyList()
+        }
+        return if (byConv.isNotEmpty() || sid.isBlank()) {
+            byConv
+        } else {
+            db.messageDao().observeMessagesBySid(bridgeId, sid).first().takeLast(limit)
+        }
+    }
+
     fun requestSmartTitleAsync(
         bridgeId: String,
         sid: String,
@@ -353,6 +425,7 @@ class LocalAiCoordinator @Inject constructor(
                     userPrompt = "请为以下 $tool 对话生成 1 个简短中文标题：\n\n$promptBody",
                     priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
                     temperature = 0.2,
+                    maxOutputTokens = 48,
                 )
                 val title = TranscriptCompactor.sanitizeSmartTitle(res.text)
                 if (title.isBlank()) return@launch
@@ -381,241 +454,337 @@ class LocalAiCoordinator @Inject constructor(
         tool: String,
         convId: String,
         cwd: String,
-        forceRegenerate: Boolean = false,
-    ): Flow<SummaryStreamState> = flow {
-        val prefs = secretStore.current()
-        val key = aiSessionKey(convId, sid)
-        val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
-        var rows = loadStoredRows(bridgeId, convId, sid)
+        mode: AiRefreshMode = AiRefreshMode.OPEN,
+    ): Flow<SummaryStreamState> = channelFlow {
+        withContext(Dispatchers.IO) {
+            val key = aiSessionKey(convId, sid)
+            val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
+            try {
+                val prefs = secretStore.current()
+                var rows = loadStoredRows(bridgeId, convId, sid)
+                val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
 
-        if (existing != null && existing.summaryMarkdown.isNotBlank() && !forceRegenerate) {
-            val latestCachedSeq = rows.maxOfOrNull { it.seq } ?: existing.coveredMsgSeq
-            val newCount = rows.count { it.seq > existing.coveredMsgSeq }
-            emit(
-                SummaryStreamState(
-                    cachedUsed = true,
-                    hasPendingNewMessages = latestCachedSeq > existing.coveredMsgSeq,
-                    newMessageCount = newCount,
-                    smartTitle = existing.smartTitle,
-                    markdown = existing.summaryMarkdown,
-                    touchedFiles = existing.touchedFilesCsv.split(',').filter { it.isNotBlank() },
-                    modelId = existing.modelId,
-                ),
-            )
-            if (newCount == 0) return@flow
-        }
-
-        val installed = storage.resolveInstalled(prefs.localLlmModelId)
-        if (installed == null) {
-            emit(
-                SummaryStreamState(
-                    smartTitle = existing?.smartTitle.orEmpty(),
-                    markdown = existing?.summaryMarkdown.orEmpty(),
-                    missingModel = true,
-                    error = "尚未安装端侧模型（MiniCPM5-2B 或 LFM3-1.7B），请前往设置从 HuggingFace 下载",
-                ),
-            )
-            return@flow
-        }
-
-        if (rows.isEmpty() && convId.isNotBlank()) {
-            emit(SummaryStreamState(fetchingMessages = true, modelId = installed.spec.id))
-            runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
-            rows = loadStoredRows(bridgeId, convId, sid)
-        }
-        if (rows.isEmpty()) {
-            emit(SummaryStreamState(error = "该会话暂无结构化消息可供总结", modelId = installed.spec.id))
-            return@flow
-        }
-
-        val compact = toCompactMessages(rows)
-        val compacted = TranscriptCompactor.compactForSummary(
-            messages = compact,
-            existingSummary = if (forceRegenerate) "" else existing?.summaryMarkdown.orEmpty(),
-            coveredSeq = if (forceRegenerate) 0L else existing?.coveredMsgSeq ?: 0L,
-        )
-
-        emit(
-            SummaryStreamState(
-                loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                streaming = true,
-                smartTitle = existing?.smartTitle.orEmpty(),
-                touchedFiles = compacted.touchedFiles,
-                modelId = installed.spec.id,
-            ),
-        )
-
-        var lastEmitMs = 0L
-        val res = try {
-            engine.generateStreaming(
-                modelId = installed.spec.id,
-                backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                systemPrompt = compacted.systemPrompt,
-                userPrompt = compacted.userPrompt,
-                priority = LlmTaskPriority.FOREGROUND,
-                temperature = 0.3,
-                onDelta = { acc ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmitMs >= 50L) {
-                        lastEmitMs = now
-                        emit(
-                            SummaryStreamState(
-                                loadingModel = false,
-                                streaming = true,
-                                smartTitle = existing?.smartTitle.orEmpty(),
-                                markdown = acc,
-                                touchedFiles = compacted.touchedFiles,
-                                modelId = installed.spec.id,
-                            ),
-                        )
-                    }
-                },
-            )
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            emit(
-                SummaryStreamState(
-                    smartTitle = existing?.smartTitle.orEmpty(),
-                    markdown = existing?.summaryMarkdown.orEmpty(),
-                    error = t.message ?: "生成概要失败",
-                ),
-            )
-            return@flow
-        }
-
-        val derivedTitle = existing?.smartTitle?.takeIf { it.isNotBlank() }
-            ?: extractThemeTitle(res.text)
-            ?: TranscriptCompactor.compactForTitle(compact).lineSequence().firstOrNull().orEmpty().take(18)
-        val shortDigest = extractShortDigest(res.text)
-
-        db.sessionAiMetaDao().upsert(
-            SessionAiMetaEntity(
-                bridgeId = bridgeId,
-                sessionKey = key,
-                smartTitle = derivedTitle,
-                shortDigest = shortDigest,
-                summaryMarkdown = res.text,
-                touchedFilesCsv = compacted.touchedFiles.joinToString(","),
-                coveredMsgSeq = compacted.coveredToSeq,
-                modelId = res.modelId,
-                updatedMs = System.currentTimeMillis(),
-            ),
-        )
-
-        emit(
-            SummaryStreamState(
-                loadingModel = false,
-                streaming = false,
-                smartTitle = derivedTitle,
-                markdown = res.text,
-                touchedFiles = compacted.touchedFiles,
-                modelId = res.modelId,
-                backendUsed = res.backendUsed,
-                speedCharsPerSec = res.charsPerSec,
-                ttftMs = res.ttftMs,
-            ),
-        )
-    }.flowOn(Dispatchers.IO)
-
-    fun streamWorkstationBriefing(bridgeId: String): Flow<BriefingStreamState> = flow {
-        val prefs = secretStore.current()
-        val sessions = db.sessionDao().listByBridge(bridgeId)
-            .filter { it.live }
-            .ifEmpty { db.sessionDao().listByBridge(bridgeId).take(5) }
-        val liveMap = notifier.liveActivities.value
-        val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId).associateBy { it.sessionKey }
-
-        var approvalCount = 0
-        var inputCount = 0
-        var workingCount = 0
-        var idleCount = 0
-        val digests = ArrayList<BriefingSessionDigest>(sessions.size)
-
-        for (s in sessions) {
-            val live = liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()
-            when (live.state) {
-                SessionActivityState.APPROVAL -> approvalCount++
-                SessionActivityState.INPUT -> inputCount++
-                SessionActivityState.WORKING -> workingCount++
-                SessionActivityState.IDLE, SessionActivityState.ERROR -> idleCount++
-            }
-            val meta = s.convId?.let { aiMetas[it] } ?: aiMetas[s.sid]
-            val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
-            val digestText = meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
-                val rows = loadStoredRows(bridgeId, s.convId.orEmpty(), s.sid)
-                if (rows.isEmpty()) {
-                    live.statusText
-                } else {
-                    val lastAssistant = toCompactMessages(rows).lastOrNull { it.isAssistant }
-                    val fallback = lastAssistant?.let { TranscriptCompactor.compactMessageLine(it, 200) }.orEmpty()
-                    if (live.statusText.isNotBlank() && fallback.isNotBlank()) "${live.statusText}；$fallback"
-                    else fallback.ifBlank { live.statusText }
+                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
+                    val newCount = rows.count { it.seq > existing.coveredMsgSeq }
+                    send(
+                        SummaryStreamState(
+                            cachedUsed = true,
+                            hasPendingNewMessages = newCount > 0,
+                            newMessageCount = newCount,
+                            updatedMs = existing.updatedMs,
+                            smartTitle = existing.smartTitle,
+                            markdown = existing.summaryMarkdown,
+                            touchedFiles = cachedTouched,
+                            modelId = existing.modelId,
+                        ),
+                    )
+                    return@withContext
                 }
+
+                val installed = storage.resolveInstalled(prefs.localLlmModelId)
+                if (installed == null) {
+                    send(
+                        SummaryStreamState(
+                            cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
+                            updatedMs = existing?.updatedMs ?: 0L,
+                            smartTitle = existing?.smartTitle.orEmpty(),
+                            markdown = existing?.summaryMarkdown.orEmpty(),
+                            touchedFiles = cachedTouched,
+                            missingModel = true,
+                            error = "尚未安装端侧模型（MiniCPM5-2B 或 LFM3-1.7B），请前往设置从 HuggingFace 下载",
+                        ),
+                    )
+                    return@withContext
+                }
+
+                if (rows.isEmpty() && convId.isNotBlank()) {
+                    send(SummaryStreamState(fetchingMessages = true, modelId = installed.spec.id))
+                    runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
+                    rows = loadStoredRows(bridgeId, convId, sid)
+                }
+                if (rows.isEmpty()) {
+                    send(SummaryStreamState(error = "该会话暂无结构化消息可供总结", modelId = installed.spec.id))
+                    return@withContext
+                }
+
+                val isIncremental = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
+                val compact = toCompactMessages(rows)
+                val compacted = TranscriptCompactor.compactForSummary(
+                    messages = compact,
+                    existingSummary = if (mode == AiRefreshMode.FULL) "" else existing?.summaryMarkdown.orEmpty(),
+                    coveredSeq = if (mode == AiRefreshMode.FULL) 0L else existing?.coveredMsgSeq ?: 0L,
+                )
+
+                val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
+                send(
+                    SummaryStreamState(
+                        loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                        streaming = true,
+                        cachedUsed = isIncremental,
+                        updatingIncremental = isIncremental,
+                        updatedMs = existing?.updatedMs ?: 0L,
+                        smartTitle = existing?.smartTitle.orEmpty(),
+                        markdown = keptMarkdown,
+                        touchedFiles = compacted.touchedFiles,
+                        modelId = installed.spec.id,
+                    ),
+                )
+
+                val res = generateLocalAnswer(
+                    installed = installed,
+                    prefs = prefs,
+                    systemPrompt = compacted.systemPrompt,
+                    userPrompt = compacted.userPrompt,
+                    temperature = 0.3,
+                    maxOutputTokens = 420,
+                ) { acc ->
+                    trySend(
+                        SummaryStreamState(
+                            loadingModel = false,
+                            streaming = true,
+                            updatingIncremental = isIncremental,
+                            smartTitle = existing?.smartTitle.orEmpty(),
+                            markdown = acc,
+                            touchedFiles = compacted.touchedFiles,
+                            modelId = installed.spec.id,
+                            backendUsed = engine.status.value.backendUsed,
+                        ),
+                    )
+                }
+
+                val derivedTitle = existing?.smartTitle?.takeIf { it.isNotBlank() }
+                    ?: extractThemeTitle(res.text)
+                    ?: TranscriptCompactor.compactForTitle(compact).lineSequence().firstOrNull().orEmpty().take(18)
+                val shortDigest = extractShortDigest(res.text)
+                val nowMs = System.currentTimeMillis()
+
+                db.sessionAiMetaDao().upsert(
+                    SessionAiMetaEntity(
+                        bridgeId = bridgeId,
+                        sessionKey = key,
+                        smartTitle = derivedTitle,
+                        shortDigest = shortDigest,
+                        summaryMarkdown = res.text,
+                        touchedFilesCsv = compacted.touchedFiles.joinToString(","),
+                        coveredMsgSeq = compacted.coveredToSeq,
+                        modelId = res.modelId,
+                        updatedMs = nowMs,
+                    ),
+                )
+
+                send(
+                    SummaryStreamState(
+                        loadingModel = false,
+                        streaming = false,
+                        updatedMs = nowMs,
+                        smartTitle = derivedTitle,
+                        markdown = res.text,
+                        touchedFiles = compacted.touchedFiles,
+                        modelId = res.modelId,
+                        backendUsed = res.backendUsed,
+                        speedCharsPerSec = res.charsPerSec,
+                        ttftMs = res.ttftMs,
+                        gpuFallbackReason = res.gpuFallbackReason,
+                    ),
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.w("SidekickLlm", "streamConversationSummary failed", t)
+                val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
+                send(
+                    SummaryStreamState(
+                        cachedUsed = !existing?.summaryMarkdown.isNullOrBlank(),
+                        updatedMs = existing?.updatedMs ?: 0L,
+                        smartTitle = existing?.smartTitle.orEmpty(),
+                        markdown = existing?.summaryMarkdown.orEmpty(),
+                        touchedFiles = cachedTouched,
+                        modelId = existing?.modelId.orEmpty(),
+                        error = t.message ?: "生成概要失败",
+                    ),
+                )
             }
-            val stateLabel = when (live.state) {
-                SessionActivityState.APPROVAL -> "等待审批"
-                SessionActivityState.INPUT -> "等待回答"
-                SessionActivityState.WORKING -> "工作中"
-                SessionActivityState.ERROR -> "异常中断"
-                SessionActivityState.IDLE -> "空闲"
-            }
-            digests += BriefingSessionDigest(
-                bridgeId = bridgeId,
-                sid = s.sid,
-                tool = s.tool,
-                title = title,
-                stateLabel = stateLabel,
-                cwd = s.cwd,
-                digest = digestText,
-            )
         }
+    }
 
-        val installed = storage.resolveInstalled(prefs.localLlmModelId)
-        if (installed == null) {
-            emit(
-                BriefingStreamState(
-                    sessionCount = sessions.size,
-                    approvalCount = approvalCount,
-                    inputCount = inputCount,
-                    workingCount = workingCount,
-                    idleCount = idleCount,
-                    sessions = sessions,
-                    missingModel = true,
-                    error = "尚未安装端侧模型，请先在设置中从 HuggingFace 下载",
-                ),
-            )
-            return@flow
-        }
-
-        if (digests.isEmpty()) {
-            emit(
-                BriefingStreamState(
-                    sessions = emptyList(),
-                    error = "当前工作站暂无可汇总的会话",
-                    modelId = installed.spec.id,
-                ),
-            )
-            return@flow
-        }
-
-        emit(
-            BriefingStreamState(
-                loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                streaming = true,
-                sessionCount = sessions.size,
-                approvalCount = approvalCount,
-                inputCount = inputCount,
-                workingCount = workingCount,
-                idleCount = idleCount,
-                sessions = sessions,
-                modelId = installed.spec.id,
-            ),
+    /**
+     * Runs one local-model generation with the streaming plumbing both summary
+     * and briefing need: 50ms delta coalescing, backend/timing capture and the
+     * GPU->CPU restarted-text reset.
+     *
+     * The two callers differ only in prompts, temperature and which state object
+     * they emit, so the retry/throttle rules live here once. A duplicated copy
+     * means a fix to the fallback behaviour has to be made twice.
+     */
+    private suspend fun generateLocalAnswer(
+        installed: InstalledLocalModel,
+        prefs: SecretPrefs,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Double,
+        maxOutputTokens: Int,
+        onDelta: (accumulated: String) -> Unit,
+    ): LlmGenerationResult {
+        val deltaThrottle = DeltaThrottle()
+        return engine.generateStreaming(
+            modelId = installed.spec.id,
+            backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
+            idleUnloadSec = prefs.localLlmIdleUnloadSec,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            priority = LlmTaskPriority.FOREGROUND,
+            temperature = temperature,
+            maxOutputTokens = maxOutputTokens,
+            onDelta = { acc -> deltaThrottle.tryEmit(acc) { onDelta(acc) } },
         )
+    }
 
-        val promptInput = TranscriptCompactor.compactForWorkstationBriefing(digests)
-        val systemPrompt = """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
+    fun streamWorkstationBriefing(
+        bridgeId: String,
+        mode: AiRefreshMode = AiRefreshMode.OPEN,
+    ): Flow<BriefingStreamState> = channelFlow {
+        withContext(Dispatchers.IO) {
+            val existing = db.sessionAiMetaDao().getOne(bridgeId, WORKSTATION_BRIEFING_KEY)
+            var sessionsSnapshot: List<SessionEntity> = emptyList()
+            var approvalCount = 0
+            var inputCount = 0
+            var workingCount = 0
+            var idleCount = 0
+            try {
+                val prefs = secretStore.current()
+                val allSessions = db.sessionDao().listByBridge(bridgeId)
+                val sessions = allSessions.filter { it.live }.ifEmpty { allSessions.take(5) }
+                sessionsSnapshot = sessions
+                val liveMap = notifier.liveActivities.value
+                val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId)
+                    .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
+                    .associateBy { it.sessionKey }
+
+                val digests = ArrayList<BriefingSessionDigest>(sessions.size)
+
+                for (s in sessions) {
+                    val live = liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()
+                    when (live.state) {
+                        SessionActivityState.APPROVAL -> approvalCount++
+                        SessionActivityState.INPUT -> inputCount++
+                        SessionActivityState.WORKING -> workingCount++
+                        SessionActivityState.IDLE, SessionActivityState.ERROR -> idleCount++
+                    }
+                    val meta = s.convId?.let { aiMetas[it] } ?: aiMetas[s.sid]
+                    val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
+                    val digestText = meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
+                        val rows = loadRecentRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
+                        if (rows.isEmpty()) {
+                            live.statusText
+                        } else {
+                            val lastAssistant = toCompactMessages(rows).lastOrNull { it.isAssistant }
+                            val fallback = lastAssistant?.let { TranscriptCompactor.compactMessageLine(it, 180) }.orEmpty()
+                            if (live.statusText.isNotBlank() && fallback.isNotBlank()) "${live.statusText}；$fallback"
+                            else fallback.ifBlank { live.statusText }
+                        }
+                    }
+                    val stateLabel = when (live.state) {
+                        SessionActivityState.APPROVAL -> "等待审批"
+                        SessionActivityState.INPUT -> "等待回答"
+                        SessionActivityState.WORKING -> "工作中"
+                        SessionActivityState.ERROR -> "异常中断"
+                        SessionActivityState.IDLE -> "空闲"
+                    }
+                    digests += BriefingSessionDigest(
+                        bridgeId = bridgeId,
+                        sid = s.sid,
+                        tool = s.tool,
+                        title = title,
+                        stateLabel = stateLabel,
+                        cwd = s.cwd,
+                        digest = digestText,
+                    )
+                }
+
+                val snapshotFingerprint = computeBriefingFingerprint(digests)
+
+                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
+                    send(
+                        BriefingStreamState(
+                            cachedUsed = true,
+                            hasPendingUpdates = existing.shortDigest != snapshotFingerprint,
+                            cachedUpdatedMs = existing.updatedMs,
+                            markdown = existing.summaryMarkdown,
+                            sessionCount = sessions.size,
+                            approvalCount = approvalCount,
+                            inputCount = inputCount,
+                            workingCount = workingCount,
+                            idleCount = idleCount,
+                            sessions = sessions,
+                            modelId = existing.modelId,
+                            backendUsed = existing.touchedFilesCsv,
+                        ),
+                    )
+                    return@withContext
+                }
+
+                val installed = storage.resolveInstalled(prefs.localLlmModelId)
+                if (installed == null) {
+                    send(
+                        BriefingStreamState(
+                            cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
+                            cachedUpdatedMs = existing?.updatedMs ?: 0L,
+                            markdown = existing?.summaryMarkdown.orEmpty(),
+                            sessionCount = sessions.size,
+                            approvalCount = approvalCount,
+                            inputCount = inputCount,
+                            workingCount = workingCount,
+                            idleCount = idleCount,
+                            sessions = sessions,
+                            missingModel = true,
+                            error = "尚未安装端侧模型，请先在设置中从 HuggingFace 下载",
+                        ),
+                    )
+                    return@withContext
+                }
+
+                if (digests.isEmpty()) {
+                    send(
+                        BriefingStreamState(
+                            sessions = emptyList(),
+                            error = "当前工作站暂无可汇总的会话",
+                            modelId = installed.spec.id,
+                        ),
+                    )
+                    return@withContext
+                }
+
+                val isIncremental = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
+                val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
+                send(
+                    BriefingStreamState(
+                        loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                        streaming = true,
+                        cachedUsed = isIncremental,
+                        updatingIncremental = isIncremental,
+                        cachedUpdatedMs = existing?.updatedMs ?: 0L,
+                        markdown = keptMarkdown,
+                        sessionCount = sessions.size,
+                        approvalCount = approvalCount,
+                        inputCount = inputCount,
+                        workingCount = workingCount,
+                        idleCount = idleCount,
+                        sessions = sessions,
+                        modelId = installed.spec.id,
+                        backendUsed = if (isIncremental) existing?.touchedFilesCsv.orEmpty() else "",
+                    ),
+                )
+
+                val promptInput = if (isIncremental) {
+                    TranscriptCompactor.compactForWorkstationBriefingIncremental(
+                        existingBriefing = existing!!.summaryMarkdown,
+                        entries = digests,
+                    )
+                } else {
+                    TranscriptCompactor.compactForWorkstationBriefing(digests)
+                }
+                val systemPrompt = if (isIncremental) {
+                    """你是一个手机端远程开发工作站简报助手。请结合历史简报与最新工作站状态，增量合并并输出更新后的简洁中文简报（无内容的小节可略过）：
 ### 需优先处理
 （列出等待审批或异常中断的会话、具体卡点）
 ### 进行中
@@ -623,151 +792,198 @@ class LocalAiCoordinator @Inject constructor(
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
 禁止编造未提供的事实，保留会话 sid 便于识别。"""
+                } else {
+                    """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
+### 需优先处理
+（列出等待审批或异常中断的会话、具体卡点）
+### 进行中
+（列出正在工作的会话进度）
+### 近期已完成
+（简要列出空闲/已完成会话的关键成果）
+禁止编造未提供的事实，保留会话 sid 便于识别。"""
+                }
+                val userPrompt = if (isIncremental) {
+                    "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
+                } else {
+                    "以下是当前工作站的 ${digests.size} 个会话快照，请生成全局简报：\n\n$promptInput"
+                }
 
-        var lastEmitMs = 0L
-        val res = try {
-            engine.generateStreaming(
-                modelId = installed.spec.id,
-                backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                systemPrompt = systemPrompt,
-                userPrompt = "以下是当前工作站的 ${digests.size} 个会话快照，请生成全局简报：\n\n$promptInput",
-                priority = LlmTaskPriority.FOREGROUND,
-                temperature = 0.25,
-                onDelta = { acc ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmitMs >= 50L) {
-                        lastEmitMs = now
-                        emit(
-                            BriefingStreamState(
-                                loadingModel = false,
-                                streaming = true,
-                                markdown = acc,
-                                sessionCount = sessions.size,
-                                approvalCount = approvalCount,
-                                inputCount = inputCount,
-                                workingCount = workingCount,
-                                idleCount = idleCount,
-                                sessions = sessions,
-                                modelId = installed.spec.id,
-                            ),
-                        )
-                    }
-                },
-            )
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            emit(
-                BriefingStreamState(
-                    sessionCount = sessions.size,
-                    approvalCount = approvalCount,
-                    inputCount = inputCount,
-                    workingCount = workingCount,
-                    idleCount = idleCount,
-                    sessions = sessions,
-                    error = t.message ?: "生成工作站简报失败",
-                ),
-            )
-            return@flow
+                val res = generateLocalAnswer(
+                    installed = installed,
+                    prefs = prefs,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    temperature = 0.25,
+                    maxOutputTokens = 420,
+                ) { acc ->
+                    trySend(
+                        BriefingStreamState(
+                            loadingModel = false,
+                            streaming = true,
+                            updatingIncremental = isIncremental,
+                            markdown = acc,
+                            sessionCount = sessions.size,
+                            approvalCount = approvalCount,
+                            inputCount = inputCount,
+                            workingCount = workingCount,
+                            idleCount = idleCount,
+                            sessions = sessions,
+                            modelId = installed.spec.id,
+                            backendUsed = engine.status.value.backendUsed,
+                        ),
+                    )
+                }
+
+                val nowMs = System.currentTimeMillis()
+                db.sessionAiMetaDao().upsert(
+                    SessionAiMetaEntity(
+                        bridgeId = bridgeId,
+                        sessionKey = WORKSTATION_BRIEFING_KEY,
+                        smartTitle = "",
+                        shortDigest = snapshotFingerprint,
+                        summaryMarkdown = res.text,
+                        touchedFilesCsv = res.backendUsed,
+                        coveredMsgSeq = sessions.size.toLong(),
+                        modelId = res.modelId,
+                        updatedMs = nowMs,
+                    ),
+                )
+
+                send(
+                    BriefingStreamState(
+                        loadingModel = false,
+                        streaming = false,
+                        cachedUsed = false,
+                        hasPendingUpdates = false,
+                        cachedUpdatedMs = nowMs,
+                        markdown = res.text,
+                        sessionCount = sessions.size,
+                        approvalCount = approvalCount,
+                        inputCount = inputCount,
+                        workingCount = workingCount,
+                        idleCount = idleCount,
+                        sessions = sessions,
+                        modelId = res.modelId,
+                        backendUsed = res.backendUsed,
+                        speedCharsPerSec = res.charsPerSec,
+                        gpuFallbackReason = res.gpuFallbackReason,
+                    ),
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.w("SidekickLlm", "streamWorkstationBriefing failed", t)
+                send(
+                    BriefingStreamState(
+                        cachedUsed = !existing?.summaryMarkdown.isNullOrBlank(),
+                        cachedUpdatedMs = existing?.updatedMs ?: 0L,
+                        markdown = existing?.summaryMarkdown.orEmpty(),
+                        sessionCount = sessionsSnapshot.size,
+                        approvalCount = approvalCount,
+                        inputCount = inputCount,
+                        workingCount = workingCount,
+                        idleCount = idleCount,
+                        sessions = sessionsSnapshot,
+                        modelId = existing?.modelId.orEmpty(),
+                        backendUsed = existing?.touchedFilesCsv.orEmpty(),
+                        error = t.message ?: "生成工作站简报失败",
+                    ),
+                )
+            }
         }
+    }
 
-        emit(
-            BriefingStreamState(
-                loadingModel = false,
-                streaming = false,
-                markdown = res.text,
-                sessionCount = sessions.size,
-                approvalCount = approvalCount,
-                inputCount = inputCount,
-                workingCount = workingCount,
-                idleCount = idleCount,
-                sessions = sessions,
-                modelId = res.modelId,
-                speedCharsPerSec = res.charsPerSec,
-            ),
-        )
-    }.flowOn(Dispatchers.IO)
+    private fun computeBriefingFingerprint(digests: List<BriefingSessionDigest>): String {
+        val raw = digests.sortedBy { it.sid }.joinToString("\n") { d ->
+            "${d.sid}|${d.stateLabel}|${d.title}|${d.digest.take(120)}"
+        }
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.take(8).joinToString("") { "%02x".format(it) }
+    }
 
     fun askBriefingFollowUp(
         bridgeId: String,
         briefingMarkdown: String,
         priorTurns: List<Pair<String, String>>,
         question: String,
-    ): Flow<FollowUpStreamState> = flow {
-        val prefs = secretStore.current()
-        val installed = storage.resolveInstalled(prefs.localLlmModelId)
-        if (installed == null) {
-            emit(FollowUpStreamState(error = "请先安装端侧模型"))
-            return@flow
-        }
-
-        val toolLogs = ArrayList<String>()
-        val tools = WorkstationBriefingTools(
-            bridgeId = bridgeId,
-            db = db,
-            decodeParts = repo::decodeParts,
-            onStep = { step ->
-                toolLogs += step
-            },
-        )
-
-        emit(FollowUpStreamState(running = true))
-
-        // Micro-compaction for multi-turn follow-up: briefing + last 2 QA pairs + new question.
-        val contextPrompt = buildString {
-            append("## 当前工作站简报\n").append(briefingMarkdown.take(1800)).append("\n\n")
-            if (priorTurns.isNotEmpty()) {
-                append("## 之前追问记录\n")
-                priorTurns.takeLast(2).forEach { (q, a) ->
-                    append("用户: ").append(q.take(180)).append('\n')
-                    append("助手: ").append(a.take(360)).append('\n')
+    ): Flow<FollowUpStreamState> = channelFlow {
+        withContext(Dispatchers.IO) {
+            val toolLogs = ArrayList<String>()
+            try {
+                val prefs = secretStore.current()
+                val installed = storage.resolveInstalled(prefs.localLlmModelId)
+                if (installed == null) {
+                    send(FollowUpStreamState(error = "请先安装端侧模型"))
+                    return@withContext
                 }
-                append('\n')
-            }
-            append("## 当前问题\n").append(question.trim())
-        }
 
-        var lastEmitMs = 0L
-        val res = try {
-            engine.generateStreaming(
-                modelId = installed.spec.id,
-                backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（最多调用 3 次工具），只基于查到的真实内容用简明中文作答。",
-                userPrompt = contextPrompt,
-                priority = LlmTaskPriority.FOREGROUND,
-                toolSets = listOf(tools),
-                temperature = 0.25,
-                onDelta = { acc ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmitMs >= 50L) {
-                        lastEmitMs = now
-                        emit(
-                            FollowUpStreamState(
-                                running = true,
-                                toolLogs = toolLogs.toList(),
-                                answerMarkdown = acc,
-                            ),
-                        )
+                val tools = WorkstationBriefingTools(
+                    bridgeId = bridgeId,
+                    db = db,
+                    decodeParts = repo::decodeParts,
+                    onStep = { step ->
+                        synchronized(toolLogs) { toolLogs += step }
+                    },
+                )
+
+                send(FollowUpStreamState(running = true))
+
+                // Micro-compaction for multi-turn follow-up: briefing + last 2 QA pairs + new question.
+                val contextPrompt = buildString {
+                    append("## 当前工作站简报\n").append(briefingMarkdown.take(1800)).append("\n\n")
+                    if (priorTurns.isNotEmpty()) {
+                        append("## 之前追问记录\n")
+                        priorTurns.takeLast(2).forEach { (q, a) ->
+                            append("用户: ").append(q.take(180)).append('\n')
+                            append("助手: ").append(a.take(360)).append('\n')
+                        }
+                        append('\n')
                     }
-                },
-            )
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            emit(FollowUpStreamState(toolLogs = toolLogs.toList(), error = t.message ?: "追问推理失败"))
-            return@flow
-        }
+                    append("## 当前问题\n").append(question.trim())
+                }
 
-        emit(
-            FollowUpStreamState(
-                running = false,
-                toolLogs = toolLogs.toList(),
-                answerMarkdown = res.text.ifBlank { "未查到更多相关信息" },
-            ),
-        )
-    }.flowOn(Dispatchers.IO)
+                val deltaThrottle = DeltaThrottle()
+                val res = engine.generateStreaming(
+                    modelId = installed.spec.id,
+                    backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
+                    idleUnloadSec = prefs.localLlmIdleUnloadSec,
+                    systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（最多调用 3 次工具），只基于查到的真实内容用简明中文作答。",
+                    userPrompt = contextPrompt,
+                    priority = LlmTaskPriority.FOREGROUND,
+                    toolSets = listOf(tools),
+                    temperature = 0.25,
+                    maxOutputTokens = 320,
+                    onDelta = { acc ->
+                        deltaThrottle.tryEmit(acc) {
+                            val snapshot = synchronized(toolLogs) { toolLogs.toList() }
+                            trySend(
+                                FollowUpStreamState(
+                                    running = true,
+                                    toolLogs = snapshot,
+                                    answerMarkdown = acc,
+                                ),
+                            )
+                        }
+                    },
+                )
+
+                val finalLogs = synchronized(toolLogs) { toolLogs.toList() }
+                send(
+                    FollowUpStreamState(
+                        running = false,
+                        toolLogs = finalLogs,
+                        answerMarkdown = res.text.ifBlank { "未查到更多相关信息" },
+                    ),
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.w("SidekickLlm", "askBriefingFollowUp failed", t)
+                val finalLogs = synchronized(toolLogs) { toolLogs.toList() }
+                send(FollowUpStreamState(toolLogs = finalLogs, error = t.message ?: "追问推理失败"))
+            }
+        }
+    }
 
     private fun extractThemeTitle(summaryMd: String): String {
         val lines = summaryMd.lines().map { it.trim() }

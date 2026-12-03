@@ -72,4 +72,29 @@ class TranscriptCompactorTest {
         assertTrue(clipped.length <= 16)
         assertFalse(clipped.startsWith("1."))
     }
+
+    @Test
+    fun compactForWorkstationBriefingIncrementalPreservesHistoryWithinBudget() {
+        val digests = listOf(
+            BriefingSessionDigest(
+                bridgeId = "b1",
+                sid = "s-pi-1",
+                tool = "pi",
+                title = "修复简报缓存",
+                stateLabel = "工作中",
+                cwd = "/home/r/repo",
+                digest = "正在添加增量更新和三档 GPU/CPU 开关",
+            ),
+        )
+        val out = TranscriptCompactor.compactForWorkstationBriefingIncremental(
+            existingBriefing = "### 进行中\n- [s-pi-1] 之前已完成模型接入",
+            entries = digests,
+            maxChars = 1600,
+        )
+        assertTrue(out.length <= 1600)
+        assertTrue(out.contains("上次工作站简报"))
+        assertTrue(out.contains("之前已完成模型接入"))
+        assertTrue(out.contains("当前最新会话快照"))
+        assertTrue(out.contains("s-pi-1"))
+    }
 }

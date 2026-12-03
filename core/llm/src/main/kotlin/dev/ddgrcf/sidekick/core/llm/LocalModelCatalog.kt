@@ -1,8 +1,9 @@
 package dev.ddgrcf.sidekick.core.llm
 
 enum class LocalBackendPreference(val key: String, val label: String) {
-    AUTO("auto", "自动 (GPU 优先)"),
-    CPU("cpu", "仅 CPU"),
+    AUTO("auto", "自动"),
+    GPU("gpu", "GPU"),
+    CPU("cpu", "CPU"),
     ;
 
     companion object {
@@ -20,6 +21,9 @@ data class LocalModelSpec(
     val summary: String,
     val defaultMaxTokens: Int = 4096,
     val aliases: List<String> = emptyList(),
+    val quantization: String = "int4",
+    val architecture: String = "",
+    val repoSlug: String = "",
 ) {
     fun mirrorDownloadUrl(): String =
         defaultDownloadUrl.replace("https://huggingface.co/", "https://hf-mirror.com/")
@@ -39,6 +43,9 @@ object LocalModelCatalog {
             summary = "面壁 2B 端侧主力，中文理解与代码总结精度高（约 1.55 GB）",
             defaultMaxTokens = 4096,
             aliases = listOf("minicpm5-2b", "minicpm5", "MiniCPM5-2B_int4.litertlm"),
+            quantization = "int4",
+            architecture = "面壁 2B 端侧语言模型",
+            repoSlug = "litert-community/MiniCPM5-2B",
         ),
         LocalModelSpec(
             id = ID_LFM3_1_7B,
@@ -56,6 +63,9 @@ object LocalModelCatalog {
                 "LFM3-1.7B_mixed_int4_ekv4096.litertlm",
                 "LFM3-1.7B_int4.litertlm",
             ),
+            quantization = "mixed int4 / int8",
+            architecture = "Liquid AI 1.7B 三混合架构",
+            repoSlug = "litert-community/LFM3-1.7B-LiteRT",
         ),
     )
 

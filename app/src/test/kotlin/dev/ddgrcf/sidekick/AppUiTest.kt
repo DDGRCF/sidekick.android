@@ -41,14 +41,20 @@ import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
+import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
+import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
+import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.Conversation
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.ui.BridgeContent
+import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
+import dev.ddgrcf.sidekick.ui.ConversationSummarySheet
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
 import dev.ddgrcf.sidekick.ui.DockedUserInputCard
 import dev.ddgrcf.sidekick.ui.HomeContent
@@ -57,6 +63,7 @@ import dev.ddgrcf.sidekick.ui.PairContent
 import dev.ddgrcf.sidekick.ui.SessionContent
 import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
+import dev.ddgrcf.sidekick.ui.WorkstationBriefingSheet
 import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
@@ -3390,6 +3397,297 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Fast Resume Item").performClick()
         assertEquals("conv-fast-1", openedHistoryId)
+    }
+
+    @Test
+    fun workstationBriefingSheetRendersMissingModelLoadingAndStreamingWithoutCrash() {
+        var openedSettings = false
+        var openedSessionSid = ""
+        val sampleSession = SessionEntity(
+            bridgeId = "b1",
+            sid = "s-pi-1",
+            tool = "pi",
+            cwd = "/home/r/repo",
+            title = "Refactor auth",
+            convId = "conv-1",
+            live = true,
+            lastActivityMs = 1_000L,
+            updatedMs = 1_000L,
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(
+                        loadingModel = false,
+                        streaming = false,
+                        markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块",
+                        sessionCount = 1,
+                        workingCount = 1,
+                        sessions = listOf(sampleSession),
+                        missingModel = true,
+                        error = "尚未安装端侧模型",
+                    ),
+                    followUpTurns = listOf(
+                        BriefingFollowUpTurn(
+                            id = "t1",
+                            question = "改了什么文件？",
+                            answerMarkdown = "修改了 `Auth.kt`",
+                            toolLogs = listOf("读取会话 s-pi-1 最近细节"),
+                        ),
+                    ),
+                    aiTitlesByKey = mapOf("conv-1" to "重构认证模块"),
+                    onDismiss = {},
+                    onRegenerate = {},
+                    onAskFollowUp = {},
+                    onOpenSession = { openedSessionSid = it.sid },
+                    onOpenSettings = { openedSettings = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("workstation-1 · 工作站全局简报").assertIsDisplayed()
+        composeRule.onNodeWithText("前往端侧模型设置").performClick()
+        assertTrue(openedSettings)
+    }
+
+    @Test
+    fun conversationSummarySheetRendersAndOpensSessionWithoutCrash() {
+        var openedSession = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                ConversationSummarySheet(
+                    visible = true,
+                    tool = "pi",
+                    fallbackTitle = "fallback",
+                    cwd = "/home/r/repo",
+                    state = SummaryStreamState(
+                        smartTitle = "修复登录态",
+                        markdown = "### 主题\n修复登录态刷新",
+                        touchedFiles = listOf("Auth.kt"),
+                    ),
+                    showOpenSessionButton = true,
+                    onDismiss = {},
+                    onRefreshSummary = {},
+                    onOpenSession = { openedSession = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("修复登录态").assertIsDisplayed()
+        composeRule.onNodeWithText("进入会话").performClick()
+        assertTrue(openedSession)
+    }
+
+    @Test
+    fun workstationBriefingSheetQuickFollowUpChipTriggersCallback() {
+        var asked = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(
+                        markdown = "### 进行中\n- `[s-1]` 正在运行测试",
+                        sessionCount = 1,
+                        workingCount = 1,
+                        missingModel = false,
+                    ),
+                    followUpTurns = emptyList(),
+                    onDismiss = {},
+                    onRegenerate = {},
+                    onAskFollowUp = { asked = it },
+                    onOpenSession = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("哪个会话报错").performClick()
+        assertEquals("哪个会话报错", asked)
+    }
+
+    @Test
+    fun settingsLocalModelDropdownDetailsAndDeleteConfirmWork() {
+        val selectedModelState = androidx.compose.runtime.mutableStateOf(LocalModelCatalog.ID_MINICPM5_2B)
+        val enabledState = androidx.compose.runtime.mutableStateOf(false)
+        var deletedId = ""
+        val lfmSpec = LocalModelCatalog.byId(LocalModelCatalog.ID_LFM3_1_7B)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SettingsContent(
+                    themeModeKey = "dark",
+                    relayUrl = "https://relay.example.com",
+                    deviceId = "dev-1",
+                    devices = emptyList(),
+                    otpauthUri = null,
+                    recoveryCodes = emptyList(),
+                    message = null,
+                    onBack = {},
+                    onSetThemeMode = {},
+                    onEnrollTotp = {},
+                    onConfirmTotp = {},
+                    onDismissRecoveryCodes = {},
+                    onRevokeDevice = {},
+                    onLogout = {},
+                    localLlmEnabled = enabledState.value,
+                    localLlmModelId = selectedModelState.value,
+                    installedLocalModels = listOf(
+                        InstalledLocalModel(
+                            spec = lfmSpec,
+                            file = java.io.File("/tmp/LFM3-1.7B_mixed_int4_ekv4096.litertlm"),
+                            sizeBytes = 1_440_000_000L,
+                        ),
+                    ),
+                    modelsDirPath = "/sdcard/Android/data/dev.ddgrcf.sidekick/files/models",
+                    onUpdateLocalLlmPrefs = { en, mId, _, _, _, _, _, _ ->
+                        if (en != null) enabledState.value = en
+                        if (mId != null) selectedModelState.value = mId
+                    },
+                    onDeleteLocalModel = { deletedId = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选择端侧模型").assertDoesNotExist()
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("启用端侧摘要与智能标题"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("启用端侧摘要与智能标题").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("从 HuggingFace 下载"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选择端侧模型").assertIsDisplayed()
+        composeRule.onNodeWithText("MiniCPM5-2B (int4)").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("LFM3-1.7B (mixed int4)", substring = true).onFirst().performClick()
+        composeRule.waitForIdle()
+        assertEquals(LocalModelCatalog.ID_LFM3_1_7B, selectedModelState.value)
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("模型详情与管理"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("模型详情与管理").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Liquid AI 1.7B 三混合架构").assertIsDisplayed()
+        composeRule.onNodeWithText("删除模型文件").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("确认删除").performClick()
+        assertEquals(LocalModelCatalog.ID_LFM3_1_7B, deletedId)
+    }
+
+    @Test
+    fun workstationBriefingSheetShowsCachedBannerIncrementalUpdateAndGpuError() {
+        var incClicks = 0
+        var regenClicks = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(
+                        cachedUsed = true,
+                        hasPendingUpdates = true,
+                        cachedUpdatedMs = 1_700_000_000_000L,
+                        markdown = "### 进行中\n- 历史缓存简报正文",
+                        sessionCount = 1,
+                        workingCount = 1,
+                        backendUsed = "gpu",
+                        error = "GPU 初始化失败：OpenCL unavailable",
+                    ),
+                    followUpTurns = emptyList(),
+                    onDismiss = {},
+                    onIncrementalUpdate = { incClicks++ },
+                    onRegenerate = { regenClicks++ },
+                    onAskFollowUp = {},
+                    onOpenSession = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("检测到工作站变动", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 工作中 · GPU").assertIsDisplayed()
+        composeRule.onNodeWithText("GPU 初始化失败：OpenCL unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("增量更新").performClick()
+        assertEquals(1, incClicks)
+        assertEquals(0, regenClicks)
+    }
+
+    @Test
+    fun conversationSummarySheetIncrementalUpdateUsesIncrementalCallback() {
+        var incClicks = 0
+        var fullClicks = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                ConversationSummarySheet(
+                    visible = true,
+                    tool = "pi",
+                    fallbackTitle = "fallback",
+                    cwd = "/home/r/repo",
+                    state = SummaryStreamState(
+                        cachedUsed = true,
+                        hasPendingNewMessages = true,
+                        newMessageCount = 3,
+                        updatedMs = 1_700_000_000_000L,
+                        smartTitle = "端侧优化",
+                        markdown = "### 主题\n历史概要内容",
+                    ),
+                    showOpenSessionButton = false,
+                    onDismiss = {},
+                    onIncrementalUpdate = { incClicks++ },
+                    onRefreshSummary = { fullClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("另有 3 条新消息", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("增量更新").performClick()
+        assertEquals(1, incClicks)
+        assertEquals(0, fullClicks)
+    }
+
+    @Test
+    fun settingsLocalBackendSegmentedButtonsShowAutoGpuCpuAndSelectGpu() {
+        val backendState = androidx.compose.runtime.mutableStateOf("auto")
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SettingsContent(
+                    themeModeKey = "dark",
+                    relayUrl = "https://relay.example.com",
+                    deviceId = "dev-1",
+                    devices = emptyList(),
+                    otpauthUri = null,
+                    recoveryCodes = emptyList(),
+                    message = null,
+                    onBack = {},
+                    onSetThemeMode = {},
+                    onEnrollTotp = {},
+                    onConfirmTotp = {},
+                    onDismissRecoveryCodes = {},
+                    onRevokeDevice = {},
+                    onLogout = {},
+                    localLlmEnabled = true,
+                    localLlmModelId = LocalModelCatalog.ID_MINICPM5_2B,
+                    localLlmBackend = backendState.value,
+                    onUpdateLocalLlmPrefs = { _, _, backend, _, _, _, _, _ ->
+                        if (backend != null) backendState.value = backend
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("高级与功耗设置"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("高级与功耗设置").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("用完即卸"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("自动").assertIsDisplayed()
+        composeRule.onNodeWithText("CPU").assertIsDisplayed()
+        composeRule.onNodeWithText("GPU").performClick()
+        assertEquals("gpu", backendState.value)
     }
 
 }

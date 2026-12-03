@@ -25,4 +25,13 @@ class LocalModelCatalogTest {
             lfm.mirrorDownloadUrl(),
         )
     }
+
+    @Test
+    fun parsesThreeTierBackendPreferences() {
+        assertEquals(LocalBackendPreference.AUTO, LocalBackendPreference.fromKey("auto"))
+        assertEquals(LocalBackendPreference.GPU, LocalBackendPreference.fromKey("GPU"))
+        assertEquals(LocalBackendPreference.CPU, LocalBackendPreference.fromKey("cpu"))
+        assertEquals(LocalBackendPreference.AUTO, LocalBackendPreference.fromKey("unknown"))
+        assertEquals(LocalBackendPreference.AUTO, LocalBackendPreference.fromKey(null))
+    }
 }

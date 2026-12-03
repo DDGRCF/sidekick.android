@@ -43,6 +43,7 @@ data class LlmEngineStatus(
     val lastSpeedCharsPerSec: Float = 0f,
     val lastTtftMs: Long = 0L,
     val lastError: String? = null,
+    val lastGpuError: String? = null,
 )
 
 data class LlmGenerationResult(
@@ -53,6 +54,7 @@ data class LlmGenerationResult(
     val ttftMs: Long,
     val durationMs: Long,
     val charsPerSec: Float,
+    val gpuFallbackReason: String? = null,
 )
 
 class LocalLlmEngine(
@@ -73,6 +75,10 @@ class LocalLlmEngine(
     @Volatile
     private var loadedBackend: String = ""
     @Volatile
+    private var loadedBackendPref: LocalBackendPreference? = null
+    @Volatile
+    private var lastGpuErrorMessage: String? = null
+    @Volatile
     private var activeBgJob: Job? = null
     @Volatile
     private var idleUnloadJob: Job? = null
@@ -82,7 +88,7 @@ class LocalLlmEngine(
     fun isLowBattery(): Boolean {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return false
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        return pct in 1 until 15 && !bm.isCharging
+        return pct in 1 until 20 && !bm.isCharging
     }
 
     fun cancelBackgroundTasks() {
@@ -105,6 +111,7 @@ class LocalLlmEngine(
         loadedModelId = ""
         loadedPath = ""
         loadedBackend = ""
+        loadedBackendPref = null
         _status.value = _status.value.copy(
             loadedModelId = "",
             backendUsed = "",
@@ -129,17 +136,39 @@ class LocalLlmEngine(
         }
     }
 
+    fun resetGpuProbe() {
+        runCatching { File(storage.cacheDir(), "gpu_init_probe").delete() }
+        lastGpuErrorMessage = null
+        _status.value = _status.value.copy(lastGpuError = null, lastError = null)
+    }
+
+    private fun optimalCpuThreads(): Int =
+        Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+
+    private fun formatGpuError(t: Throwable?): String {
+        val raw = t?.cause?.message?.takeIf { it.isNotBlank() }
+            ?: t?.message?.takeIf { it.isNotBlank() }
+            ?: t?.javaClass?.simpleName
+            ?: "未知 GPU 错误"
+        return raw.replace(Regex("\\s+"), " ").trim().take(200)
+    }
+
     private fun ensureEngineLocked(
         modelId: String,
         modelFile: File,
         spec: LocalModelSpec,
         backendPref: LocalBackendPreference,
     ): Pair<Engine, Long> {
-        val desiredBackend = if (backendPref == LocalBackendPreference.CPU) "cpu" else "gpu"
         engine?.let { cur ->
+            val backendMatches = when (backendPref) {
+                LocalBackendPreference.CPU -> loadedBackend == "cpu"
+                LocalBackendPreference.GPU -> loadedBackend == "gpu"
+                LocalBackendPreference.AUTO ->
+                    loadedBackend == "gpu" || (loadedBackend == "cpu" && loadedBackendPref == LocalBackendPreference.AUTO)
+            }
             if (loadedModelId == modelId &&
                 loadedPath == modelFile.absolutePath &&
-                (backendPref != LocalBackendPreference.CPU || loadedBackend == "cpu")
+                backendMatches
             ) {
                 return cur to 0L
             }
@@ -148,7 +177,9 @@ class LocalLlmEngine(
 
         _status.value = _status.value.copy(loading = true, lastError = null)
         val t0 = System.currentTimeMillis()
-        val cachePath = storage.cacheDir().absolutePath
+        val cacheDir = storage.cacheDir()
+        val cachePath = cacheDir.absolutePath
+        val gpuProbeFile = File(cacheDir, "gpu_init_probe")
 
         fun tryInit(backend: Backend, backendName: String): Engine {
             val cfg = EngineConfig(
@@ -164,14 +195,70 @@ class LocalLlmEngine(
         }
 
         val created = try {
-            if (desiredBackend == "gpu") {
-                runCatching { tryInit(Backend.GPU(), "gpu") }
-                    .getOrElse { tryInit(Backend.CPU(), "cpu") }
-            } else {
-                tryInit(Backend.CPU(), "cpu")
+            when (backendPref) {
+                LocalBackendPreference.CPU -> {
+                    lastGpuErrorMessage = null
+                    tryInit(Backend.CPU(threadCount = optimalCpuThreads()), "cpu")
+                }
+
+                LocalBackendPreference.GPU -> {
+                    if (gpuProbeFile.exists()) {
+                        val reason = "上次 GPU 初始化触发原生异常中断，已中止加载（请切回「自动」或「CPU」，或在设置中重新选择「GPU」重试）"
+                        lastGpuErrorMessage = reason
+                        throw IllegalStateException(reason)
+                    }
+                    runCatching { gpuProbeFile.writeText("probing") }
+                    try {
+                        val gpuEngine = tryInit(Backend.GPU(), "gpu")
+                        runCatching { gpuProbeFile.delete() }
+                        lastGpuErrorMessage = null
+                        gpuEngine
+                    } catch (t: Throwable) {
+                        runCatching { gpuProbeFile.delete() }
+                        val reason = formatGpuError(t)
+                        lastGpuErrorMessage = reason
+                        throw IllegalStateException(
+                            "GPU 初始化失败：$reason（当前为强制 GPU 模式，未回退 CPU；如需自动兜底请切换为「自动」）",
+                            t,
+                        )
+                    }
+                }
+
+                LocalBackendPreference.AUTO -> {
+                    if (gpuProbeFile.exists()) {
+                        // The probe file survives only when a previous GPU init
+                        // killed the process. Skip GPU this once, but consume the
+                        // file: a stale marker would otherwise disable GPU on
+                        // this device forever, with no way back short of clearing
+                        // app data.
+                        runCatching { gpuProbeFile.delete() }
+                        val reason = "上次 GPU 初始化异常中断，本次已自动回退 CPU；下次加载会重新尝试 GPU"
+                        lastGpuErrorMessage = reason
+                        android.util.Log.w("SidekickLlm", reason)
+                        tryInit(Backend.CPU(threadCount = optimalCpuThreads()), "cpu")
+                    } else {
+                        runCatching { gpuProbeFile.writeText("probing") }
+                        val gpuAttempt = runCatching { tryInit(Backend.GPU(), "gpu") }
+                        runCatching { gpuProbeFile.delete() }
+                        if (gpuAttempt.isSuccess) {
+                            lastGpuErrorMessage = null
+                            gpuAttempt.getOrThrow()
+                        } else {
+                            val err = gpuAttempt.exceptionOrNull()
+                            val reason = formatGpuError(err)
+                            lastGpuErrorMessage = reason
+                            android.util.Log.w("SidekickLlm", "GPU init failed in AUTO mode, falling back to CPU: $reason", err)
+                            tryInit(Backend.CPU(threadCount = optimalCpuThreads()), "cpu")
+                        }
+                    }
+                }
             }
         } catch (t: Throwable) {
-            _status.value = _status.value.copy(loading = false, lastError = t.message ?: "模型加载失败")
+            _status.value = _status.value.copy(
+                loading = false,
+                lastError = t.message ?: "模型加载失败",
+                lastGpuError = lastGpuErrorMessage,
+            )
             throw t
         }
 
@@ -179,14 +266,100 @@ class LocalLlmEngine(
         engine = created
         loadedModelId = spec.id
         loadedPath = modelFile.absolutePath
+        loadedBackendPref = backendPref
         _status.value = _status.value.copy(
             loadedModelId = spec.id,
             backendUsed = loadedBackend,
             loading = false,
             lastLoadMs = loadMs,
             lastError = null,
+            lastGpuError = lastGpuErrorMessage,
         )
         return created to loadMs
+    }
+
+    private suspend fun executeGenerationLocked(
+        eng: Engine,
+        modelId: String,
+        loadMs: Long,
+        backendPref: LocalBackendPreference,
+        idleUnloadSec: Int,
+        systemPrompt: String,
+        userPrompt: String,
+        toolSets: List<ToolSet>,
+        temperature: Double,
+        maxOutputTokens: Int?,
+        onDelta: suspend (accumulatedText: String) -> Unit,
+    ): LlmGenerationResult {
+        val toolProviders: List<ToolProvider> = toolSets.map { tool(it) }
+        val convConfig = ConversationConfig(
+            systemInstruction = Contents.of(systemPrompt),
+            tools = toolProviders,
+            samplerConfig = SamplerConfig(
+                topK = 32,
+                topP = 0.9,
+                temperature = temperature,
+                seed = 42,
+            ),
+            maxOutputToken = maxOutputTokens,
+            thinkingConfig = ThinkingConfig(enableThinking = false),
+        )
+        val conv = eng.createConversation(convConfig)
+        val sb = StringBuilder()
+        val startInferMs = System.currentTimeMillis()
+        var firstChunkMs = 0L
+        try {
+            conv.sendMessageAsync(
+                userPrompt,
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+            ).collect { chunk ->
+                coroutineContext.ensureActive()
+                val piece = chunk.contents.contents
+                    .filterIsInstance<Content.Text>()
+                    .joinToString("") { it.text }
+                if (piece.isNotEmpty()) {
+                    if (firstChunkMs == 0L) {
+                        firstChunkMs = System.currentTimeMillis()
+                    }
+                    sb.append(piece)
+                    onDelta(sb.toString())
+                }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } finally {
+            runCatching { conv.close() }
+        }
+
+        val endMs = System.currentTimeMillis()
+        val totalInferMs = (endMs - startInferMs).coerceAtLeast(1L)
+        val ttftMs = if (firstChunkMs > 0L) (firstChunkMs - startInferMs).coerceAtLeast(1L) else totalInferMs
+        val genWindowSec = ((endMs - (if (firstChunkMs > 0L) firstChunkMs else startInferMs)).coerceAtLeast(100L)) / 1000f
+        val text = sb.toString().trim()
+        val speed = if (text.isNotEmpty()) (text.length / genWindowSec) else 0f
+
+        _status.value = _status.value.copy(
+            lastTtftMs = ttftMs,
+            lastSpeedCharsPerSec = speed,
+            lastError = null,
+            lastGpuError = lastGpuErrorMessage,
+        )
+        scheduleIdleUnloadLocked(idleUnloadSec)
+        val fallbackNote = if (loadedBackend == "cpu" && backendPref == LocalBackendPreference.AUTO) {
+            lastGpuErrorMessage
+        } else {
+            null
+        }
+        return LlmGenerationResult(
+            text = text,
+            modelId = modelId,
+            backendUsed = loadedBackend,
+            loadMs = loadMs,
+            ttftMs = ttftMs,
+            durationMs = totalInferMs,
+            charsPerSec = speed,
+            gpuFallbackReason = fallbackNote,
+        )
     }
 
     suspend fun generateStreaming(
@@ -198,6 +371,7 @@ class LocalLlmEngine(
         priority: LlmTaskPriority = LlmTaskPriority.FOREGROUND,
         toolSets: List<ToolSet> = emptyList(),
         temperature: Double = 0.35,
+        maxOutputTokens: Int? = null,
         onDelta: suspend (accumulatedText: String) -> Unit = {},
     ): LlmGenerationResult = withContext(Dispatchers.IO) {
         val installed = storage.resolveInstalled(modelId)
@@ -220,66 +394,69 @@ class LocalLlmEngine(
                     spec = installed.spec,
                     backendPref = backendPref,
                 )
-                val toolProviders: List<ToolProvider> = toolSets.map { tool(it) }
-                val convConfig = ConversationConfig(
-                    systemInstruction = Contents.of(systemPrompt),
-                    tools = toolProviders,
-                    samplerConfig = SamplerConfig(
-                        topK = 32,
-                        topP = 0.9,
-                        temperature = temperature,
-                        seed = 42,
-                    ),
-                )
-                val conv = eng.createConversation(convConfig)
-                val sb = StringBuilder()
-                val startInferMs = System.currentTimeMillis()
-                var firstChunkMs = 0L
                 try {
-                    conv.sendMessageAsync(
-                        userPrompt,
-                        thinkingConfig = ThinkingConfig(enableThinking = false),
-                    ).collect { chunk ->
-                        coroutineContext.ensureActive()
-                        val piece = chunk.contents.contents
-                            .filterIsInstance<Content.Text>()
-                            .joinToString("") { it.text }
-                        if (piece.isNotEmpty()) {
-                            if (firstChunkMs == 0L) {
-                                firstChunkMs = System.currentTimeMillis()
-                            }
-                            sb.append(piece)
-                            onDelta(sb.toString())
-                        }
-                    }
+                    executeGenerationLocked(
+                        eng = eng,
+                        modelId = installed.spec.id,
+                        loadMs = loadMs,
+                        backendPref = backendPref,
+                        idleUnloadSec = idleUnloadSec,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        toolSets = toolSets,
+                        temperature = temperature,
+                        maxOutputTokens = maxOutputTokens,
+                        onDelta = onDelta,
+                    )
                 } catch (c: CancellationException) {
                     throw c
-                } finally {
-                    runCatching { conv.close() }
+                } catch (t: Throwable) {
+                    if (backendPref == LocalBackendPreference.AUTO && loadedBackend == "gpu") {
+                        val reason = "GPU 推理异常（${formatGpuError(t)}），已自动回退 CPU"
+                        android.util.Log.w("SidekickLlm", reason, t)
+                        lastGpuErrorMessage = reason
+                        unloadLocked()
+                        // The GPU attempt already streamed a prefix to the caller.
+                        // The CPU retry starts from an empty buffer, so push an
+                        // empty frame first: otherwise the UI sees the text shrink
+                        // and then grow again.
+                        runCatching { onDelta("") }
+                        val (cpuEng, cpuLoadMs) = ensureEngineLocked(
+                            modelId = installed.spec.id,
+                            modelFile = installed.file,
+                            spec = installed.spec,
+                            backendPref = LocalBackendPreference.CPU,
+                        )
+                        loadedBackendPref = LocalBackendPreference.AUTO
+                        _status.value = _status.value.copy(lastGpuError = lastGpuErrorMessage)
+                        executeGenerationLocked(
+                            eng = cpuEng,
+                            modelId = installed.spec.id,
+                            loadMs = loadMs + cpuLoadMs,
+                            backendPref = LocalBackendPreference.AUTO,
+                            idleUnloadSec = idleUnloadSec,
+                            systemPrompt = systemPrompt,
+                            userPrompt = userPrompt,
+                            toolSets = toolSets,
+                            temperature = temperature,
+                            maxOutputTokens = maxOutputTokens,
+                            onDelta = onDelta,
+                        )
+                    } else if (backendPref == LocalBackendPreference.GPU) {
+                        val reason = formatGpuError(t)
+                        lastGpuErrorMessage = reason
+                        unloadLocked()
+                        val explicit = IllegalStateException("GPU 推理失败：$reason（强制 GPU 模式未回退 CPU）", t)
+                        _status.value = _status.value.copy(
+                            loading = false,
+                            lastError = explicit.message,
+                            lastGpuError = reason,
+                        )
+                        throw explicit
+                    } else {
+                        throw t
+                    }
                 }
-
-                val endMs = System.currentTimeMillis()
-                val totalInferMs = (endMs - startInferMs).coerceAtLeast(1L)
-                val ttftMs = if (firstChunkMs > 0L) (firstChunkMs - startInferMs).coerceAtLeast(1L) else totalInferMs
-                val genWindowSec = ((endMs - (if (firstChunkMs > 0L) firstChunkMs else startInferMs)).coerceAtLeast(100L)) / 1000f
-                val text = sb.toString().trim()
-                val speed = if (text.isNotEmpty()) (text.length / genWindowSec) else 0f
-
-                _status.value = _status.value.copy(
-                    lastTtftMs = ttftMs,
-                    lastSpeedCharsPerSec = speed,
-                    lastError = null,
-                )
-                scheduleIdleUnloadLocked(idleUnloadSec)
-                LlmGenerationResult(
-                    text = text,
-                    modelId = installed.spec.id,
-                    backendUsed = loadedBackend,
-                    loadMs = loadMs,
-                    ttftMs = ttftMs,
-                    durationMs = totalInferMs,
-                    charsPerSec = speed,
-                )
             }
         } catch (c: CancellationException) {
             throw c
@@ -304,5 +481,6 @@ class LocalLlmEngine(
         systemPrompt = "你是一个简洁的端侧助手，只用中文回答。",
         userPrompt = "用一句话概括什么是端侧大语言模型。",
         priority = LlmTaskPriority.FOREGROUND,
+        maxOutputTokens = 96,
     )
 }

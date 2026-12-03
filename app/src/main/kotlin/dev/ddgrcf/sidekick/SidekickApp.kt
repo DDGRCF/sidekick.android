@@ -4,8 +4,14 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
+import android.util.Log
 import dagger.hilt.android.HiltAndroidApp
 import dev.ddgrcf.sidekick.core.store.SecretStore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +27,7 @@ class SidekickApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         // Warm up Tink/KeyStore and DataStore off the main thread so the first UI frame
         // does not stall waiting on SecretStore initialization.
         appScope.launch {
@@ -89,11 +96,37 @@ class SidekickApp : Application() {
         )
     }
 
+    private fun installCrashRecorder() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val body = buildString {
+                    appendLine("Time: $ts")
+                    appendLine("Thread: ${thread.name}")
+                    appendLine(Log.getStackTraceString(throwable))
+                }
+                File(filesDir, CRASH_LOG_FILE).writeText(body.take(16_000))
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
     companion object {
+        private const val CRASH_LOG_FILE = "last_crash.txt"
         const val CHANNEL_RELAY = "sidekick_relay"
         const val CHANNEL_AGENT_TURN = "agent_turn_v2"
         const val CHANNEL_AGENT_TURN_SILENT = "agent_turn_silent_v2"
         const val CHANNEL_AGENT_APPROVAL = "agent_approval_v2"
         const val CHANNEL_AGENT_ERROR = "agent_error_v2"
+
+        fun readLastCrashLog(context: Context): String = runCatching {
+            val f = File(context.applicationContext.filesDir, CRASH_LOG_FILE)
+            if (f.isFile) f.readText() else ""
+        }.getOrDefault("")
+
+        fun clearLastCrashLog(context: Context) {
+            runCatching { File(context.applicationContext.filesDir, CRASH_LOG_FILE).delete() }
+        }
     }
 }

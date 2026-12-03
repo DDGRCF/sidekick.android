@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -186,6 +185,7 @@ fun BridgeScreen(
         state = summarySheet.state,
         showOpenSessionButton = true,
         onDismiss = vm::dismissSessionSummary,
+        onIncrementalUpdate = vm::incrementalUpdateSessionSummary,
         onRefreshSummary = vm::refreshSessionSummary,
         onOpenSession = {
             val liveMatch = sessions.firstOrNull {
@@ -227,7 +227,8 @@ fun BridgeScreen(
         followUpTurns = briefingSheet.followUpTurns,
         aiTitlesByKey = aiTitlesByKey,
         onDismiss = vm::dismissWorkstationBriefing,
-        onRegenerate = { vm.openWorkstationBriefing(bridgeName, forceRefresh = true) },
+        onIncrementalUpdate = vm::incrementalUpdateWorkstationBriefing,
+        onRegenerate = vm::refreshWorkstationBriefing,
         onAskFollowUp = vm::askBriefingFollowUp,
         onOpenSession = { s ->
             val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
@@ -816,7 +817,7 @@ private fun SessionItemRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 68.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = if (onOpenSummary != null) 6.dp else 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ToolIcon(tool = session.tool, size = 22.dp)
@@ -861,12 +862,12 @@ private fun SessionItemRow(
             Spacer(Modifier.width(8.dp))
             if (session.live) {
                 SessionActivityBadge(activity = activity)
-                Spacer(Modifier.width(4.dp))
             }
             if (onOpenSummary != null) {
+                Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onOpenSummary,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Description,
@@ -876,12 +877,6 @@ private fun SessionItemRow(
                     )
                 }
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
         }
     }
 }
@@ -920,15 +915,16 @@ private fun HistoryItemRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (onOpenSummary != null) {
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = onOpenSummary,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Description,
                         contentDescription = "查看对话概要",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }

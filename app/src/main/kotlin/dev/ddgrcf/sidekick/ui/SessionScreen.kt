@@ -480,6 +480,7 @@ fun SessionScreen(
         state = summarySheet.state,
         showOpenSessionButton = false,
         onDismiss = vm::dismissCurrentSummary,
+        onIncrementalUpdate = vm::incrementalUpdateCurrentSummary,
         onRefreshSummary = vm::refreshCurrentSummary,
         onOpenSettings = onOpenSettings,
     )

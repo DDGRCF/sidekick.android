@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,6 +66,14 @@ import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun formatAiTime(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(tsMs))
+}
 
 data class BriefingFollowUpTurn(
     val id: String,
@@ -84,6 +94,7 @@ fun ConversationSummarySheet(
     state: SummaryStreamState,
     showOpenSessionButton: Boolean = true,
     onDismiss: () -> Unit,
+    onIncrementalUpdate: (() -> Unit)? = null,
     onRefreshSummary: () -> Unit,
     onOpenSession: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -94,6 +105,7 @@ fun ConversationSummarySheet(
     val clipboard = LocalClipboardManager.current
     val displayTitle = state.smartTitle.ifBlank { fallbackTitle }.ifBlank { ToolVisuals.label(tool) }
     val repoName = cwd.trim().trimEnd('/', '\\').substringAfterLast('/').ifBlank { cwd }
+    val incHandler = onIncrementalUpdate ?: onRefreshSummary
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -157,11 +169,11 @@ fun ConversationSummarySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(min = 180.dp, max = 480.dp),
+                    .heightIn(max = 480.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (state.loadingModel || state.fetchingMessages) {
+                if (state.loadingModel || state.fetchingMessages || state.updatingIncremental || (state.streaming && state.markdown.isBlank())) {
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -172,7 +184,8 @@ fun ConversationSummarySheet(
                                 text = when {
                                     state.fetchingMessages -> "正在同步会话最近消息…"
                                     state.loadingModel -> "正在加载端侧模型 ${LocalModelCatalog.byId(state.modelId).displayName}…"
-                                    else -> "正在整理…"
+                                    state.updatingIncremental -> "正在基于历史概要合并新消息…"
+                                    else -> "模型已就绪，正在读取上下文生成概要首字…"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -181,7 +194,9 @@ fun ConversationSummarySheet(
                     }
                 }
 
-                if (state.cachedUsed && state.hasPendingNewMessages && !state.streaming) {
+                if (state.cachedUsed && !state.streaming) {
+                    val timeLabel = formatAiTime(state.updatedMs)
+                    val timeSuffix = if (timeLabel.isNotBlank()) "（$timeLabel）" else ""
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -193,16 +208,32 @@ fun ConversationSummarySheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "已显示本地缓存概要 · 另有 ${state.newMessageCount} 条新消息",
+                                    text = if (state.hasPendingNewMessages) {
+                                        "已载入历史概要$timeSuffix · 另有 ${state.newMessageCount} 条新消息"
+                                    } else {
+                                        "已载入历史概要$timeSuffix · 已是最新"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = onRefreshSummary) {
-                                    Text("增量更新")
+                                if (state.hasPendingNewMessages) {
+                                    TextButton(onClick = incHandler) {
+                                        Text("增量更新")
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+
+                if (!state.gpuFallbackReason.isNullOrBlank()) {
+                    item {
+                        Text(
+                            text = "自动模式已回退 CPU：${state.gpuFallbackReason}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -213,7 +244,7 @@ fun ConversationSummarySheet(
                             onOpenSettings()
                         })
                     }
-                } else if (!state.error.isNullOrBlank() && state.markdown.isBlank()) {
+                } else if (!state.error.isNullOrBlank()) {
                     item {
                         ErrorBanner(state.error)
                     }
@@ -308,6 +339,7 @@ fun WorkstationBriefingSheet(
     followUpTurns: List<BriefingFollowUpTurn>,
     aiTitlesByKey: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
+    onIncrementalUpdate: (() -> Unit)? = null,
     onRegenerate: () -> Unit,
     onAskFollowUp: (String) -> Unit,
     onOpenSession: (SessionEntity) -> Unit,
@@ -320,6 +352,7 @@ fun WorkstationBriefingSheet(
     var queryText by remember { mutableStateOf("") }
     val extras = SidekickThemeExtras.colors
     val anyBusy = state.loadingModel || state.streaming || followUpTurns.any { it.running }
+    val incHandler = onIncrementalUpdate ?: onRegenerate
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -350,6 +383,7 @@ fun WorkstationBriefingSheet(
                         if (state.inputCount > 0) add("${state.inputCount} 待回答")
                         if (state.workingCount > 0) add("${state.workingCount} 工作中")
                         if (state.idleCount > 0) add("${state.idleCount} 空闲")
+                        if (state.backendUsed.isNotBlank()) add(state.backendUsed.uppercase())
                         if (state.speedCharsPerSec > 0f) add("${state.speedCharsPerSec.toInt()} 字/s")
                     }.joinToString(" · ")
                     if (counts.isNotBlank()) {
@@ -382,11 +416,11 @@ fun WorkstationBriefingSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(min = 200.dp, max = 460.dp),
+                    .heightIn(max = 460.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (state.loadingModel) {
+                if (state.loadingModel || state.updatingIncremental || (state.streaming && state.markdown.isBlank())) {
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -394,11 +428,58 @@ fun WorkstationBriefingSheet(
                         ) {
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "正在加载端侧模型并汇总 ${state.sessionCount} 个会话…",
+                                text = when {
+                                    state.loadingModel -> "正在加载端侧模型并汇总 ${state.sessionCount} 个会话…"
+                                    state.updatingIncremental -> "正在基于历史简报增量更新…"
+                                    else -> "模型已就绪，正在读取工作站上下文等待首字…"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                }
+
+                if (state.cachedUsed && !state.streaming) {
+                    val timeLabel = formatAiTime(state.cachedUpdatedMs)
+                    val timeSuffix = if (timeLabel.isNotBlank()) "（$timeLabel）" else ""
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (state.hasPendingUpdates) {
+                                        "已载入历史简报$timeSuffix · 检测到工作站变动"
+                                    } else {
+                                        "已载入历史简报$timeSuffix · 暂无新变动"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (state.hasPendingUpdates) {
+                                    TextButton(onClick = incHandler) {
+                                        Text("增量更新")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!state.gpuFallbackReason.isNullOrBlank()) {
+                    item {
+                        Text(
+                            text = "自动模式已回退 CPU：${state.gpuFallbackReason}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -409,7 +490,7 @@ fun WorkstationBriefingSheet(
                             onOpenSettings()
                         })
                     }
-                } else if (!state.error.isNullOrBlank() && state.markdown.isBlank()) {
+                } else if (!state.error.isNullOrBlank()) {
                     item {
                         ErrorBanner(state.error)
                     }
@@ -523,6 +604,24 @@ fun WorkstationBriefingSheet(
 
             if (!state.missingModel) {
                 HairlineDivider()
+                if (state.markdown.isNotBlank() && !anyBusy) {
+                    val quickQuestions = remember {
+                        listOf("哪个会话报错", "改了哪些文件", "最先处理哪个")
+                    }
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(quickQuestions) { chipLabel ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onAskFollowUp(chipLabel) },
+                                label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

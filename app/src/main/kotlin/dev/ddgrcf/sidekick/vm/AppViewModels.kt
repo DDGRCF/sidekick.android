@@ -21,6 +21,7 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
+import dev.ddgrcf.sidekick.data.AiRefreshMode
 import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
@@ -892,7 +893,7 @@ class BridgeViewModel @Inject constructor(
         tool: String,
         fallbackTitle: String,
         cwd: String,
-        forceRefresh: Boolean = false,
+        mode: AiRefreshMode = AiRefreshMode.OPEN,
     ) {
         val bid = _bridgeId.value
         if (bid.isBlank()) return
@@ -907,17 +908,45 @@ class BridgeViewModel @Inject constructor(
             cwd = cwd,
         )
         summaryJob = viewModelScope.launch {
-            localAi.streamConversationSummary(
-                bridgeId = bid,
-                sid = sid,
-                tool = tool,
-                convId = convId,
-                cwd = cwd,
-                forceRegenerate = forceRefresh,
-            ).collect { st ->
-                _summarySheet.update { it.copy(state = st) }
+            try {
+                localAi.streamConversationSummary(
+                    bridgeId = bid,
+                    sid = sid,
+                    tool = tool,
+                    convId = convId,
+                    cwd = cwd,
+                    mode = mode,
+                ).collect { st ->
+                    _summarySheet.update { it.copy(state = st) }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _summarySheet.update {
+                    it.copy(
+                        state = it.state.copy(
+                            loadingModel = false,
+                            fetchingMessages = false,
+                            streaming = false,
+                            error = t.message ?: "生成对话概要失败",
+                        ),
+                    )
+                }
             }
         }
+    }
+
+    fun incrementalUpdateSessionSummary() {
+        val cur = _summarySheet.value
+        if (!cur.visible) return
+        openSessionSummary(
+            sid = cur.sid,
+            convId = cur.convId,
+            tool = cur.tool,
+            fallbackTitle = cur.fallbackTitle,
+            cwd = cur.cwd,
+            mode = AiRefreshMode.INCREMENTAL,
+        )
     }
 
     fun refreshSessionSummary() {
@@ -929,7 +958,7 @@ class BridgeViewModel @Inject constructor(
             tool = cur.tool,
             fallbackTitle = cur.fallbackTitle,
             cwd = cur.cwd,
-            forceRefresh = true,
+            mode = AiRefreshMode.FULL,
         )
     }
 
@@ -939,12 +968,12 @@ class BridgeViewModel @Inject constructor(
         _summarySheet.update { it.copy(visible = false) }
     }
 
-    fun openWorkstationBriefing(bridgeName: String, forceRefresh: Boolean = false) {
+    fun openWorkstationBriefing(bridgeName: String, mode: AiRefreshMode = AiRefreshMode.OPEN) {
         val bid = _bridgeId.value
         if (bid.isBlank()) return
         briefingJob?.cancel()
         followUpJob?.cancel()
-        val prevTurns = if (forceRefresh) emptyList() else _briefingSheet.value.followUpTurns
+        val prevTurns = if (mode == AiRefreshMode.FULL) emptyList() else _briefingSheet.value.followUpTurns
         _briefingSheet.value = BriefingSheetHostState(
             visible = true,
             bridgeId = bid,
@@ -952,10 +981,36 @@ class BridgeViewModel @Inject constructor(
             followUpTurns = prevTurns,
         )
         briefingJob = viewModelScope.launch {
-            localAi.streamWorkstationBriefing(bid).collect { st ->
-                _briefingSheet.update { it.copy(state = st) }
+            try {
+                localAi.streamWorkstationBriefing(bid, mode = mode).collect { st ->
+                    _briefingSheet.update { it.copy(state = st) }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _briefingSheet.update {
+                    it.copy(
+                        state = it.state.copy(
+                            loadingModel = false,
+                            streaming = false,
+                            error = t.message ?: "生成工作站简报失败",
+                        ),
+                    )
+                }
             }
         }
+    }
+
+    fun incrementalUpdateWorkstationBriefing() {
+        val cur = _briefingSheet.value
+        if (!cur.visible) return
+        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.INCREMENTAL)
+    }
+
+    fun refreshWorkstationBriefing() {
+        val cur = _briefingSheet.value
+        if (!cur.visible) return
+        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.FULL)
     }
 
     fun dismissWorkstationBriefing() {
@@ -979,21 +1034,40 @@ class BridgeViewModel @Inject constructor(
         _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
         followUpJob?.cancel()
         followUpJob = viewModelScope.launch {
-            localAi.askBriefingFollowUp(
-                bridgeId = bid,
-                briefingMarkdown = cur.state.markdown,
-                priorTurns = priorPairs,
-                question = q,
-            ).collect { st ->
+            try {
+                localAi.askBriefingFollowUp(
+                    bridgeId = bid,
+                    briefingMarkdown = cur.state.markdown,
+                    priorTurns = priorPairs,
+                    question = q,
+                ).collect { st ->
+                    _briefingSheet.update { sheet ->
+                        sheet.copy(
+                            followUpTurns = sheet.followUpTurns.map { item ->
+                                if (item.id == turnId) {
+                                    item.copy(
+                                        answerMarkdown = st.answerMarkdown,
+                                        toolLogs = st.toolLogs,
+                                        running = st.running,
+                                        error = st.error,
+                                    )
+                                } else {
+                                    item
+                                }
+                            },
+                        )
+                    }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
                 _briefingSheet.update { sheet ->
                     sheet.copy(
                         followUpTurns = sheet.followUpTurns.map { item ->
                             if (item.id == turnId) {
                                 item.copy(
-                                    answerMarkdown = st.answerMarkdown,
-                                    toolLogs = st.toolLogs,
-                                    running = st.running,
-                                    error = st.error,
+                                    running = false,
+                                    error = t.message ?: "追问失败",
                                 )
                             } else {
                                 item
@@ -2833,7 +2907,7 @@ class SessionViewModel @Inject constructor(
         _slashCommands.value = merged.values.toList()
     }
 
-    fun openCurrentSummary(forceRefresh: Boolean = false) {
+    fun openCurrentSummary(mode: AiRefreshMode = AiRefreshMode.OPEN) {
         val bid = bridgeId
         val s = sid
         if (bid.isBlank() || s.isBlank()) return
@@ -2848,21 +2922,40 @@ class SessionViewModel @Inject constructor(
             cwd = sessionCwd,
         )
         summaryJob = viewModelScope.launch {
-            localAi.streamConversationSummary(
-                bridgeId = bid,
-                sid = s,
-                tool = tool,
-                convId = convId,
-                cwd = sessionCwd,
-                forceRegenerate = forceRefresh,
-            ).collect { st ->
-                _summarySheet.update { it.copy(state = st) }
+            try {
+                localAi.streamConversationSummary(
+                    bridgeId = bid,
+                    sid = s,
+                    tool = tool,
+                    convId = convId,
+                    cwd = sessionCwd,
+                    mode = mode,
+                ).collect { st ->
+                    _summarySheet.update { it.copy(state = st) }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _summarySheet.update {
+                    it.copy(
+                        state = it.state.copy(
+                            loadingModel = false,
+                            fetchingMessages = false,
+                            streaming = false,
+                            error = t.message ?: "生成对话概要失败",
+                        ),
+                    )
+                }
             }
         }
     }
 
+    fun incrementalUpdateCurrentSummary() {
+        openCurrentSummary(mode = AiRefreshMode.INCREMENTAL)
+    }
+
     fun refreshCurrentSummary() {
-        openCurrentSummary(forceRefresh = true)
+        openCurrentSummary(mode = AiRefreshMode.FULL)
     }
 
     fun dismissCurrentSummary() {
@@ -3156,6 +3249,9 @@ class SettingsViewModel @Inject constructor(
         customUrlModelId: String? = null,
         customUrlValue: String? = null,
     ) {
+        if (backend != null) {
+            localAi.onBackendPreferenceChanged()
+        }
         viewModelScope.launch {
             secretStore.updateLocalLlmPrefs(
                 enabled = enabled,

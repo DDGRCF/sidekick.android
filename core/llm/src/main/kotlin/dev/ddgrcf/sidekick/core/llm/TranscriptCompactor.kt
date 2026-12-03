@@ -153,14 +153,14 @@ object TranscriptCompactor {
     }
 
     /**
-     * L1+L2 budget for full conversation summary (~2500~3000 tokens max):
-     * uses incremental merge when [existingSummary] and [coveredSeq] exist, otherwise Head(20%)+Mid(25%)+Tail(55%).
+     * L1+L2 budget for full conversation summary:
+     * uses incremental merge when [existingSummary] and [coveredSeq] exist, otherwise Head+Mid+Tail.
      */
     fun compactForSummary(
         messages: List<CompactMessage>,
         existingSummary: String = "",
         coveredSeq: Long = 0L,
-        maxChars: Int = 5200,
+        maxChars: Int = 2800,
     ): CompactedSummaryInput {
         val files = extractTouchedFiles(messages)
         val latestSeq = messages.maxOfOrNull { it.seq } ?: 0L
@@ -171,14 +171,15 @@ object TranscriptCompactor {
         }
 
         if (delta.isNotEmpty() && coveredSeq > 0L && existingSummary.isNotBlank()) {
+            val incBudget = minOf(maxChars, 2200)
             val sb = StringBuilder()
             sb.append("## 已有历史概要（截至 #").append(coveredSeq).append("）\n")
-            sb.append(existingSummary.take(1800)).append("\n\n## 新增对话进展\n")
+            sb.append(existingSummary.take(900)).append("\n\n## 新增对话进展\n")
             val deltaLines = delta.mapNotNull { m ->
-                compactMessageLine(m, maxTextChars = 420).takeIf { it.isNotBlank() }
+                compactMessageLine(m, maxTextChars = 320).takeIf { it.isNotBlank() }
             }
-            for (line in deltaLines.takeLast(14)) {
-                if (sb.length + line.length + 2 > maxChars) break
+            for (line in deltaLines.takeLast(10)) {
+                if (sb.length + line.length + 2 > incBudget) break
                 sb.append(line).append('\n')
             }
             if (files.isNotEmpty()) {
@@ -256,10 +257,10 @@ object TranscriptCompactor {
         )
     }
 
-    fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 4800): String {
+    fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 2400): String {
         if (entries.isEmpty()) return ""
         val sb = StringBuilder()
-        val perItemBudget = ((maxChars - 200) / entries.size.coerceAtLeast(1)).coerceIn(180, 560)
+        val perItemBudget = ((maxChars - 160) / entries.size.coerceAtLeast(1)).coerceIn(140, 360)
         for (e in entries) {
             val repo = e.cwd.trimEnd('/', '\\').substringAfterLast('/').ifBlank { e.cwd }
             val line = buildString {
@@ -269,13 +270,28 @@ object TranscriptCompactor {
                 if (repo.isNotBlank()) append(" 目录=").append(repo)
                 append(" 标题=").append(e.title.ifBlank { e.sid }.take(40))
                 if (e.digest.isNotBlank()) {
-                    append("\n  摘要: ").append(e.digest.replace(Regex("\\s+"), " ").take(perItemBudget - 80))
+                    append("\n  摘要: ").append(e.digest.replace(Regex("\\s+"), " ").take((perItemBudget - 70).coerceAtLeast(48)))
                 }
             }
             if (sb.length + line.length + 1 > maxChars) break
             sb.append(line).append('\n')
         }
         return sb.toString().trim()
+    }
+
+    fun compactForWorkstationBriefingIncremental(
+        existingBriefing: String,
+        entries: List<BriefingSessionDigest>,
+        maxChars: Int = 2200,
+    ): String {
+        val snapshotBudget = (maxChars - 1050).coerceAtLeast(800)
+        val snapshot = compactForWorkstationBriefing(entries, maxChars = snapshotBudget)
+        return buildString {
+            append("## 上次工作站简报\n")
+            append(existingBriefing.trim().take(1000))
+            append("\n\n## 当前最新会话快照\n")
+            append(snapshot)
+        }.take(maxChars).trim()
     }
 
     fun compactToolOutputForChat(raw: String, maxChars: Int = 500): String {
