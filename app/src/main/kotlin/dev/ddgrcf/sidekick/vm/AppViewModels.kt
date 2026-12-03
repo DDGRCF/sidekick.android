@@ -551,7 +551,10 @@ class HomeViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             socketManager.bridges.collect { list ->
-                if (list.isNotEmpty()) _bridges.value = list
+                if (list.isNotEmpty()) {
+                    _bridges.value = list
+                    secretStore.cacheBridgeNames(list.associate { it.id to it.name })
+                }
             }
         }
         viewModelScope.launch {
@@ -574,7 +577,9 @@ class HomeViewModel @Inject constructor(
             _error.value = null
             runCatching {
                 val devs = tokenManager.withValidToken { url, tok -> api.listDevices(url, tok) }
-                _bridges.value = devs.filter { it.kind == "bridge" }
+                val bridgeDevs = devs.filter { it.kind == "bridge" }
+                _bridges.value = bridgeDevs
+                secretStore.cacheBridgeNames(bridgeDevs.associate { it.id to it.name })
                 lastRefreshOkMs = System.currentTimeMillis()
             }.onFailure { e ->
                 _error.value = e.message
@@ -1194,6 +1199,7 @@ class SessionViewModel @Inject constructor(
         this.routeSid = sid
         this.tool = tool
         this.convId = convId
+        repo.notifySessionOpened(bridgeId, sid)
         this.sessionCwd = resumeCwd
         this.structured = structuredHistory
         this.lastPromptMaxSeq = 0L
@@ -2728,6 +2734,9 @@ class PairViewModel @Inject constructor(
                     pskB64 = psk,
                     expectedBridgePubB64 = expectedPk ?: approved.bridge_pubkey,
                 )
+                if (approved.bridge_name.isNotBlank()) {
+                    secretStore.cacheBridgeNames(mapOf(approved.bridge_device_id to approved.bridge_name))
+                }
                 _isError.value = false
                 _status.value = "已成功配对 ${approved.bridge_name}"
                 _pairedSuccess.value = true
@@ -2769,7 +2778,11 @@ class SettingsViewModel @Inject constructor(
     fun refreshDevices() {
         viewModelScope.launch {
             runCatching {
-                _devices.value = tokenManager.withValidToken { url, tok -> api.listDevices(url, tok) }
+                val devs = tokenManager.withValidToken { url, tok -> api.listDevices(url, tok) }
+                _devices.value = devs
+                secretStore.cacheBridgeNames(
+                    devs.filter { it.kind == "bridge" && it.name.isNotBlank() }.associate { it.id to it.name },
+                )
             }
         }
     }
@@ -2800,6 +2813,28 @@ class SettingsViewModel @Inject constructor(
     fun setThemeMode(mode: String) {
         viewModelScope.launch {
             secretStore.updateThemeMode(mode)
+        }
+    }
+
+    fun updateNotificationPrefs(
+        notifyTurnCompleted: Boolean? = null,
+        notifyApprovals: Boolean? = null,
+        notifyErrors: Boolean? = null,
+        notifyLiveStatus: Boolean? = null,
+        notifyPreview: Boolean? = null,
+        notifyTurnSilent: Boolean? = null,
+        notifyMinTurnSeconds: Int? = null,
+    ) {
+        viewModelScope.launch {
+            secretStore.updateNotificationPrefs(
+                notifyTurnCompleted = notifyTurnCompleted,
+                notifyApprovals = notifyApprovals,
+                notifyErrors = notifyErrors,
+                notifyLiveStatus = notifyLiveStatus,
+                notifyPreview = notifyPreview,
+                notifyTurnSilent = notifyTurnSilent,
+                notifyMinTurnSeconds = notifyMinTurnSeconds,
+            )
         }
     }
 

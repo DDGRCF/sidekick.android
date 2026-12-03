@@ -37,6 +37,14 @@ data class SecretPrefs(
     val peerPins: Map<String, String> = emptyMap(),
     val lastBridgeId: String = "",
     val themeMode: String = "system",
+    val notifyTurnCompleted: Boolean = true,
+    val notifyApprovals: Boolean = true,
+    val notifyErrors: Boolean = true,
+    val notifyLiveStatus: Boolean = true,
+    val notifyPreview: Boolean = true,
+    val notifyTurnSilent: Boolean = false,
+    val notifyMinTurnSeconds: Int = 0,
+    val bridgeNames: Map<String, String> = emptyMap(),
 )
 
 object SecretPrefsSerializer : Serializer<SecretPrefs> {
@@ -104,6 +112,39 @@ class SecretStore(
         dataStore.updateData { it.copy(themeMode = normalized) }
     }
 
+    suspend fun updateNotificationPrefs(
+        notifyTurnCompleted: Boolean? = null,
+        notifyApprovals: Boolean? = null,
+        notifyErrors: Boolean? = null,
+        notifyLiveStatus: Boolean? = null,
+        notifyPreview: Boolean? = null,
+        notifyTurnSilent: Boolean? = null,
+        notifyMinTurnSeconds: Int? = null,
+    ) {
+        dataStore.updateData { cur ->
+            val clampedMin = (notifyMinTurnSeconds ?: cur.notifyMinTurnSeconds).coerceAtLeast(0)
+            cur.copy(
+                notifyTurnCompleted = notifyTurnCompleted ?: cur.notifyTurnCompleted,
+                notifyApprovals = notifyApprovals ?: cur.notifyApprovals,
+                notifyErrors = notifyErrors ?: cur.notifyErrors,
+                notifyLiveStatus = notifyLiveStatus ?: cur.notifyLiveStatus,
+                notifyPreview = notifyPreview ?: cur.notifyPreview,
+                notifyTurnSilent = notifyTurnSilent ?: cur.notifyTurnSilent,
+                notifyMinTurnSeconds = clampedMin,
+            )
+        }
+    }
+
+    suspend fun cacheBridgeNames(names: Map<String, String>) {
+        if (names.isEmpty()) return
+        val cleaned = names.filterValues { it.isNotBlank() }
+        if (cleaned.isEmpty()) return
+        dataStore.updateData { cur ->
+            val merged = cur.bridgeNames + cleaned
+            if (merged == cur.bridgeNames) cur else cur.copy(bridgeNames = merged)
+        }
+    }
+
     suspend fun ensureNoiseKeyPair(): DHKeyPair {
         var result: DHKeyPair? = null
         dataStore.updateData { cur ->
@@ -137,6 +178,7 @@ class SecretStore(
         dataStore.updateData { cur ->
             cur.copy(
                 peerPins = cur.peerPins - deviceId,
+                bridgeNames = cur.bridgeNames - deviceId,
                 lastBridgeId = if (cur.lastBridgeId == deviceId) "" else cur.lastBridgeId,
             )
         }
@@ -149,6 +191,13 @@ class SecretStore(
                 noiseStaticPrivB64 = cur.noiseStaticPrivB64,
                 peerPins = emptyMap(),
                 themeMode = cur.themeMode,
+                notifyTurnCompleted = cur.notifyTurnCompleted,
+                notifyApprovals = cur.notifyApprovals,
+                notifyErrors = cur.notifyErrors,
+                notifyLiveStatus = cur.notifyLiveStatus,
+                notifyPreview = cur.notifyPreview,
+                notifyTurnSilent = cur.notifyTurnSilent,
+                notifyMinTurnSeconds = cur.notifyMinTurnSeconds,
             )
         }
     }

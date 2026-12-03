@@ -1,8 +1,12 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +29,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PermDeviceInformation
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -44,6 +50,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -52,6 +59,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -70,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -111,8 +120,16 @@ fun SettingsScreen(
         otpauthUri = otpauthUri,
         recoveryCodes = recoveryCodes,
         message = message,
+        notifyTurnCompleted = prefs.notifyTurnCompleted,
+        notifyApprovals = prefs.notifyApprovals,
+        notifyErrors = prefs.notifyErrors,
+        notifyLiveStatus = prefs.notifyLiveStatus,
+        notifyPreview = prefs.notifyPreview,
+        notifyTurnSilent = prefs.notifyTurnSilent,
+        notifyMinTurnSeconds = prefs.notifyMinTurnSeconds,
         onBack = onBack,
         onSetThemeMode = vm::setThemeMode,
+        onUpdateNotificationPrefs = vm::updateNotificationPrefs,
         onEnrollTotp = vm::enrollTotp,
         onConfirmTotp = vm::confirmTotp,
         onDismissRecoveryCodes = vm::dismissRecoveryCodes,
@@ -138,6 +155,22 @@ fun SettingsContent(
     onDismissRecoveryCodes: () -> Unit,
     onRevokeDevice: (String) -> Unit,
     onLogout: () -> Unit,
+    notifyTurnCompleted: Boolean = true,
+    notifyApprovals: Boolean = true,
+    notifyErrors: Boolean = true,
+    notifyLiveStatus: Boolean = true,
+    notifyPreview: Boolean = true,
+    notifyTurnSilent: Boolean = false,
+    notifyMinTurnSeconds: Int = 0,
+    onUpdateNotificationPrefs: (
+        notifyTurnCompleted: Boolean?,
+        notifyApprovals: Boolean?,
+        notifyErrors: Boolean?,
+        notifyLiveStatus: Boolean?,
+        notifyPreview: Boolean?,
+        notifyTurnSilent: Boolean?,
+        notifyMinTurnSeconds: Int?,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
 ) {
     var totpCode by rememberSaveable { mutableStateOf("") }
     var deviceToRevoke by remember { mutableStateOf<RelayDevice?>(null) }
@@ -222,6 +255,108 @@ fun SettingsContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                HairlineDivider()
+            }
+
+            item {
+                val context = LocalContext.current
+                SectionHeader(
+                    title = "后台通知与实况状态",
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NotificationSwitchRow(
+                        title = "回合完成提醒",
+                        subtitle = "Agent 完成一轮回复后推送摘要，支持直接回复",
+                        checked = notifyTurnCompleted,
+                        onCheckedChange = { onUpdateNotificationPrefs(it, null, null, null, null, null, null) },
+                    )
+                    NotificationSwitchRow(
+                        title = "审批与提问强提醒",
+                        subtitle = "请求权限或选择题时弹出，支持通知栏一键审批",
+                        checked = notifyApprovals,
+                        onCheckedChange = { onUpdateNotificationPrefs(null, it, null, null, null, null, null) },
+                    )
+                    NotificationSwitchRow(
+                        title = "异常中断警示",
+                        subtitle = "后台会话报错或意外退出时立即通知",
+                        checked = notifyErrors,
+                        onCheckedChange = { onUpdateNotificationPrefs(null, null, it, null, null, null, null) },
+                    )
+                    NotificationSwitchRow(
+                        title = "常驻实时工作台",
+                        subtitle = "状态栏/实况条实时显示运行阶段与耗时计时器",
+                        checked = notifyLiveStatus,
+                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
+                    )
+                    NotificationSwitchRow(
+                        title = "通知内显示回复摘要",
+                        subtitle = "隐藏时仅提示“已完成本轮任务”，保护隐私",
+                        checked = notifyPreview,
+                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
+                    )
+                    NotificationSwitchRow(
+                        title = "完成提醒静默",
+                        subtitle = "回合完成不响铃不震动，仅审批和异常保持提醒",
+                        checked = notifyTurnSilent,
+                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, null, it, null) },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("仅耗时达到以下时长才提醒完成", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        val thresholds = remember {
+                            listOf(0 to "全部", 10 to "10s+", 30 to "30s+", 60 to "1m+")
+                        }
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            thresholds.forEachIndexed { idx, (sec, label) ->
+                                SegmentedButton(
+                                    selected = notifyMinTurnSeconds == sec,
+                                    onClick = { onUpdateNotificationPrefs(null, null, null, null, null, null, sec) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = thresholds.size),
+                                ) {
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(fallback) }
+                                    .onFailure { runCatching { context.startActivity(intent) } }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("打开系统通知与实况权限设置")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 HairlineDivider()
             }
 
@@ -582,6 +717,37 @@ private fun InfoCopyRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun NotificationSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 

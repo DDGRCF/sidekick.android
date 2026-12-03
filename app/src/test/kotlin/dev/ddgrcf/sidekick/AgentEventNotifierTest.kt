@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.service
 
 import dev.ddgrcf.sidekick.data.SessionActivityState
+import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
+import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.SessionActivity
 import org.junit.Assert.assertEquals
@@ -18,6 +20,7 @@ class AgentEventNotifierTest {
                 Session(
                     id = "agy:1",
                     tool = "agy",
+                    cwd = "/repo/sidekick.nvim",
                     live = true,
                     activity = SessionActivity.SESSION_ACTIVITY_WORKING,
                     status_text = "运行 bash",
@@ -29,7 +32,7 @@ class AgentEventNotifierTest {
             registry.liveActivities.value["b1:agy:1"]?.state,
         )
 
-        val completed = registry.onSessionUpdated(
+        val outcome = registry.onSessionUpdatedRich(
             "b1:agy:1",
             Session(
                 id = "agy:1",
@@ -37,9 +40,12 @@ class AgentEventNotifierTest {
                 live = true,
                 activity = SessionActivity.SESSION_ACTIVITY_IDLE,
                 status_text = "",
+                last_reply_preview = "已完成全部单测验证",
             ),
         )
-        assertTrue(completed)
+        assertTrue(outcome.turnCompleted)
+        assertEquals("已完成全部单测验证", outcome.lastReplyPreview)
+        assertEquals("/repo/sidekick.nvim", outcome.cwd)
         val after = registry.liveActivities.value["b1:agy:1"]
         assertEquals(SessionActivityState.IDLE, after?.state)
         assertEquals("", after?.statusText)
@@ -80,5 +86,82 @@ class AgentEventNotifierTest {
                 Session(id = "claude:1", live = true, activity = SessionActivity.SESSION_ACTIVITY_IDLE),
             ),
         )
+    }
+
+    @Test
+    fun errorEdgeOnlyFiresAfterSessionInitializedAndSummaryPrioritizesApproval() {
+        val registry = LiveSessionActivityRegistry()
+        // Initial replay already in ERROR must not trigger a fresh alert edge.
+        val initialErr = registry.onSessionUpdatedRich(
+            "b1:codex:1",
+            Session(
+                id = "codex:1",
+                tool = "codex",
+                live = true,
+                activity = SessionActivity.SESSION_ACTIVITY_ERROR,
+                status_text = "旧异常",
+            ),
+        )
+        assertFalse(initialErr.enteredError)
+
+        // Transitioning IDLE -> ERROR must emit enteredError.
+        registry.onSessionUpdatedRich(
+            "b1:codex:1",
+            Session(
+                id = "codex:1",
+                tool = "codex",
+                live = true,
+                activity = SessionActivity.SESSION_ACTIVITY_WORKING,
+            ),
+        )
+        val freshErr = registry.onSessionUpdatedRich(
+            "b1:codex:1",
+            Session(
+                id = "codex:1",
+                tool = "codex",
+                live = true,
+                activity = SessionActivity.SESSION_ACTIVITY_ERROR,
+                status_text = "进程意外退出",
+            ),
+        )
+        assertTrue(freshErr.enteredError)
+        assertEquals("进程意外退出", freshErr.errorDetail)
+
+        // Repeated ERROR update must not re-fire.
+        val dupErr = registry.onSessionUpdatedRich(
+            "b1:codex:1",
+            Session(
+                id = "codex:1",
+                tool = "codex",
+                live = true,
+                activity = SessionActivity.SESSION_ACTIVITY_ERROR,
+                status_text = "进程意外退出",
+            ),
+        )
+        assertFalse(dupErr.enteredError)
+
+        // Two same-tool approvals in another session must resolve together on acceptForSession.
+        registry.seedFromSessions(
+            "b1",
+            listOf(
+                Session(id = "codex:1", tool = "codex", live = true, activity = SessionActivity.SESSION_ACTIVITY_ERROR),
+                Session(id = "agy:2", tool = "agy", live = true, activity = SessionActivity.SESSION_ACTIVITY_WORKING),
+            ),
+        )
+        val req1 = RuntimeRequest(request_id = "r1", kind = RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL, tool_name = "command", title = "Run ls")
+        val req2 = RuntimeRequest(request_id = "r2", kind = RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL, tool_name = "command", title = "Run pwd")
+        registry.onRuntimeRequest("b1:agy:2", req1)
+        registry.registerApprovalNotif("b1:agy:2", "r1", 2001, "command")
+        registry.onRuntimeRequest("b1:agy:2", req2)
+        registry.registerApprovalNotif("b1:agy:2", "r2", 2002, "command")
+
+        val summary = registry.liveWorkSummary()
+        assertEquals(1, summary.approvalCount)
+        assertEquals(1, summary.errorCount)
+        assertEquals("b1:agy:2", summary.primarySession?.key)
+
+        val cancelled = registry.resolveApprovalsByAction("b1:agy:2", "r1", "acceptForSession", "command")
+        assertEquals(setOf(2001, 2002), cancelled.toSet())
+        assertEquals(SessionActivityState.WORKING, registry.liveActivities.value["b1:agy:2"]?.state)
     }
 }

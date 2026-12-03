@@ -141,6 +141,10 @@ class SessionRepository @Inject constructor(
         }
     }
 
+    fun notifySessionOpened(bridgeId: String, sid: String) {
+        notifier.onSessionOpened(bridgeId, sid)
+    }
+
     private fun recordBackend(bridgeId: String, s: Session) {
         val k = "$bridgeId:${s.id}"
         if (s.backend == Backend.BACKEND_RPC) {

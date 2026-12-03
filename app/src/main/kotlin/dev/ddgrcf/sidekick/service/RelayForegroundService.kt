@@ -1,11 +1,14 @@
 package dev.ddgrcf.sidekick.service
 
 import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.work.Constraints
@@ -16,24 +19,30 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.hilt.android.AndroidEntryPoint
+import dev.ddgrcf.sidekick.MainActivity
+import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.SidekickApp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
+import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretStore
+import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.inject.Inject
 
 @AndroidEntryPoint
 class RelayForegroundService : Service() {
@@ -61,18 +70,16 @@ class RelayForegroundService : Service() {
     private val initialNetworkSeen = AtomicBoolean(false)
     private var wakeLock: PowerManager.WakeLock? = null
     private val discoveryStarted = AtomicBoolean(false)
+    private val liveUpdaterStarted = AtomicBoolean(false)
+    @Volatile
+    private var lastForegroundSig: String = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-            .setContentTitle("Sidekick Remote")
-            .setContentText("Encrypted bridge tunnel active")
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setOngoing(true)
-            .build()
-        startForeground(101, notification)
+        startForeground(FOREGROUND_NOTIF_ID, buildStaticTunnelNotification())
         coordinator.start()
         notifier.start()
         startSessionDiscovery()
+        startForegroundLiveUpdater()
 
         // Partial wake lock with a timeout, re-acquired on every service (re)start.
         // Without it the CPU can sleep with the screen off even though the foreground
@@ -89,6 +96,205 @@ class RelayForegroundService : Service() {
         socketManager.start(scope)
         return START_STICKY
     }
+
+    private fun openMainPendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            FOREGROUND_NOTIF_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildStaticTunnelNotification(subText: String = ""): Notification {
+        val builder = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
+            .setContentTitle("Sidekick 远程工作台")
+            .setContentText("加密通道运行中")
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openMainPendingIntent())
+        if (subText.isNotBlank()) {
+            builder.setSubText(subText)
+        }
+        return builder.build()
+    }
+
+    private fun startForegroundLiveUpdater() {
+        if (!liveUpdaterStarted.compareAndSet(false, true)) return
+        scope.launch {
+            combine(
+                socketManager.connectionState,
+                notifier.liveActivities,
+                secretStore.prefs,
+            ) { connState, _, prefs ->
+                Triple(connState, prefs, notifier.liveWorkSummary())
+            }
+                .conflate()
+                .collect { (connState, prefs, summary) ->
+                    val (sig, notif) = buildLiveForegroundNotification(connState, prefs, summary)
+                    if (sig != lastForegroundSig) {
+                        lastForegroundSig = sig
+                        getSystemService(NotificationManager::class.java)
+                            ?.notify(FOREGROUND_NOTIF_ID, notif)
+                    }
+                    delay(400L)
+                }
+        }
+    }
+
+    private fun buildLiveForegroundNotification(
+        connState: ConnectionState,
+        prefs: SecretPrefs,
+        summary: LiveWorkSummary,
+    ): Pair<String, Notification> {
+        val hostNames = prefs.bridgeNames.values.filter { it.isNotBlank() }.distinct()
+        val hostLabel = if (hostNames.size == 1) hostNames.first() else ""
+
+        if (connState != ConnectionState.CONNECTED) {
+            val statusLabel = when (connState) {
+                ConnectionState.CONNECTING -> "正在重连中继服务器…"
+                ConnectionState.OFFLINE -> "中继未连接 · 等待网络恢复"
+                else -> "加密通道等待中"
+            }
+            val sig = "conn:${connState.name}:$hostLabel"
+            val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
+                .setContentTitle("Sidekick · 连接中")
+                .setContentText(statusLabel)
+                .setSmallIcon(R.drawable.ic_stat_sidekick)
+                .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
+                .setProgress(0, 0, true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openMainPendingIntent())
+                .apply {
+                    if (hostLabel.isNotBlank()) setSubText(hostLabel)
+                }
+                .build()
+            return sig to notif
+        }
+
+        if (!prefs.notifyLiveStatus) {
+            val sig = "static:$hostLabel"
+            return sig to buildStaticTunnelNotification(subText = hostLabel)
+        }
+
+        val primary = summary.primarySession
+        if (primary == null || (primary.state == SessionActivityState.IDLE && summary.errorCount == 0)) {
+            val idleCount = summary.idleCount
+            val body = if (idleCount > 0) "$idleCount 个在线会话空闲" else "加密通道已就绪"
+            val sig = "idle:$hostLabel:$idleCount"
+            val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
+                .setContentTitle("Sidekick 已连接")
+                .setContentText(body)
+                .setSmallIcon(R.drawable.ic_stat_sidekick)
+                .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openMainPendingIntent())
+                .apply {
+                    if (hostLabel.isNotBlank()) setSubText(hostLabel)
+                }
+                .build()
+            return sig to notif
+        }
+
+        val toolDisplay = NotificationVisuals.displayToolName(primary.tool)
+        val bridgeName = prefs.bridgeNames[primary.bridgeId].orEmpty()
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, primary.cwd)
+        val pendingCount = summary.approvalCount + summary.inputCount
+        val (title, text, colorInt, chipText, promoteLive) = when (primary.state) {
+            SessionActivityState.APPROVAL -> Quintuple(
+                "等待审批 · $toolDisplay" + if (pendingCount > 1) " (+${pendingCount - 1})" else "",
+                primary.statusText.ifBlank { "需要确认工具执行权限" },
+                NotificationVisuals.COLOR_APPROVAL_AMBER,
+                "待审批",
+                true,
+            )
+            SessionActivityState.INPUT -> Quintuple(
+                "等你回答 · $toolDisplay" + if (pendingCount > 1) " (+${pendingCount - 1})" else "",
+                primary.statusText.ifBlank { "等待你的选择" },
+                NotificationVisuals.COLOR_INPUT_INDIGO,
+                "等你回",
+                true,
+            )
+            SessionActivityState.WORKING -> Quintuple(
+                "$toolDisplay 工作中" + if (summary.workingCount > 1) " (+${summary.workingCount - 1})" else "",
+                primary.statusText.ifBlank { primary.title.ifBlank { "正在处理…" } },
+                NotificationVisuals.COLOR_WORKING_BLUE,
+                "工作中",
+                true,
+            )
+            SessionActivityState.ERROR -> Quintuple(
+                "$toolDisplay 异常中断",
+                primary.statusText.ifBlank { "点击查看会话异常详情" },
+                NotificationVisuals.COLOR_ERROR_CORAL,
+                "异常",
+                false,
+            )
+            SessionActivityState.IDLE -> Quintuple(
+                "Sidekick 已连接",
+                "加密通道运行中",
+                NotificationVisuals.COLOR_NEUTRAL_SLATE,
+                "",
+                false,
+            )
+        }
+
+        val targetIntent = if (primary.bridgeId.isNotBlank() && primary.sid.isNotBlank()) {
+            notifier.buildDeepLinkPendingIntent(primary.bridgeId, primary.sid)
+        } else {
+            openMainPendingIntent()
+        }
+
+        val builder = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(primary.tool))
+            .setColor(colorInt)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(targetIntent)
+
+        if (subText.isNotBlank()) {
+            builder.setSubText(subText)
+        }
+        if (promoteLive && primary.sinceMs > 0L) {
+            builder.setWhen(primary.sinceMs)
+            builder.setShowWhen(true)
+            builder.setUsesChronometer(true)
+        }
+        if (promoteLive && Build.VERSION.SDK_INT >= 36) {
+            runCatching {
+                builder.setStyle(
+                    Notification.ProgressStyle()
+                        .setProgressIndeterminate(true)
+                        .setStyledByProgress(true)
+                        .setProgressTrackerIcon(NotificationVisuals.agentIcon(primary.tool)),
+                )
+                builder.setRequestPromotedOngoing(true)
+                if (chipText.isNotBlank()) {
+                    builder.setShortCriticalText(chipText)
+                }
+            }
+        }
+
+        val sig = "${primary.state}|$title|$text|$subText|${primary.sinceMs}|${Build.VERSION.SDK_INT >= 36}"
+        return sig to builder.build()
+    }
+
+    private data class Quintuple<A, B, C, D, E>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+        val fifth: E,
+    )
 
     private fun registerNetworkObserver() {
         if (!callbackRegistered.compareAndSet(false, true)) return
@@ -202,6 +408,8 @@ class RelayForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val FOREGROUND_NOTIF_ID = 101
+
         // Timed release per remote-sync-android.md §8; the periodic ReconnectWorker
         // and foreground usage re-acquire it through onStartCommand.
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L

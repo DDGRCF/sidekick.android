@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,11 +15,15 @@ import dev.ddgrcf.sidekick.MainActivity
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.SidekickApp
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
+import dev.ddgrcf.sidekick.core.store.SecretPrefs
+import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
+import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.parseSessionActivity
 import dev.ddgrcf.sidekick.nav.ActiveSessionTracker
+import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
 import dev.ddgrcf.sidekick.proto.v1.Session
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,27 +37,64 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+
+internal data class SessionUpdateOutcome(
+    val turnCompleted: Boolean = false,
+    val turnDurationMs: Long = 0L,
+    val enteredError: Boolean = false,
+    val errorDetail: String = "",
+    val tool: String = "",
+    val title: String = "",
+    val cwd: String = "",
+    val convId: String = "",
+    val lastReplyPreview: String = "",
+)
+
+internal data class LiveSessionHeadline(
+    val key: String,
+    val bridgeId: String,
+    val sid: String,
+    val tool: String,
+    val cwd: String,
+    val title: String,
+    val statusText: String,
+    val state: SessionActivityState,
+    val sinceMs: Long,
+)
+
+internal data class LiveWorkSummary(
+    val workingCount: Int = 0,
+    val approvalCount: Int = 0,
+    val inputCount: Int = 0,
+    val errorCount: Int = 0,
+    val idleCount: Int = 0,
+    val primarySession: LiveSessionHeadline? = null,
+)
 
 /**
- * Global watcher turning bridge session lifecycle events into system notifications,
- * so the user can actually leave the app while agents work:
+ * Global watcher turning bridge session lifecycle events into rich interactive system
+ * notifications so users can act directly from the shade or lock screen:
  *
- * - turn completed (is_running true→false edge) → normal notification
- * - approval/user-input requested → high-priority heads-up notification
- * - approval resolved elsewhere / session closed → matching notification cancelled
- *
- * Events the user is already watching (the currently open session) are suppressed.
- * The state machine is edge-triggered, so reconnect replays do not re-alert:
- * the first config seen for a session only seeds state, and approval notifications
- * use stable ids + onlyAlertOnce.
+ * - turn completed (`WORKING -> IDLE` edge) -> MessagingStyle summary + inline reply
+ * - approval / user-input requested -> high-priority heads-up + quick approve/decline or reply
+ * - session error (`-> ERROR` edge) -> high-priority alert
+ * - approval resolved elsewhere / session closed -> matching notification cancelled + summary updated
  */
 internal class LiveSessionActivityRegistry {
     private class SessionWatch(
+        var bridgeId: String = "",
+        var sid: String = "",
+        var initialized: Boolean = false,
         var running: Boolean? = null, // null = not yet known; first config only seeds
         var tool: String = "",
         var title: String = "",
+        var cwd: String = "",
         var convId: String = "",
+        var lastReplyPreview: String = "",
+        var turnStartedMs: Long = 0L,
         val approvalNotifIds: MutableMap<String, Int> = mutableMapOf(),
+        val approvalToolNames: MutableMap<String, String> = mutableMapOf(),
         val pendingApprovals: LinkedHashMap<String, String> = LinkedHashMap(),
         val pendingInputs: LinkedHashMap<String, String> = LinkedHashMap(),
         var baseState: SessionActivityState = SessionActivityState.IDLE,
@@ -66,7 +108,13 @@ internal class LiveSessionActivityRegistry {
     val liveActivities: StateFlow<Map<String, SessionLiveActivity>> = _liveActivities.asStateFlow()
 
     private fun watchLocked(key: String): SessionWatch =
-        watches.getOrPut(key) { SessionWatch() }
+        watches.getOrPut(key) {
+            val idx = key.indexOf(':')
+            SessionWatch(
+                bridgeId = if (idx > 0) key.substring(0, idx) else "",
+                sid = if (idx > 0 && idx + 1 < key.length) key.substring(idx + 1) else "",
+            )
+        }
 
     private fun deriveActivityLocked(w: SessionWatch): SessionLiveActivity = when {
         w.pendingApprovals.isNotEmpty() -> SessionLiveActivity(
@@ -113,18 +161,28 @@ internal class LiveSessionActivityRegistry {
         }
     }
 
+    private fun consumeTurnDurationLocked(w: SessionWatch, nowMs: Long = System.currentTimeMillis()): Long {
+        val start = w.turnStartedMs
+        w.turnStartedMs = 0L
+        return if (start > 0L) (nowMs - start).coerceAtLeast(0L) else 0L
+    }
+
     fun seedFromSessions(bridgeId: String, sessions: List<Session>) {
         if (bridgeId.isBlank()) return
         val prefix = "$bridgeId:"
         val liveKeys = HashSet<String>(sessions.size)
+        val nowMs = System.currentTimeMillis()
         synchronized(mu) {
             for (s in sessions) {
                 if (!s.live) continue
                 val key = "$bridgeId:${s.id}"
                 liveKeys += key
                 val w = watchLocked(key)
+                w.initialized = true
                 if (s.tool.isNotBlank()) w.tool = s.tool
                 if (s.title.isNotBlank()) w.title = s.title
+                if (s.cwd.isNotBlank()) w.cwd = s.cwd
+                if (s.last_reply_preview.isNotBlank()) w.lastReplyPreview = s.last_reply_preview
                 s.conversation?.id?.takeIf { it.isNotBlank() }?.let { w.convId = it }
                 val seededState = parseSessionActivity(s.activity.name)
                 w.baseState = seededState
@@ -133,9 +191,15 @@ internal class LiveSessionActivityRegistry {
                     w.sinceMs = s.activity_since_unix_ms
                 }
                 when (seededState) {
-                    SessionActivityState.WORKING -> w.running = true
+                    SessionActivityState.WORKING -> {
+                        w.running = true
+                        if (w.turnStartedMs <= 0L) {
+                            w.turnStartedMs = if (s.activity_since_unix_ms > 0L) s.activity_since_unix_ms else nowMs
+                        }
+                    }
                     SessionActivityState.IDLE, SessionActivityState.ERROR -> {
                         w.running = false
+                        w.turnStartedMs = 0L
                         if (seededState == SessionActivityState.IDLE) w.statusText = ""
                     }
                     else -> Unit
@@ -147,51 +211,104 @@ internal class LiveSessionActivityRegistry {
         }
     }
 
-    /** Applies a `SessionEvent.updated` snapshot and returns true on WORKING -> IDLE turn completion. */
-    fun onSessionUpdated(key: String, u: Session): Boolean = synchronized(mu) {
+    /** Applies a `SessionEvent.updated` snapshot and returns transition metadata. */
+    internal fun onSessionUpdatedRich(key: String, u: Session): SessionUpdateOutcome = synchronized(mu) {
         val w = watchLocked(key)
+        val wasInitialized = w.initialized
+        w.initialized = true
+        val prevBase = w.baseState
         val wasRunning = w.running
+        val nowMs = System.currentTimeMillis()
         if (u.tool.isNotBlank()) w.tool = u.tool
         if (u.title.isNotBlank()) w.title = u.title
+        if (u.cwd.isNotBlank()) w.cwd = u.cwd
+        if (u.last_reply_preview.isNotBlank()) w.lastReplyPreview = u.last_reply_preview
         u.conversation?.id?.takeIf { it.isNotBlank() }?.let { w.convId = it }
+
         val act = parseSessionActivity(u.activity.name)
         if (u.activity != dev.ddgrcf.sidekick.proto.v1.SessionActivity.SESSION_ACTIVITY_UNSPECIFIED) {
             w.baseState = act
             w.statusText = if (act == SessionActivityState.IDLE) "" else u.status_text
             if (u.activity_since_unix_ms > 0L) w.sinceMs = u.activity_since_unix_ms
             when (act) {
-                SessionActivityState.WORKING -> w.running = true
+                SessionActivityState.WORKING -> {
+                    w.running = true
+                    if (w.turnStartedMs <= 0L) {
+                        w.turnStartedMs = if (u.activity_since_unix_ms > 0L) u.activity_since_unix_ms else nowMs
+                    }
+                }
                 SessionActivityState.IDLE, SessionActivityState.ERROR -> w.running = false
                 else -> Unit
             }
         }
         publishActivitiesLocked()
-        wasRunning == true && act == SessionActivityState.IDLE
+
+        val turnCompleted = wasRunning == true && act == SessionActivityState.IDLE
+        val durationMs = when {
+            turnCompleted -> consumeTurnDurationLocked(w, nowMs)
+            act == SessionActivityState.IDLE || act == SessionActivityState.ERROR -> {
+                w.turnStartedMs = 0L
+                0L
+            }
+            else -> 0L
+        }
+        val enteredError = wasInitialized && act == SessionActivityState.ERROR && prevBase != SessionActivityState.ERROR
+        SessionUpdateOutcome(
+            turnCompleted = turnCompleted,
+            turnDurationMs = durationMs,
+            enteredError = enteredError,
+            errorDetail = if (enteredError) u.status_text.ifBlank { "会话执行异常中断" } else "",
+            tool = w.tool,
+            title = w.title,
+            cwd = w.cwd,
+            convId = w.convId,
+            lastReplyPreview = w.lastReplyPreview,
+        )
     }
 
-    /** Applies a `SessionEvent.config_updated` running edge and returns true on true -> false completion. */
-    fun onConfigUpdated(key: String, nowRunning: Boolean): Boolean = synchronized(mu) {
+    /** Applies a `SessionEvent.updated` snapshot and returns true on WORKING -> IDLE turn completion. */
+    fun onSessionUpdated(key: String, u: Session): Boolean = onSessionUpdatedRich(key, u).turnCompleted
+
+    internal fun onConfigUpdatedRich(key: String, nowRunning: Boolean): SessionUpdateOutcome = synchronized(mu) {
         val w = watchLocked(key)
+        w.initialized = true
         val was = w.running
+        val nowMs = System.currentTimeMillis()
         w.running = nowRunning
         if (was != nowRunning) {
-            w.sinceMs = System.currentTimeMillis()
+            w.sinceMs = nowMs
         }
         if (nowRunning) {
             w.baseState = SessionActivityState.WORKING
             if (w.statusText.isBlank()) w.statusText = "正在处理…"
+            if (w.turnStartedMs <= 0L) w.turnStartedMs = nowMs
         } else {
             w.baseState = SessionActivityState.IDLE
             w.statusText = ""
         }
         publishActivitiesLocked()
-        was == true && !nowRunning
+        val turnCompleted = was == true && !nowRunning
+        val durationMs = if (turnCompleted) consumeTurnDurationLocked(w, nowMs) else 0L
+        SessionUpdateOutcome(
+            turnCompleted = turnCompleted,
+            turnDurationMs = durationMs,
+            tool = w.tool,
+            title = w.title,
+            cwd = w.cwd,
+            convId = w.convId,
+            lastReplyPreview = w.lastReplyPreview,
+        )
     }
+
+    /** Applies a `SessionEvent.config_updated` running edge and returns true on true -> false completion. */
+    fun onConfigUpdated(key: String, nowRunning: Boolean): Boolean = onConfigUpdatedRich(key, nowRunning).turnCompleted
 
     fun onDraft(key: String, active: Boolean, status: String) {
         val cleanStatus = status.trim()
+        val nowMs = System.currentTimeMillis()
         synchronized(mu) {
             val w = watchLocked(key)
+            w.initialized = true
             if (active) {
                 w.running = true
                 if (w.baseState != SessionActivityState.APPROVAL && w.baseState != SessionActivityState.INPUT) {
@@ -200,9 +317,8 @@ internal class LiveSessionActivityRegistry {
                 if (cleanStatus.isNotEmpty()) {
                     w.statusText = cleanStatus
                 }
-                if (w.sinceMs <= 0L) {
-                    w.sinceMs = System.currentTimeMillis()
-                }
+                if (w.sinceMs <= 0L) w.sinceMs = nowMs
+                if (w.turnStartedMs <= 0L) w.turnStartedMs = nowMs
             } else {
                 w.running = false
                 if (w.pendingApprovals.isEmpty() &&
@@ -217,12 +333,13 @@ internal class LiveSessionActivityRegistry {
         }
     }
 
-    fun onRuntimeRequest(key: String, req: dev.ddgrcf.sidekick.proto.v1.RuntimeRequest) {
+    fun onRuntimeRequest(key: String, req: RuntimeRequest) {
         synchronized(mu) {
             val w = watchLocked(key)
             if (req.resolved) {
                 w.pendingApprovals.remove(req.request_id)
                 w.pendingInputs.remove(req.request_id)
+                w.approvalToolNames.remove(req.request_id)
                 if (w.pendingApprovals.isEmpty() && w.baseState == SessionActivityState.APPROVAL) {
                     w.baseState = if (w.running == true) SessionActivityState.WORKING else SessionActivityState.IDLE
                 }
@@ -243,6 +360,9 @@ internal class LiveSessionActivityRegistry {
                 } else {
                     w.pendingInputs[req.request_id] = summary
                 }
+                if (req.tool_name.isNotBlank()) {
+                    w.approvalToolNames[req.request_id] = req.tool_name
+                }
                 w.sinceMs = System.currentTimeMillis()
             }
             publishActivitiesLocked()
@@ -255,19 +375,106 @@ internal class LiveSessionActivityRegistry {
         ids
     }
 
+    fun metaForNotificationRich(key: String): Triple<String, String, String> = synchronized(mu) {
+        val w = watches[key]
+        Triple(w?.title.orEmpty(), w?.tool.orEmpty(), w?.cwd.orEmpty())
+    }
+
     fun metaForNotification(key: String): Pair<String, String> = synchronized(mu) {
         val w = watches[key]
         (w?.title.orEmpty()) to (w?.tool.orEmpty())
     }
 
-    fun registerApprovalNotif(key: String, requestId: String, notifId: Int): String = synchronized(mu) {
+    fun registerApprovalNotif(key: String, requestId: String, notifId: Int, toolName: String = ""): String = synchronized(mu) {
         val w = watchLocked(key)
         w.approvalNotifIds[requestId] = notifId
+        if (toolName.isNotBlank()) {
+            w.approvalToolNames[requestId] = toolName
+        }
         w.tool
     }
 
     fun removeApprovalNotif(key: String, requestId: String): Int? = synchronized(mu) {
         watches[key]?.approvalNotifIds?.remove(requestId)
+    }
+
+    fun resolveApprovalsByAction(key: String, requestId: String, decision: String, toolName: String): List<Int> =
+        synchronized(mu) {
+            val w = watches[key] ?: return emptyList()
+            val targetIds = LinkedHashSet<String>()
+            targetIds += requestId
+            if (decision == "acceptForSession" && toolName.isNotBlank()) {
+                for ((id, tn) in w.approvalToolNames) {
+                    if (tn == toolName) targetIds += id
+                }
+            }
+            val cancelledNotifs = ArrayList<Int>(targetIds.size)
+            for (id in targetIds) {
+                w.pendingApprovals.remove(id)
+                w.pendingInputs.remove(id)
+                w.approvalToolNames.remove(id)
+                w.approvalNotifIds.remove(id)?.let { cancelledNotifs += it }
+            }
+            if (w.pendingApprovals.isEmpty() && w.baseState == SessionActivityState.APPROVAL) {
+                w.baseState = if (w.running == true) SessionActivityState.WORKING else SessionActivityState.IDLE
+            }
+            if (w.pendingInputs.isEmpty() && w.baseState == SessionActivityState.INPUT) {
+                w.baseState = if (w.running == true) SessionActivityState.WORKING else SessionActivityState.IDLE
+            }
+            publishActivitiesLocked()
+            cancelledNotifs
+        }
+
+    fun liveWorkSummary(): LiveWorkSummary = synchronized(mu) {
+        var working = 0
+        var approval = 0
+        var input = 0
+        var error = 0
+        var idle = 0
+        var best: LiveSessionHeadline? = null
+        var bestRank = -1
+
+        fun stateRank(s: SessionActivityState): Int = when (s) {
+            SessionActivityState.APPROVAL -> 4
+            SessionActivityState.INPUT -> 3
+            SessionActivityState.WORKING -> 2
+            SessionActivityState.ERROR -> 1
+            SessionActivityState.IDLE -> 0
+        }
+
+        for ((k, w) in watches) {
+            val act = deriveActivityLocked(w)
+            when (act.state) {
+                SessionActivityState.APPROVAL -> approval++
+                SessionActivityState.INPUT -> input++
+                SessionActivityState.WORKING -> working++
+                SessionActivityState.ERROR -> error++
+                SessionActivityState.IDLE -> idle++
+            }
+            val rank = stateRank(act.state)
+            if (rank > bestRank || (rank == bestRank && act.sinceMs > (best?.sinceMs ?: -1L))) {
+                bestRank = rank
+                best = LiveSessionHeadline(
+                    key = k,
+                    bridgeId = w.bridgeId,
+                    sid = w.sid,
+                    tool = w.tool,
+                    cwd = w.cwd,
+                    title = w.title,
+                    statusText = act.statusText,
+                    state = act.state,
+                    sinceMs = act.sinceMs,
+                )
+            }
+        }
+        LiveWorkSummary(
+            workingCount = working,
+            approvalCount = approval,
+            inputCount = input,
+            errorCount = error,
+            idleCount = idle,
+            primarySession = best,
+        )
     }
 }
 
@@ -276,10 +483,12 @@ class AgentEventNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
     private val socketManager: RelaySocketManager,
     private val db: SidekickDatabase,
+    private val secretStore: SecretStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = AtomicBoolean(false)
     private val registry = LiveSessionActivityRegistry()
+    private val json = Json { ignoreUnknownKeys = true }
 
     val liveActivities: StateFlow<Map<String, SessionLiveActivity>> = registry.liveActivities
 
@@ -298,6 +507,8 @@ class AgentEventNotifier @Inject constructor(
         registry.seedFromSessions(bridgeId, sessions)
     }
 
+    internal fun liveWorkSummary(): LiveWorkSummary = registry.liveWorkSummary()
+
     internal suspend fun onEvent(bridgeId: String, frame: dev.ddgrcf.sidekick.proto.v1.Frame) {
         val se = frame.event ?: return
         val sid = se.session_id
@@ -306,14 +517,20 @@ class AgentEventNotifier @Inject constructor(
 
         when {
             se.updated != null -> {
-                if (registry.onSessionUpdated(key, se.updated!!) && !isViewing(key)) {
-                    postTurnCompleted(bridgeId, sid, key)
+                val outcome = registry.onSessionUpdatedRich(key, se.updated!!)
+                if (!isViewing(key)) {
+                    if (outcome.turnCompleted) {
+                        postTurnCompleted(bridgeId, sid, key, outcome)
+                    } else if (outcome.enteredError) {
+                        postSessionError(bridgeId, sid, key, outcome)
+                    }
                 }
             }
 
             se.config_updated != null -> {
-                if (registry.onConfigUpdated(key, se.config_updated!!.is_running) && !isViewing(key)) {
-                    postTurnCompleted(bridgeId, sid, key)
+                val outcome = registry.onConfigUpdatedRich(key, se.config_updated!!.is_running)
+                if (outcome.turnCompleted && !isViewing(key)) {
+                    postTurnCompleted(bridgeId, sid, key, outcome)
                 }
             }
 
@@ -328,7 +545,7 @@ class AgentEventNotifier @Inject constructor(
                 if (req.resolved) {
                     cancelApproval(key, req.request_id)
                 } else if (!isViewing(key)) {
-                    postApproval(bridgeId, sid, key, req.request_id, req.title, req.detail, req.tool_name)
+                    postApproval(bridgeId, sid, key, req)
                 }
             }
 
@@ -337,8 +554,66 @@ class AgentEventNotifier @Inject constructor(
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
                 ids.forEach { nm.cancel(it) }
                 nm.cancel(turnNotifId(key))
+                nm.cancel(errorNotifId(key))
+                updateGroupSummary(nm)
             }
         }
+    }
+
+    fun onSessionOpened(bridgeId: String, sid: String) {
+        if (bridgeId.isBlank() || sid.isBlank()) return
+        val key = key(bridgeId, sid)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.cancel(turnNotifId(key))
+        nm.cancel(errorNotifId(key))
+        updateGroupSummary(nm)
+    }
+
+    internal fun onApprovalActionHandled(
+        bridgeId: String,
+        sid: String,
+        requestId: String,
+        decision: String,
+        toolName: String,
+    ) {
+        val key = key(bridgeId, sid)
+        val cancelledIds = registry.resolveApprovalsByAction(key, requestId, decision, toolName)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val fallbackId = approvalNotifId(key, requestId)
+        (cancelledIds + fallbackId).distinct().forEach { nm.cancel(it) }
+        updateGroupSummary(nm)
+    }
+
+    internal fun onInlineReplySent(bridgeId: String, sid: String, notifId: Int) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val key = key(bridgeId, sid)
+        nm.cancel(if (notifId != 0) notifId else turnNotifId(key))
+        updateGroupSummary(nm)
+    }
+
+    internal fun onActionFailed(
+        bridgeId: String,
+        sid: String,
+        notifId: Int,
+        tool: String,
+        errorText: String,
+    ) {
+        if (!hasNotifyPermission() || notifId == 0) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
+            .setContentTitle("${NotificationVisuals.displayToolName(tool)} · 操作未完成")
+            .setContentText(errorText)
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(tool))
+            .setColor(NotificationVisuals.COLOR_ERROR_CORAL)
+            .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .build()
+        nm.notify(notifId, notification)
+        updateGroupSummary(nm)
     }
 
     private fun isViewing(key: String): Boolean {
@@ -355,19 +630,51 @@ class AgentEventNotifier @Inject constructor(
 
     private fun turnNotifId(key: String) = 100000 + abs(key.hashCode() % 100000)
     private fun approvalNotifId(key: String, requestId: String) =
-        200000 + abs((key + "|" + requestId).hashCode() % 700000)
+        200000 + abs((key + "|" + requestId).hashCode() % 600000)
+    private fun errorNotifId(key: String) = 800000 + abs(key.hashCode() % 100000)
 
-    private suspend fun sessionLabel(bridgeId: String, sid: String, key: String): String {
-        val (title, tool) = registry.metaForNotification(key)
-        val base = title.ifBlank { tool }
-        if (base.isNotBlank()) return base
-        val entity = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
-        return entity?.title?.takeIf { it.isNotBlank() }
-            ?: entity?.tool?.takeIf { it.isNotBlank() }
-            ?: "Agent"
+    private suspend fun loadPrefs(): SecretPrefs =
+        runCatching { secretStore.current() }.getOrDefault(SecretPrefs())
+
+    private suspend fun sessionMeta(
+        bridgeId: String,
+        sid: String,
+        key: String,
+        outcome: SessionUpdateOutcome? = null,
+    ): Triple<String, String, String> {
+        val (regTitle, regTool, regCwd) = registry.metaForNotificationRich(key)
+        var title = outcome?.title?.ifBlank { regTitle } ?: regTitle
+        var tool = outcome?.tool?.ifBlank { regTool } ?: regTool
+        var cwd = outcome?.cwd?.ifBlank { regCwd } ?: regCwd
+        if (title.isBlank() || tool.isBlank() || cwd.isBlank()) {
+            val entity = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
+            if (entity != null) {
+                if (title.isBlank()) title = entity.title.orEmpty()
+                if (tool.isBlank()) tool = entity.tool
+                if (cwd.isBlank()) cwd = entity.cwd
+            }
+        }
+        return Triple(title.ifBlank { NotificationVisuals.displayToolName(tool) }, tool, cwd)
     }
 
-    private fun deepLinkIntent(bridgeId: String, sid: String): PendingIntent {
+    private suspend fun fallbackPreviewFromDb(bridgeId: String, convId: String): String {
+        if (convId.isBlank()) return ""
+        val rows = runCatching { db.messageDao().latestMessages(bridgeId, convId, 4) }.getOrNull().orEmpty()
+        for (row in rows) {
+            if (!row.role.contains("ASSISTANT", ignoreCase = true)) continue
+            val parts = runCatching { json.decodeFromString<List<UiPart>>(row.partsJson) }.getOrNull().orEmpty()
+            val text = parts.filterIsInstance<UiPart.Text>()
+                .joinToString(" ") { it.text.trim() }
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (text.isNotEmpty()) {
+                return if (text.length > 180) text.take(179).trimEnd() + "…" else text
+            }
+        }
+        return ""
+    }
+
+    internal fun buildDeepLinkPendingIntent(bridgeId: String, sid: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_NAV_BRIDGE_ID, bridgeId)
@@ -375,61 +682,385 @@ class AgentEventNotifier @Inject constructor(
         }
         return PendingIntent.getActivity(
             context,
-            (bridgeId + sid).hashCode(),
+            (bridgeId + "|" + sid).hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
-    private suspend fun postTurnCompleted(bridgeId: String, sid: String, key: String) {
-        if (!hasNotifyPermission()) return
-        val label = sessionLabel(bridgeId, sid, key)
-        val (_, tool) = registry.metaForNotification(key)
-        val title = if (tool.isNotBlank()) "$tool · 回合完成" else "回合完成"
-        val notification = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_TURN)
-            .setContentTitle(title)
-            .setContentText(label)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(deepLinkIntent(bridgeId, sid))
-            .setAutoCancel(true)
-            .build()
-        context.getSystemService(NotificationManager::class.java)
-            ?.notify(turnNotifId(key), notification)
+    private fun buildApprovalAction(
+        requestCodeSeed: String,
+        action: String,
+        label: String,
+        bridgeId: String,
+        sid: String,
+        requestId: String,
+        toolName: String,
+        agentTool: String,
+        notifId: Int,
+    ): Notification.Action {
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(NotificationActionReceiver.EXTRA_BRIDGE_ID, bridgeId)
+            putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sid)
+            putExtra(NotificationActionReceiver.EXTRA_REQUEST_ID, requestId)
+            putExtra(NotificationActionReceiver.EXTRA_TOOL_NAME, toolName)
+            putExtra(NotificationActionReceiver.EXTRA_AGENT_TOOL, agentTool)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, notifId)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            (requestCodeSeed + "|" + action).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Action.Builder(null, label, pi).build()
     }
 
-    private fun postApproval(
+    private fun buildInlineReplyAction(
+        requestCodeSeed: String,
+        label: String,
+        hint: String,
+        bridgeId: String,
+        sid: String,
+        agentTool: String,
+        notifId: Int,
+        requestId: String = "",
+        questionId: String = "",
+        toolName: String = "",
+    ): Notification.Action {
+        val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY_TEXT)
+            .setLabel(hint)
+            .build()
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_INLINE_REPLY
+            putExtra(NotificationActionReceiver.EXTRA_BRIDGE_ID, bridgeId)
+            putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sid)
+            putExtra(NotificationActionReceiver.EXTRA_AGENT_TOOL, agentTool)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, notifId)
+            if (requestId.isNotBlank()) putExtra(NotificationActionReceiver.EXTRA_REQUEST_ID, requestId)
+            if (questionId.isNotBlank()) putExtra(NotificationActionReceiver.EXTRA_QUESTION_ID, questionId)
+            if (toolName.isNotBlank()) putExtra(NotificationActionReceiver.EXTRA_TOOL_NAME, toolName)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            (requestCodeSeed + "|reply|" + requestId).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return Notification.Action.Builder(null, label, pi)
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .build()
+    }
+
+    private suspend fun postTurnCompleted(
         bridgeId: String,
         sid: String,
         key: String,
-        requestId: String,
-        reqTitle: String,
-        reqDetail: String,
-        toolName: String,
+        outcome: SessionUpdateOutcome,
     ) {
         if (!hasNotifyPermission()) return
-        val notifId = approvalNotifId(key, requestId)
-        val tool = registry.registerApprovalNotif(key, requestId, notifId)
-        val title = if (tool.isNotBlank()) "$tool · 等待审批" else "等待审批"
-        val text = buildString {
-            append(reqTitle.ifBlank { "Agent 请求确认" })
-            if (toolName.isNotBlank()) append(" · ").append(toolName)
+        val prefs = loadPrefs()
+        if (!prefs.notifyTurnCompleted) return
+        val minMs = prefs.notifyMinTurnSeconds * 1000L
+        if (minMs > 0L && outcome.turnDurationMs in 1L until minMs) return
+
+        val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key, outcome)
+        val toolLabel = NotificationVisuals.displayToolName(tool)
+        val preview = if (prefs.notifyPreview) {
+            outcome.lastReplyPreview.ifBlank { fallbackPreviewFromDb(bridgeId, outcome.convId) }
+        } else {
+            ""
         }
+        val bodyText = preview.ifBlank { "已完成本轮任务" }
+        val durationText = NotificationVisuals.formatDurationCompact(outcome.turnDurationMs)
+        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, durationText)
+        val convTitle = "$toolLabel · $sessionTitle"
+        val notifId = turnNotifId(key)
+
+        val channel = if (prefs.notifyTurnSilent) {
+            SidekickApp.CHANNEL_AGENT_TURN_SILENT
+        } else {
+            SidekickApp.CHANNEL_AGENT_TURN
+        }
+        val msgStyle = Notification.MessagingStyle(NotificationVisuals.userPerson())
+            .setConversationTitle(convTitle)
+            .setGroupConversation(false)
+            .addMessage(bodyText, System.currentTimeMillis(), NotificationVisuals.agentPerson(tool))
+
+        val builder = Notification.Builder(context, channel)
+            .setContentTitle("$toolLabel · 回合完成")
+            .setContentText(bodyText)
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(tool))
+            .setColor(NotificationVisuals.COLOR_TURN_EMERALD)
+            .setStyle(msgStyle)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
+            .setAutoCancel(true)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .addAction(
+                buildInlineReplyAction(
+                    requestCodeSeed = key,
+                    label = "直接回复",
+                    hint = "继续指示 $toolLabel…",
+                    bridgeId = bridgeId,
+                    sid = sid,
+                    agentTool = tool,
+                    notifId = notifId,
+                ),
+            )
+        if (subText.isNotBlank()) {
+            builder.setSubText(subText)
+        }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(notifId, builder.build())
+        updateGroupSummary(nm)
+    }
+
+    private suspend fun postApproval(
+        bridgeId: String,
+        sid: String,
+        key: String,
+        req: RuntimeRequest,
+    ) {
+        if (!hasNotifyPermission()) return
+        val prefs = loadPrefs()
+        if (!prefs.notifyApprovals) return
+
+        val notifId = approvalNotifId(key, req.request_id)
+        registry.registerApprovalNotif(key, req.request_id, notifId, req.tool_name)
+        val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key)
+        val toolLabel = NotificationVisuals.displayToolName(tool)
+        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, sessionTitle)
+        val isUserInput = req.kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT
+
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(deepLinkIntent(bridgeId, sid))
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(tool))
+            .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-        if (reqDetail.isNotBlank() && reqDetail != reqTitle) {
-            builder.setStyle(Notification.BigTextStyle().bigText("$text\n$reqDetail".take(240)))
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+        if (subText.isNotBlank()) {
+            builder.setSubText(subText)
         }
-        context.getSystemService(NotificationManager::class.java)
-            ?.notify(notifId, builder.build())
+
+        if (isUserInput) {
+            val firstQ = req.questions.firstOrNull()
+            val title = "$toolLabel · 等你回答"
+            val summaryText = firstQ?.question?.takeIf { it.isNotBlank() }
+                ?: req.title.ifBlank { "${req.questions.size.coerceAtLeast(1)} 个问题等待你的选择" }
+            val bigText = buildString {
+                if (req.questions.isNotEmpty()) {
+                    req.questions.take(3).forEachIndexed { idx, q ->
+                        if (idx > 0) append('\n')
+                        if (req.questions.size > 1) append("${idx + 1}. ")
+                        append(q.question.ifBlank { q.header_ })
+                        if (q.options.isNotEmpty()) {
+                            append(" [")
+                            append(q.options.take(4).joinToString(" / ") { it.label })
+                            append(']')
+                        }
+                    }
+                } else {
+                    append(summaryText)
+                    if (req.detail.isNotBlank() && req.detail != summaryText) {
+                        append('\n').append(req.detail)
+                    }
+                }
+            }.take(400)
+
+            builder
+                .setContentTitle(title)
+                .setContentText(summaryText)
+                .setColor(NotificationVisuals.COLOR_INPUT_INDIGO)
+                .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
+
+            if (req.questions.size == 1 && firstQ != null && firstQ.allow_custom_answer) {
+                builder.addAction(
+                    buildInlineReplyAction(
+                        requestCodeSeed = "$key|${req.request_id}",
+                        label = "直接回答",
+                        hint = "输入回答并提交…",
+                        bridgeId = bridgeId,
+                        sid = sid,
+                        agentTool = tool,
+                        notifId = notifId,
+                        requestId = req.request_id,
+                        questionId = firstQ.id,
+                        toolName = req.tool_name,
+                    ),
+                )
+            }
+        } else {
+            val title = "$toolLabel · 等待审批"
+            val summaryText = buildString {
+                append(req.title.ifBlank { "Agent 请求执行权限" })
+                if (req.tool_name.isNotBlank()) append(" · ").append(req.tool_name)
+            }
+            val bigText = if (req.detail.isNotBlank() && req.detail != req.title) {
+                "$summaryText\n${req.detail}".take(400)
+            } else {
+                summaryText.take(400)
+            }
+            val reqSeed = "$key|${req.request_id}"
+
+            builder
+                .setContentTitle(title)
+                .setContentText(summaryText)
+                .setColor(NotificationVisuals.COLOR_APPROVAL_AMBER)
+                .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
+                .addAction(
+                    buildApprovalAction(
+                        requestCodeSeed = reqSeed,
+                        action = NotificationActionReceiver.ACTION_APPROVE_ONCE,
+                        label = "允许一次",
+                        bridgeId = bridgeId,
+                        sid = sid,
+                        requestId = req.request_id,
+                        toolName = req.tool_name,
+                        agentTool = tool,
+                        notifId = notifId,
+                    ),
+                )
+                .addAction(
+                    buildApprovalAction(
+                        requestCodeSeed = reqSeed,
+                        action = NotificationActionReceiver.ACTION_APPROVE_SESSION,
+                        label = "本会话允许",
+                        bridgeId = bridgeId,
+                        sid = sid,
+                        requestId = req.request_id,
+                        toolName = req.tool_name,
+                        agentTool = tool,
+                        notifId = notifId,
+                    ),
+                )
+                .addAction(
+                    buildApprovalAction(
+                        requestCodeSeed = reqSeed,
+                        action = NotificationActionReceiver.ACTION_DECLINE,
+                        label = "拒绝",
+                        bridgeId = bridgeId,
+                        sid = sid,
+                        requestId = req.request_id,
+                        toolName = req.tool_name,
+                        agentTool = tool,
+                        notifId = notifId,
+                    ),
+                )
+        }
+
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(notifId, builder.build())
+        updateGroupSummary(nm)
+    }
+
+    private suspend fun postSessionError(
+        bridgeId: String,
+        sid: String,
+        key: String,
+        outcome: SessionUpdateOutcome,
+    ) {
+        if (!hasNotifyPermission()) return
+        val prefs = loadPrefs()
+        if (!prefs.notifyErrors) return
+
+        val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key, outcome)
+        val toolLabel = NotificationVisuals.displayToolName(tool)
+        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, sessionTitle)
+        val detail = outcome.errorDetail.ifBlank { "会话执行异常中断，请点击查看详情" }
+        val notifId = errorNotifId(key)
+
+        val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_ERROR)
+            .setContentTitle("$toolLabel · 异常中断")
+            .setContentText(detail)
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(tool))
+            .setColor(NotificationVisuals.COLOR_ERROR_CORAL)
+            .setStyle(Notification.BigTextStyle().bigText(detail.take(400)))
+            .setCategory(Notification.CATEGORY_ERROR)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
+            .setAutoCancel(true)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+        if (subText.isNotBlank()) {
+            builder.setSubText(subText)
+        }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(notifId, builder.build())
+        updateGroupSummary(nm)
     }
 
     private fun cancelApproval(key: String, requestId: String) {
         val notifId = registry.removeApprovalNotif(key, requestId) ?: approvalNotifId(key, requestId)
-        context.getSystemService(NotificationManager::class.java)?.cancel(notifId)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.cancel(notifId)
+        updateGroupSummary(nm)
+    }
+
+    private fun updateGroupSummary(nm: NotificationManager) {
+        val children = runCatching {
+            nm.activeNotifications.filter { sbn ->
+                sbn.id != NOTIF_ID_SUMMARY &&
+                    sbn.id != FOREGROUND_NOTIF_ID &&
+                    sbn.notification.group == GROUP_SIDEKICK
+            }
+        }.getOrDefault(emptyList())
+
+        if (children.size < 2) {
+            nm.cancel(NOTIF_ID_SUMMARY)
+            return
+        }
+
+        val inbox = Notification.InboxStyle()
+            .setBigContentTitle("${children.size} 条 Agent 动态")
+        children.take(6).forEach { sbn ->
+            val extras = sbn.notification.extras
+            val t = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val c = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            val line = listOf(t, c).filter { it.isNotBlank() }.joinToString(": ")
+            if (line.isNotBlank()) inbox.addLine(line)
+        }
+
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_SUMMARY,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val summary = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_TURN_SILENT)
+            .setContentTitle("Sidekick Agent")
+            .setContentText("${children.size} 条未读提醒")
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setColor(NotificationVisuals.COLOR_WORKING_BLUE)
+            .setStyle(inbox)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .build()
+        nm.notify(NOTIF_ID_SUMMARY, summary)
+    }
+
+    companion object {
+        const val GROUP_SIDEKICK = "dev.ddgrcf.sidekick.GROUP_AGENTS"
+        private const val NOTIF_ID_SUMMARY = 1000
+        private const val FOREGROUND_NOTIF_ID = 101
     }
 }

@@ -58,10 +58,25 @@ class SecretStoreTest {
         val rawBytes = file.readBytes().toString(Charsets.ISO_8859_1)
         assertFalse("plaintext token must not appear on disk", rawBytes.contains("ref-secret-456"))
 
+        store.updateNotificationPrefs(
+            notifyTurnCompleted = false,
+            notifyTurnSilent = true,
+            notifyMinTurnSeconds = 30,
+        )
+        store.cacheBridgeNames(mapOf("bridge-2" to "fedora"))
+        val notifPrefs = store.current()
+        assertFalse(notifPrefs.notifyTurnCompleted)
+        assertEquals(true, notifPrefs.notifyTurnSilent)
+        assertEquals(30, notifPrefs.notifyMinTurnSeconds)
+        assertEquals("fedora", notifPrefs.bridgeNames["bridge-2"])
+
         store.clearAuth()
         val afterClear = store.current()
         assertEquals("", afterClear.refreshToken)
         assertEquals(emptyMap<String, String>(), afterClear.peerPins)
         assertEquals("light", afterClear.themeMode)
+        assertFalse(afterClear.notifyTurnCompleted)
+        assertEquals(30, afterClear.notifyMinTurnSeconds)
+        assertEquals(emptyMap<String, String>(), afterClear.bridgeNames)
     }
 }

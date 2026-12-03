@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick
 
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import dagger.hilt.android.HiltAndroidApp
@@ -26,13 +27,18 @@ class SidekickApp : Application() {
             runCatching { secretStoreProvider.get().current() }
         }
         val nm = getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            nm.deleteNotificationChannel("agent_turn")
+            nm.deleteNotificationChannel("agent_approval")
+        }
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_RELAY,
-                "Relay Connection",
+                "实时工作状态",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Maintains end-to-end encrypted connection to Sidekick bridge"
+                description = "保持安全加密通道并显示 Agent 实时执行进度"
+                setShowBadge(false)
             },
         )
         nm.createNotificationChannel(
@@ -41,23 +47,53 @@ class SidekickApp : Application() {
                 "回合完成",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Agent 回合执行完成时提醒"
+                description = "Agent 完成本轮回复时展示摘要并支持快速回复"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 60L)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_AGENT_TURN_SILENT,
+                "回合完成（静默）",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "静默展示 Agent 回合完成摘要，不响铃不震动"
+                setSound(null, null)
+                enableVibration(false)
             },
         )
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_AGENT_APPROVAL,
-                "等待审批",
+                "审批与提问",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Agent 请求审批或输入时强提醒"
+                description = "Agent 请求执行审批或等待你选择时强提醒"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 120L, 80L, 120L)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_AGENT_ERROR,
+                "异常中断",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Agent 异常中断或报错时立即警示"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 140L, 70L, 140L, 70L, 180L)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
     }
 
     companion object {
         const val CHANNEL_RELAY = "sidekick_relay"
-        const val CHANNEL_AGENT_TURN = "agent_turn"
-        const val CHANNEL_AGENT_APPROVAL = "agent_approval"
+        const val CHANNEL_AGENT_TURN = "agent_turn_v2"
+        const val CHANNEL_AGENT_TURN_SILENT = "agent_turn_silent_v2"
+        const val CHANNEL_AGENT_APPROVAL = "agent_approval_v2"
+        const val CHANNEL_AGENT_ERROR = "agent_error_v2"
     }
 }
