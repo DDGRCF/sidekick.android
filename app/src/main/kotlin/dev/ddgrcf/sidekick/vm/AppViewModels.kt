@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
+import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
+import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
 import dev.ddgrcf.sidekick.core.relay.AuthResult
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.QrPairingPayload
@@ -19,11 +21,17 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
+import dev.ddgrcf.sidekick.data.BriefingStreamState
+import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
+import dev.ddgrcf.sidekick.data.LocalAiCoordinator
+import dev.ddgrcf.sidekick.data.ModelTransferState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
+import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
+import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.SessionAttachmentEntry
 import dev.ddgrcf.sidekick.ui.ToolVisuals
@@ -59,6 +67,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -628,11 +637,31 @@ class HomeViewModel @Inject constructor(
     }
 }
 
+data class SummarySheetHostState(
+    val visible: Boolean = false,
+    val bridgeId: String = "",
+    val sid: String = "",
+    val convId: String = "",
+    val tool: String = "",
+    val fallbackTitle: String = "",
+    val cwd: String = "",
+    val state: SummaryStreamState = SummaryStreamState(),
+)
+
+data class BriefingSheetHostState(
+    val visible: Boolean = false,
+    val bridgeId: String = "",
+    val bridgeName: String = "",
+    val state: BriefingStreamState = BriefingStreamState(),
+    val followUpTurns: List<BriefingFollowUpTurn> = emptyList(),
+)
+
 @HiltViewModel
 class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val notifier: AgentEventNotifier,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
+    private val localAi: LocalAiCoordinator,
 ) : ViewModel() {
     private val _bridgeId = MutableStateFlow("")
     private val _sessions = MutableStateFlow<List<SessionEntity>>(emptyList())
@@ -676,9 +705,34 @@ class BridgeViewModel @Inject constructor(
     private val _hiddenHistoryCount = MutableStateFlow(0)
     val hiddenHistoryCount: StateFlow<Int> = _hiddenHistoryCount.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val aiTitlesByKey: StateFlow<Map<String, String>> = _bridgeId
+        .flatMapLatest { bid ->
+            if (bid.isBlank()) {
+                flowOf(emptyMap())
+            } else {
+                localAi.observeMetaByBridge(bid).map { byKey ->
+                    byKey.mapNotNull { (k, v) ->
+                        val title = v.smartTitle.trim()
+                        if (title.isNotEmpty()) k to title else null
+                    }.toMap()
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val _summarySheet = MutableStateFlow(SummarySheetHostState())
+    val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
+
+    private val _briefingSheet = MutableStateFlow(BriefingSheetHostState())
+    val briefingSheet: StateFlow<BriefingSheetHostState> = _briefingSheet.asStateFlow()
+
     private var observeJob: Job? = null
     private var refreshJob: Job? = null
     private var quietRefreshJob: Job? = null
+    private var summaryJob: Job? = null
+    private var briefingJob: Job? = null
+    private var followUpJob: Job? = null
 
     fun onScreenVisible(bridgeId: String) {
         if (_bridgeId.value != bridgeId) {
@@ -831,6 +885,132 @@ class BridgeViewModel @Inject constructor(
                 .onFailure { e -> _error.value = e.message ?: "恢复历史失败" }
         }
     }
+
+    fun openSessionSummary(
+        sid: String,
+        convId: String,
+        tool: String,
+        fallbackTitle: String,
+        cwd: String,
+        forceRefresh: Boolean = false,
+    ) {
+        val bid = _bridgeId.value
+        if (bid.isBlank()) return
+        summaryJob?.cancel()
+        _summarySheet.value = SummarySheetHostState(
+            visible = true,
+            bridgeId = bid,
+            sid = sid,
+            convId = convId,
+            tool = tool,
+            fallbackTitle = fallbackTitle,
+            cwd = cwd,
+        )
+        summaryJob = viewModelScope.launch {
+            localAi.streamConversationSummary(
+                bridgeId = bid,
+                sid = sid,
+                tool = tool,
+                convId = convId,
+                cwd = cwd,
+                forceRegenerate = forceRefresh,
+            ).collect { st ->
+                _summarySheet.update { it.copy(state = st) }
+            }
+        }
+    }
+
+    fun refreshSessionSummary() {
+        val cur = _summarySheet.value
+        if (!cur.visible) return
+        openSessionSummary(
+            sid = cur.sid,
+            convId = cur.convId,
+            tool = cur.tool,
+            fallbackTitle = cur.fallbackTitle,
+            cwd = cur.cwd,
+            forceRefresh = true,
+        )
+    }
+
+    fun dismissSessionSummary() {
+        summaryJob?.cancel()
+        summaryJob = null
+        _summarySheet.update { it.copy(visible = false) }
+    }
+
+    fun openWorkstationBriefing(bridgeName: String, forceRefresh: Boolean = false) {
+        val bid = _bridgeId.value
+        if (bid.isBlank()) return
+        briefingJob?.cancel()
+        followUpJob?.cancel()
+        val prevTurns = if (forceRefresh) emptyList() else _briefingSheet.value.followUpTurns
+        _briefingSheet.value = BriefingSheetHostState(
+            visible = true,
+            bridgeId = bid,
+            bridgeName = bridgeName,
+            followUpTurns = prevTurns,
+        )
+        briefingJob = viewModelScope.launch {
+            localAi.streamWorkstationBriefing(bid).collect { st ->
+                _briefingSheet.update { it.copy(state = st) }
+            }
+        }
+    }
+
+    fun dismissWorkstationBriefing() {
+        briefingJob?.cancel()
+        briefingJob = null
+        followUpJob?.cancel()
+        followUpJob = null
+        _briefingSheet.update { it.copy(visible = false) }
+    }
+
+    fun askBriefingFollowUp(question: String) {
+        val q = question.trim()
+        val bid = _bridgeId.value
+        if (q.isEmpty() || bid.isBlank()) return
+        val cur = _briefingSheet.value
+        val turnId = UUID.randomUUID().toString()
+        val priorPairs = cur.followUpTurns
+            .filter { it.answerMarkdown.isNotBlank() }
+            .map { it.question to it.answerMarkdown }
+        val newTurn = BriefingFollowUpTurn(id = turnId, question = q, running = true)
+        _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
+        followUpJob?.cancel()
+        followUpJob = viewModelScope.launch {
+            localAi.askBriefingFollowUp(
+                bridgeId = bid,
+                briefingMarkdown = cur.state.markdown,
+                priorTurns = priorPairs,
+                question = q,
+            ).collect { st ->
+                _briefingSheet.update { sheet ->
+                    sheet.copy(
+                        followUpTurns = sheet.followUpTurns.map { item ->
+                            if (item.id == turnId) {
+                                item.copy(
+                                    answerMarkdown = st.answerMarkdown,
+                                    toolLogs = st.toolLogs,
+                                    running = st.running,
+                                    error = st.error,
+                                )
+                            } else {
+                                item
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        summaryJob?.cancel()
+        briefingJob?.cancel()
+        followUpJob?.cancel()
+        super.onCleared()
+    }
 }
 
 data class NvimHandoverState(
@@ -875,6 +1055,7 @@ internal fun findNvimMuxSession(
 class SessionViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
+    private val localAi: LocalAiCoordinator,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = repo.connectionState
 
@@ -1013,6 +1194,14 @@ class SessionViewModel @Inject constructor(
     private val _nvimHandover = MutableStateFlow(NvimHandoverState())
     val nvimHandover: StateFlow<NvimHandoverState> = _nvimHandover.asStateFlow()
 
+    private val _smartTitle = MutableStateFlow("")
+    val smartTitle: StateFlow<String> = _smartTitle.asStateFlow()
+
+    private val _summarySheet = MutableStateFlow(SummarySheetHostState())
+    val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
+
+    private var summaryJob: Job? = null
+
     private var bridgeId: String = ""
     private var sid: String = ""
     private var routeSid: String = ""
@@ -1039,6 +1228,7 @@ class SessionViewModel @Inject constructor(
     private val incomingBuffer = ArrayList<dev.ddgrcf.sidekick.proto.v1.Message>()
     private var incomingBufferCid: String = ""
     private var incomingFlushJob: Job? = null
+    private val detachedFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var lastDraftEmitMs: Long = 0L
     private var pendingDraftJob: Job? = null
     private data class PendingDraftArgs(
@@ -1135,6 +1325,29 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private fun flushIncomingBufferDetached() {
+        val bid = bridgeId
+        val s = sid
+        val (cid, batch) = synchronized(incomingMu) {
+            incomingFlushJob?.cancel()
+            incomingFlushJob = null
+            if (incomingBuffer.isEmpty() || bid.isBlank()) {
+                incomingBuffer.clear()
+                incomingBufferCid = ""
+                return
+            }
+            val c = incomingBufferCid
+            val b = incomingBuffer.toList()
+            incomingBuffer.clear()
+            c to b
+        }
+        if (cid.isNotBlank()) {
+            detachedFlushScope.launch {
+                runCatching { repo.saveIncomingMessages(bid, cid, s, batch) }
+            }
+        }
+    }
+
     fun attach(
         bridgeId: String,
         sid: String,
@@ -1181,6 +1394,7 @@ class SessionViewModel @Inject constructor(
         pendingDraftJob = null
         pendingDraftArgs = null
         lastDraftEmitMs = 0L
+        flushIncomingBufferDetached()
         val previousBridgeId = this.bridgeId
         val previousSid = this.sid
         if (previousBridgeId.isNotBlank() && previousSid.isNotBlank() && (previousBridgeId != bridgeId || previousSid != sid)) {
@@ -1211,6 +1425,10 @@ class SessionViewModel @Inject constructor(
         if (previousSid != sid) {
             _messages.value = emptyList()
             _historyExhausted.value = false
+            _smartTitle.value = ""
+            summaryJob?.cancel()
+            summaryJob = null
+            _summarySheet.value = SummarySheetHostState()
         }
         _optimisticUserMessages.value = emptyList()
         _streamingDraft.value = StreamingMessageState()
@@ -1293,12 +1511,23 @@ class SessionViewModel @Inject constructor(
                                 }
                             } finally {
                                 _syncingHistory.value = false
+                                maybeTriggerSmartTitle()
                             }
                         }
                     }
                 }
             }
             if (structuredHistory) {
+                launch {
+                    _activeConvId
+                        .flatMapLatest { cid ->
+                            val cleanCid = if (cid.startsWith("_pending_")) "" else cid
+                            localAi.observeMetaForSession(bridgeId, cleanCid, sid)
+                        }
+                        .collect { meta ->
+                            _smartTitle.value = meta?.smartTitle.orEmpty()
+                        }
+                }
                 launch {
                     _activeConvId
                         .flatMapLatest { cid ->
@@ -1316,6 +1545,7 @@ class SessionViewModel @Inject constructor(
                             _cacheLoaded.value = true
                             _messages.value = msgs
                             reconcileStreamingWithMessages(msgs)
+                            maybeTriggerSmartTitle(msgs)
                         }
                 }
             } else {
@@ -2603,9 +2833,78 @@ class SessionViewModel @Inject constructor(
         _slashCommands.value = merged.values.toList()
     }
 
+    fun openCurrentSummary(forceRefresh: Boolean = false) {
+        val bid = bridgeId
+        val s = sid
+        if (bid.isBlank() || s.isBlank()) return
+        summaryJob?.cancel()
+        _summarySheet.value = SummarySheetHostState(
+            visible = true,
+            bridgeId = bid,
+            sid = s,
+            convId = convId,
+            tool = tool,
+            fallbackTitle = _smartTitle.value.ifBlank { s },
+            cwd = sessionCwd,
+        )
+        summaryJob = viewModelScope.launch {
+            localAi.streamConversationSummary(
+                bridgeId = bid,
+                sid = s,
+                tool = tool,
+                convId = convId,
+                cwd = sessionCwd,
+                forceRegenerate = forceRefresh,
+            ).collect { st ->
+                _summarySheet.update { it.copy(state = st) }
+            }
+        }
+    }
+
+    fun refreshCurrentSummary() {
+        openCurrentSummary(forceRefresh = true)
+    }
+
+    fun dismissCurrentSummary() {
+        summaryJob?.cancel()
+        summaryJob = null
+        _summarySheet.update { it.copy(visible = false) }
+    }
+
+    fun regenerateSmartTitle() {
+        val bid = bridgeId
+        val s = sid
+        if (bid.isBlank() || s.isBlank()) return
+        if (localAi.installedModels.value.isEmpty()) {
+            _toast.value = "尚未安装端侧模型，请先在设置中从 HuggingFace 下载"
+            return
+        }
+        _toast.value = "正在使用端侧模型提炼标题…"
+        localAi.requestSmartTitleAsync(
+            bridgeId = bid,
+            sid = s,
+            tool = tool,
+            convId = convId,
+            force = true,
+        )
+    }
+
+    private fun maybeTriggerSmartTitle(msgs: List<MessageEntity> = _messages.value) {
+        if (!structured || _syncingHistory.value || _streamingDraft.value.active || msgs.size < 2) return
+        localAi.requestSmartTitleAsync(
+            bridgeId = bridgeId,
+            sid = sid,
+            tool = tool,
+            convId = convId,
+            force = false,
+        )
+    }
+
     fun detach(expectedBridgeId: String = bridgeId, expectedSid: String = sid) {
         if (expectedBridgeId.isBlank() || expectedSid.isBlank()) return
         if (bridgeId != expectedBridgeId || (sid != expectedSid && routeSid != expectedSid)) return
+        flushIncomingBufferDetached()
+        summaryJob?.cancel()
         nvimHandoverJob?.cancel()
         resumeJob?.cancel()
         pendingDraftJob?.cancel()
@@ -2620,6 +2919,8 @@ class SessionViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        flushIncomingBufferDetached()
+        summaryJob?.cancel()
         nvimHandoverJob?.cancel()
         mediaFetchJobs.values.forEach { it.cancel() }
         mediaFetchJobs.clear()
@@ -2756,8 +3057,15 @@ class SettingsViewModel @Inject constructor(
     private val secretStore: SecretStore,
     private val socketManager: RelaySocketManager,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
+    private val localAi: LocalAiCoordinator,
 ) : ViewModel() {
     val prefs = secretStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, dev.ddgrcf.sidekick.core.store.SecretPrefs())
+
+    val installedLocalModels: StateFlow<List<InstalledLocalModel>> = localAi.installedModels
+    val localModelTransfer: StateFlow<ModelTransferState> = localAi.transferState
+    val localLlmEngineStatus: StateFlow<LlmEngineStatus> = localAi.engineStatus
+    val localLlmBenchmark: StateFlow<LlmBenchmarkUiState> = localAi.benchmarkState
+    val modelsDirPath: String get() = localAi.modelsDirPath()
 
     private val _devices = MutableStateFlow<List<RelayDevice>>(emptyList())
     val devices: StateFlow<List<RelayDevice>> = _devices.asStateFlow()
@@ -2836,6 +3144,54 @@ class SettingsViewModel @Inject constructor(
                 notifyMinTurnSeconds = notifyMinTurnSeconds,
             )
         }
+    }
+
+    fun updateLocalLlmPrefs(
+        enabled: Boolean? = null,
+        modelId: String? = null,
+        backend: String? = null,
+        idleUnloadSec: Int? = null,
+        autoTitle: Boolean? = null,
+        pauseLowBattery: Boolean? = null,
+        customUrlModelId: String? = null,
+        customUrlValue: String? = null,
+    ) {
+        viewModelScope.launch {
+            secretStore.updateLocalLlmPrefs(
+                enabled = enabled,
+                modelId = modelId,
+                backend = backend,
+                idleUnloadSec = idleUnloadSec,
+                autoTitle = autoTitle,
+                pauseLowBattery = pauseLowBattery,
+                customUrlModelId = customUrlModelId,
+                customUrlValue = customUrlValue,
+            )
+        }
+    }
+
+    fun refreshLocalModels() {
+        localAi.refreshInstalledModels()
+    }
+
+    fun downloadLocalModel(modelId: String, customUrl: String = "") {
+        localAi.downloadModel(modelId, customUrl)
+    }
+
+    fun cancelLocalModelTransfer() {
+        localAi.cancelTransfer()
+    }
+
+    fun deleteLocalModel(modelId: String) {
+        localAi.deleteModel(modelId)
+    }
+
+    fun unloadLocalModel() {
+        localAi.unloadModelNow()
+    }
+
+    fun benchmarkLocalModel(modelId: String) {
+        localAi.runBenchmark(modelId)
     }
 
     fun revokeDevice(deviceId: String) {

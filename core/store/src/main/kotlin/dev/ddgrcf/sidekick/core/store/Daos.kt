@@ -130,3 +130,24 @@ interface HistoryDao {
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun deleteByConvId(bridgeId: String, convId: String)
 }
+
+@Dao
+interface SessionAiMetaDao {
+    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId")
+    fun observeByBridge(bridgeId: String): Flow<List<SessionAiMetaEntity>>
+
+    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId")
+    suspend fun listByBridge(bridgeId: String): List<SessionAiMetaEntity>
+
+    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey LIMIT 1")
+    fun observeOne(bridgeId: String, sessionKey: String): Flow<SessionAiMetaEntity?>
+
+    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey LIMIT 1")
+    suspend fun getOne(bridgeId: String, sessionKey: String): SessionAiMetaEntity?
+
+    @Upsert
+    suspend fun upsert(item: SessionAiMetaEntity)
+
+    @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId")
+    suspend fun deleteByBridge(bridgeId: String)
+}

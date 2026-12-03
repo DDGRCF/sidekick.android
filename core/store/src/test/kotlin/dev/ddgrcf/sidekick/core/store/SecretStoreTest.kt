@@ -63,12 +63,29 @@ class SecretStoreTest {
             notifyTurnSilent = true,
             notifyMinTurnSeconds = 30,
         )
+        store.updateLocalLlmPrefs(
+            enabled = true,
+            modelId = "lfm3-1.7b",
+            backend = "cpu",
+            idleUnloadSec = 300,
+            autoTitle = false,
+            pauseLowBattery = false,
+            customUrlModelId = "lfm3-1.7b",
+            customUrlValue = "https://mirror.example.com/lfm3.litertlm",
+        )
         store.cacheBridgeNames(mapOf("bridge-2" to "fedora"))
         val notifPrefs = store.current()
         assertFalse(notifPrefs.notifyTurnCompleted)
         assertEquals(true, notifPrefs.notifyTurnSilent)
         assertEquals(30, notifPrefs.notifyMinTurnSeconds)
         assertEquals("fedora", notifPrefs.bridgeNames["bridge-2"])
+        assertEquals(true, notifPrefs.localLlmEnabled)
+        assertEquals("lfm3-1.7b", notifPrefs.localLlmModelId)
+        assertEquals("cpu", notifPrefs.localLlmBackend)
+        assertEquals(300, notifPrefs.localLlmIdleUnloadSec)
+        assertFalse(notifPrefs.localLlmAutoTitle)
+        assertFalse(notifPrefs.localLlmPauseLowBattery)
+        assertEquals("https://mirror.example.com/lfm3.litertlm", notifPrefs.localLlmCustomUrls["lfm3-1.7b"])
 
         store.clearAuth()
         val afterClear = store.current()
@@ -78,5 +95,7 @@ class SecretStoreTest {
         assertFalse(afterClear.notifyTurnCompleted)
         assertEquals(30, afterClear.notifyMinTurnSeconds)
         assertEquals(emptyMap<String, String>(), afterClear.bridgeNames)
+        assertEquals(true, afterClear.localLlmEnabled)
+        assertEquals("lfm3-1.7b", afterClear.localLlmModelId)
     }
 }

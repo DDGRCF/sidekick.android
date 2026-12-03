@@ -18,6 +18,7 @@ browser = "1.10.0"
 activityCompose = "1.13.0"
 bcprov = "1.87"
 coroutines = "1.11.0"
+litertlm = "0.20.0"
 serialization = "1.13.0"
 zxingCore = "3.5.4"
 markdown = "0.7.18"
@@ -77,6 +78,7 @@ zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
 

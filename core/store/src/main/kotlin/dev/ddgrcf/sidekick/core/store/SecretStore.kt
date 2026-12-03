@@ -45,6 +45,13 @@ data class SecretPrefs(
     val notifyTurnSilent: Boolean = false,
     val notifyMinTurnSeconds: Int = 0,
     val bridgeNames: Map<String, String> = emptyMap(),
+    val localLlmEnabled: Boolean = false,
+    val localLlmModelId: String = "minicpm5-2b",
+    val localLlmBackend: String = "auto",
+    val localLlmIdleUnloadSec: Int = 120,
+    val localLlmAutoTitle: Boolean = true,
+    val localLlmPauseLowBattery: Boolean = true,
+    val localLlmCustomUrls: Map<String, String> = emptyMap(),
 )
 
 object SecretPrefsSerializer : Serializer<SecretPrefs> {
@@ -145,6 +152,35 @@ class SecretStore(
         }
     }
 
+    suspend fun updateLocalLlmPrefs(
+        enabled: Boolean? = null,
+        modelId: String? = null,
+        backend: String? = null,
+        idleUnloadSec: Int? = null,
+        autoTitle: Boolean? = null,
+        pauseLowBattery: Boolean? = null,
+        customUrlModelId: String? = null,
+        customUrlValue: String? = null,
+    ) {
+        dataStore.updateData { cur ->
+            val nextUrls = if (!customUrlModelId.isNullOrBlank() && customUrlValue != null) {
+                val trimmed = customUrlValue.trim()
+                if (trimmed.isEmpty()) cur.localLlmCustomUrls - customUrlModelId else cur.localLlmCustomUrls + (customUrlModelId to trimmed)
+            } else {
+                cur.localLlmCustomUrls
+            }
+            cur.copy(
+                localLlmEnabled = enabled ?: cur.localLlmEnabled,
+                localLlmModelId = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: cur.localLlmModelId,
+                localLlmBackend = backend?.trim()?.takeIf { it.isNotEmpty() } ?: cur.localLlmBackend,
+                localLlmIdleUnloadSec = idleUnloadSec?.coerceAtLeast(0) ?: cur.localLlmIdleUnloadSec,
+                localLlmAutoTitle = autoTitle ?: cur.localLlmAutoTitle,
+                localLlmPauseLowBattery = pauseLowBattery ?: cur.localLlmPauseLowBattery,
+                localLlmCustomUrls = nextUrls,
+            )
+        }
+    }
+
     suspend fun ensureNoiseKeyPair(): DHKeyPair {
         var result: DHKeyPair? = null
         dataStore.updateData { cur ->
@@ -198,6 +234,13 @@ class SecretStore(
                 notifyPreview = cur.notifyPreview,
                 notifyTurnSilent = cur.notifyTurnSilent,
                 notifyMinTurnSeconds = cur.notifyMinTurnSeconds,
+                localLlmEnabled = cur.localLlmEnabled,
+                localLlmModelId = cur.localLlmModelId,
+                localLlmBackend = cur.localLlmBackend,
+                localLlmIdleUnloadSec = cur.localLlmIdleUnloadSec,
+                localLlmAutoTitle = cur.localLlmAutoTitle,
+                localLlmPauseLowBattery = cur.localLlmPauseLowBattery,
+                localLlmCustomUrls = cur.localLlmCustomUrls,
             )
         }
     }

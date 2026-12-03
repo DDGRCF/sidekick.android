@@ -607,6 +607,13 @@ private fun extractIntArg(obj: JsonObject?, vararg keys: String): Int? {
     return null
 }
 
+internal fun extractToolTargetSummary(toolName: String, inputJson: String): String {
+    val normName = normalizeToolName(toolName)
+    val kind = classifyToolKind(normName)
+    val obj = parseJsonObject(inputJson)
+    return extractToolTarget(kind, normName, obj, inputJson)
+}
+
 private fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: JsonObject?, rawInput: String): String {
     val candidate = when (kind) {
         ToolActivityKind.COMMAND -> {

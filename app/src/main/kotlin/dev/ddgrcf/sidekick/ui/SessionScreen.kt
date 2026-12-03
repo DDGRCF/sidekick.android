@@ -124,6 +124,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -328,6 +329,7 @@ fun SessionScreen(
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
     pendingResume: Boolean = false,
     resumeCwd: String = "",
+    onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -371,6 +373,8 @@ fun SessionScreen(
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
     val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
+    val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
+    val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
 
     SessionContent(
@@ -459,6 +463,25 @@ fun SessionScreen(
         onHandoverSession = { targetTool, targetSid, note, includeCtx ->
             vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
         },
+        smartTitle = smartTitle,
+        onOpenSummary = if (structuredHistory) {
+            { vm.openCurrentSummary() }
+        } else {
+            null
+        },
+        onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
+    )
+
+    ConversationSummarySheet(
+        visible = summarySheet.visible,
+        tool = tool,
+        fallbackTitle = smartTitle.ifBlank { title },
+        cwd = summarySheet.cwd,
+        state = summarySheet.state,
+        showOpenSessionButton = false,
+        onDismiss = vm::dismissCurrentSummary,
+        onRefreshSummary = vm::refreshCurrentSummary,
+        onOpenSettings = onOpenSettings,
     )
 }
 
@@ -568,6 +591,9 @@ fun SessionContent(
     precomputedAttachments: List<SessionAttachmentEntry>? = null,
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
+    smartTitle: String = "",
+    onOpenSummary: (() -> Unit)? = null,
+    onRegenerateSmartTitle: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
@@ -807,6 +833,8 @@ fun SessionContent(
                     notify("已复制会话 ID")
                 },
                 onRequestStopSession = { confirmStop = true },
+                smartTitle = smartTitle,
+                onOpenSummary = onOpenSummary,
             )
         },
         bottomBar = {
@@ -1081,10 +1109,13 @@ fun SessionContent(
                 SessionTitleDetailsOverlay(
                     visible = showExpandedHeader,
                     title = title,
+                    smartTitle = smartTitle,
                     tool = tool,
                     sessionId = sessionId,
                     connectionState = connectionState,
                     isDemo = isDemo,
+                    onOpenSummary = onOpenSummary,
+                    onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
@@ -1300,6 +1331,8 @@ private fun SessionAdaptiveHeader(
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
     onRequestStopSession: () -> Unit,
+    smartTitle: String = "",
+    onOpenSummary: (() -> Unit)? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -1335,7 +1368,7 @@ private fun SessionAdaptiveHeader(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        text = ToolVisuals.label(tool),
+                        text = smartTitle.ifBlank { ToolVisuals.label(tool) },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
@@ -1405,6 +1438,16 @@ private fun SessionAdaptiveHeader(
                             )
                         }
                         if (structuredHistory) {
+                            if (onOpenSummary != null) {
+                                DropdownMenuItem(
+                                    text = { Text("查看对话概要") },
+                                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenSummary()
+                                    },
+                                )
+                            }
                             if (onOpenAttachments != null) {
                                 DropdownMenuItem(
                                     text = {
@@ -1469,12 +1512,16 @@ private fun SessionAdaptiveHeader(
 private fun SessionTitleDetailsOverlay(
     visible: Boolean,
     title: String,
+    smartTitle: String = "",
     tool: String,
     sessionId: String,
     connectionState: ConnectionState,
     isDemo: Boolean,
+    onOpenSummary: (() -> Unit)? = null,
+    onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val primaryHeading = smartTitle.ifBlank { title }.ifBlank { ToolVisuals.label(tool) }
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(200)) + fadeIn(tween(160)),
@@ -1490,16 +1537,51 @@ private fun SessionTitleDetailsOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = title.ifBlank { ToolVisuals.label(tool) },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = primaryHeading,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 4.dp),
+                        )
+                        if (onOpenSummary != null) {
+                            IconButton(
+                                onClick = onOpenSummary,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = "查看对话概要",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (onRegenerateSmartTitle != null) {
+                            IconButton(
+                                onClick = onRegenerateSmartTitle,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "重新提炼标题",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
                     FlowRow(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

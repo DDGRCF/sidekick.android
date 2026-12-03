@@ -254,6 +254,9 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                                 ),
                             )
                         },
+                        onOpenSettings = {
+                            backStack.add(AppRoute.SettingsRoute)
+                        },
                     )
                 }
             }
@@ -284,6 +287,9 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                                     structuredHistory = targetStructured,
                                 ),
                             )
+                        },
+                        onOpenSettings = {
+                            backStack.add(AppRoute.SettingsRoute)
                         },
                     )
                 }

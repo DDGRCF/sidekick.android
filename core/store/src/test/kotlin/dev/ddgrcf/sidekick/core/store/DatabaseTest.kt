@@ -102,5 +102,24 @@ class DatabaseTest {
             listOf(MessageEntity("b1", "c1", 10L, "ASSISTANT", "[]", 200L, null, sid = "s1")),
         )
         assertEquals(listOf(10L), msgDao.observeMessages("b1", "c1").first().map { it.seq })
+
+        val aiDao = db.sessionAiMetaDao()
+        aiDao.upsert(
+            SessionAiMetaEntity(
+                bridgeId = "b1",
+                sessionKey = "c1",
+                smartTitle = "修复 pi 分页回退",
+                shortDigest = "完成 MessagesPage 接口对齐",
+                summaryMarkdown = "### 主题\n修复 pi 分页回退",
+                touchedFilesCsv = "proc.go,service.go",
+                coveredMsgSeq = 10L,
+                modelId = "minicpm5-2b",
+                updatedMs = 500L,
+            ),
+        )
+        assertEquals("修复 pi 分页回退", aiDao.getOne("b1", "c1")?.smartTitle)
+        assertEquals(1, aiDao.observeByBridge("b1").first().size)
+        aiDao.deleteByBridge("b1")
+        assertEquals(0, aiDao.listByBridge("b1").size)
     }
 }

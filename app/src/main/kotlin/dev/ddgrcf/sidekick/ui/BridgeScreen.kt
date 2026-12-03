@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
@@ -93,6 +94,7 @@ fun BridgeScreen(
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
     onOpenPendingHistory: ((HistoryEntity, Boolean) -> Unit)? = null,
+    onOpenSettings: () -> Unit = {},
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -121,12 +123,16 @@ fun BridgeScreen(
     val error by vm.error.collectAsStateWithLifecycle()
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
     val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
+    val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
+    val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
+    val briefingSheet by vm.briefingSheet.collectAsStateWithLifecycle()
 
     BridgeContent(
         bridgeName = bridgeName,
         sessions = sessions,
         history = history,
         sessionActivities = sessionActivities,
+        aiTitlesByKey = aiTitlesByKey,
         tools = tools,
         workspaces = workspaces,
         loading = loading,
@@ -137,17 +143,28 @@ fun BridgeScreen(
         hiddenHistoryCount = hiddenHistoryCount,
         onBack = onBack,
         onRefresh = { vm.refresh(userInitiated = true) },
+        onOpenBriefing = { vm.openWorkstationBriefing(bridgeName) },
+        onOpenSessionSummary = { s ->
+            val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
+            vm.openSessionSummary(s.sid, s.convId.orEmpty(), s.tool, resolvedTitle, s.cwd)
+        },
+        onOpenHistorySummary = { h ->
+            val resolvedTitle = aiTitlesByKey[h.convId] ?: h.liveSid?.let { aiTitlesByKey[it] } ?: (h.title ?: h.convId)
+            vm.openSessionSummary(h.liveSid ?: h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
+        },
         onClickSession = { s ->
-            onOpenSession(s.sid, s.tool, s.title ?: s.sid, s.convId ?: "", vm.isStructured(s.tool))
+            val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
+            onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
         },
         onClickHistory = { h ->
             if (!h.liveSid.isNullOrBlank()) {
-                onOpenSession(h.liveSid!!, h.tool, h.title ?: h.convId, h.convId, vm.isStructured(h.tool))
+                val resolvedTitle = aiTitlesByKey[h.convId] ?: aiTitlesByKey[h.liveSid] ?: (h.title ?: h.convId)
+                onOpenSession(h.liveSid!!, h.tool, resolvedTitle, h.convId, vm.isStructured(h.tool))
             } else if (onOpenPendingHistory != null) {
                 onOpenPendingHistory(h, vm.isStructured(h.tool))
             } else {
                 vm.startOrResume(h.tool, h.cwd, h.convId) { sid, convId, structured ->
-                    onOpenSession(sid, h.tool, h.title ?: sid, convId, structured)
+                    onOpenSession(sid, h.tool, aiTitlesByKey[convId] ?: h.title ?: sid, convId, structured)
                 }
             }
         },
@@ -159,6 +176,64 @@ fun BridgeScreen(
         onDeleteSession = vm::deleteSession,
         onDeleteHistory = vm::deleteHistory,
         onRestoreHiddenHistory = vm::restoreHiddenHistory,
+    )
+
+    ConversationSummarySheet(
+        visible = summarySheet.visible,
+        tool = summarySheet.tool,
+        fallbackTitle = summarySheet.fallbackTitle,
+        cwd = summarySheet.cwd,
+        state = summarySheet.state,
+        showOpenSessionButton = true,
+        onDismiss = vm::dismissSessionSummary,
+        onRefreshSummary = vm::refreshSessionSummary,
+        onOpenSession = {
+            val liveMatch = sessions.firstOrNull {
+                it.sid == summarySheet.sid || (summarySheet.convId.isNotBlank() && it.convId == summarySheet.convId)
+            }
+            if (liveMatch != null) {
+                val resolvedTitle = liveMatch.convId?.let { aiTitlesByKey[it] }
+                    ?: aiTitlesByKey[liveMatch.sid]
+                    ?: (liveMatch.title ?: liveMatch.sid)
+                onOpenSession(
+                    liveMatch.sid,
+                    liveMatch.tool,
+                    resolvedTitle,
+                    liveMatch.convId.orEmpty(),
+                    vm.isStructured(liveMatch.tool),
+                )
+            } else {
+                val histMatch = history.firstOrNull { it.convId == summarySheet.convId }
+                if (histMatch != null && onOpenPendingHistory != null) {
+                    onOpenPendingHistory(histMatch, vm.isStructured(histMatch.tool))
+                } else {
+                    onOpenSession(
+                        summarySheet.sid,
+                        summarySheet.tool,
+                        summarySheet.state.smartTitle.ifBlank { summarySheet.fallbackTitle },
+                        summarySheet.convId,
+                        vm.isStructured(summarySheet.tool),
+                    )
+                }
+            }
+        },
+        onOpenSettings = onOpenSettings,
+    )
+
+    WorkstationBriefingSheet(
+        visible = briefingSheet.visible,
+        bridgeName = briefingSheet.bridgeName.ifBlank { bridgeName },
+        state = briefingSheet.state,
+        followUpTurns = briefingSheet.followUpTurns,
+        aiTitlesByKey = aiTitlesByKey,
+        onDismiss = vm::dismissWorkstationBriefing,
+        onRegenerate = { vm.openWorkstationBriefing(bridgeName, forceRefresh = true) },
+        onAskFollowUp = vm::askBriefingFollowUp,
+        onOpenSession = { s ->
+            val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
+            onOpenSession(s.sid, s.tool, resolvedTitle, s.convId.orEmpty(), vm.isStructured(s.tool))
+        },
+        onOpenSettings = onOpenSettings,
     )
 }
 
@@ -186,6 +261,10 @@ fun BridgeContent(
     onDeleteSession: (SessionEntity) -> Unit = {},
     onDeleteHistory: (HistoryEntity) -> Unit = {},
     onRestoreHiddenHistory: () -> Unit = {},
+    aiTitlesByKey: Map<String, String> = emptyMap(),
+    onOpenBriefing: (() -> Unit)? = null,
+    onOpenSessionSummary: ((SessionEntity) -> Unit)? = null,
+    onOpenHistorySummary: ((HistoryEntity) -> Unit)? = null,
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
@@ -228,6 +307,20 @@ fun BridgeContent(
                     }
                 },
                 actions = {
+                    if (onOpenBriefing != null && sessions.isNotEmpty()) {
+                        TextButton(
+                            onClick = onOpenBriefing,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("简报")
+                        }
+                    }
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
                     }
@@ -381,6 +474,10 @@ fun BridgeContent(
                                         SessionItemRow(
                                             session = s,
                                             activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
+                                            displayTitle = s.convId?.let { aiTitlesByKey[it] }
+                                                ?: aiTitlesByKey[s.sid]
+                                                ?: (s.title ?: s.sid),
+                                            onOpenSummary = onOpenSessionSummary?.let { cb -> { cb(s) } },
                                         )
                                     }
                                     if (idx < sessions.lastIndex) {
@@ -488,6 +585,10 @@ fun BridgeContent(
                                                     ?: sessions.firstOrNull { it.sid == sid }?.toFallbackActivity()
                                                     ?: SessionLiveActivity(SessionActivityState.IDLE)
                                             },
+                                            displayTitle = aiTitlesByKey[h.convId]
+                                                ?: h.liveSid?.let { aiTitlesByKey[it] }
+                                                ?: (h.title ?: h.convId),
+                                            onOpenSummary = onOpenHistorySummary?.let { cb -> { cb(h) } },
                                         )
                                     }
                                     if (idx < history.lastIndex) {
@@ -541,7 +642,7 @@ fun BridgeContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = s.title ?: s.sid,
+                    text = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -562,6 +663,16 @@ fun BridgeContent(
                         onClickSession(s)
                     },
                 )
+                if (onOpenSessionSummary != null) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.Description,
+                        label = "查看对话概要",
+                        onClick = {
+                            sheetSession = null
+                            onOpenSessionSummary(s)
+                        },
+                    )
+                }
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
                     label = "复制会话 ID",
@@ -603,7 +714,7 @@ fun BridgeContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = h.title ?: h.convId,
+                    text = aiTitlesByKey[h.convId] ?: h.liveSid?.let { aiTitlesByKey[it] } ?: (h.title ?: h.convId),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -624,6 +735,16 @@ fun BridgeContent(
                         onClickHistory(h)
                     },
                 )
+                if (onOpenHistorySummary != null) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.Description,
+                        label = "查看对话概要",
+                        onClick = {
+                            sheetHistory = null
+                            onOpenHistorySummary(h)
+                        },
+                    )
+                }
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
                     label = "复制对话 ID",
@@ -662,6 +783,8 @@ fun BridgeContent(
 private fun SessionItemRow(
     session: SessionEntity,
     activity: SessionLiveActivity,
+    displayTitle: String = session.title ?: session.sid,
+    onOpenSummary: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val needsAttention = session.live && (
@@ -703,7 +826,7 @@ private fun SessionItemRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = session.title ?: session.sid,
+                    text = displayTitle,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -738,7 +861,20 @@ private fun SessionItemRow(
             Spacer(Modifier.width(8.dp))
             if (session.live) {
                 SessionActivityBadge(activity = activity)
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            if (onOpenSummary != null) {
+                IconButton(
+                    onClick = onOpenSummary,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = "查看对话概要",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
@@ -754,14 +890,16 @@ private fun SessionItemRow(
 private fun HistoryItemRow(
     entry: HistoryEntity,
     liveActivity: SessionLiveActivity?,
+    displayTitle: String = entry.title ?: entry.convId,
+    onOpenSummary: (() -> Unit)? = null,
 ) {
     val isDark = SidekickThemeExtras.colors.isDark
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 68.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(start = 16.dp, end = if (onOpenSummary != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ToolIcon(tool = entry.tool, size = 18.dp)
@@ -781,12 +919,26 @@ private fun HistoryItemRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (onOpenSummary != null) {
+                IconButton(
+                    onClick = onOpenSummary,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = "查看对话概要",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
         Text(
-            text = entry.title ?: entry.convId,
+            text = displayTitle,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = if (onOpenSummary != null) 10.dp else 0.dp),
         )
         if (!entry.preview.isNullOrBlank()) {
             Text(
@@ -795,6 +947,7 @@ private fun HistoryItemRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = if (onOpenSummary != null) 10.dp else 0.dp),
             )
         }
     }

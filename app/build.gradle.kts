@@ -120,6 +120,7 @@ dependencies {
     implementation(project(":core:ansi"))
     implementation(project(":core:store"))
     implementation(project(":core:relay"))
+    implementation(project(":core:llm"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

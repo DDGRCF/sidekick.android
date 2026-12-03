@@ -54,3 +54,16 @@ data class HistoryEntity(
     val updatedMs: Long,
     val liveSid: String?,
 )
+
+@Entity(tableName = "session_ai_meta", primaryKeys = ["bridgeId", "sessionKey"])
+data class SessionAiMetaEntity(
+    val bridgeId: String,
+    val sessionKey: String,
+    val smartTitle: String = "",
+    val shortDigest: String = "",
+    val summaryMarkdown: String = "",
+    val touchedFilesCsv: String = "",
+    val coveredMsgSeq: Long = 0L,
+    val modelId: String = "",
+    val updatedMs: Long = 0L,
+)
