@@ -421,19 +421,41 @@ class LocalAiCoordinator @Inject constructor(
                     modelId = prefs.localLlmModelId,
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                    systemPrompt = "你是一个会话标题提炼器。只输出一个 8 到 16 个字的中文短标题，概括用户当前在做什么，不要引号、不要句号、不要编号。",
-                    userPrompt = "请为以下 $tool 对话生成 1 个简短中文标题：\n\n$promptBody",
+                    systemPrompt = TranscriptCompactor.TITLE_SYSTEM_PROMPT,
+                    userPrompt = TranscriptCompactor.buildTitleUserPrompt(promptBody),
                     priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
                     temperature = 0.2,
-                    maxOutputTokens = 48,
+                    maxOutputTokens = 64,
                 )
-                val title = TranscriptCompactor.sanitizeSmartTitle(res.text)
-                if (title.isBlank()) return@launch
+                var title = TranscriptCompactor.sanitizeSmartTitle(res.text)
+                if (!TranscriptCompactor.isUsableSmartTitle(title)) {
+                    // A 1.7B~2B model sometimes answers with a sentence; one stricter pass is cheap
+                    // compared with showing a clipped half-sentence for the rest of the session.
+                    val retry = runCatching {
+                        engine.generateStreaming(
+                            modelId = prefs.localLlmModelId,
+                            backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
+                            idleUnloadSec = prefs.localLlmIdleUnloadSec,
+                            systemPrompt = TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT,
+                            userPrompt = TranscriptCompactor.buildTitleUserPrompt(promptBody),
+                            priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
+                            temperature = 0.1,
+                            maxOutputTokens = 32,
+                        )
+                    }.getOrNull()
+                    title = retry?.let { TranscriptCompactor.sanitizeSmartTitle(it.text) }.orEmpty()
+                }
+                // Keep the previous title rather than persisting something unusable.
+                if (!TranscriptCompactor.isUsableSmartTitle(title)) return@launch
                 val cur = db.sessionAiMetaDao().getOne(bridgeId, key) ?: SessionAiMetaEntity(bridgeId = bridgeId, sessionKey = key)
                 db.sessionAiMetaDao().upsert(
                     cur.copy(
                         smartTitle = title,
-                        coveredMsgSeq = if (cur.coveredMsgSeq > 0L) cur.coveredMsgSeq else latestSeq,
+                        // Advance the shared coverage cursor like the summary path does: leaving it
+                        // pinned to the first title made the refresh gate depend on whether a
+                        // summary happened to run (title frozen after one) or not (title recomputed
+                        // on every 6th message).
+                        coveredMsgSeq = latestSeq,
                         modelId = res.modelId,
                         updatedMs = System.currentTimeMillis(),
                     ),
@@ -553,8 +575,8 @@ class LocalAiCoordinator @Inject constructor(
                 }
 
                 val derivedTitle = existing?.smartTitle?.takeIf { it.isNotBlank() }
-                    ?: extractThemeTitle(res.text)
-                    ?: TranscriptCompactor.compactForTitle(compact).lineSequence().firstOrNull().orEmpty().take(18)
+                    ?: extractThemeTitle(res.text).takeIf { TranscriptCompactor.isUsableSmartTitle(it) }
+                    ?: firstUserGoal(compact)
                 val shortDigest = extractShortDigest(res.text)
                 val nowMs = System.currentTimeMillis()
 
@@ -928,19 +950,14 @@ class LocalAiCoordinator @Inject constructor(
 
                 send(FollowUpStreamState(running = true))
 
-                // Micro-compaction for multi-turn follow-up: briefing + last 2 QA pairs + new question.
-                val contextPrompt = buildString {
-                    append("## 当前工作站简报\n").append(briefingMarkdown.take(1800)).append("\n\n")
-                    if (priorTurns.isNotEmpty()) {
-                        append("## 之前追问记录\n")
-                        priorTurns.takeLast(2).forEach { (q, a) ->
-                            append("用户: ").append(q.take(180)).append('\n')
-                            append("助手: ").append(a.take(360)).append('\n')
-                        }
-                        append('\n')
-                    }
-                    append("## 当前问题\n").append(question.trim())
-                }
+                // Micro-compaction for multi-turn follow-up: capped question + budget-packed
+                // prior turns around the current briefing (see TranscriptCompactor.buildFollowUpPrompt).
+                val built = TranscriptCompactor.buildFollowUpPrompt(
+                    briefingMarkdown = briefingMarkdown,
+                    priorTurns = priorTurns,
+                    question = question,
+                )
+                val contextPrompt = built.userPrompt
 
                 val deltaThrottle = DeltaThrottle()
                 val res = engine.generateStreaming(
@@ -983,6 +1000,16 @@ class LocalAiCoordinator @Inject constructor(
                 send(FollowUpStreamState(toolLogs = finalLogs, error = t.message ?: "追问推理失败"))
             }
         }
+    }
+
+    private fun firstUserGoal(messages: List<CompactMessage>): String {
+        val goal = messages.firstOrNull { it.isUser }
+            ?.textParts
+            ?.joinToString(" ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            .orEmpty()
+        return TranscriptCompactor.sanitizeSmartTitle(goal)
     }
 
     private fun extractThemeTitle(summaryMd: String): String {

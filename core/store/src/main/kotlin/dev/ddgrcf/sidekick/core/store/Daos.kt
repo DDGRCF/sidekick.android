@@ -58,9 +58,28 @@ interface MessageDao {
      * Local history for a session whose provider conversation id is not known yet. The screen
      * shows these messages immediately instead of waiting for the bridge round trip that resolves
      * the conversation.
+     *
+     * Only ONE conversation is returned. A session that was rebound to a new conversation can hold
+     * rows under two conversation ids at once, and each conversation numbers its own `seq` from 1,
+     * so reading the whole sid partition interleaved two numbering spaces and rendered two
+     * transcripts shuffled into each other. The newest conversation wins; [convIdsForSid] reports
+     * the overlap so the rebind that removes it can be verified.
      */
-    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid ORDER BY seq ASC")
+    @Query(
+        "SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid AND convId = (" +
+            "SELECT convId FROM messages WHERE bridgeId = :bridgeId AND sid = :sid " +
+            "GROUP BY convId ORDER BY MAX(createdMs) DESC, MAX(seq) DESC LIMIT 1" +
+            ") ORDER BY seq ASC",
+    )
     fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>>
+
+    /** Conversation ids that hold rows for one session. More than one means an unfinished rebind. */
+    @Query("SELECT DISTINCT convId FROM messages WHERE bridgeId = :bridgeId AND sid = :sid")
+    suspend fun convIdsForSid(bridgeId: String, sid: String): List<String>
+
+    /** Session ids that hold rows for one conversation. More than one means cross-talk or a stale cache. */
+    @Query("SELECT DISTINCT sid FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND sid != ''")
+    suspend fun sidsForConv(bridgeId: String, convId: String): List<String>
 
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid AND convId = :fromConvId ORDER BY seq ASC")
     suspend fun listBySidAndConv(bridgeId: String, sid: String, fromConvId: String): List<MessageEntity>

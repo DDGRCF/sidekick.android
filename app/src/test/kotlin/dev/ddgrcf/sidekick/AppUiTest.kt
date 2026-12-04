@@ -963,7 +963,12 @@ class AppUiTest {
             }
         }
         composeRule.onNodeWithText("Explain streaming draft").assertIsDisplayed()
-        composeRule.onNodeWithText("gpt-5.1-codex").assertIsDisplayed()
+        // A draft with no token must not paint a model header over an empty body: that empty shell
+        // was indistinguishable from a hung turn. The wait is shown as one quiet placeholder line.
+        composeRule.onNodeWithText("gpt-5.1-codex").assertDoesNotExist()
+        composeRule.onNodeWithTag("awaiting_model_line").assertIsDisplayed()
+        composeRule.onNodeWithText("等待模型响应", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("正在连接模型", substring = true).assertIsDisplayed()
         // Synthetic thinking label removed: the loading spinner alone covers activity.
         composeRule.onNodeWithText("思考中…").assertDoesNotExist()
     }

@@ -66,11 +66,184 @@ class TranscriptCompactorTest {
     }
 
     @Test
+    fun compactForTitleDropsToolTraceAndKeepsUserIntent() {
+        val msgs = listOf(
+            CompactMessage(seq = 1, role = "ROLE_USER", textParts = listOf("排查状态栏通知图标不更新")),
+            CompactMessage(
+                seq = 2,
+                role = "ROLE_ASSISTANT",
+                textParts = listOf("已确认资源 ID 正确"),
+                toolCalls = listOf("edit_file" to "app/src/main/res/drawable/ic_stat_sidekick.xml"),
+                toolErrors = listOf("INSTALL_FAILED_UPDATE_INCOMPATIBLE"),
+            ),
+            CompactMessage(seq = 3, role = "ROLE_USER", textParts = listOf("先别管这个，改标题生成")),
+        )
+        val prompt = TranscriptCompactor.compactForTitle(msgs)
+        assertFalse(prompt.contains("[操作:"))
+        assertFalse(prompt.contains("[报错:"))
+        assertFalse(prompt.contains("ic_stat_sidekick.xml"))
+        assertTrue(prompt.contains("排查状态栏通知图标不更新"))
+        assertTrue(prompt.contains("改标题生成"))
+        assertTrue(prompt.contains("已确认资源 ID 正确"))
+    }
+
+    @Test
+    fun compactForTitleKeepsFirstGoalWhenRecentUsersRepeatIt() {
+        val msgs = listOf(
+            CompactMessage(seq = 1, role = "ROLE_USER", textParts = listOf("优化标题质量")),
+            CompactMessage(seq = 2, role = "ROLE_ASSISTANT", textParts = listOf("收到")),
+            CompactMessage(seq = 3, role = "ROLE_USER", textParts = listOf("优化标题质量")),
+        )
+        val prompt = TranscriptCompactor.compactForTitle(msgs)
+        assertEquals(1, prompt.lines().count { it.contains("优化标题质量") })
+    }
+
+    @Test
     fun sanitizeSmartTitleRemovesFormattingAndLimitsLength() {
         assertEquals("修复 pi 分页回退", TranscriptCompactor.sanitizeSmartTitle("标题：「修复 pi 分页回退。」\n其它说明"))
         val clipped = TranscriptCompactor.sanitizeSmartTitle("1. 全面优化手机端长对话滚动渲染帧率与通知交互体验", maxChars = 16)
         assertTrue(clipped.length <= 16)
         assertFalse(clipped.startsWith("1."))
+    }
+
+    @Test
+    fun sanitizeSmartTitleStripsThinkBlocksAndSentenceOpeners() {
+        assertEquals(
+            "修复聊天翻页回退",
+            TranscriptCompactor.sanitizeSmartTitle("<think>先看用户目标</think>\n修复聊天翻页回退"),
+        )
+        assertEquals("", TranscriptCompactor.sanitizeSmartTitle("<think>还在想就被截断了"))
+        assertEquals(
+            "优化手机端滚动渲染帧率",
+            TranscriptCompactor.sanitizeSmartTitle("用户正在：优化手机端滚动渲染帧率"),
+        )
+    }
+
+    @Test
+    fun sanitizeSmartTitleClipsAtConnectiveInsteadOfMidPhrase() {
+        val out = TranscriptCompactor.sanitizeSmartTitle("优化手机端长对话滚动渲染帧率与通知交互体验")
+        assertEquals("优化手机端长对话滚动渲染帧率", out)
+        assertTrue(out.length <= TranscriptCompactor.SMART_TITLE_MAX_CHARS)
+    }
+
+    @Test
+    fun isUsableSmartTitleRejectsProseAndStubs() {
+        assertTrue(TranscriptCompactor.isUsableSmartTitle("修复聊天翻页回退"))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle(""))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle("修"))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle("用户正在优化手机端长对话滚动渲染帧率"))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle("优化渲染，然后重测"))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle("标题生成优化，但需要重试一次并且限制长度"))
+    }
+
+    @Test
+    fun titlePromptCarriesFewShotRules() {
+        val prompt = TranscriptCompactor.buildTitleUserPrompt("用户: 修复聊天翻页回退")
+        assertTrue(prompt.contains("用户: 修复聊天翻页回退"))
+        assertTrue(prompt.contains("只输出标题"))
+        assertTrue(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("4 到 12 个字"))
+        assertTrue(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("标题：修复聊天翻页回退"))
+        assertTrue(TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT.contains("4 到 10 个字"))
+    }
+
+    @Test
+    fun compactForTitleDropsOpeningTurnOnceSessionMovesOn() {
+        val msgs = listOf(
+            CompactMessage(seq = 1, role = "ROLE_USER", textParts = listOf("初始化项目骨架")),
+            CompactMessage(seq = 2, role = "ROLE_ASSISTANT", textParts = listOf("已创建模块")),
+            CompactMessage(seq = 3, role = "ROLE_USER", textParts = listOf("接入端侧模型")),
+            CompactMessage(seq = 4, role = "ROLE_ASSISTANT", textParts = listOf("已接入")),
+            CompactMessage(seq = 5, role = "ROLE_USER", textParts = listOf("标题总是跑偏")),
+            CompactMessage(seq = 6, role = "ROLE_USER", textParts = listOf("改成按最近几轮生成")),
+            CompactMessage(seq = 7, role = "ROLE_USER", textParts = listOf("再把日志噪声过滤掉")),
+        )
+        val prompt = TranscriptCompactor.compactForTitle(msgs)
+        assertFalse(prompt.contains("初始化项目骨架"))
+        assertTrue(prompt.contains("标题总是跑偏"))
+        assertTrue(prompt.contains("改成按最近几轮生成"))
+        assertTrue(prompt.contains("再把日志噪声过滤掉"))
+    }
+
+    @Test
+    fun extractUserIntentDropsLogsPathsAndCodePlaceholders() {
+        val raw = """
+            排查一下标题为什么不对
+            [代码片段 12行: fun main() { println("hi") }]
+            at dev.ddgrcf.sidekick.data.LocalAiCoordinator.requestSmartTitleAsync(LocalAiCoordinator.kt:385)
+            Caused by: java.lang.IllegalStateException: boom
+            app/server/internal/runtime/proc.go
+            2026-11-23T10:12:33 ERROR title failed
+        """.trimIndent()
+        val intent = TranscriptCompactor.extractUserIntent(raw, 200)
+        assertTrue(intent.contains("排查一下标题为什么不对"))
+        assertFalse(intent.contains("LocalAiCoordinator"))
+        assertFalse(intent.contains("IllegalStateException"))
+        assertFalse(intent.contains("proc.go"))
+        assertFalse(intent.contains("ERROR title failed"))
+        assertFalse(intent.contains("代码片段"))
+    }
+
+    @Test
+    fun extractUserIntentKeepsNonChineseTurn() {
+        val intent = TranscriptCompactor.extractUserIntent("fix the flaky title retry", 200)
+        assertTrue(intent.contains("fix the flaky title retry"))
+    }
+
+    @Test
+    fun buildFollowUpPromptCapsQuestionAndKeepsBriefing() {
+        val huge = "为什么".repeat(2000)
+        val out = TranscriptCompactor.buildFollowUpPrompt(
+            briefingMarkdown = "### 进行中\n- [s-1] 正在部署",
+            priorTurns = emptyList(),
+            question = huge,
+        )
+        assertTrue(out.truncatedQuestion)
+        assertTrue(out.userPrompt.length <= TranscriptCompactor.FOLLOW_UP_CONTEXT_MAX_CHARS)
+        assertTrue(out.userPrompt.contains("当前工作站简报"))
+        assertTrue(out.userPrompt.contains("正在部署"))
+        assertTrue(out.userPrompt.contains("当前问题"))
+    }
+
+    @Test
+    fun buildFollowUpPromptPacksAllShortTurnsWhenTheyFit() {
+        val turns = (1..6).map { "问题$it" to "回答$it" }
+        val out = TranscriptCompactor.buildFollowUpPrompt(
+            briefingMarkdown = "### 进行中",
+            priorTurns = turns,
+            question = "现在呢",
+        )
+        assertTrue(out.userPrompt.length <= TranscriptCompactor.FOLLOW_UP_CONTEXT_MAX_CHARS)
+        assertTrue(out.userPrompt.contains("回答1"))
+        assertTrue(out.userPrompt.contains("回答6"))
+        assertEquals(0, out.droppedTurns)
+    }
+
+    @Test
+    fun buildFollowUpPromptDropsOldestTurnsWhenBudgetOverflows() {
+        val turns = (1..6).map { "问题$it" to "答".repeat(400) + "$it" }
+        val out = TranscriptCompactor.buildFollowUpPrompt(
+            briefingMarkdown = "### 进行中",
+            priorTurns = turns,
+            question = "追问".repeat(300),
+        )
+        assertTrue(out.userPrompt.length <= TranscriptCompactor.FOLLOW_UP_CONTEXT_MAX_CHARS)
+        assertTrue(out.userPrompt.contains("问题6"))
+        assertTrue(out.userPrompt.contains("问题5"))
+        assertFalse(out.userPrompt.contains("问题1\n"))
+        assertTrue(out.droppedTurns > 0)
+    }
+
+    @Test
+    fun buildFollowUpPromptKeepsAtLeastOnePriorTurnUnderTightBudget() {
+        val out = TranscriptCompactor.buildFollowUpPrompt(
+            briefingMarkdown = "长简报".repeat(400),
+            priorTurns = listOf("上一问" to "上一答"),
+            question = "继续",
+            maxChars = 1200,
+        )
+        assertTrue(out.userPrompt.length <= 1200)
+        assertTrue(out.userPrompt.contains("上一问"))
+        assertTrue(out.userPrompt.contains("上一答"))
     }
 
     @Test

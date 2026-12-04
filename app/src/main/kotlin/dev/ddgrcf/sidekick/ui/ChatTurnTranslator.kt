@@ -2,12 +2,14 @@ package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.util.ChatTrace
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.util.Collections
 import java.util.IdentityHashMap
 
 enum class ToolActivityKind {
@@ -38,6 +40,9 @@ data class TranslatedToolActivity(
     // execution pulse ("running for 45s"). 0 when unknown.
     val startedMs: Long = 0,
     val endedMs: Long = 0,
+    // True for a tool result whose ToolCall lived in another turn. Those are re-attached to
+    // their call by stitchToolResultsAcrossTurns instead of rendering as a detached card.
+    val orphanResult: Boolean = false,
 )
 
 data class ChatQuestionOption(
@@ -82,14 +87,31 @@ data class SessionAttachmentEntry(
 sealed interface ChatTurn {
     val key: String
 
+    /**
+     * Protocol seq of the first record in this turn. The chat list anchors optimistic prompts on
+     * it: anything the bridge emits with a larger seq belongs below that prompt, even if it is the
+     * tail of the turn the user just interjected into.
+     */
+    val seq: Long
+
+    /**
+     * Protocol seq of the last record folded into this turn. An assistant turn keeps its first
+     * seq while the agent streams more steps into it, so anchoring an interjected prompt on [seq]
+     * alone leaves it stranded below the very work it triggered.
+     */
+    val lastSeq: Long get() = seq
+
     data class User(
         override val key: String,
+        override val seq: Long,
         val textParts: List<UiPart.Text>,
         val mediaParts: List<UiPart.Media>,
+        override val lastSeq: Long = seq,
     ) : ChatTurn
 
     data class Assistant(
         override val key: String,
+        override val seq: Long,
         val model: String?,
         val thinkingBlocks: List<String>,
         val activities: List<TranslatedToolActivity>,
@@ -97,6 +119,7 @@ sealed interface ChatTurn {
         val questions: List<ChatQuestionPrompt> = emptyList(),
         val textBlocks: List<String>,
         val mediaParts: List<UiPart.Media>,
+        override val lastSeq: Long = seq,
     ) : ChatTurn
 }
 
@@ -136,6 +159,7 @@ fun groupMessagesIntoChatTurns(
     val turns = mutableListOf<ChatTurn>()
 
     var pendingStartSeq: Long? = null
+    var pendingLastSeq: Long = 0L
     var pendingModel: String? = null
     val pendingThinking = mutableListOf<String>()
     val pendingCalls = mutableListOf<UiPart.ToolCall>()
@@ -151,7 +175,7 @@ fun groupMessagesIntoChatTurns(
     // ("thinking" -> text, "text" -> text, "call" -> ToolCall)
     val rawOrder = mutableListOf<Any>()
 
-    fun flushAssistant(isFinalTurn: Boolean) {
+    fun flushAssistant() {
         val startSeq = pendingStartSeq ?: return
         val activities = mutableListOf<TranslatedToolActivity>()
         val questions = mutableListOf<ChatQuestionPrompt>()
@@ -180,9 +204,13 @@ fun groupMessagesIntoChatTurns(
                 questions += extractedQuestions
                 questionsByCall[call] = extractedQuestions
             } else {
+                // Only content that followed this call *inside its own turn* proves the call is
+                // done. A user prompt that splits the turn proves nothing: the agent keeps working
+                // after an interjection, so treating a split turn as "over" used to freeze a still
+                // running step into a fake "完成" card above the user's new message.
                 val hasLaterTextOrThinking = hasLaterTextOrThinkingByCall[call] == true
                 val hasLaterToolCall = hasLaterToolCallByCall[call] == true
-                val superseded = !isFinalTurn || hasLaterTextOrThinking || (res != null && hasLaterToolCall)
+                val superseded = hasLaterTextOrThinking || (res != null && hasLaterToolCall)
                 val translated = translateToolActivity(
                     call,
                     res,
@@ -247,8 +275,15 @@ fun groupMessagesIntoChatTurns(
             finalTexts.isNotEmpty() ||
             pendingMedia.isNotEmpty()
         if (hasContent) {
+            ChatTrace.d(
+                "turn.flush",
+                "assistant turn key=asst-$startSeq seq=$startSeq model=$pendingModel " +
+                    "thinking=${pendingThinking.size} calls=${pendingCalls.size} results=${pendingResultsById.size} " +
+                    "orphans=${orphanResults.size} timeline=${timeline.size} texts=${finalTexts.size}",
+            )
             turns += ChatTurn.Assistant(
                 key = "asst-$startSeq",
+                seq = startSeq,
                 model = pendingModel,
                 thinkingBlocks = pendingThinking.toList(),
                 activities = activities,
@@ -256,9 +291,11 @@ fun groupMessagesIntoChatTurns(
                 questions = questions,
                 textBlocks = finalTexts,
                 mediaParts = pendingMedia.toList(),
+                lastSeq = maxOf(startSeq, pendingLastSeq),
             )
         }
         pendingStartSeq = null
+        pendingLastSeq = 0L
         pendingModel = null
         pendingThinking.clear()
         pendingCalls.clear()
@@ -292,6 +329,7 @@ fun groupMessagesIntoChatTurns(
             val media = parts.filterIsInstance<UiPart.Media>()
             if (toolResults.isNotEmpty() && cleanedTexts.isEmpty() && media.isEmpty()) {
                 if (pendingStartSeq == null) pendingStartSeq = msg.seq
+                pendingLastSeq = maxOf(pendingLastSeq, msg.seq)
                 for (tr in toolResults) {
                     if (tr.callId.isNotBlank()) {
                         pendingResultsById[tr.callId] = tr
@@ -305,9 +343,14 @@ fun groupMessagesIntoChatTurns(
             if (cleanedTexts.isEmpty() && media.isEmpty()) {
                 continue
             }
-            flushAssistant(isFinalTurn = false)
+            flushAssistant()
+            ChatTrace.d(
+                "turn.user",
+                "user turn key=user-${msg.seq} seq=${msg.seq} texts=${cleanedTexts.size} media=${media.size}",
+            )
             turns += ChatTurn.User(
                 key = "user-${msg.seq}",
+                seq = msg.seq,
                 textParts = cleanedTexts,
                 mediaParts = media,
             )
@@ -317,6 +360,7 @@ fun groupMessagesIntoChatTurns(
         if (pendingStartSeq == null) {
             pendingStartSeq = msg.seq
         }
+        pendingLastSeq = maxOf(pendingLastSeq, msg.seq)
         if (!msg.model.isNullOrBlank()) {
             pendingModel = msg.model
         }
@@ -356,8 +400,81 @@ fun groupMessagesIntoChatTurns(
             }
         }
     }
-    flushAssistant(isFinalTurn = true)
-    return turns
+    flushAssistant()
+    return stitchToolResultsAcrossTurns(turns)
+}
+
+private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> {
+    if (turns.size < 2) return turns
+
+    class Slot(val turnIndex: Int, val activityIndex: Int, val activity: TranslatedToolActivity)
+
+    val owners = HashMap<String, Slot>()
+    val duplicateCallIds = HashSet<String>()
+    for ((ti, turn) in turns.withIndex()) {
+        if (turn !is ChatTurn.Assistant) continue
+        for ((ai, a) in turn.activities.withIndex()) {
+            if (a.callId.isBlank() || a.orphanResult) continue
+            if (owners.containsKey(a.callId)) {
+                // Two live calls share an id. Attaching a late result to "the first owner" pins it
+                // to the wrong call and the work log shows one tool finishing inside another's
+                // card. Leave both cards alone instead.
+                duplicateCallIds += a.callId
+                continue
+            }
+            owners[a.callId] = Slot(ti, ai, a)
+        }
+    }
+    if (duplicateCallIds.isNotEmpty()) {
+        ChatTrace.w("turn.stitch", "duplicate callIds across turns: $duplicateCallIds — skipping stitch for them")
+        duplicateCallIds.forEach { owners.remove(it) }
+    }
+    if (owners.isEmpty()) return turns
+
+    val replaced = IdentityHashMap<TranslatedToolActivity, TranslatedToolActivity>()
+    val dropped: MutableSet<TranslatedToolActivity> =
+        Collections.newSetFromMap(IdentityHashMap<TranslatedToolActivity, Boolean>())
+
+    for ((ti, turn) in turns.withIndex()) {
+        if (turn !is ChatTurn.Assistant) continue
+        for (a in turn.activities) {
+            if (!a.orphanResult || a.callId.isBlank() || a in dropped) continue
+            val owner = owners[a.callId] ?: continue
+            if (owner.turnIndex >= ti || owner.activity in replaced) continue
+            dropped += a
+            replaced[owner.activity] = owner.activity.copy(
+                statusLabel = a.statusLabel,
+                isRunning = false,
+                isError = owner.activity.isError || a.isError,
+                detailOutput = a.detailOutput,
+                endedMs = if (a.endedMs > 0) a.endedMs else owner.activity.endedMs,
+            )
+        }
+    }
+    if (replaced.isEmpty()) return turns
+
+    fun patch(a: TranslatedToolActivity): TranslatedToolActivity = replaced[a] ?: a
+
+    return turns.mapNotNull { turn ->
+        if (turn !is ChatTurn.Assistant) return@mapNotNull turn
+        val patched = turn.copy(
+            activities = turn.activities.filterNot { it in dropped }.map(::patch),
+            timeline = turn.timeline
+                .filterNot { it is TurnWorkStep.Activity && it.activity in dropped }
+                .map { step ->
+                    if (step is TurnWorkStep.Activity) TurnWorkStep.Activity(patch(step.activity)) else step
+                },
+        )
+        // A turn that existed only to carry the detached result is empty now; dropping it keeps the
+        // transcript from showing a blank assistant bubble between the prompt and the real answer.
+        val isEmpty = patched.activities.isEmpty() &&
+            patched.timeline.isEmpty() &&
+            patched.textBlocks.isEmpty() &&
+            patched.thinkingBlocks.isEmpty() &&
+            patched.mediaParts.isEmpty() &&
+            patched.questions.isEmpty()
+        if (isEmpty) null else patched
+    }
 }
 
 private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
@@ -544,6 +661,7 @@ private fun translateOrphanToolResult(res: UiPart.ToolResult): TranslatedToolAct
     return TranslatedToolActivity(
         callId = res.callId,
         kind = ToolActivityKind.OTHER,
+        orphanResult = true,
         verb = if (res.isError) "执行出错" else "工具输出",
         target = firstLine.take(64),
         statusLabel = if (res.isError) "失败" else "完成",

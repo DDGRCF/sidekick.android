@@ -18,7 +18,7 @@ class ProtocolTest {
     @Test
     fun frameRoundTripAndVersionGuard() {
         val frame = Frame(
-            version = ProtocolVersion.PROTOCOL_VERSION_1,
+            version = ProtocolVersion.PROTOCOL_VERSION_2,
             id = 42L,
             hello = Hello(agent = "sidekick-android/0.1.0", capabilities = listOf("terminal")),
         )
@@ -27,9 +27,11 @@ class ProtocolTest {
         assertEquals(42L, decoded.id)
         assertEquals("sidekick-android/0.1.0", decoded.hello?.agent)
 
-        // Unknown / unspecified version returns null.
+        // Unknown / unspecified / V1 all return null: V1 peers cannot stamp chat
+        // identity, and there is no unsequenced fallback.
         val badVersion = frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_UNSPECIFIED).encode()
         assertNull(FrameCodec.decode(badVersion))
+        assertNull(FrameCodec.decode(frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_1).encode()))
         assertNull(FrameCodec.decode(byteArrayOf(0xFF.toByte())))
     }
 
@@ -72,7 +74,7 @@ class ProtocolTest {
         lateinit var client: RpcClient
         client = RpcClient(timeoutMs = 5_000L) { req ->
             launch {
-                client.onFrame(Frame(version = ProtocolVersion.PROTOCOL_VERSION_1, reply_to = req.id, ack = Ack()))
+                client.onFrame(Frame(version = ProtocolVersion.PROTOCOL_VERSION_2, reply_to = req.id, ack = Ack()))
             }
         }
         val resp = client.request { id -> Frame(id = id, hello = Hello(agent = "test")) }
@@ -98,7 +100,7 @@ class ProtocolTest {
             launch {
                 rpcErrClient.onFrame(
                     Frame(
-                        version = ProtocolVersion.PROTOCOL_VERSION_1,
+                        version = ProtocolVersion.PROTOCOL_VERSION_2,
                         reply_to = req.id,
                         error = Error(code = ErrorCode.ERROR_CODE_FORBIDDEN, message = "nope"),
                     ),

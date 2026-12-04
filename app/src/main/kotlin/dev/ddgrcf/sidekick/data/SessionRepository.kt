@@ -51,6 +51,7 @@ import dev.ddgrcf.sidekick.proto.v1.UploadMediaRequest
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
+import dev.ddgrcf.sidekick.util.ChatTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -110,6 +111,9 @@ sealed interface UiPart {
         val sha256Hex: String = "",
     ) : UiPart
 }
+
+/** Capability both ends must announce for chat identity fields to be mandatory. */
+const val CHAT_IDENTITY_CAP = "chat_identity_v2"
 
 @Singleton
 class SessionRepository @Inject constructor(
@@ -183,11 +187,30 @@ class SessionRepository @Inject constructor(
 
     suspend fun hello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>> {
         val resp = socketManager.request(bridgeId) { id ->
-            Frame(id = id, hello = Hello(agent = "sidekick-android/0.1.0", capabilities = listOf("terminal", "history")))
+            Frame(
+                id = id,
+                hello = Hello(
+                    agent = "sidekick-android/0.1.0",
+                    capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP),
+                ),
+            )
         }
         val h = resp.hello
-        val result = (h?.tools ?: emptyList()) to (h?.workspaces ?: emptyList())
+            ?: throw IllegalStateException("桥未返回 Hello，无法确认协议能力")
+        // No fallback: without chat identity (conversation id, turn id, draft
+        // revision, event seq) a transcript silently mixes conversations, so an
+        // older bridge is refused here instead of being served half-correctly.
+        if (CHAT_IDENTITY_CAP !in h.capabilities) {
+            ChatTrace.e(
+                "hello",
+                "bridge=${bridgeId.take(8)} does not announce $CHAT_IDENTITY_CAP " +
+                    "(agent='${h.agent}' caps=${h.capabilities})",
+            )
+            throw IllegalStateException("桥版本过旧：不支持 $CHAT_IDENTITY_CAP，请升级 sidekick-bridge")
+        }
+        val result = (h.tools ?: emptyList()) to (h.workspaces ?: emptyList())
         helloCache[bridgeId] = result
+        ChatTrace.i("hello", "bridge=${bridgeId.take(8)} agent='${h.agent}' caps=${h.capabilities}")
         return result
     }
 
@@ -232,10 +255,31 @@ class SessionRepository @Inject constructor(
     fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>> =
         db.messageDao().observeMessagesBySid(bridgeId, sid)
 
+    /** Conversation ids currently holding rows for one session (>1 means an unfinished rebind). */
+    suspend fun convIdsForSid(bridgeId: String, sid: String): List<String> =
+        db.messageDao().convIdsForSid(bridgeId, sid)
+
+    /** Session ids currently holding rows for one conversation (>1 means cross-talk or stale cache). */
+    suspend fun sidsForConv(bridgeId: String, convId: String): List<String> =
+        db.messageDao().sidsForConv(bridgeId, convId)
+
     /** Re-home cached rows after the provider conversation id becomes known. */
     suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String) {
         if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
+        val before = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
         db.messageDao().rebindConversation(bridgeId, sid, fromConvId, toConvId)
+        val after = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
+        ChatTrace.i(
+            "repo.rebind",
+            "bridge=${bridgeId.take(8)} sid=$sid from=$fromConvId to=$toConvId convsBefore=$before convsAfter=$after",
+        )
+        if (after.size > 1) {
+            ChatTrace.w(
+                "repo.rebind",
+                "sid=$sid still spans ${after.size} conversations after rebind: $after — rows under a " +
+                    "conversation this session no longer owns will not be shown",
+            )
+        }
     }
 
     /**
@@ -284,7 +328,16 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        val body = resp.messages ?: return false
+        val body = resp.messages ?: run {
+            ChatTrace.w("repo.fetch", "bridge=${bridgeId.take(8)} conv=$convId sid=$sid: empty GetMessages response")
+            return false
+        }
+        ChatTrace.i(
+            "repo.fetch",
+            "bridge=${bridgeId.take(8)} conv=$convId sid=$sid cachedMax=$cachedMax tailPage=$tailPage " +
+                "after=$after reset=${body.reset} hasMore=${body.has_more} got=${body.messages.size} " +
+                "seqRange=${body.messages.minOfOrNull { it.seq }}..${body.messages.maxOfOrNull { it.seq }}",
+        )
         var wasReset = false
         if (body.reset) {
             val full = socketManager.request(bridgeId) { id ->
@@ -292,6 +345,11 @@ class SessionRepository @Inject constructor(
             }.messages
             if (full != null) {
                 db.messageDao().replaceMessages(bridgeId, convId, full.messages.map { it.toEntity(bridgeId, convId, sid) })
+                ChatTrace.i(
+                    "repo.fetch",
+                    "conv=$convId reset path: replaced with ${full.messages.size} rows " +
+                        "seqRange=${full.messages.minOfOrNull { it.seq }}..${full.messages.maxOfOrNull { it.seq }}",
+                )
             } else {
                 db.messageDao().resetMessages(bridgeId, convId)
             }
@@ -316,6 +374,12 @@ class SessionRepository @Inject constructor(
                     // Clear potentially stale mid-history segment in one transaction so
                     // minSeq reflects the newest contiguous window without empty-list flicker.
                     db.messageDao().replaceMessages(bridgeId, convId, tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
+                    ChatTrace.i(
+                        "repo.fetch",
+                        "conv=$convId catch-up jump: replaced with ${tailMsgs.size} tail rows " +
+                            "seqRange=${tailMsgs.minOf { it.seq }}..${tailMsgs.maxOf { it.seq }} " +
+                            "(older pages loaded earlier are dropped by this replace)",
+                    )
                     wasReset = true
                 }
             }
@@ -345,24 +409,53 @@ class SessionRepository @Inject constructor(
             )
         }
         val body = resp.messages ?: return false
-        if (body.messages.isEmpty()) return false
+        if (body.messages.isEmpty()) {
+            ChatTrace.d("repo.older", "conv=$convId before=$oldest: no older page")
+            return false
+        }
         db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
+        ChatTrace.i(
+            "repo.older",
+            "conv=$convId before=$oldest added=${body.messages.size} " +
+                "seqRange=${body.messages.minOf { it.seq }}..${body.messages.maxOf { it.seq }}",
+        )
         return true
     }
 
     suspend fun saveIncomingMessages(bridgeId: String, convId: String, sid: String = "", msgs: List<Message>) {
         if (convId.isBlank() || msgs.isEmpty()) return
+        val owners = runCatching { db.messageDao().sidsForConv(bridgeId, convId) }.getOrDefault(emptyList())
+        if (owners.isNotEmpty() && sid.isNotBlank() && owners.any { it != sid }) {
+            // Two sessions writing the same conversation id is the exact shape of chat cross-talk:
+            // whichever screen is bound to this conv renders the other session's rows.
+            ChatTrace.w(
+                "repo.incoming",
+                "conv=$convId written by sid=$sid but already owned by $owners — " +
+                    "seqs=${msgs.map { it.seq }}",
+            )
+        }
         db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
+        ChatTrace.i(
+            "repo.incoming",
+            "bridge=${bridgeId.take(8)} sid=$sid conv=$convId n=${msgs.size} " +
+                "seqs=${msgs.map { it.seq }} roles=${msgs.map { it.role.name }} owners=$owners",
+        )
     }
 
     suspend fun resetMessages(bridgeId: String, convId: String) {
         if (convId.isBlank()) return
+        ChatTrace.i("repo.reset", "bridge=${bridgeId.take(8)} conv=$convId")
         db.messageDao().resetMessages(bridgeId, convId)
     }
 
     suspend fun migratePendingConvMessages(bridgeId: String, fromConvId: String, toConvId: String) {
         if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
         val existing = db.messageDao().observeMessages(bridgeId, fromConvId).first()
+        ChatTrace.i(
+            "repo.migrate",
+            "bridge=${bridgeId.take(8)} from=$fromConvId to=$toConvId rows=${existing.size} " +
+                "seqs=${existing.map { it.seq }}",
+        )
         if (existing.isNotEmpty()) {
             db.messageDao().upsertAll(existing.map { it.copy(convId = toConvId) })
         }

@@ -206,6 +206,89 @@ class ChatTurnTranslatorTest {
         assertEquals("执行中", act.statusLabel)
         assertEquals("=== RUN TestStreaming", act.detailOutput)
     }
+
+    @Test
+    fun reattachesToolResultToItsCallWhenAUserPromptSplitsThem() {
+        // The user interjects while the command is still running, so the prompt's seq lands
+        // between the tool call and its result. The result must land on the original card instead
+        // of rendering as a detached "工具输出" row in the next turn.
+        val partsByKey = mapOf(
+            "u1" to listOf(UiPart.Text("跑一下测试")),
+            "a1" to listOf(
+                UiPart.ToolCall("c1", "run_command", """{"command":"./gradlew test"}""", "TOOL_CALL_STATUS_RUNNING"),
+            ),
+            "u2" to listOf(UiPart.Text("顺便也看下 lint")),
+            "t1" to listOf(UiPart.ToolResult("c1", "BUILD SUCCESSFUL in 42s", isError = false, truncated = false)),
+            "a2" to listOf(UiPart.Text("测试通过。")),
+        )
+        val raw = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
+            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", 30L, null),
+            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a2", 40L, "gemini-4"),
+        )
+
+        val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
+        // user, running tool card, interjecting prompt, closing prose -> the interjection keeps
+        // the two halves of one continuous execution in separate turns, but never duplicates it.
+        assertEquals(4, turns.size)
+
+        val first = turns[1] as ChatTurn.Assistant
+        val call = first.activities.single()
+        assertEquals("c1", call.callId)
+        assertFalse("running step must not stay spinning after its result arrives", call.isRunning)
+        assertEquals("完成", call.statusLabel)
+        assertTrue("result output must attach to the owning card", call.detailOutput.contains("BUILD SUCCESSFUL"))
+        assertEquals("the owning card must not be duplicated into a detached row", 1, first.activities.size)
+
+        val second = turns[3] as ChatTurn.Assistant
+        assertEquals("no detached output row", 0, second.activities.size)
+        assertEquals(listOf("测试通过。"), second.textBlocks)
+    }
+
+    @Test
+    fun dropsTheEmptyTurnLeftBehindAfterReattachingTheResult() {
+        // The result arrives as the only content of a new turn. Once it moves up to the owning
+        // call, nothing is left in that turn and the chat must not show a blank assistant bubble.
+        val partsByKey = mapOf(
+            "u1" to listOf(UiPart.Text("跑测试")),
+            "a1" to listOf(UiPart.ToolCall("c1", "run_command", """{"command":"./gradlew test"}""", "TOOL_CALL_STATUS_RUNNING")),
+            "u2" to listOf(UiPart.Text("顺便看 lint")),
+            "t1" to listOf(UiPart.ToolResult("c1", "OK", isError = false, truncated = false)),
+        )
+        val raw = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
+            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", 30L, null),
+        )
+        val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
+        assertEquals(listOf("user-1", "asst-2", "user-3"), turns.map { it.key })
+        assertEquals("OK", (turns[1] as ChatTurn.Assistant).activities.single().detailOutput)
+    }
+
+    @Test
+    fun keepsRunningToolCallRunningWhenOnlyAUserInterjectionSplitTheTurn() {
+        // A user prompt splitting the turn proves nothing about the still-running command: the
+        // agent keeps working after a steer, so the card must not flip to a fake "完成".
+        val partsByKey = mapOf(
+            "u1" to listOf(UiPart.Text("跑测试")),
+            "a1" to listOf(UiPart.ToolCall("c1", "run_command", """{"command":"./gradlew test"}""", "TOOL_CALL_STATUS_RUNNING")),
+            "u2" to listOf(UiPart.Text("插队说一句")),
+            "a2" to listOf(UiPart.Thinking("继续等待")),
+        )
+        val raw = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 30L, "gemini-4"),
+        )
+        val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
+        val call = (turns[1] as ChatTurn.Assistant).activities.single()
+        assertTrue(call.isRunning)
+        assertEquals("执行中", call.statusLabel)
+    }
 }
 
 class PulseAndCurrentActionTest {

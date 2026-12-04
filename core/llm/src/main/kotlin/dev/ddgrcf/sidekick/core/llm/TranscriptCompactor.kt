@@ -21,6 +21,12 @@ data class CompactedSummaryInput(
     val touchedFiles: List<String>,
 )
 
+data class FollowUpPromptInput(
+    val userPrompt: String,
+    val droppedTurns: Int,
+    val truncatedQuestion: Boolean,
+)
+
 data class BriefingSessionDigest(
     val bridgeId: String,
     val sid: String,
@@ -45,6 +51,21 @@ object TranscriptCompactor {
     private val fencedCodeRe = Regex("```[\\w+-]*\\n([\\s\\S]*?)```")
     private val multiBlankRe = Regex("\\n{3,}")
     private val fileTokenRe = Regex("(?:[\\w.-]+/)*[\\w.-]+\\.(?:kt|kts|go|lua|proto|py|ts|tsx|js|json|toml|yaml|yml|md|sh|xml|sql)")
+    private val thinkBlockRe = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
+    private val listPrefixRe = Regex("^(?:\\d+\\.|[-*•])\\s*")
+    private val stackLineRe = Regex("(?:^|\\s)at\\s+[\\w.$]+\\(|Caused by:|\\.{3}\\s+\\d+\\s+more")
+    private val logLineRe = Regex("^\\[(?:\\d{1,2}:\\d{2}(?::\\d{2})?|[A-Z]{3,6}|\\d{4}-\\d{2}-\\d{2})[^\\]]*]\\s|\\b\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}")
+    private val pathOnlyRe = Regex("^[\\w./\\\\:@%+=~,#-]+$")
+    private val codeMarkerRe = Regex("\\[代码[^\\]]*]")
+    private val CJK_RANGE = 0x4E00..0x9FFF
+
+    /** Sentence openers a small model adds when it answers with prose instead of a title. */
+    private val TITLE_LEAD_INS = listOf(
+        "用户正在", "用户想要", "用户希望", "用户请求", "用户需要", "用户想", "用户在", "用户要",
+        "助手正在", "助手在", "本次会话", "这个会话", "会话内容", "关于", "讨论", "总结", "概要", "主题",
+    )
+    private val TITLE_PUNCT = charArrayOf('。', '，', '、', '；', '：', '！', '？', ',', ';', ':', '!', '?')
+    private val TITLE_BREAK = charArrayOf('的', '与', '和', '及', '并')
 
     fun cleanTextL0(raw: String, maxCodePreviewChars: Int = 180): String {
         if (raw.isBlank()) return ""
@@ -123,33 +144,59 @@ object TranscriptCompactor {
     }
 
     /**
-     * L1 budget for fast semantic titles (~600 tokens max):
-     * keeps first user goal + most recent 4 conversational turns.
+     * Keeps the natural-language part of a user turn for title prompting: stack traces, timestamped
+     * log lines, bare paths and code-block placeholders are dropped, because a 1.7B~2B model copies
+     * the identifiers it is shown straight into the title.
+     */
+    fun extractUserIntent(raw: String, limit: Int): String {
+        val cleaned = cleanTextL0(raw).replace(codeMarkerRe, " ")
+        if (cleaned.isBlank()) return ""
+        val lines = cleaned.lines().map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return ""
+        val readable = lines.filterNot { line ->
+            stackLineRe.containsMatchIn(line) || logLineRe.containsMatchIn(line) || pathOnlyRe.matches(line)
+        }.ifEmpty { lines }
+        // Prefer lines that carry prose; a turn written without CJK falls back to the readable set.
+        val prose = readable.filter { line -> line.count { it.code in CJK_RANGE } >= 3 }
+        return (prose.ifEmpty { readable }).joinToString(" ").take(limit)
+    }
+
+    /**
+     * L1 budget for fast semantic titles (~600 tokens max).
+     *
+     * A title names the *topic* of the work in progress, so this deliberately drops the tool-call /
+     * error / attachment markers that [compactMessageLine] adds: fed an action log, a 1.7B~2B model
+     * answers with an action ("修改 proc.go") instead of a subject. User turns go through
+     * [extractUserIntent] so pasted logs and stack traces cannot become the subject either, and only
+     * the [TITLE_RECENT_USER_TURNS] most recent user turns survive — pinned to the opening turn, the
+     * model kept titling long sessions after their first topic ("初始化项目") instead of current work.
      */
     fun compactForTitle(messages: List<CompactMessage>, maxChars: Int = 900): String {
-        val meaningful = messages
-            .filter { it.isUser || it.isAssistant }
-            .mapNotNull { m ->
-                compactMessageLine(m, maxTextChars = 240).takeIf { it.isNotBlank() }?.let { m.seq to it }
-            }
-        if (meaningful.isEmpty()) return ""
+        fun assistantLine(msg: CompactMessage, limit: Int): String =
+            msg.textParts
+                .map { cleanTextL0(it) }
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(limit)
 
-        val picked = ArrayList<String>()
-        val firstUser = messages.firstOrNull { it.isUser }?.let { compactMessageLine(it, 220) }
-        if (!firstUser.isNullOrBlank()) {
-            picked += firstUser
-        }
-        val tail = meaningful.takeLast(4).map { it.second }
-        for (line in tail) {
-            if (picked.none { it == line }) picked += line
-        }
+        val userLines = messages.filter { it.isUser }
+            .mapNotNull { extractUserIntent(it.textParts.joinToString("\n"), 200).takeIf(String::isNotBlank) }
+        val picked = LinkedHashSet<String>()
+        userLines.takeLast(TITLE_RECENT_USER_TURNS).forEach { picked += "用户: $it" }
+        messages.lastOrNull { it.isAssistant }
+            ?.let { assistantLine(it, 160) }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { picked += "助手: $it" }
+
         val sb = StringBuilder()
         for (line in picked) {
             if (sb.length + line.length + 1 > maxChars && sb.isNotEmpty()) break
             if (sb.isNotEmpty()) sb.append('\n')
             sb.append(line)
         }
-        return sb.toString().take(maxChars)
+        return sb.toString()
     }
 
     /**
@@ -294,6 +341,72 @@ object TranscriptCompactor {
         }.take(maxChars).trim()
     }
 
+    fun sanitizeFollowUpQuestion(raw: String, maxChars: Int = FOLLOW_UP_QUESTION_MAX_CHARS): String {
+        val cleaned = raw.replace(multiBlankRe, "\n\n").trim()
+        if (cleaned.length <= maxChars) return cleaned
+        return cleaned.take(maxChars).trimEnd() + "…"
+    }
+
+    /**
+     * Follow-up answers are stateless: one prompt per question, no conversation reuse. The old
+     * prompt hardcoded `take(1800)` briefing + `takeLast(2)` turns + an unbounded question, which
+     * truncated useful turns on short questions and let one pasted long question overflow the
+     * 4096-token window with no guard at all.
+     *
+     * The budget is now explicit: the question is capped, the briefing shrinks to leave room for
+     * at least one previous turn, and the leftover space is packed newest-first.
+     */
+    fun buildFollowUpPrompt(
+        briefingMarkdown: String,
+        priorTurns: List<Pair<String, String>>,
+        question: String,
+        maxChars: Int = FOLLOW_UP_CONTEXT_MAX_CHARS,
+        questionMaxChars: Int = FOLLOW_UP_QUESTION_MAX_CHARS,
+        maxPriorTurns: Int = 6,
+    ): FollowUpPromptInput {
+        val rawQuestion = question.trim()
+        val q = sanitizeFollowUpQuestion(rawQuestion, questionMaxChars)
+        val briefBudget = (maxChars - q.length - FOLLOW_UP_TURN_RESERVE_CHARS).coerceIn(600, 1800)
+        val brief = briefingMarkdown.trim().take(briefBudget)
+
+        val usable = priorTurns
+            .filter { it.first.isNotBlank() && it.second.isNotBlank() }
+            .takeLast(maxPriorTurns.coerceAtLeast(1))
+
+        fun renderTurn(turn: Pair<String, String>): String = buildString {
+            append("用户: ").append(turn.first.replace(Regex("\\s+"), " ").trim().take(180)).append('\n')
+            append("助手: ").append(turn.second.replace(Regex("\\s+"), " ").trim().take(360)).append('\n')
+        }
+
+        val fixed = buildString {
+            append("## 当前工作站简报\n").append(brief).append("\n\n")
+            append("## 当前问题\n").append(q)
+        }
+
+        val picked = ArrayList<String>()
+        var remaining = maxChars - fixed.length - FOLLOW_UP_TURNS_HEADER.length - 2
+        for (i in usable.indices.reversed()) {
+            val block = renderTurn(usable[i])
+            if (block.length > remaining) break
+            picked += block
+            remaining -= block.length
+        }
+
+        val sb = StringBuilder()
+        sb.append("## 当前工作站简报\n").append(brief).append("\n\n")
+        if (picked.isNotEmpty()) {
+            sb.append(FOLLOW_UP_TURNS_HEADER)
+            for (block in picked.asReversed()) sb.append(block)
+            sb.append('\n')
+        }
+        sb.append("## 当前问题\n").append(q)
+        return FollowUpPromptInput(
+            userPrompt = sb.toString(),
+            droppedTurns = usable.size - picked.size,
+            truncatedQuestion = q.length < rawQuestion.length,
+        )
+    }
+
     fun compactToolOutputForChat(raw: String, maxChars: Int = 500): String {
         val cleaned = cleanTextL0(raw, maxCodePreviewChars = 120)
             .replace(Regex("\\s+"), " ")
@@ -304,23 +417,92 @@ object TranscriptCompactor {
         return cleaned.take(head) + " … " + cleaned.takeLast(tail)
     }
 
-    fun sanitizeSmartTitle(raw: String, maxChars: Int = 18): String {
-        val firstLine = raw.lineSequence()
+    fun sanitizeSmartTitle(raw: String, maxChars: Int = SMART_TITLE_MAX_CHARS): String {
+        var s = thinkBlockRe.replace(raw, " ")
+        val openThink = s.indexOf("<think", ignoreCase = true)
+        if (openThink >= 0) s = s.substring(0, openThink)
+
+        val firstLine = s.lineSequence()
             .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && !it.startsWith("<think") }
+            .firstOrNull { it.isNotEmpty() }
             .orEmpty()
-        var s = firstLine
+        var t = firstLine
             .removePrefix("标题：")
             .removePrefix("标题:")
             .removePrefix("主题：")
             .removePrefix("主题:")
             .trim('"', '\'', '“', '”', '「', '」', '`', '*', '#', ' ', '。', '，', '.', '!', '！', '?', '？')
-        s = s.replace(Regex("^(?:\\d+\\.|[-*•])\\s*"), "").trim()
-        if (s.length > maxChars) {
-            s = s.take(maxChars).trimEnd('的', '与', '和', '中', ' ', '，', '、')
-        }
-        return s
+        t = t.replace(listPrefixRe, "").trim()
+        val stripped = stripTitleLeadIn(t)
+        if (stripped.length >= MIN_TITLE_CHARS) t = stripped
+        if (t.length > maxChars) t = clipTitleAtBoundary(t, maxChars)
+        return t.trim(' ', '。', '，', '.', '！', '？', ',')
     }
+
+    /**
+     * Rejects prose the sanitizer could not turn into a title. Callers keep the previous title
+     * instead of persisting a clipped half-sentence.
+     */
+    fun isUsableSmartTitle(title: String): Boolean {
+        if (title.length !in MIN_TITLE_CHARS..SMART_TITLE_MAX_CHARS) return false
+        if (title.any { it in TITLE_PUNCT }) return false
+        if (TITLE_LEAD_INS.any { title.startsWith(it) }) return false
+        if (title.startsWith("用户") || title.startsWith("助手")) return false
+        if (title.contains("```") || title.contains("</")) return false
+        return true
+    }
+
+    private fun stripTitleLeadIn(s: String): String {
+        var t = s
+        var guard = 0
+        while (guard++ < 4) {
+            val hit = TITLE_LEAD_INS.firstOrNull { t.startsWith(it) } ?: break
+            t = t.removePrefix(hit).trimStart(' ', '：', ':', '，', ',', '、', '-', '—')
+        }
+        return t
+    }
+
+    /** Cuts at punctuation or a connective so a too-long title stays a whole phrase, not a stub. */
+    private fun clipTitleAtBoundary(s: String, maxChars: Int): String {
+        val window = s.take(maxChars)
+        val punct = window.indexOfLast { it in TITLE_PUNCT }
+        if (punct >= TITLE_CLIP_FLOOR) return window.take(punct)
+        for (i in window.length - 1 downTo TITLE_CLIP_FLOOR) {
+            if (window[i] in TITLE_BREAK) return window.take(i)
+        }
+        return window.trimEnd('的', '与', '和', '中', ' ', '，', '、')
+    }
+
+    fun buildTitleUserPrompt(body: String): String = "对话内容：\n$body\n\n只输出标题（写最近几轮对话的主题）："
+
+    const val TITLE_RECENT_USER_TURNS = 3
+    const val FOLLOW_UP_QUESTION_MAX_CHARS = 600
+    const val FOLLOW_UP_CONTEXT_MAX_CHARS = 2600
+    private const val FOLLOW_UP_TURN_RESERVE_CHARS = 700
+    private const val FOLLOW_UP_TURNS_HEADER = "## 之前追问记录\n"
+
+    const val SMART_TITLE_MAX_CHARS = 18
+    private const val MIN_TITLE_CHARS = 4
+    private const val TITLE_CLIP_FLOOR = 6
+
+    const val TITLE_SYSTEM_PROMPT = """你是一个会话标题生成器。根据对话内容输出 1 个中文标题。
+规则：
+- 4 到 12 个字的名词短语，只写主题，不写操作步骤
+- 以最近几轮对话的当前主题为准，不要沿用开场话题
+- 不写文件名、函数名、路径
+- 不要"用户正在""关于""讨论"这类开头
+- 不要标点、引号、编号、解释，只输出一行
+示例：
+内容：用户要修复聊天页翻页回退，助手改了分页查询
+标题：修复聊天翻页回退
+内容：给端侧小模型加自动标题功能
+标题：端侧模型自动标题
+内容：排查 Android 通知图标不更新
+标题：通知图标不更新"""
+
+    const val TITLE_RETRY_SYSTEM_PROMPT = """只输出一个中文短语，4 到 10 个字，写会话主题。
+禁止：句子、标点、引号、文件名、解释、编号。
+示例：修复聊天翻页回退 / 端侧模型自动标题 / 通知图标不更新"""
 
     private const val SUMMARY_SYSTEM_PROMPT = """你是一个极简、精准的代码与工作会话总结助手。
 请用中文按以下 4 个小节输出，不要客套话、不要编造未出现的信息：

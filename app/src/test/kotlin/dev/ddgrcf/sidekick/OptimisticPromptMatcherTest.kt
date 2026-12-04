@@ -1,0 +1,83 @@
+package dev.ddgrcf.sidekick
+
+import dev.ddgrcf.sidekick.vm.CommittedUserPrompt
+import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
+import dev.ddgrcf.sidekick.vm.matchOptimisticPrompts
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class OptimisticPromptMatcherTest {
+    private fun opt(id: String, text: String, afterSeq: Long, createdMs: Long = 0L) =
+        OptimisticUserMessage(id = id, text = text, afterSeq = afterSeq, createdMs = createdMs)
+
+    private fun ids(list: List<OptimisticUserMessage>) = list.map { it.id }
+
+    @Test
+    fun firstCommitKeepsTheSecondPendingBubble() {
+        // Regression: any commit newer than the anchor used to clear every pending bubble, so the
+        // second prompt vanished and reappeared under the answer to the first one.
+        val pending = listOf(opt("o1", "第一问", 2), opt("o2", "第二问", 2))
+        val committed = listOf(CommittedUserPrompt(3, "第一问"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 1_000L)
+
+        assertEquals(listOf("o2"), ids(result.remaining))
+        assertEquals(listOf("o1"), result.matched.map { it.first.id })
+    }
+
+    @Test
+    fun exactMatchClaimsInSendOrder() {
+        val pending = listOf(opt("o1", "A", 0), opt("o2", "A", 0))
+        val committed = listOf(CommittedUserPrompt(1, "A"), CommittedUserPrompt(2, "A"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 1_000L)
+
+        assertEquals(emptyList<String>(), ids(result.remaining))
+        assertEquals(listOf(1L, 2L), result.matched.map { it.second.seq })
+    }
+
+    @Test
+    fun repeatedPromptAboveTheAnchorIsNotClaimed() {
+        // "继续" exists further up the transcript; only commits newer than the anchor count.
+        val pending = listOf(opt("o1", "继续", 5))
+        val committed = listOf(CommittedUserPrompt(2, "继续"), CommittedUserPrompt(4, "继续"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 10_000L)
+
+        assertEquals(listOf("o1"), ids(result.remaining))
+        assertEquals(emptyList<Long>(), result.matched.map { it.second.seq })
+    }
+
+    @Test
+    fun attachmentPayloadStillMatchesThePrompt() {
+        val pending = listOf(opt("o1", "看这个图", 2))
+        val committed = listOf(CommittedUserPrompt(3, "看这个图\n@uploads/a.png"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 1_000L)
+
+        assertEquals(emptyList<String>(), ids(result.remaining))
+    }
+
+    @Test
+    fun rewrittenPromptWaitsUntilTheBubbleIsStale() {
+        val pending = listOf(opt("o1", "原文本", 2, createdMs = 0L))
+        val committed = listOf(CommittedUserPrompt(3, "<USER_REQUEST>完全不同的包装</USER_REQUEST>"))
+
+        val fresh = matchOptimisticPrompts(pending, committed, nowMs = 500L)
+        assertEquals(listOf("o1"), ids(fresh.remaining))
+
+        val stale = matchOptimisticPrompts(pending, committed, nowMs = 5_000L)
+        assertEquals(emptyList<String>(), ids(stale.remaining))
+    }
+
+    @Test
+    fun unclaimedCommitsAreReported() {
+        val pending = listOf(opt("o1", "A", 2))
+        val committed = listOf(CommittedUserPrompt(3, "A"), CommittedUserPrompt(4, "别的会话串过来的"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 1_000L)
+
+        assertEquals(listOf("o1"), result.matched.map { it.first.id })
+        assertEquals(listOf(4L), result.unclaimed.map { it.seq })
+    }
+}

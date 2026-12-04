@@ -39,6 +39,7 @@ import dev.ddgrcf.sidekick.ui.ToolVisuals
 import dev.ddgrcf.sidekick.ui.collectSessionAttachments
 import dev.ddgrcf.sidekick.ui.groupMessagesIntoChatTurns
 import dev.ddgrcf.sidekick.ui.hasNonQuestionToolCall
+import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
@@ -1289,7 +1290,15 @@ class SessionViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
     private var lastPromptMaxSeq: Long = 0L
     private var lastCommittedTurnAssistantText: String? = null
+    // Protocol sequencing (see remote.proto SessionEvent.event_seq /
+    // StreamingDraft.revision). Reset whenever the subscription is rebuilt, because
+    // the bridge counts per subscription generation.
+    private var lastEventSeq: Long = 0L
+    private var lastDraftRevision: Long = 0L
+    private var lastDraftTurnId: String = ""
     private var activeJob: Job? = null
+    private var eventsJob: Job? = null
+    private var messagesJob: Job? = null
     private var resumeJob: Job? = null
     private var resumeError: String? = null
     private var nvimHandoverJob: Job? = null
@@ -1361,12 +1370,15 @@ class SessionViewModel @Inject constructor(
     private fun enqueueIncomingMessage(targetCid: String, msg: dev.ddgrcf.sidekick.proto.v1.Message) {
         synchronized(incomingMu) {
             if (incomingBufferCid.isNotBlank() && incomingBufferCid != targetCid && incomingBuffer.isNotEmpty()) {
-                val prevCid = incomingBufferCid
-                val prevBatch = incomingBuffer.toList()
-                incomingBuffer.clear()
-                viewModelScope.launch {
-                    repo.saveIncomingMessages(bridgeId, prevCid, sid, prevBatch)
-                }
+                // Re-home instead of saving under the old key: the migrate that follows a
+                // conversation switch reads the old partition and clears it, so a batch saved
+                // after that migrate was stranded in `_pending_<sid>` and never rendered — the
+                // message simply vanished from the transcript.
+                ChatTrace.i(
+                    "vm.incoming",
+                    "re-home ${incomingBuffer.size} buffered msgs ${incomingBufferCid} -> $targetCid " +
+                        "seqs=${incomingBuffer.map { it.seq }}",
+                )
             }
             incomingBufferCid = targetCid
             incomingBuffer.add(msg)
@@ -1387,6 +1399,7 @@ class SessionViewModel @Inject constructor(
             incomingBuffer.clear()
             c to b
         }
+        ChatTrace.d("vm.incoming", "flush n=${batch.size} conv=$cid seqs=${batch.map { it.seq }}")
         repo.saveIncomingMessages(bridgeId, cid, sid, batch)
     }
 
@@ -1439,17 +1452,28 @@ class SessionViewModel @Inject constructor(
         if (this.bridgeId == bridgeId && (this.sid == sid || this.routeSid == sid)) {
             if (convId.isNotBlank() && _activeConvId.value.startsWith("_pending_")) {
                 android.util.Log.i("SidekickAttach", "attach late-binding convId='$convId' on active sid=$sid")
+                ChatTrace.i("vm.attach", "late-bind convId=$convId sid=$sid (was ${_activeConvId.value})")
                 this.convId = convId
                 _activeConvId.value = convId
                 _pendingConvAwaiting.value = false
                 if (structuredHistory) {
+                    // The subscription cursor is derived from the conversation's cached max seq.
+                    // Leaving the demand on the pending/old conversation made the bridge replay
+                    // from seq 0 on every reconnect, which is how a previous conversation's tail
+                    // showed up inside this one.
+                    coordinator.setContentDemand(
+                        bridgeId,
+                        sid,
+                        desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
+                        convId,
+                    )
                     _syncingHistory.value = true
                     viewModelScope.launch {
                         try {
                             runCatching {
                                 repo.rebindConversation(bridgeId, sid, "_pending_$sid", convId)
                                 repo.fetchMessages(bridgeId, tool, convId, sid = sid)
-                            }
+                            }.onFailure { ChatTrace.w("vm.attach", "late-bind rebind/fetch failed", it) }
                         } finally {
                             _syncingHistory.value = false
                         }
@@ -1461,6 +1485,11 @@ class SessionViewModel @Inject constructor(
             return
         }
         nvimHandoverJob?.cancel()
+        // Every attach starts fresh collectors. Without cancelling the previous ones they piled
+        // up per session switch, each still writing `_messages` for its own conversation, so the
+        // transcript could be overwritten by a stale observer.
+        eventsJob?.cancel()
+        messagesJob?.cancel()
         resumeJob?.cancel()
         resumeJob = null
         resumeError = null
@@ -1491,6 +1520,9 @@ class SessionViewModel @Inject constructor(
         this.sessionCwd = resumeCwd
         this.structured = structuredHistory
         this.lastPromptMaxSeq = 0L
+        this.lastEventSeq = 0L
+        this.lastDraftRevision = 0L
+        this.lastDraftTurnId = ""
         this.lastCommittedTurnAssistantText = null
         // Only wipe the transcript when switching to a different session. Re-attaching the same
         // session (rotation, resume, notification deep link) used to blank the whole conversation
@@ -1551,6 +1583,13 @@ class SessionViewModel @Inject constructor(
                 launch {
                     runCatching { repo.hello(bridgeId) }
                         .onSuccess { (toolsList, _) -> _availableTools.value = toolsList }
+                        .onFailure { e ->
+                            // A bridge without chat identity is refused, not worked around:
+                            // the subscription coordinator will refuse to subscribe too, and
+                            // the user must see why the session stays empty.
+                            ChatTrace.e("vm.attach", "hello failed: ${e.message}")
+                            _toast.value = e.message ?: "连接工作站失败"
+                        }
                 }
             }
             launch {
@@ -1569,9 +1608,17 @@ class SessionViewModel @Inject constructor(
                     val knownConv = self?.convId?.takeIf { it.isNotBlank() }
                     if (knownConv != null && _activeConvId.value.startsWith("_pending_")) {
                         val prevPending = _activeConvId.value
+                        ChatTrace.i("vm.conv", "list_sessions resolved conv=$knownConv sid=$sid (was $prevPending)")
                         this@SessionViewModel.convId = knownConv
                         _activeConvId.value = knownConv
                         _pendingConvAwaiting.value = false
+                        // Keep the subscription cursor on the conversation the screen now shows.
+                        coordinator.setContentDemand(
+                            bridgeId,
+                            sid,
+                            desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
+                            knownConv,
+                        )
                         _syncingHistory.value = true
                         launch {
                             try {
@@ -1581,7 +1628,7 @@ class SessionViewModel @Inject constructor(
                                     repo.rebindConversation(bridgeId, sid, prevPending, knownConv)
                                     repo.fetchMessages(bridgeId, tool, knownConv, sid = sid)
                                 }.onFailure {
-                                    android.util.Log.w("SidekickAttach", "late conv rebind/fetch failed", it)
+                                    ChatTrace.w("vm.conv", "late conv rebind/fetch failed", it)
                                 }
                             } finally {
                                 _syncingHistory.value = false
@@ -1602,31 +1649,64 @@ class SessionViewModel @Inject constructor(
                             _smartTitle.value = meta?.smartTitle.orEmpty()
                         }
                 }
-                launch {
-                    _activeConvId
-                        .flatMapLatest { cid ->
-                            // A resumed or mux-owned session often has no conversation id yet: the
-                            // route carries the session id only, and `list_sessions` fills convId in
-                            // later. Reading the sid partition shows the cached transcript now
-                            // instead of an empty `_pending_` page until that round trip lands.
-                            if (cid.startsWith("_pending_")) {
-                                repo.observeMessagesBySid(bridgeId, sid)
-                            } else {
-                                repo.observeMessages(bridgeId, cid)
-                            }
+            messagesJob = launch {
+                _activeConvId
+                    .flatMapLatest { cid ->
+                        // A resumed or mux-owned session often has no conversation id yet: the
+                        // route carries the session id only, and `list_sessions` fills convId in
+                        // later. Reading the sid partition shows the cached transcript now
+                        // instead of an empty `_pending_` page until that round trip lands.
+                        if (cid.startsWith("_pending_")) {
+                            ChatTrace.i("vm.observe", "watch by sid (pending) sid=$sid")
+                            repo.observeMessagesBySid(bridgeId, sid)
+                        } else {
+                            ChatTrace.i("vm.observe", "watch by conv sid=$sid conv=$cid")
+                            repo.observeMessages(bridgeId, cid)
                         }
-                        .collect { msgs ->
+                    }
+                    .collect { msgs ->
+                        // A throw inside this collector used to kill the Room subscription for the
+                        // rest of the screen's life: rows kept arriving in the database while the
+                        // transcript froze, and only re-entering the session (fresh collector)
+                        // showed them again.
+                        try {
                             _cacheLoaded.value = true
                             _messages.value = msgs
                             reconcileStreamingWithMessages(msgs)
                             maybeTriggerSmartTitle(msgs)
+                        } catch (c: kotlinx.coroutines.CancellationException) {
+                            throw c
+                        } catch (t: Throwable) {
+                            ChatTrace.e("vm.observe", "transcript observer crashed sid=$sid", t)
                         }
-                }
+                    }
+            }
             } else {
                 _cacheLoaded.value = true
             }
-            launch {
+            eventsJob = launch {
+                // A re-subscribe (reconnect, bridge restart, conversation switch) starts a new
+                // generation on the bridge: event_seq and draft revisions restart from the
+                // beginning. Keeping the old baselines made every event of the new generation
+                // look stale, so the screen froze until the counter passed the old high-water
+                // mark — and only re-entering the session reset it.
+                launch {
+                    coordinator.established.collect { est ->
+                        if (est.bridgeId != bridgeId || est.sid != this@SessionViewModel.sid) return@collect
+                        if (lastEventSeq == 0L && lastDraftRevision == 0L && lastDraftTurnId.isEmpty()) return@collect
+                        ChatTrace.i(
+                            "vm.sub",
+                            "subscription (re)established conv=${est.convId} streams=${est.streams}; " +
+                                "resetting baselines (eventSeq=$lastEventSeq draftRev=$lastDraftRevision)",
+                        )
+                        lastEventSeq = 0L
+                        lastDraftRevision = 0L
+                        lastDraftTurnId = ""
+                        resyncAfterGap()
+                    }
+                }
                 repo.events.collect { ev ->
+                  try {
                     if (ev.bridgeId != bridgeId) return@collect
                     val activeSid = this@SessionViewModel.sid
                     ev.frame.presence?.let { p ->
@@ -1635,8 +1715,40 @@ class SessionViewModel @Inject constructor(
                         }
                     }
                     val se = ev.frame.event ?: return@collect
-                    if (se.session_id != activeSid) return@collect
+                    if (se.session_id != activeSid) {
+                        ChatTrace.d("vm.event", "drop event for other sid=${se.session_id} (active=$activeSid)")
+                        return@collect
+                    }
                     _lastEventMs.value = System.currentTimeMillis()
+                    // event_seq is monotonic per (peer, session) and survives re-subscribe on
+                    // the bridge, so a lower value is a stale frame from an older generation
+                    // and is dropped. A gap means frames were lost: resync the transcript.
+                    val evSeq = se.event_seq
+                    if (evSeq <= 0L) {
+                        ChatTrace.e("vm.event", "drop unstamped event (event_seq=0) sid=$activeSid")
+                        return@collect
+                    }
+                    if (evSeq <= lastEventSeq) {
+                        ChatTrace.w(
+                            "vm.event",
+                            "drop stale event seq=$evSeq (last=$lastEventSeq) sid=$activeSid",
+                        )
+                        return@collect
+                    }
+                    if (evSeq > lastEventSeq + 1) {
+                        ChatTrace.w(
+                            "vm.event",
+                            "event gap: $lastEventSeq -> $evSeq sid=$activeSid; resyncing transcript",
+                        )
+                        resyncAfterGap()
+                    }
+                    lastEventSeq = evSeq
+                    ChatTrace.d(
+                        "vm.event",
+                        "event sid=${se.session_id} conv=${_activeConvId.value} seq=$evSeq " +
+                            "message=${se.message?.seq} draft=${se.draft?.active} screen=${se.screen?.revision} " +
+                            "updated=${se.updated?.conversation?.id} reset=${se.reset}",
+                    )
                     when {
                         se.screen != null -> {
                             val scr = se.screen!!
@@ -1650,6 +1762,10 @@ class SessionViewModel @Inject constructor(
                                 if (updatedCid.isNotBlank() && this@SessionViewModel.convId != updatedCid) {
                                     flushIncomingBuffer()
                                     val prevCid = _activeConvId.value
+                                    ChatTrace.i(
+                                        "vm.conv",
+                                        "updated event conv $prevCid -> $updatedCid sid=$sid",
+                                    )
                                     this@SessionViewModel.convId = updatedCid
                                     _pendingConvAwaiting.value = false
                                     if (prevCid.startsWith("_pending_") && prevCid != updatedCid) {
@@ -1657,10 +1773,19 @@ class SessionViewModel @Inject constructor(
                                     }
                                     android.util.Log.i("SidekickAttach", "updated event: convId '$prevCid' -> '$updatedCid'")
                                     _activeConvId.value = updatedCid
+                                    // Same cursor rule as the other late-binding paths: the
+                                    // subscription must resume from the new conversation's seq.
+                                    coordinator.setContentDemand(
+                                        bridgeId,
+                                        sid,
+                                        desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
+                                        updatedCid,
+                                    )
                                     _syncingHistory.value = true
                                     launch {
                                         try {
                                             runCatching { repo.fetchMessages(bridgeId, tool, updatedCid, sid = sid) }
+                                                .onFailure { ChatTrace.w("vm.conv", "updated fetchMessages failed", it) }
                                         } finally {
                                             _syncingHistory.value = false
                                         }
@@ -1670,6 +1795,51 @@ class SessionViewModel @Inject constructor(
                         }
                         se.draft != null && structuredHistory -> {
                             val d = se.draft!!
+                            ChatTrace.d(
+                                "vm.draft",
+                                "draft active=${d.active} textLen=${d.text.length} thinkLen=${d.thinking.length} " +
+                                    "status='${d.status}' model='${d.model}' turn='${d.turn_id}' rev=${d.revision} " +
+                                    "conv=${_activeConvId.value}",
+                            )
+                            if (d.turn_id.isBlank() || d.revision <= 0L) {
+                                ChatTrace.e(
+                                    "vm.draft",
+                                    "drop unstamped draft (turn='${d.turn_id}' rev=${d.revision}) sid=$activeSid",
+                                )
+                                return@collect
+                            }
+                            if (d.turn_id != lastDraftTurnId) {
+                                // New turn: revisions restart at 1.
+                                lastDraftTurnId = d.turn_id
+                                lastDraftRevision = 0L
+                            }
+                            if (d.revision <= lastDraftRevision) {
+                                ChatTrace.w(
+                                    "vm.draft",
+                                    "drop stale draft rev=${d.revision} (last=$lastDraftRevision) " +
+                                        "turn='${d.turn_id}' textLen=${d.text.length}",
+                                )
+                                return@collect
+                            }
+                            lastDraftRevision = d.revision
+                            // A draft stamped with an older turn belongs to a prompt that
+                            // has already been answered; applying it re-opens a streaming
+                            // bubble under committed text. turn_id is the seq of the user
+                            // message that started the turn.
+                            val turnSeq = d.turn_id.toLongOrNull()
+                            if (turnSeq != null && turnSeq > 0) {
+                                val latestUserSeq = _messages.value
+                                    .filter { it.role.contains("USER", ignoreCase = true) }
+                                    .maxOfOrNull { it.seq } ?: 0L
+                                if (turnSeq < latestUserSeq) {
+                                    ChatTrace.w(
+                                        "vm.draft",
+                                        "drop draft from turn $turnSeq (latest user seq=$latestUserSeq) " +
+                                            "textLen=${d.text.length} status='${d.status}'",
+                                    )
+                                    return@collect
+                                }
+                            }
                             onStreamingDraftEvent(d.active, d.text, d.thinking, d.status, d.model)
                         }
                         se.config_updated != null -> {
@@ -1678,7 +1848,15 @@ class SessionViewModel @Inject constructor(
                             if (cfg.isRunning || cfg.model.isNotBlank()) {
                                 _pendingConvAwaiting.value = false
                             }
-                            if (!cfg.isRunning && _streamingDraft.value.active) {
+                            // A config push that still says "not running" can arrive while the prompt
+                            // is in flight: the phone inserted its bubble optimistically, the bridge
+                            // has not received the RPC yet, so its last known state is idle. Clearing
+                            // the draft here erased the just-created header and left the user staring
+                            // at an empty list until the model produced its first token. An
+                            // unconfirmed optimistic prompt means "send not acknowledged yet", which
+                            // is exactly the window this guard must not touch.
+                            val sendInFlight = _optimisticUserMessages.value.isNotEmpty()
+                            if (!cfg.isRunning && _streamingDraft.value.active && !sendInFlight) {
                                 _streamingDraft.value = _streamingDraft.value.copy(active = false, text = "", thinking = "", status = "")
                             }
                             updateTurnClockAndContext()
@@ -1719,11 +1897,63 @@ class SessionViewModel @Inject constructor(
                         }
                         se.message != null && structuredHistory -> {
                             _pendingConvAwaiting.value = false
+                            val msg = se.message!!
                             val targetCid = _activeConvId.value.ifBlank { "_pending_$sid" }
-                            enqueueIncomingMessage(targetCid, se.message!!)
+                            ChatTrace.i(
+                                "vm.event",
+                                "message seq=${msg.seq} id='${msg.id}' role=${msg.role.name} " +
+                                    "parts=${msg.parts.size} createdMs=${msg.created_unix_ms} " +
+                                    "model='${msg.model}' msgConv='${msg.conversation_id}' -> conv=$targetCid sid=$sid",
+                            )
+                            val msgConv = msg.conversation_id
+                            if (msgConv.isBlank()) {
+                                ChatTrace.e(
+                                    "vm.event",
+                                    "drop unstamped message seq=${msg.seq} role=${msg.role.name} sid=$sid",
+                                )
+                                return@collect
+                            }
+                            // While a conversation switch is in flight the ids legitimately
+                            // disagree, so only a settled screen enforces the match — and then
+                            // a mismatch is a message from another transcript.
+                            val settled = !targetCid.startsWith("_pending_") &&
+                                targetCid.isNotBlank() &&
+                                !_syncingHistory.value &&
+                                !_pendingConvAwaiting.value
+                            if (settled && msgConv != targetCid) {
+                                ChatTrace.w(
+                                    "vm.event",
+                                    "drop message seq=${msg.seq} role=${msg.role.name} from conv=$msgConv " +
+                                        "while showing conv=$targetCid sid=$sid",
+                                )
+                                return@collect
+                            }
+                            if (msgConv.isNotBlank() && targetCid.startsWith("_pending_")) {
+                                ChatTrace.i(
+                                    "vm.event",
+                                    "message seq=${msg.seq} carries conv=$msgConv while pending; " +
+                                        "updated event should rebind sid=$sid",
+                                )
+                            }
+                            if (targetCid.startsWith("_pending_")) {
+                                viewModelScope.launch {
+                                    val convs = runCatching { repo.convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
+                                    if (convs.size > 1) {
+                                        ChatTrace.w(
+                                            "vm.event",
+                                            "message seq=${msg.seq} routed to pending conv while sid=$sid spans $convs",
+                                        )
+                                    }
+                                }
+                            }
+                            enqueueIncomingMessage(targetCid, msg)
                         }
                         se.reset == true && structuredHistory -> {
                             clearIncomingBuffer()
+                            // The bridge keeps counting event_seq across a reset but starts a
+                            // fresh turn, so the draft revision baseline resets with it.
+                            lastDraftTurnId = ""
+                            lastDraftRevision = 0L
                             val realCid = this@SessionViewModel.convId
                             if (realCid.isNotBlank()) {
                                 repo.resetMessages(bridgeId, realCid)
@@ -1745,6 +1975,16 @@ class SessionViewModel @Inject constructor(
                             _toast.value = "会话已关闭"
                         }
                     }
+                  } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c
+                  } catch (t: Throwable) {
+                    // One bad frame must not silence the whole session: the collector used to die
+                    // here, so every later event was dropped until the user re-entered the screen.
+                    // The event_seq baseline already moved, so pull the transcript tail to recover
+                    // whatever this frame was carrying.
+                    ChatTrace.e("vm.event", "event handler crashed sid=$sid seq=$lastEventSeq", t)
+                    resyncAfterGap()
+                  }
                 }
             }
 
@@ -1921,6 +2161,11 @@ class SessionViewModel @Inject constructor(
             }
         }
         val optId = enqueueOptimisticTurnIfSubmitted(normalized, submit)
+        ChatTrace.i(
+            "vm.send",
+            "sendInput submit=$submit sid=$sid conv=${_activeConvId.value} " +
+                "text='${ChatTrace.preview(normalized)}' optId=$optId",
+        )
         viewModelScope.launch {
             val targetSid = awaitResumeReady()
             if (targetSid == null) {
@@ -2053,6 +2298,11 @@ class SessionViewModel @Inject constructor(
             text = text.trim(),
             afterSeq = afterSeq,
         )
+        ChatTrace.i(
+            "vm.optimistic",
+            "enqueue '${ChatTrace.preview(text)}' afterSeq=$afterSeq pending=${_optimisticUserMessages.value.size} " +
+                "sid=$sid conv=${_activeConvId.value}",
+        )
         val curDraft = _streamingDraft.value
         val speakerModel = curDraft.model
             ?: _messages.value
@@ -2065,7 +2315,9 @@ class SessionViewModel @Inject constructor(
                 model = speakerModel,
             )
         } else {
-            StreamingMessageState(active = true, text = "", status = "", model = speakerModel)
+            // First send: the bridge has not answered yet, so nothing has set a status. Leaving it
+            // blank rendered a header with a spinner and an empty body for the whole prefill wait.
+            StreamingMessageState(active = true, text = "", status = "思考中…", model = speakerModel)
         }
         return optId
     }
@@ -2073,6 +2325,10 @@ class SessionViewModel @Inject constructor(
     private fun rollbackOptimisticTurn(optId: String?) {
         if (optId == null) return
         val remaining = _optimisticUserMessages.value.filterNot { it.id == optId }
+        ChatTrace.w(
+            "vm.optimistic",
+            "rollback id=$optId pending=${_optimisticUserMessages.value.size} -> ${remaining.size}",
+        )
         _optimisticUserMessages.value = remaining
         if (remaining.isEmpty() && _streamingDraft.value.text.isBlank()) {
             _streamingDraft.value = StreamingMessageState()
@@ -2085,16 +2341,56 @@ class SessionViewModel @Inject constructor(
             .joinToString("\n") { it.text }
             .trim()
 
+    /**
+     * Re-pulls the transcript tail after a detected event gap. Idempotent: the
+     * fetch only asks for what the cache is missing.
+     */
+    private fun resyncAfterGap() {
+        val cid = _activeConvId.value
+        if (bridgeId.isBlank()) return
+        if (cid.isBlank() || cid.startsWith("_pending_")) {
+            // Nothing to re-pull yet: the conversation id only arrives with the `updated` event,
+            // and that event itself carries the transcript tail. Log it so a frozen screen is
+            // distinguishable from a silent no-op.
+            ChatTrace.w("vm.event", "gap resync skipped: conv not resolved yet (conv='$cid') sid=$sid")
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repo.fetchMessages(bridgeId, tool, cid, sid = sid) }
+                .onFailure { ChatTrace.w("vm.event", "gap resync failed", it) }
+        }
+    }
+
     private suspend fun reconcileStreamingWithMessages(msgs: List<MessageEntity>) {
-        if (_optimisticUserMessages.value.isNotEmpty()) {
-            val (latestUserSeq, userTexts) = withContext(Dispatchers.Default) {
-                val committedUsers = msgs.filter { it.role.contains("USER", ignoreCase = true) }
-                val maxUSeq = committedUsers.maxOfOrNull { it.seq } ?: 0L
-                maxUSeq to committedUsers.mapTo(HashSet()) { extractPlainText(it.partsJson) }
+        val optimistic = _optimisticUserMessages.value
+        if (optimistic.isNotEmpty()) {
+            val committed = withContext(Dispatchers.Default) {
+                msgs.filter { it.role.contains("USER", ignoreCase = true) }
+                    .map { CommittedUserPrompt(it.seq, extractPlainText(it.partsJson)) }
+                    .sortedBy { it.seq }
             }
-            _optimisticUserMessages.value = _optimisticUserMessages.value.filterNot { opt ->
-                latestUserSeq > opt.afterSeq || opt.text in userTexts
+            // One-to-one pairing, newest-anchor scoped: a prompt the user repeats ("继续", "ok")
+            // also exists further up the transcript, and matching all history used to delete the
+            // bubble instantly while the real message was still in flight — leaving the agent's
+            // tail rendering above an empty gap. Clearing every bubble on any newer commit did the
+            // same to prompts queued behind the one that just committed.
+            val result = matchOptimisticPrompts(optimistic, committed)
+            if (result.matched.isNotEmpty() || result.remaining.size != optimistic.size) {
+                ChatTrace.i(
+                    "vm.optimistic",
+                    "reconcile pending=${optimistic.size} matched=${result.matched.size} " +
+                        "remaining=${result.remaining.size} " +
+                        "pairs=${result.matched.map { (o, c) -> "'${ChatTrace.preview(o.text)}'@${o.afterSeq}->seq${c.seq}" }}",
+                )
             }
+            if (result.unclaimed.isNotEmpty()) {
+                ChatTrace.d(
+                    "vm.optimistic",
+                    "unclaimed committed user msgs seqs=${result.unclaimed.map { it.seq }} " +
+                        "texts=${result.unclaimed.map { ChatTrace.preview(it.text) }}",
+                )
+            }
+            _optimisticUserMessages.value = result.remaining
         }
         val latestSeq = msgs.maxOfOrNull { it.seq } ?: 0L
         if (!_streamingDraft.value.active) {
@@ -2146,6 +2442,15 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun applyStreamingDraftNow(active: Boolean, text: String, thinking: String, status: String, model: String) {
+        val prev = _streamingDraft.value
+        val changed = prev.active != active || prev.text != text || prev.thinking != thinking || prev.status != status
+        if (changed) {
+            ChatTrace.d(
+                "vm.draft",
+                "apply active=$active textLen=${text.length} thinkLen=${thinking.length} status='$status' " +
+                    "model='$model' (was active=${prev.active} textLen=${prev.text.length} status='${prev.status}')",
+            )
+        }
         if (!active) {
             _streamingDraft.value = StreamingMessageState(
                 active = false,
@@ -2999,9 +3304,18 @@ class SessionViewModel @Inject constructor(
         flushIncomingBufferDetached()
         summaryJob?.cancel()
         nvimHandoverJob?.cancel()
+        eventsJob?.cancel()
+        messagesJob?.cancel()
         resumeJob?.cancel()
         pendingDraftJob?.cancel()
         activeJob?.cancel()
+        eventsJob?.cancel()
+        messagesJob?.cancel()
+        // Baselines belong to one subscription generation; a reused ViewModel (handover, route
+        // replacement) must not judge the next generation's events against them.
+        lastEventSeq = 0L
+        lastDraftRevision = 0L
+        lastDraftTurnId = ""
         val curSid = sid
         if (curSid.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(expectedBridgeId, curSid)

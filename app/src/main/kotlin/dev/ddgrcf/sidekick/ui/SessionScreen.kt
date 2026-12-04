@@ -287,6 +287,9 @@ import java.util.UUID
 // event, the work-log summary promotes a "no new events" warning.
 private const val SILENCE_WARN_MS = 75_000L
 
+/** After this long with no token the wait label turns into a warning instead of a calm clock. */
+private const val STALL_NOTICE_MS = 75_000L
+
 private val COMPOSER_AT_MENTION_REGEX = Regex("(?:^|\\s)@([^\\s]*)$")
 
 private data class ChatListScrollSnap(
@@ -1026,6 +1029,7 @@ fun SessionContent(
                     streamingDraftFlow = streamingDraftFlow,
                     lastEventMs = lastEventMs,
                     lastEventMsFlow = lastEventMsFlow,
+                    turnStartedMs = turnStartedMs,
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
@@ -1720,6 +1724,51 @@ private fun ScrollToBottomButton(
     }
 }
 
+/** One row of the chat list: a committed turn or a prompt that is still only local. */
+internal sealed interface ChatItem {
+    val key: String
+    val contentType: String
+
+    data class Turn(val turn: ChatTurn) : ChatItem {
+        override val key: String get() = turn.key
+        override val contentType: String get() = if (turn is ChatTurn.User) "user_turn" else "assistant_turn"
+    }
+
+    data class Optimistic(val message: OptimisticUserMessage) : ChatItem {
+        override val key: String get() = "opt-${message.id}"
+        override val contentType: String get() = "opt_user_turn"
+    }
+}
+
+/**
+ * Merges committed turns with prompts that have not reached the bridge yet.
+ *
+ * An optimistic prompt is anchored on the seq it was queued after, so it stays below every turn that
+ * already existed at send time while anything the bridge emits afterwards — including the tail of
+ * the turn the user just interjected into — lands underneath it instead of above it.
+ */
+internal fun buildChatItems(turns: List<ChatTurn>, optimistic: List<OptimisticUserMessage>): List<ChatItem> {
+    val out = ArrayList<ChatItem>(turns.size + optimistic.size)
+    var oi = 0
+    for (turn in turns) {
+        // afterSeq == 0 means "nothing cached yet when this was queued" — the anchor is unknown, so
+        // it stays at the tail instead of jumping above a transcript that loaded afterwards.
+        // The anchor is compared against the turn's *last* seq: an assistant turn keeps its first
+        // seq while the agent streams into it, and the prompt that triggered that work belongs
+        // above it, not below it.
+        while (oi < optimistic.size && optimistic[oi].afterSeq in 1 until turn.lastSeq) {
+            out += ChatItem.Optimistic(optimistic[oi])
+            oi++
+        }
+        out += ChatItem.Turn(turn)
+    }
+    while (oi < optimistic.size) {
+        out += ChatItem.Optimistic(optimistic[oi])
+        oi++
+    }
+    return out
+}
+
 private suspend fun scrollToListEnd(listState: LazyListState, lastIndex: Int) {
     if (lastIndex < 0) return
     val alreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == lastIndex }
@@ -1892,12 +1941,24 @@ private fun ChatView(
     jumpToAttachmentRequest: Triple<Int, Int, String>? = null,
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
+    turnStartedMs: Long? = null,
 ) {
     val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
     }
 
-    if (turns.isEmpty() && optimisticUserMessages.isEmpty() && !streamingDraft.active) {
+    // The live draft is the only source of truth for "is anything streaming". The caller may pass a
+    // stub (active only), so every decision below reads this resolved value instead — otherwise the
+    // layout decides on empty data while the child renders real data.
+    val resolvedDraft = streamingDraftFlow?.collectAsStateWithLifecycle()?.value ?: streamingDraft
+    val draftHasContent = resolvedDraft.text.isNotBlank() || resolvedDraft.thinking.isNotBlank()
+    // A turn that has emitted nothing but a status must not paint a model header over an empty body:
+    // that read as a frozen bubble. A status on its own still counts as the agent telling us what it
+    // is doing though, so it renders as the timeline's live status row instead of a header.
+    val hasAgentStatus = resolvedDraft.status.isNotBlank()
+    val liveStreaming = resolvedDraft.active && (draftHasContent || hasAgentStatus)
+
+    if (turns.isEmpty() && optimisticUserMessages.isEmpty() && !resolvedDraft.active) {
         Box(modifier = modifier.fillMaxSize()) {
             when (transcriptLoadState) {
                 TranscriptLoadState.LOADING_CACHE -> {
@@ -1995,11 +2056,22 @@ private fun ChatView(
     }
     var programmaticScrolling by remember { mutableStateOf(false) }
     var programmaticScrollJob by remember { mutableStateOf<Job?>(null) }
-    val mergeStreamingIntoLastTurn = streamingDraft.active &&
+    val mergeStreamingIntoLastTurn = liveStreaming &&
         optimisticUserMessages.isEmpty() &&
         turns.lastOrNull() is ChatTurn.Assistant
-    val showStandaloneStreaming = streamingDraft.active && !mergeStreamingIntoLastTurn
-    val totalItems = turns.size + optimisticUserMessages.size + if (showStandaloneStreaming) 1 else 0
+    // Rendering a standalone turn needs real content. A status-only draft belongs to the merged
+    // timeline row; painting it as its own header is exactly the empty bubble this avoids.
+    val showStandaloneStreaming = resolvedDraft.active && draftHasContent && !mergeStreamingIntoLastTurn
+    // Nothing but a status is available and no existing turn can host it, so the wait would render
+    // as literally nothing. This line is the only thing on screen until the first token arrives.
+    val isWaitingForFirstToken = resolvedDraft.active && !draftHasContent && !mergeStreamingIntoLastTurn
+    val showAwaitingLine = isWaitingForFirstToken && !showStandaloneStreaming
+    // One ordered list for turns and optimistic prompts. They used to be two separate `items()`
+    // blocks, so anything the bridge committed while the prompt was still bouncing through the
+    // relay landed above the bubble the user just sent. Optimistic prompts anchor on the seq they
+    // were queued after instead, which keeps them at the bottom of the transcript.
+    val chatItems = remember(turns, optimisticUserMessages) { buildChatItems(turns, optimisticUserMessages) }
+    val totalItems = chatItems.size + if (showStandaloneStreaming) 1 else 0 + if (showAwaitingLine) 1 else 0
 
     fun bottomGapPx(): Int {
         val info = listState.layoutInfo
@@ -2042,7 +2114,7 @@ private fun ChatView(
             null -> null
         }
     }
-    val isStreamingActive by rememberUpdatedState(streamingDraft.active)
+    val isStreamingActive by rememberUpdatedState(liveStreaming)
 
     LaunchedEffect(listState) {
         val initialInfo = listState.layoutInfo
@@ -2110,31 +2182,23 @@ private fun ChatView(
 
     // Auto-follow newly added items or in-turn content growth while anchored at bottom,
     // and force-jump when the user submits a new prompt even if they had scrolled up earlier.
-    val currentTailKey = optimisticUserMessages.lastOrNull()?.let { "opt-${it.id}" } ?: turns.lastOrNull()?.key
+    val currentTailKey = chatItems.lastOrNull()?.key
     var lastTailKey by remember { mutableStateOf(currentTailKey) }
-    var streamGrowthBucket by remember { mutableIntStateOf(0) }
-    if (streamingDraftFlow != null) {
-        LaunchedEffect(streamingDraftFlow) {
-            streamingDraftFlow
-                .map { Triple(it.active, it.status, it.text.length / 40 + it.thinking.length / 80) }
-                .distinctUntilChanged()
-                .collect { (_, _, bucket) ->
-                    streamGrowthBucket = bucket
-                }
-        }
-    }
     LaunchedEffect(
         totalItems,
         lastTurnGrowthKey,
-        streamingDraft.active,
-        if (streamingDraftFlow != null) "" else streamingDraft.status,
-        if (streamingDraftFlow != null) streamGrowthBucket else (streamingDraft.text.length / 40 + streamingDraft.thinking.length / 80),
+        resolvedDraft.active,
+        resolvedDraft.status,
+        resolvedDraft.text.length / 40 + resolvedDraft.thinking.length / 80,
     ) {
         if (totalItems <= 0) return@LaunchedEffect
         val tailChanged = currentTailKey != null && currentTailKey != lastTailKey
         lastTailKey = currentTailKey
-        val appendedUserTurn = tailChanged &&
-            (optimisticUserMessages.isNotEmpty() || turns.lastOrNull() is ChatTurn.User)
+        val appendedUserTurn = tailChanged && when (val tail = chatItems.lastOrNull()) {
+            is ChatItem.Optimistic -> true
+            is ChatItem.Turn -> tail.turn is ChatTurn.User
+            null -> false
+        }
         if (appendedUserTurn) {
             programmaticScrollJob?.cancel()
             followBottom = true
@@ -2184,7 +2248,9 @@ private fun ChatView(
         val (_, turnIndex, mediaId) = req
         if (turns.isEmpty()) return@LaunchedEffect
         followBottom = false
-        val targetIndex = turnIndex.coerceIn(0, turns.lastIndex)
+        val turn = turns.getOrNull(turnIndex.coerceIn(0, turns.lastIndex)) ?: return@LaunchedEffect
+        val targetIndex = chatItems.indexOfFirst { it.key == turn.key }.takeIf { it >= 0 }
+            ?: turnIndex.coerceIn(0, chatItems.lastIndex)
         listState.animateScrollToItem(targetIndex)
         if (mediaId.isNotBlank()) {
             highlightedMediaId = mediaId
@@ -2201,14 +2267,14 @@ private fun ChatView(
     val chainCollapsedByTurn = remember { mutableStateMapOf<String, Boolean>() }
     var collapseAllSignal by remember { mutableIntStateOf(0) }
     var assistantMenuTarget by remember { mutableStateOf<AssistantTurnMenuTarget?>(null) }
-    val anyAssistantHasWorkLog = remember(turns, mergeStreamingIntoLastTurn, streamingDraft.thinking) {
+    val anyAssistantHasWorkLog = remember(turns, mergeStreamingIntoLastTurn, resolvedDraft.thinking) {
         turns.any { t ->
             t is ChatTurn.Assistant && (
                 t.timeline.isNotEmpty() ||
                     t.thinkingBlocks.isNotEmpty() ||
                     t.activities.isNotEmpty()
                 )
-        } || (mergeStreamingIntoLastTurn && streamingDraft.thinking.isNotBlank())
+        } || (mergeStreamingIntoLastTurn && resolvedDraft.thinking.isNotBlank())
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -2230,77 +2296,80 @@ private fun ChatView(
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 itemsIndexed(
-                    turns,
-                    key = { _, t -> t.key },
-                    contentType = { _, t -> if (t is ChatTurn.User) "user_turn" else "assistant_turn" },
-                ) { idx, turn ->
-                    Box(modifier = Modifier.animateItem()) {
-                        when (turn) {
-                            is ChatTurn.User -> UserPromptTurn(
-                                parts = turn.textParts + turn.mediaParts,
-                                fetchedMediaPaths = fetchedMediaPaths,
-                                mediaDownloadProgress = mediaDownloadProgress,
-                                highlightedMediaId = highlightedMediaId,
-                                onLongPressText = { text -> bubbleMenuText = text },
-                                onAutoFetchMedia = onAutoFetchMedia,
-                                onOpenImage = onOpenImage,
-                                onOpenVideo = onOpenVideo,
-                                onOpenFile = onOpenFile,
-                                onCancelFileDownload = onCancelFileDownload,
-                            )
-                            is ChatTurn.Assistant -> {
-                                val attachLiveFlows = mergeStreamingIntoLastTurn && idx == turns.lastIndex
-                                ModernAssistantTurn(
-                                    tool = tool,
-                                    turn = turn,
-                                    liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
-                                    lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
-                                    liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
-                                    lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
-                                    turnWorkLogCommand = workLogCommands[turn.key],
-                                chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
-                                collapseAllSignal = collapseAllSignal,
-                                onChainCollapsedChange = { collapsed ->
-                                    chainCollapsedByTurn[turn.key] = collapsed
-                                    if (!collapsed && workLogCommands[turn.key]?.second == false) {
-                                        workLogCommands.remove(turn.key)
+                    chatItems,
+                    key = { _, item -> item.key },
+                    contentType = { _, item -> item.contentType },
+                ) { _, item ->
+                    when (item) {
+                        is ChatItem.Turn -> {
+                            val turn = item.turn
+                            val isLastTurn = turn === turns.lastOrNull()
+                            Box(modifier = Modifier.animateItem()) {
+                                when (turn) {
+                                    is ChatTurn.User -> UserPromptTurn(
+                                        parts = turn.textParts + turn.mediaParts,
+                                        fetchedMediaPaths = fetchedMediaPaths,
+                                        mediaDownloadProgress = mediaDownloadProgress,
+                                        highlightedMediaId = highlightedMediaId,
+                                        onLongPressText = { text -> bubbleMenuText = text },
+                                        onAutoFetchMedia = onAutoFetchMedia,
+                                        onOpenImage = onOpenImage,
+                                        onOpenVideo = onOpenVideo,
+                                        onOpenFile = onOpenFile,
+                                        onCancelFileDownload = onCancelFileDownload,
+                                    )
+                                    is ChatTurn.Assistant -> {
+                                        val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
+                                        ModernAssistantTurn(
+                                            tool = tool,
+                                            turn = turn,
+                                            liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
+                                            lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
+                                            liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
+                                            lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
+                                            turnWorkLogCommand = workLogCommands[turn.key],
+                                            chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
+                                            collapseAllSignal = collapseAllSignal,
+                                            onChainCollapsedChange = { collapsed ->
+                                                chainCollapsedByTurn[turn.key] = collapsed
+                                                if (!collapsed && workLogCommands[turn.key]?.second == false) {
+                                                    workLogCommands.remove(turn.key)
+                                                }
+                                            },
+                                            onLongPressTurn = { target -> assistantMenuTarget = target },
+                                            fetchedMediaPaths = fetchedMediaPaths,
+                                            mediaDownloadProgress = mediaDownloadProgress,
+                                            highlightedMediaId = highlightedMediaId,
+                                            onCopyText = onCopyText,
+                                            onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
+                                            onAutoFetchMedia = onAutoFetchMedia,
+                                            onOpenImage = onOpenImage,
+                                            onOpenVideo = onOpenVideo,
+                                            onOpenFile = onOpenFile,
+                                            onCancelFileDownload = onCancelFileDownload,
+                                            onSelectQuestionOption = onSelectQuestionOption,
+                                            answeredByDock = answeredByDock,
+                                            turnStartedMs = turnStartedMs,
+                                        )
                                     }
-                                },
-                                onLongPressTurn = { target -> assistantMenuTarget = target },
-                                fetchedMediaPaths = fetchedMediaPaths,
-                                mediaDownloadProgress = mediaDownloadProgress,
-                                highlightedMediaId = highlightedMediaId,
-                                onCopyText = onCopyText,
-                                onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
-                                onAutoFetchMedia = onAutoFetchMedia,
-                                onOpenImage = onOpenImage,
-                                onOpenVideo = onOpenVideo,
-                                onOpenFile = onOpenFile,
-                                onCancelFileDownload = onCancelFileDownload,
-                                onSelectQuestionOption = onSelectQuestionOption,
-                                answeredByDock = answeredByDock,
-                            )
+                                }
                             }
                         }
-                    }
-                }
-                items(
-                    optimisticUserMessages,
-                    key = { "opt-${it.id}" },
-                    contentType = { "opt_user_turn" },
-                ) { opt ->
-                    Box(modifier = Modifier.animateItem()) {
-                        UserPromptTurn(
-                            parts = listOf(UiPart.Text(opt.text)),
-                            fetchedMediaPaths = fetchedMediaPaths,
-                            mediaDownloadProgress = mediaDownloadProgress,
-                            onLongPressText = { text -> bubbleMenuText = text },
-                            onAutoFetchMedia = onAutoFetchMedia,
-                            onOpenImage = onOpenImage,
-                            onOpenVideo = onOpenVideo,
-                            onOpenFile = onOpenFile,
-                            onCancelFileDownload = onCancelFileDownload,
-                        )
+                        is ChatItem.Optimistic -> {
+                            Box(modifier = Modifier.animateItem()) {
+                                UserPromptTurn(
+                                    parts = listOf(UiPart.Text(item.message.text)),
+                                    fetchedMediaPaths = fetchedMediaPaths,
+                                    mediaDownloadProgress = mediaDownloadProgress,
+                                    onLongPressText = { text -> bubbleMenuText = text },
+                                    onAutoFetchMedia = onAutoFetchMedia,
+                                    onOpenImage = onOpenImage,
+                                    onOpenVideo = onOpenVideo,
+                                    onOpenFile = onOpenFile,
+                                    onCancelFileDownload = onCancelFileDownload,
+                                )
+                            }
+                        }
                     }
                 }
                 if (showStandaloneStreaming) {
@@ -2309,7 +2378,18 @@ private fun ChatView(
                             tool = tool,
                             draft = streamingDraft,
                             draftFlow = streamingDraftFlow,
+                            startedMs = turnStartedMs ?: 0L,
                             onCopyText = onCopyText,
+                        )
+                    }
+                }
+                // Placeholder so the wait never looks dead. It carries no model name and no spinner:
+                // the previous empty header was read as a frozen bubble, which is what this replaces.
+                if (showAwaitingLine) {
+                    item(key = "awaiting-model", contentType = "awaiting_turn") {
+                        AwaitingModelLine(
+                            startedMs = turnStartedMs ?: 0L,
+                            status = resolvedDraft.status,
                         )
                     }
                 }
@@ -2325,7 +2405,7 @@ private fun ChatView(
                 .padding(12.dp),
         ) {
             ScrollToBottomButton(
-                hasLiveActivity = streamingDraft.active,
+                hasLiveActivity = liveStreaming,
                 onClick = {
                     programmaticScrollJob?.cancel()
                     followBottom = true
@@ -2526,6 +2606,7 @@ private fun ModernAssistantTurn(
     onCancelFileDownload: (String) -> Unit = {},
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
     answeredByDock: Boolean = false,
+    turnStartedMs: Long? = null,
 ) {
     val flowDraft = liveDraftFlow?.collectAsStateWithLifecycle()?.value
     val activeDraft = flowDraft ?: liveDraft
@@ -2603,11 +2684,38 @@ private fun ModernAssistantTurn(
                     strokeWidth = 1.8.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                if (liveStatus.isNotBlank()) {
+                val waitingForFirstToken = liveText.isBlank() && activeDraft.thinking.isBlank()
+                var waitNowMs by remember(activeDraft.active) { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(activeDraft.active, waitingForFirstToken) {
+                    if (waitingForFirstToken) {
+                        while (true) {
+                            waitNowMs = System.currentTimeMillis()
+                            delay(500L)
+                        }
+                    }
+                }
+                val elapsed = if (turnStartedMs != null && turnStartedMs > 0L) {
+                    (waitNowMs - turnStartedMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val label = buildString {
+                    if (liveStatus.isNotBlank()) append(liveStatus)
+                    else if (waitingForFirstToken) append("等待模型响应")
+                    if (elapsed >= 1000L) {
+                        append(" · ")
+                        append(formatPulseDuration(elapsed))
+                    }
+                }
+                if (label.isNotBlank()) {
                     Text(
-                        text = liveStatus,
+                        text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (elapsed > STALL_NOTICE_MS) {
+                            SidekickThemeExtras.colors.warning
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -3084,19 +3192,72 @@ private fun InteractiveQuestionCard(
 }
 
 
+/**
+ * One quiet line for the gap between "send accepted" and "the model produced something".
+ *
+ * Deliberately not a bubble and not a header: it has no model name and no spinner, because the
+ * empty header it replaces was indistinguishable from a hung turn. Past [STALL_NOTICE_MS] it turns
+ * into a warning so a genuinely stuck backend is visible.
+ */
+@Composable
+private fun AwaitingModelLine(startedMs: Long, status: String = "") {
+    val anchorMs = remember { if (startedMs > 0L) startedMs else System.currentTimeMillis() }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(500L)
+        }
+    }
+    val elapsed = (nowMs - anchorMs).coerceAtLeast(0L)
+    val stalled = elapsed > STALL_NOTICE_MS
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("awaiting_model_line"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = when {
+                stalled -> "模型响应较慢，仍在等待"
+                status.isNotBlank() -> status
+                else -> "正在连接模型"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = if (stalled) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (elapsed >= 1000L) {
+            Text(
+                text = "· ${formatPulseDuration(elapsed)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun StreamingAssistantTurn(
     tool: String,
     draft: StreamingMessageState,
     draftFlow: StateFlow<StreamingMessageState>? = null,
+    startedMs: Long = 0L,
     onCopyText: (String, String) -> Unit,
 ) {
+    val extras = SidekickThemeExtras.colors
     val activeDraft = draftFlow?.collectAsStateWithLifecycle()?.value ?: draft
     val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
     val liveThinking = remember(activeDraft.thinking) { activeDraft.thinking.trim() }
     val statusLabel = activeDraft.status
+    // The wait clock anchors on the moment this bubble first became active, not on recomposition.
+    val waitAnchorMs = remember(activeDraft.active) {
+        if (startedMs > 0L) startedMs else System.currentTimeMillis()
+    }
 
     Column(
         modifier = Modifier
@@ -3123,11 +3284,33 @@ private fun StreamingAssistantTurn(
                 strokeWidth = 1.8.dp,
                 color = MaterialTheme.colorScheme.primary,
             )
-            if (statusLabel.isNotBlank()) {
+            // A turn that has not produced any token yet shows only a spinner and a frozen status,
+            // so the reader cannot tell a slow prefill from a stalled backend. Tick a clock beside
+            // the status for that wait only; once thinking or text arrives the real content speaks.
+            val waitingForFirstToken = liveThinking.isBlank() && visibleText.isBlank()
+            if (statusLabel.isNotBlank() || waitingForFirstToken) {
+                var waitNowMs by remember(activeDraft.active) { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(activeDraft.active, waitingForFirstToken) {
+                    if (activeDraft.active && waitingForFirstToken) {
+                        while (true) {
+                            waitNowMs = System.currentTimeMillis()
+                            delay(500L)
+                        }
+                    }
+                }
+                val elapsed = (waitNowMs - waitAnchorMs).coerceAtLeast(0L)
+                val stalled = elapsed > STALL_NOTICE_MS
+                val label = buildString {
+                    if (statusLabel.isNotBlank()) append(statusLabel) else append("等待模型响应")
+                    if (activeDraft.active && elapsed >= 1000L) {
+                        append(" · ")
+                        append(formatPulseDuration(elapsed))
+                    }
+                }
                 Text(
-                    text = statusLabel,
+                    text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (stalled) extras.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

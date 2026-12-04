@@ -7,6 +7,7 @@ import dev.ddgrcf.sidekick.proto.v1.Frame
 import dev.ddgrcf.sidekick.proto.v1.Stream
 import dev.ddgrcf.sidekick.proto.v1.SubscribeRequest
 import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
+import dev.ddgrcf.sidekick.util.ChatTrace
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -51,6 +53,16 @@ class SessionSubscriptionCoordinator @Inject constructor(
         val convId: String,
     )
 
+    /** Emitted after a subscribe round trip succeeded, i.e. a new subscription generation. */
+    data class SubscriptionEstablished(
+        val bridgeId: String,
+        val sid: String,
+        val convId: String,
+        val streams: List<Stream>,
+    )
+
+    private data class Applied(val streams: List<Stream>, val convId: String)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
 
@@ -65,8 +77,20 @@ class SessionSubscriptionCoordinator @Inject constructor(
     // key = "bridgeId:sid" -> streams currently applied bridge-side. Only mutated
     // inside synchronized blocks; reconciliation itself is serialized on `mu`.
     private val mu = Any()
-    private val applied = HashMap<String, List<Stream>>()
+    private val applied = HashMap<String, Applied>()
+    private val _established =
+        kotlinx.coroutines.flow.MutableSharedFlow<SubscriptionEstablished>(extraBufferCapacity = 32)
+
+    /**
+     * A successful subscribe starts a new generation on the bridge: `event_seq` and draft
+     * revisions restart, so listeners must drop their baselines and resync. Without this signal a
+     * reconnect left the old baselines in place and every event of the new generation was
+     * discarded as stale until its counter passed the old high-water mark.
+     */
+    val established: kotlinx.coroutines.flow.SharedFlow<SubscriptionEstablished> =
+        _established.asSharedFlow()
     private val offlineBridges = HashSet<String>()
+    private val helloDone = HashSet<String>()
     private val sessionLocks = ConcurrentHashMap<String, Mutex>()
     private var wasConnected = false
 
@@ -108,6 +132,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
             // everything must be re-applied on the next connect.
             applied.clear()
             offlineBridges.clear()
+            helloDone.clear()
             wasConnected = false
             return@synchronized false
         }
@@ -116,6 +141,41 @@ class SessionSubscriptionCoordinator @Inject constructor(
             wasConnected = true
         }
         true
+    }
+
+    /**
+     * Announces this client's capabilities on a bridge connection, once per connection.
+     * Returns false when the bridge does not support chat identity — the caller must then
+     * skip subscribing rather than fall back to an unsequenced stream.
+     */
+    private suspend fun ensureHello(bridgeId: String): Boolean {
+        if (synchronized(mu) { helloDone.contains(bridgeId) }) return true
+        val resp = runCatching {
+            socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
+                Frame(
+                    id = id,
+                    hello = dev.ddgrcf.sidekick.proto.v1.Hello(
+                        agent = "sidekick-android/0.1.0",
+                        capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP),
+                    ),
+                )
+            }
+        }.getOrElse {
+            ChatTrace.w("sub", "hello request failed bridge=${bridgeId.take(8)}: ${it.message}")
+            return false
+        }
+        val hello = resp.hello
+        if (hello == null || CHAT_IDENTITY_CAP !in hello.capabilities) {
+            ChatTrace.e(
+                "sub",
+                "bridge=${bridgeId.take(8)} does not announce $CHAT_IDENTITY_CAP " +
+                    "(agent='${hello?.agent}' caps=${hello?.capabilities}); refusing to subscribe",
+            )
+            return false
+        }
+        synchronized(mu) { helloDone.add(bridgeId) }
+        ChatTrace.i("sub", "hello ok bridge=${bridgeId.take(8)} agent='${hello.agent}'")
+        return true
     }
 
     /** Force a reconciliation pass even when no demand changed (retry after failures). */
@@ -136,6 +196,10 @@ class SessionSubscriptionCoordinator @Inject constructor(
         synchronized(mu) {
             val prefix = "$bridgeId:"
             applied.keys.filter { it.startsWith(prefix) }.forEach { applied.remove(it) }
+            // The bridge drops its `peerHello` entry together with the peer, so a cached "already
+            // announced" flag here makes every later subscribe get refused until the tunnel itself
+            // drops — and a tunnel drop is exactly what does not happen on a bridge restart.
+            helloDone.remove(bridgeId)
             if (online) {
                 offlineBridges.remove(bridgeId)
             } else {
@@ -150,12 +214,22 @@ class SessionSubscriptionCoordinator @Inject constructor(
     fun setContentDemand(bridgeId: String, sid: String, streams: List<Stream>, convId: String) {
         if (bridgeId.isBlank() || sid.isBlank()) return
         val key = key(bridgeId, sid)
+        val prev = contentDemands.value[key]
         contentDemands.update { it + (key to ContentDemand(bridgeId, sid, streams, convId)) }
+        if (prev == null || prev.convId != convId || prev.streams != streams) {
+            ChatTrace.i(
+                "sub",
+                "demand bridge=${bridgeId.take(8)} sid=$sid conv=$convId streams=$streams " +
+                    "(prev conv=${prev?.convId} streams=${prev?.streams})",
+            )
+        }
     }
 
     fun clearContentDemand(bridgeId: String, sid: String) {
         val key = key(bridgeId, sid)
+        val had = contentDemands.value.containsKey(key)
         contentDemands.update { cur -> if (cur.containsKey(key)) cur - key else cur }
+        if (had) ChatTrace.i("sub", "clear demand bridge=${bridgeId.take(8)} sid=$sid")
     }
 
     /** Replaces the notify-demand session set for one bridge (discovery loop output). */
@@ -175,6 +249,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
         synchronized(mu) {
             applied.keys.filter { it.startsWith(prefix) }.forEach { applied.remove(it) }
             offlineBridges.remove(bridgeId)
+            helloDone.remove(bridgeId)
         }
     }
 
@@ -184,6 +259,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
         synchronized(mu) {
             applied.clear()
             offlineBridges.clear()
+            helloDone.clear()
         }
     }
 
@@ -200,11 +276,21 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 return
             }
             val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
+            val convId = demand?.convId.orEmpty()
             val current = synchronized(mu) { applied[key] }
-            if (current == desired) return
+            // The conversation is part of the applied state: it decides the replay cursor, so a
+            // conversation switch with unchanged streams still needs a fresh subscribe.
+            if (current != null && current.streams == desired && current.convId == convId) return
             val (bridgeId, sid) = splitKey(key)
             if (bridgeId.isBlank() || sid.isBlank()) return
-            val convId = demand?.convId.orEmpty()
+            // The bridge forgets a peer's capabilities when the connection drops, and it
+            // refuses to stream to a peer that has not announced chat identity. Re-announce
+            // before every (re)subscribe; if the handshake fails there is no subscription,
+            // by design — a stream without identity fields mixes conversations.
+            if (!ensureHello(bridgeId)) {
+                ChatTrace.w("sub", "hello failed for bridge=${bridgeId.take(8)}; not subscribing sid=$sid")
+                return
+            }
             val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
                 runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
             } else {
@@ -218,8 +304,17 @@ class SessionSubscriptionCoordinator @Inject constructor(
                     )
                 }
             }.isSuccess
+            ChatTrace.i(
+                "sub",
+                "subscribe bridge=${bridgeId.take(8)} sid=$sid conv=${demand?.convId.orEmpty()} " +
+                    "streams=$desired afterSeq=$afterSeq ok=$ok (was $current) background=$isBackgroundNotify",
+            )
+            if (!ok) {
+                ChatTrace.w("sub", "subscribe failed sid=$sid streams=$desired afterSeq=$afterSeq")
+            }
             if (ok) {
-                synchronized(mu) { applied[key] = desired }
+                synchronized(mu) { applied[key] = Applied(desired, convId) }
+                _established.tryEmit(SubscriptionEstablished(bridgeId, sid, convId, desired))
             }
         }
     }

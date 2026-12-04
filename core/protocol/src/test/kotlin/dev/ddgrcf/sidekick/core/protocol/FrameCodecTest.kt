@@ -43,7 +43,7 @@ class FrameCodecTest {
             )
         }
         val large = Frame(
-            version = ProtocolVersion.PROTOCOL_VERSION_1,
+            version = ProtocolVersion.PROTOCOL_VERSION_2,
             id = 99L,
             messages = GetMessagesResponse(messages = msgs),
         )

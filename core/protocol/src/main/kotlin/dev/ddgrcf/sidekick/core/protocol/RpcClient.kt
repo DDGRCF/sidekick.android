@@ -25,7 +25,7 @@ class RpcClient(
         val id = nextId.incrementAndGet()
         val deferred = CompletableDeferred<Frame>()
         inflight[id] = deferred
-        val frame = build(id).copy(version = ProtocolVersion.PROTOCOL_VERSION_1, id = id)
+        val frame = build(id).copy(version = ProtocolVersion.PROTOCOL_VERSION_2, id = id)
         try {
             send(frame)
             val resp = withTimeout(timeoutMs) { deferred.await() }
