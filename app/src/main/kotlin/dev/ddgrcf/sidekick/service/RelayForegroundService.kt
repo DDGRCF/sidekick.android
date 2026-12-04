@@ -11,6 +11,7 @@ import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -139,11 +140,50 @@ class RelayForegroundService : Service() {
                     val (sig, notif) = buildLiveForegroundNotification(connState, prefs, summary)
                     if (sig != lastForegroundSig) {
                         lastForegroundSig = sig
+                        logPromotionDiagnostics()
                         getSystemService(NotificationManager::class.java)
                             ?.notify(FOREGROUND_NOTIF_ID, notif)
                     }
                     delay(400L)
                 }
+        }
+    }
+
+    /** `Notification.Builder.setRequestPromotedOngoing` — added in API 36.1. */
+    private val requestPromotedOngoingMethod: java.lang.reflect.Method? by lazy {
+        runCatching {
+            Notification.Builder::class.java
+                .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+    }
+
+    /** Returns true when the promotion request was actually applied. */
+    private fun requestPromotedOngoing(builder: Notification.Builder): Boolean {
+        val method = requestPromotedOngoingMethod
+        if (method == null) {
+            // API 36: the platform decides on its own; nothing to request.
+            return false
+        }
+        return runCatching { method.invoke(builder, true) }
+            .onFailure { Log.w(TAG, "setRequestPromotedOngoing 调用失败", it) }
+            .isSuccess
+    }
+
+    /**
+     * Logs once per notification-signature change why a live update may not show up.
+     * OEM Android builds (notably vivo OriginOS) report `canPostPromotedNotifications()`
+     * as false and drop promoted requests silently, so without this there is no way
+     * to tell "our bug" from "the ROM refuses".
+     */
+    private fun logPromotionDiagnostics() {
+        if (Build.VERSION.SDK_INT < 36) return
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            Log.i(
+                TAG,
+                "LiveUpdate 诊断: canPost=${nm.canPostPromotedNotifications()} " +
+                    "sdk=${Build.VERSION.SDK_INT} manufacturer=${Build.MANUFACTURER}",
+            )
         }
     }
 
@@ -270,6 +310,9 @@ class RelayForegroundService : Service() {
             builder.setUsesChronometer(true)
         }
         if (promoteLive && Build.VERSION.SDK_INT >= 36) {
+            // The style and the status-bar chip exist on API 36 itself, so they must
+            // not share a try-block with the promotion request: one failure used to
+            // silently drop the chip text too.
             runCatching {
                 builder.setStyle(
                     Notification.ProgressStyle()
@@ -277,10 +320,16 @@ class RelayForegroundService : Service() {
                         .setStyledByProgress(true)
                         .setProgressTrackerIcon(NotificationVisuals.agentIcon(primary.tool)),
                 )
-                builder.setRequestPromotedOngoing(true)
                 if (chipText.isNotBlank()) {
                     builder.setShortCriticalText(chipText)
                 }
+            }.onFailure { Log.w(TAG, "ProgressStyle 设置失败，退回普通通知", it) }
+
+            // `setRequestPromotedOngoing` only exists from API 36.1. Calling it
+            // directly on an API 36 device throws NoSuchMethodError; reflect so the
+            // request is skipped there instead of killing the whole builder chain.
+            if (requestPromotedOngoing(builder)) {
+                Log.i(TAG, "已请求提升为 Live Update（chip=$chipText）")
             }
         }
 
@@ -408,6 +457,8 @@ class RelayForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val TAG = "SidekickForeground"
+
         private const val FOREGROUND_NOTIF_ID = 101
 
         // Timed release per remote-sync-android.md §8; the periodic ReconnectWorker
