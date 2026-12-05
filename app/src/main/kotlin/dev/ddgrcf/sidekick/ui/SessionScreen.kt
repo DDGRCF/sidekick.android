@@ -5345,13 +5345,34 @@ internal fun MarkdownContent(
     md: String,
     textColor: Color,
     onCopyCode: (String) -> Unit,
+    selectionEnabled: Boolean = true,
 ) {
     val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
     MarkdownBlocks(
         blocks = blocks,
         textColor = textColor,
         onCopyCode = onCopyCode,
+        selectionEnabled = selectionEnabled,
     )
+}
+
+/**
+ * Wraps [content] in a [SelectionContainer] only when selection is on.
+ *
+ * A selectable text block takes focus on touch: tapping the growing body of a streaming answer
+ * moved focus off the follow-up input and closed the keyboard.
+ */
+@Composable
+private fun MaybeSelection(
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (enabled) {
+        SelectionContainer(modifier = modifier, content = content)
+    } else {
+        Box(modifier = modifier, content = { content() })
+    }
 }
 
 @Composable
@@ -5360,6 +5381,7 @@ private fun MarkdownBlocks(
     textColor: Color,
     onCopyCode: (String) -> Unit,
     nested: Boolean = false,
+    selectionEnabled: Boolean = true,
 ) {
     val extras = SidekickThemeExtras.colors
     val codeBg = extras.codeBg
@@ -5373,7 +5395,7 @@ private fun MarkdownBlocks(
                     val styled = remember(block.spans, codeBg, codeFg, linkColor, highlightBg) {
                         spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg)
                     }
-                    SelectionContainer {
+                    MaybeSelection(enabled = selectionEnabled) {
                         Text(
                             text = styled,
                             style = MaterialTheme.typography.bodyLarge.copy(
@@ -5397,7 +5419,7 @@ private fun MarkdownBlocks(
                         5 -> 16.sp
                         else -> 15.sp
                     }
-                    SelectionContainer {
+                    MaybeSelection(enabled = selectionEnabled) {
                         Text(
                             text = styled,
                             style = MaterialTheme.typography.titleSmall.copy(
@@ -5432,6 +5454,7 @@ private fun MarkdownBlocks(
                         textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         onCopyCode = onCopyCode,
                         nested = true,
+                        selectionEnabled = selectionEnabled,
                     )
                 }
                 is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -5460,7 +5483,7 @@ private fun MarkdownBlocks(
                                 modifier = Modifier.widthIn(min = 20.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                            MaybeSelection(enabled = selectionEnabled, modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = styled,
                                     style = MaterialTheme.typography.bodyLarge.copy(
@@ -5480,9 +5503,10 @@ private fun MarkdownBlocks(
                     codeText = codeFg,
                     linkColor = linkColor,
                     highlightBg = highlightBg,
+                    selectionEnabled = selectionEnabled,
                 )
                 MdBlock.Divider -> HairlineDivider()
-                is MdBlock.Html -> SelectionContainer {
+                is MdBlock.Html -> MaybeSelection(enabled = selectionEnabled) {
                     Text(
                         text = block.raw,
                         style = MaterialTheme.typography.bodySmall.copy(
@@ -5505,6 +5529,7 @@ private fun MarkdownTableBlock(
     codeText: Color,
     linkColor: Color,
     highlightBg: Color,
+    selectionEnabled: Boolean = true,
 ) {
     val extras = SidekickThemeExtras.colors
     val colCount = table.header.size.coerceAtLeast(1)
@@ -5520,7 +5545,7 @@ private fun MarkdownTableBlock(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, extras.hairline),
     ) {
-        SelectionContainer {
+        MaybeSelection(enabled = selectionEnabled) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

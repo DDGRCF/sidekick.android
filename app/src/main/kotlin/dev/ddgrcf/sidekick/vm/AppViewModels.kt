@@ -711,19 +711,33 @@ class BridgeViewModel @Inject constructor(
     val handoverBusy: StateFlow<Boolean> = _handoverBusy.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val aiTitlesByKey: StateFlow<Map<String, String>> = _bridgeId
-        .flatMapLatest { bid ->
+    val aiTitlesByKey: StateFlow<Map<String, String>> = combine(
+        _bridgeId.flatMapLatest { bid ->
             if (bid.isBlank()) {
                 flowOf(emptyMap())
             } else {
-                localAi.observeMetaByBridge(bid).map { byKey ->
-                    byKey.mapNotNull { (k, v) ->
-                        val title = v.smartTitle.trim()
-                        if (title.isNotEmpty()) k to title else null
-                    }.toMap()
-                }
+                localAi.observeMetaByBridge(bid)
             }
-        }
+        },
+        sessions,
+    ) { byKey, sessionList ->
+        // A row keyed by sid was written while the conversation id was still unknown. Once the
+        // session has a conversation id its title must come from that id: the sid row still holds
+        // the title of an earlier conversation of the same session.
+        val boundSids = sessionList
+            .filter { !it.convId.isNullOrBlank() }
+            .map { it.sid }
+            .filter { it.isNotBlank() }
+            .toSet()
+        byKey.mapNotNull { (k, v) ->
+            val title = v.smartTitle.trim()
+            when {
+                title.isEmpty() -> null
+                k in boundSids -> null
+                else -> k to title
+            }
+        }.toMap()
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _summarySheet = MutableStateFlow(SummarySheetHostState())
@@ -731,6 +745,32 @@ class BridgeViewModel @Inject constructor(
 
     private val _briefingSheet = MutableStateFlow(BriefingSheetHostState())
     val briefingSheet: StateFlow<BriefingSheetHostState> = _briefingSheet.asStateFlow()
+
+    // Sends the on-device model queued during a briefing follow-up. They stay here until the
+    // user taps 发送 on the card, so nothing reaches an agent session without confirmation.
+    val pendingSends: StateFlow<List<dev.ddgrcf.sidekick.data.PendingSessionSend>> =
+        combine(localAi.pendingSends, _bridgeId) { list, bid ->
+            if (bid.isBlank()) emptyList() else list.filter { it.bridgeId == bid }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _sendingPendingId = MutableStateFlow("")
+    val sendingPendingId: StateFlow<String> = _sendingPendingId.asStateFlow()
+
+    /** Deliver one queued send through the normal bridge input path. */
+    fun confirmPendingSend(id: String) {
+        val bid = _bridgeId.value
+        val req = localAi.pendingSends.value.firstOrNull { it.id == id && it.bridgeId == bid } ?: return
+        if (_sendingPendingId.value.isNotEmpty()) return
+        viewModelScope.launch {
+            _sendingPendingId.value = id
+            runCatching { repo.sendInput(bid, req.sid, req.text, submit = true) }
+                .onSuccess { localAi.dismissPendingSend(id) }
+                .onFailure { err -> _error.value = "发送失败: ${err.message ?: err}" }
+            _sendingPendingId.value = ""
+        }
+    }
+
+    fun dismissPendingSend(id: String) = localAi.dismissPendingSend(id)
 
     private var observeJob: Job? = null
     private var refreshJob: Job? = null
@@ -1067,6 +1107,9 @@ class BridgeViewModel @Inject constructor(
         followUpJob?.cancel()
         followUpJob = null
         settleRunningFollowUps()
+        // Queued sends are tied to a follow-up answer the user is walking away from; keeping
+        // them would let a stale card fire into a session minutes later.
+        localAi.clearPendingSends(_bridgeId.value)
         _briefingSheet.update { it.copy(visible = false) }
     }
 
@@ -3418,6 +3461,7 @@ class SessionViewModel @Inject constructor(
             tool = tool,
             convId = convId,
             force = false,
+            rows = msgs,
         )
     }
 

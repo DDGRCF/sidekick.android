@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,13 +51,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -257,6 +263,7 @@ fun ConversationSummarySheet(
                             md = state.markdown,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                            selectionEnabled = !state.streaming,
                         )
                     }
                 }
@@ -339,6 +346,10 @@ fun WorkstationBriefingSheet(
     state: BriefingStreamState,
     followUpTurns: List<BriefingFollowUpTurn>,
     aiTitlesByKey: Map<String, String> = emptyMap(),
+    pendingSends: List<dev.ddgrcf.sidekick.data.PendingSessionSend> = emptyList(),
+    sendingPendingId: String = "",
+    onConfirmSend: (String) -> Unit = {},
+    onDismissSend: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onIncrementalUpdate: (() -> Unit)? = null,
     onRegenerate: () -> Unit,
@@ -350,10 +361,36 @@ fun WorkstationBriefingSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    var queryText by remember { mutableStateOf("") }
     val extras = SidekickThemeExtras.colors
     val anyBusy = state.loadingModel || state.streaming || followUpTurns.any { it.running }
     val incHandler = onIncrementalUpdate ?: onRegenerate
+    val listState = rememberLazyListState()
+    val newestTurn = followUpTurns.lastOrNull()
+    val pinnedSend = pendingSends.firstOrNull()
+    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
+
+    // Follow the stream only while the user has not taken over. Any drag stops following, so a
+    // scroll gesture is never yanked back to the end; reaching the end hands control back.
+    var followStream by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) followStream = false
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollForward }.collect { canScrollForward ->
+            if (!canScrollForward) followStream = true
+        }
+    }
+
+    // The growing block is one list item, so scrolling to the anchor item after it is what keeps
+    // the newest words in view.
+    LaunchedEffect(state.markdown.length, newestTurn?.answerMarkdown?.length, newestTurn?.toolLogs?.size) {
+        if (!state.streaming && newestTurn?.running != true) return@LaunchedEffect
+        if (!followStream) return@LaunchedEffect
+        val count = listState.layoutInfo.totalItemsCount
+        if (count > 0) listState.scrollToItem(count - 1)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -363,6 +400,12 @@ fun WorkstationBriefingSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // Fixed while text streams so the input row cannot move under the finger;
+                // content-sized otherwise, so a short cached briefing does not leave the sheet
+                // 90% empty.
+                .then(
+                    if (anyBusy) Modifier.fillMaxHeight(0.9f) else Modifier.heightIn(max = maxSheetHeight),
+                )
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
@@ -414,10 +457,10 @@ fun WorkstationBriefingSheet(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .heightIn(max = 460.dp),
+                    .weight(1f),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -503,6 +546,7 @@ fun WorkstationBriefingSheet(
                             md = state.markdown,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                            selectionEnabled = !state.streaming,
                         )
                     }
                 }
@@ -548,6 +592,15 @@ fun WorkstationBriefingSheet(
                             }
                         }
                     }
+                }
+
+                items(pendingSends.drop(1), key = { it.id }) { req ->
+                    PendingSendCard(
+                        req = req,
+                        sendingPendingId = sendingPendingId,
+                        onConfirmSend = onConfirmSend,
+                        onDismissSend = onDismissSend,
+                    )
                 }
 
                 items(followUpTurns, key = { it.id }) { turn ->
@@ -602,6 +655,7 @@ fun WorkstationBriefingSheet(
                                 md = turn.answerMarkdown,
                                 textColor = MaterialTheme.colorScheme.onSurface,
                                 onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                                selectionEnabled = !turn.running,
                             )
                         } else if (turn.running) {
                             Text(
@@ -612,66 +666,156 @@ fun WorkstationBriefingSheet(
                         }
                     }
                 }
+
+                // Anchor for the follow-the-stream scroll: it sits after the block that grows.
+                item { Spacer(Modifier.height(1.dp)) }
             }
 
             if (!state.missingModel) {
                 HairlineDivider()
-                if (state.markdown.isNotBlank() && !anyBusy) {
-                    val quickQuestions = remember {
-                        listOf("哪个会话报错", "改了哪些文件", "最先处理哪个")
-                    }
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(quickQuestions) { chipLabel ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { onAskFollowUp(chipLabel) },
-                                label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = queryText,
-                        onValueChange = { queryText = it },
-                        placeholder = { Text("追问细节（如：哪个会话报错 / 改了哪些文件）", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                val q = queryText.trim()
-                                if (q.isNotEmpty() && !anyBusy) {
-                                    queryText = ""
-                                    onAskFollowUp(q)
-                                }
-                            },
-                        ),
-                        modifier = Modifier.weight(1f),
+                // The newest queued send is pinned above the input: it is the one action that must
+                // not be scrolled out of reach, and it no longer hides below a long briefing.
+                pinnedSend?.let { req ->
+                    PendingSendCard(
+                        req = req,
+                        sendingPendingId = sendingPendingId,
+                        onConfirmSend = onConfirmSend,
+                        onDismissSend = onDismissSend,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     )
-                    IconButton(
-                        onClick = {
-                            val q = queryText.trim()
-                            if (q.isNotEmpty() && !anyBusy) {
-                                queryText = ""
-                                onAskFollowUp(q)
-                            }
-                        },
-                        enabled = queryText.isNotBlank() && !anyBusy,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送追问")
+                }
+                // Always present: removing the row while a turn runs made the input row jump.
+                FollowUpInputBar(
+                    anyBusy = anyBusy,
+                    onAskFollowUp = onAskFollowUp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Chips plus the follow-up field.
+ *
+ * It owns its text state and takes only stable parameters, so a streamed answer repainting the
+ * list 20 times a second does not relayout the row the user is typing in.
+ */
+@Composable
+private fun FollowUpInputBar(
+    anyBusy: Boolean,
+    onAskFollowUp: (String) -> Unit,
+) {
+    var queryText by remember { mutableStateOf("") }
+    val quickQuestions = remember {
+        listOf("哪个会话报错", "改了哪些文件", "最先处理哪个")
+    }
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(quickQuestions) { chipLabel ->
+            FilterChip(
+                selected = false,
+                enabled = !anyBusy,
+                onClick = { onAskFollowUp(chipLabel) },
+                label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = queryText,
+            onValueChange = { queryText = it },
+            placeholder = { Text("追问细节（如：哪个会话报错 / 改了哪些文件）", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    val q = queryText.trim()
+                    if (q.isNotEmpty() && !anyBusy) {
+                        queryText = ""
+                        onAskFollowUp(q)
                     }
+                },
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(
+            onClick = {
+                val q = queryText.trim()
+                if (q.isNotEmpty() && !anyBusy) {
+                    queryText = ""
+                    onAskFollowUp(q)
+                }
+            },
+            enabled = queryText.isNotBlank() && !anyBusy,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送追问")
+        }
+    }
+}
+
+@Composable
+private fun PendingSendCard(
+    req: dev.ddgrcf.sidekick.data.PendingSessionSend,
+    sendingPendingId: String,
+    onConfirmSend: (String) -> Unit,
+    onDismissSend: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    Surface(
+        color = extras.warningContainer,
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "待确认发送",
+                style = MaterialTheme.typography.labelMedium,
+                color = extras.onWarningContainer,
+            )
+            Text(
+                text = "目标：${req.title}（${req.tool} · ${req.sid.take(6)}）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = req.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 8,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { onDismissSend(req.id) },
+                    enabled = sendingPendingId != req.id,
+                ) {
+                    Text("取消")
+                }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = { onConfirmSend(req.id) },
+                    enabled = sendingPendingId != req.id,
+                ) {
+                    Text(if (sendingPendingId == req.id) "发送中…" else "发送")
                 }
             }
         }

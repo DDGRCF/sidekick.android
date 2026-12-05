@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -44,6 +45,7 @@ import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.data.BriefingStreamState
+import dev.ddgrcf.sidekick.data.PendingSessionSend
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SummaryStreamState
@@ -3457,6 +3459,84 @@ class AppUiTest {
         composeRule.onNodeWithText("workstation-1 · 工作站全局简报").assertIsDisplayed()
         composeRule.onNodeWithText("前往端侧模型设置").performClick()
         assertTrue(openedSettings)
+    }
+
+
+    @Test
+    @Config(sdk = [27])
+    fun workstationBriefingSheetConfirmsOrCancelsAPendingSend() {
+        var confirmed = ""
+        var dismissed = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块"),
+                    followUpTurns = emptyList(),
+                    pendingSends = listOf(
+                        PendingSessionSend(
+                            id = "p1",
+                            bridgeId = "b1",
+                            sid = "s-pi-1",
+                            tool = "pi",
+                            title = "重构认证模块",
+                            text = "请把登录态刷新也一并处理",
+                            createdMs = 1L,
+                        ),
+                    ),
+                    onConfirmSend = { confirmed = it },
+                    onDismissSend = { dismissed = it },
+                    onDismiss = {},
+                    onRegenerate = {},
+                    onAskFollowUp = {},
+                    onOpenSession = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("待确认发送").assertExists()
+        composeRule.onNodeWithText("目标：重构认证模块", substring = true).assertExists()
+        composeRule.onNodeWithText("请把登录态刷新也一并处理").assertExists()
+        // The newest queued send is pinned above the input row, so it is reachable without
+        // scrolling no matter how long the briefing is.
+        composeRule.onNodeWithText("发送").performClick()
+        assertEquals("p1", confirmed)
+        composeRule.onNodeWithText("取消").performClick()
+        assertEquals("p1", dismissed)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun workstationBriefingSheetKeepsFollowUpInputFocusWhileStreaming() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(
+                        markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块",
+                        streaming = true,
+                    ),
+                    followUpTurns = listOf(
+                        BriefingFollowUpTurn(id = "t1", question = "哪个会话报错", running = true),
+                    ),
+                    onDismiss = {},
+                    onRegenerate = {},
+                    onAskFollowUp = {},
+                    onOpenSession = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // The chip row stays in place while a turn runs; it used to be removed, which moved the
+        // input row under the finger.
+        composeRule.onNodeWithText("哪个会话报错").assertExists().assertIsNotEnabled()
+        // A tap during streaming has to land on the field, not on the growing body.
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
     }
 
     @Test

@@ -26,7 +26,6 @@ import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import dev.ddgrcf.sidekick.ui.extractToolTargetSummary
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -114,6 +113,21 @@ data class FollowUpStreamState(
     val error: String? = null,
 )
 
+/**
+ * A send the on-device model asked for during a briefing follow-up. Nothing is written to the
+ * bridge until the user confirms it on the card, so a 1.7B model can never push text into an
+ * agent session on its own.
+ */
+data class PendingSessionSend(
+    val id: String,
+    val bridgeId: String,
+    val sid: String,
+    val tool: String,
+    val title: String,
+    val text: String,
+    val createdMs: Long,
+)
+
 data class LlmBenchmarkUiState(
     val running: Boolean = false,
     val modelId: String = "",
@@ -153,6 +167,25 @@ class LocalAiCoordinator @Inject constructor(
     val benchmarkState: StateFlow<LlmBenchmarkUiState> = _benchmarkState.asStateFlow()
 
     val engineStatus: StateFlow<LlmEngineStatus> = engine.status
+
+    private val _pendingSends = MutableStateFlow<List<PendingSessionSend>>(emptyList())
+    val pendingSends: StateFlow<List<PendingSessionSend>> = _pendingSends.asStateFlow()
+
+    /** Drop one queued send (user cancelled it, or it was delivered). */
+    fun dismissPendingSend(id: String) {
+        _pendingSends.value = _pendingSends.value.filterNot { it.id == id }
+    }
+
+    /** Drop every queued send of a bridge, e.g. when the briefing sheet is closed. */
+    fun clearPendingSends(bridgeId: String) {
+        _pendingSends.value = _pendingSends.value.filterNot { it.bridgeId == bridgeId }
+    }
+
+    private fun queuePendingSend(request: PendingSessionSend) {
+        // Keep the queue short: an on-device model can loop on tool calls, and stale requests
+        // must never pile up behind the sheet.
+        _pendingSends.value = (listOf(request) + _pendingSends.value).take(5)
+    }
 
     private val inFlightTitleKeys = ConcurrentHashMap.newKeySet<String>()
     private var transferJob: Job? = null
@@ -367,29 +400,29 @@ class LocalAiCoordinator @Inject constructor(
     }
 
     private suspend fun loadStoredRows(bridgeId: String, convId: String, sid: String): List<MessageEntity> {
-        val byConv = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+        val cidValid = convId.isNotBlank() && !convId.startsWith("_pending_")
+        val byConv = if (cidValid) {
             db.messageDao().observeMessages(bridgeId, convId).first()
         } else {
             emptyList()
         }
-        return if (byConv.isNotEmpty() || sid.isBlank()) {
-            byConv
-        } else {
-            db.messageDao().observeMessagesBySid(bridgeId, sid).first()
-        }
+        if (byConv.isNotEmpty() || sid.isBlank()) return byConv
+        val bySid = db.messageDao().observeMessagesBySid(bridgeId, sid).first()
+        // Rows of another conversation are an earlier chat of the same session: reading them
+        // titled a fresh conversation after the old one.
+        return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
     private suspend fun loadRecentRows(bridgeId: String, convId: String, sid: String, limit: Int = 8): List<MessageEntity> {
-        val byConv = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+        val cidValid = convId.isNotBlank() && !convId.startsWith("_pending_")
+        val byConv = if (cidValid) {
             db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
         } else {
             emptyList()
         }
-        return if (byConv.isNotEmpty() || sid.isBlank()) {
-            byConv
-        } else {
-            db.messageDao().observeMessagesBySid(bridgeId, sid).first().takeLast(limit)
-        }
+        if (byConv.isNotEmpty() || sid.isBlank()) return byConv
+        val bySid = db.messageDao().observeMessagesBySid(bridgeId, sid).first().takeLast(limit)
+        return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
     fun requestSmartTitleAsync(
@@ -398,6 +431,7 @@ class LocalAiCoordinator @Inject constructor(
         tool: String,
         convId: String,
         force: Boolean = false,
+        rows: List<MessageEntity>? = null,
     ) {
         if (bridgeId.isBlank() || sid.isBlank()) return
         val key = aiSessionKey(convId, sid)
@@ -413,9 +447,11 @@ class LocalAiCoordinator @Inject constructor(
                 if (storage.resolveInstalled(prefs.localLlmModelId) == null) return@launch
 
                 val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
-                val rows = loadStoredRows(bridgeId, convId, sid)
-                if (rows.isEmpty()) return@launch
-                val compact = toCompactMessages(rows)
+                // The caller already holds the messages of this conversation; re-reading the
+                // database could fall back to an earlier conversation of the same session.
+                val titleRows = rows ?: loadStoredRows(bridgeId, convId, sid)
+                if (titleRows.isEmpty()) return@launch
+                val compact = toCompactMessages(titleRows)
                 val latestSeq = compact.maxOfOrNull { it.seq } ?: 0L
                 val minTurns = if (force) 1 else 2
                 val meaningfulCount = compact.count { (it.isUser || it.isAssistant) && it.textParts.isNotEmpty() }
@@ -985,6 +1021,7 @@ class LocalAiCoordinator @Inject constructor(
                     onStep = { step ->
                         synchronized(toolLogs) { toolLogs += step }
                     },
+                    onRequestSend = { request -> queuePendingSend(request) },
                 )
 
                 send(FollowUpStreamState(running = true))
@@ -1003,12 +1040,17 @@ class LocalAiCoordinator @Inject constructor(
                     modelId = installed.spec.id,
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                    systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（最多调用 3 次工具），只基于查到的真实内容用简明中文作答。",
+                    systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（只读工具最多 4 次，同样的调用重复一次不会带来新信息），只基于查到的真实内容用简明中文作答。" +
+                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：会话 [n] 标题 — 一句理由」，不要自己发消息。" +
+                        "只有用户明确要求「把这段话发给某个会话」时才调用 requestSendToSession；它只会生成待确认卡片，不会发送。" +
+                        "绝不能声称消息已发送、已提交或已转达，只能说已生成待确认请求、等待用户确认。",
                     userPrompt = contextPrompt,
                     priority = LlmTaskPriority.FOREGROUND,
                     toolSets = listOf(tools),
                     temperature = 0.25,
-                    maxOutputTokens = 320,
+                    // Tool-call JSON plus the answer has to fit: 420 tokens truncated answers
+                    // mid-sentence once the model had called two tools.
+                    maxOutputTokens = 900,
                     onDelta = { acc ->
                         deltaThrottle.tryEmit(acc) {
                             val snapshot = synchronized(toolLogs) { toolLogs.toList() }
@@ -1075,88 +1117,206 @@ class LocalAiCoordinator @Inject constructor(
         private val db: SidekickDatabase,
         private val decodeParts: (String) -> List<UiPart>,
         private val onStep: (String) -> Unit,
+        private val onRequestSend: (PendingSessionSend) -> Unit,
     ) : ToolSet {
-        private val calls = AtomicInteger(0)
+        private val ledger = ToolCallLedger(maxReads = MAX_READ_TOOL_CALLS, maxWrites = MAX_WRITE_TOOL_CALLS)
 
-        private fun checkBudget(label: String): Boolean {
-            val n = calls.incrementAndGet()
-            if (n > 3) return false
-            onStep(label)
-            return true
+        @Volatile
+        private var sessionsSnapshot: List<SessionEntity>? = null
+
+        /** The session list is the same for every tool of one question: read it once. */
+        private suspend fun allSessions(): List<SessionEntity> =
+            sessionsSnapshot ?: db.sessionDao().listByBridge(bridgeId).also { sessionsSnapshot = it }
+
+        private fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> =
+            sessions.filter { it.sid.contains(q, ignoreCase = true) || (it.title?.contains(q, ignoreCase = true) == true) }
+
+        private suspend fun resolveSession(sidOrConvId: String): SessionEntity? {
+            val q = sidOrConvId.trim()
+            if (q.isEmpty()) return null
+            val sessions = allSessions()
+            sessions.firstOrNull { it.sid == q || it.convId == q }?.let { return it }
+            // A fuzzy title match is only safe when it is unambiguous: with two sessions named
+            // "sidekick" a queued send must never point at the wrong one.
+            return fuzzyMatches(sessions, q).singleOrNull()
         }
 
-        private suspend fun resolveSessionAndMessages(sidOrConvId: String): Pair<SessionEntity?, List<MessageEntity>> {
-            val q = sidOrConvId.trim()
-            val sessions = db.sessionDao().listByBridge(bridgeId)
-            val sess = sessions.firstOrNull { it.sid == q || it.convId == q }
-                ?: sessions.firstOrNull { it.sid.contains(q, ignoreCase = true) || (it.title?.contains(q, ignoreCase = true) == true) }
-            val conv = sess?.convId?.takeIf { it.isNotBlank() } ?: q
-            val sid = sess?.sid ?: q
-            val rows = db.messageDao().observeMessages(bridgeId, conv).first()
-                .ifEmpty { db.messageDao().observeMessagesBySid(bridgeId, sid).first() }
-            return sess to rows
+        /** Names the candidates instead of failing silently when a reference matches several sessions. */
+        private suspend fun notFoundMessage(rawRef: String): String {
+            val q = rawRef.trim()
+            val fuzzy = fuzzyMatches(allSessions(), q)
+            if (fuzzy.size <= 1) return "未找到会话 $q。"
+            val list = fuzzy.take(4).joinToString("；") { "sid=${it.sid}（${it.title?.ifBlank { "无标题" } ?: "无标题"}）" }
+            return "「$q」匹配到多个会话：$list。请改用完整 sid 重新调用。"
+        }
+
+        /** The newest [limit] cached rows of a session, oldest first. */
+        private suspend fun recentRows(sess: SessionEntity, rawRef: String, limit: Int): List<MessageEntity> {
+            val conv = sess.convId?.takeIf { it.isNotBlank() } ?: rawRef.trim()
+            val byConv = db.messageDao().latestMessages(bridgeId, conv, limit)
+            if (byConv.isNotEmpty()) return byConv.asReversed()
+            return db.messageDao().observeMessagesBySid(bridgeId, sess.sid).first().takeLast(limit)
+        }
+
+        /** Runs one read tool under the read budget; an identical repeat answers from the cache. */
+        private suspend fun readTool(label: String, key: String, produce: suspend () -> String): String {
+            ledger.cached(key)?.let {
+                onStep("$label（复用上次结果）")
+                return it
+            }
+            if (!ledger.tryRead()) return READ_BUDGET_EXHAUSTED
+            onStep(label)
+            return produce().also { ledger.remember(key, it) }
+        }
+
+        @Tool(description = "列出当前工作站所有会话的标题、工具、工作目录、状态与最近改动文件，用于判断某项工作适合交给哪个会话（只读）")
+        fun listSessionsWithState(): String = runBlocking(Dispatchers.IO) {
+            readTool("列出全部会话状态", "listSessionsWithState") {
+                val sessions = allSessions()
+                if (sessions.isEmpty()) return@readTool "当前工作站没有会话。"
+                val lines = sessions.mapIndexed { idx, sess ->
+                    val conv = sess.convId?.takeIf { it.isNotBlank() } ?: sess.sid
+                    // Only the tail matters for state, last user turn and recent files; reading
+                    // every full transcript made this the slowest tool of the agent.
+                    val rows = db.messageDao().latestMessages(bridgeId, conv, LIST_ROW_LIMIT)
+                        .ifEmpty { db.messageDao().observeMessagesBySid(bridgeId, sess.sid).first().takeLast(LIST_ROW_LIMIT) }
+                    val compact = rows.sortedBy { it.seq }.map { r ->
+                    val parts = decodeParts(r.partsJson)
+                    CompactMessage(
+                        seq = r.seq,
+                        role = r.role,
+                        textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
+                        toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
+                            it.name to extractToolTargetSummary(it.name, it.inputJson)
+                        },
+                    )
+                }
+                val files = TranscriptCompactor.extractTouchedFiles(compact, limit = 6)
+                val lastUser = compact.lastOrNull { it.isUser }
+                    ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
+                buildString {
+                    append("[${idx + 1}] ${sess.title?.ifBlank { sess.sid } ?: sess.sid}")
+                    append(" · tool=${sess.tool} · sid=${sess.sid} · cwd=${sess.cwd}")
+                    sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
+                    if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
+                    if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
+                    }
+                }
+                TranscriptCompactor.compactToolOutputForChat(lines.joinToString("\n"), maxChars = 1800)
+            }
+        }
+
+        @Tool(description = "请求把一段消息发给指定会话。只会生成一张待确认卡片，不会立即发送；用户点击发送后才真正发出")
+        fun requestSendToSession(
+            @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
+            @ToolParam(description = "要发给该会话的完整消息文本") message: String,
+        ): String = runBlocking(Dispatchers.IO) {
+            val text = message.trim()
+            if (text.isEmpty()) return@runBlocking "消息内容为空，未生成待确认请求。"
+            val key = "requestSendToSession|${sessionRef.trim()}|$text"
+            // A repeated request must not queue a second card for the same message.
+            ledger.cached(key)?.let {
+                onStep("生成发给会话 $sessionRef 的待确认消息（复用上次结果）")
+                return@runBlocking it
+            }
+            if (!ledger.tryWrite()) return@runBlocking WRITE_BUDGET_EXHAUSTED
+            onStep("生成发给会话 $sessionRef 的待确认消息")
+            val capped = if (text.length > 2000) text.take(2000) else text
+            val sess = resolveSession(sessionRef)
+                ?: return@runBlocking notFoundMessage(sessionRef) + "未生成待确认请求。"
+            onRequestSend(
+                PendingSessionSend(
+                    id = java.util.UUID.randomUUID().toString(),
+                    bridgeId = bridgeId,
+                    sid = sess.sid,
+                    tool = sess.tool,
+                    title = sess.title?.ifBlank { sess.sid } ?: sess.sid,
+                    text = capped,
+                    createdMs = System.currentTimeMillis(),
+                ),
+            )
+            val reply = "已生成待确认的发送请求，尚未发送。目标：${sess.title?.ifBlank { sess.sid } ?: sess.sid}（${sess.tool} · ${sess.sid}）。" +
+                "请告诉用户：消息已排队，等待用户在卡片上确认；不要声称已发送。"
+            ledger.remember(key, reply)
+            reply
         }
 
         @Tool(description = "读取指定会话最近的对话细节（已压缩）")
         fun getSessionDetail(
             @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
         ): String = runBlocking(Dispatchers.IO) {
-            if (!checkBudget("读取会话 $sessionRef 最近细节")) {
-                return@runBlocking "已达到单次追问工具调用上限，请基于已有结果回答。"
+            val q = sessionRef.trim()
+            readTool("读取会话 $q 最近细节", "getSessionDetail|$q") {
+                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
+                val rows = recentRows(sess, q, DETAIL_ROW_LIMIT)
+                if (rows.isEmpty()) return@readTool "未找到会话 $q 的本地缓存消息。"
+                val tail = rows.sortedBy { it.seq }.takeLast(DETAIL_ROW_LIMIT).mapNotNull { row ->
+                    val txt = decodeParts(row.partsJson)
+                        .filterIsInstance<UiPart.Text>()
+                        .joinToString(" ") { it.text.trim() }
+                    if (txt.isBlank()) null else "${row.role}: $txt"
+                }.joinToString("\n")
+                val header = "[${sess.sid} · ${sess.cwd}] "
+                TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = 500)
             }
-            val (sess, rows) = resolveSessionAndMessages(sessionRef)
-            if (rows.isEmpty()) return@runBlocking "未找到会话 $sessionRef 的本地缓存消息。"
-            val tail = rows.sortedBy { it.seq }.takeLast(6).mapNotNull { row ->
-                val txt = decodeParts(row.partsJson)
-                    .filterIsInstance<UiPart.Text>()
-                    .joinToString(" ") { it.text.trim() }
-                if (txt.isBlank()) null else "${row.role}: $txt"
-            }.joinToString("\n")
-            val header = sess?.let { "[${it.sid} · ${it.cwd}] " }.orEmpty()
-            TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = 500)
         }
 
         @Tool(description = "查看指定会话最近的工具报错与异常输出")
         fun getSessionErrors(
             @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
         ): String = runBlocking(Dispatchers.IO) {
-            if (!checkBudget("排查会话 $sessionRef 报错日志")) {
-                return@runBlocking "已达到单次追问工具调用上限，请基于已有结果回答。"
-            }
-            val (_, rows) = resolveSessionAndMessages(sessionRef)
-            val errs = ArrayList<String>()
-            for (r in rows.sortedBy { it.seq }.takeLast(30)) {
-                for (p in decodeParts(r.partsJson)) {
-                    if (p is UiPart.ToolResult && p.isError && p.output.isNotBlank()) {
-                        errs += p.output.trim()
+            val q = sessionRef.trim()
+            readTool("排查会话 $q 报错日志", "getSessionErrors|$q") {
+                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
+                val rows = recentRows(sess, q, ERROR_ROW_LIMIT)
+                val errs = ArrayList<String>()
+                for (r in rows.sortedBy { it.seq }.takeLast(ERROR_ROW_LIMIT)) {
+                    for (p in decodeParts(r.partsJson)) {
+                        if (p is UiPart.ToolResult && p.isError && p.output.isNotBlank()) {
+                            errs += p.output.trim()
+                        }
                     }
                 }
+                if (errs.isEmpty()) "会话 $q 近期没有工具报错记录。"
+                else TranscriptCompactor.compactToolOutputForChat(errs.takeLast(3).joinToString("\n---\n"), maxChars = 500)
             }
-            if (errs.isEmpty()) "会话 $sessionRef 近期没有工具报错记录。"
-            else TranscriptCompactor.compactToolOutputForChat(errs.takeLast(3).joinToString("\n---\n"), maxChars = 500)
         }
 
         @Tool(description = "列出指定会话中修改或涉及的文件路径")
         fun getSessionFiles(
             @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
         ): String = runBlocking(Dispatchers.IO) {
-            if (!checkBudget("提取会话 $sessionRef 涉及文件")) {
-                return@runBlocking "已达到单次追问工具调用上限，请基于已有结果回答。"
+            val q = sessionRef.trim()
+            readTool("提取会话 $q 涉及文件", "getSessionFiles|$q") {
+                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
+                val rows = recentRows(sess, q, FILES_ROW_LIMIT)
+                val compactMsgs = rows.sortedBy { it.seq }.map { r ->
+                    val parts = decodeParts(r.partsJson)
+                    CompactMessage(
+                        seq = r.seq,
+                        role = r.role,
+                        textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
+                        toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
+                            it.name to extractToolTargetSummary(it.name, it.inputJson)
+                        },
+                    )
+                }
+                val files = TranscriptCompactor.extractTouchedFiles(compactMsgs, limit = 15)
+                if (files.isEmpty()) "未检测到明确的文件路径记录。" else files.joinToString(", ")
             }
-            val (_, rows) = resolveSessionAndMessages(sessionRef)
-            val compactMsgs = rows.sortedBy { it.seq }.map { r ->
-                val parts = decodeParts(r.partsJson)
-                CompactMessage(
-                    seq = r.seq,
-                    role = r.role,
-                    textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
-                    toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
-                        it.name to extractToolTargetSummary(it.name, it.inputJson)
-                    },
-                )
-            }
-            val files = TranscriptCompactor.extractTouchedFiles(compactMsgs, limit = 15)
-            if (files.isEmpty()) "未检测到明确的文件路径记录。" else files.joinToString(", ")
+        }
+
+        private companion object {
+            const val MAX_READ_TOOL_CALLS = 4
+            const val MAX_WRITE_TOOL_CALLS = 1
+            const val LIST_ROW_LIMIT = 30
+            const val DETAIL_ROW_LIMIT = 6
+            const val ERROR_ROW_LIMIT = 30
+            const val FILES_ROW_LIMIT = 60
+            const val READ_BUDGET_EXHAUSTED =
+                "已达到本轮只读工具调用上限（$MAX_READ_TOOL_CALLS 次）。不要再调用工具，请基于已有结果直接回答。"
+            const val WRITE_BUDGET_EXHAUSTED =
+                "本轮已经生成过一张待确认发送卡片，不能再生成第二张。请直接告诉用户：卡片已排队，等待用户确认。"
         }
     }
 }

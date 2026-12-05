@@ -85,6 +85,30 @@ class LocalLlmEngine(
     @Volatile
     private var idleTimeoutSec: Int = 120
 
+    private val runMarker = File(storage.cacheDir(), "llm_run.marker")
+    private val crashCountFile = File(storage.cacheDir(), "llm_crash_count")
+
+    /**
+     * How many consecutive processes died while an engine was loaded.
+     *
+     * A generation killed mid-flight leaves a half-written LiteRT compile cache behind, and the
+     * next init then dereferences null inside liblitertlm_jni.so (SIGSEGV in callback_thread).
+     * The first load of this process wipes the cache; only a second consecutive crash also forces
+     * the CPU backend, because a stale cache is the likely cause and CPU is several times slower.
+     */
+    private val crashStreak: Int = run {
+        if (!runMarker.exists()) {
+            runCatching { crashCountFile.delete() }
+            0
+        } else {
+            val prev = crashCountFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: 0
+            (prev + 1).also { n -> runCatching { crashCountFile.writeText(n.toString()) } }
+        }
+    }
+
+    @Volatile
+    private var pendingCrashRecovery = crashStreak > 0
+
     fun isLowBattery(): Boolean {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return false
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -108,6 +132,8 @@ class LocalLlmEngine(
         idleUnloadJob = null
         runCatching { engine?.close() }
         engine = null
+        runCatching { runMarker.delete() }
+        runCatching { crashCountFile.delete() }
         loadedModelId = ""
         loadedPath = ""
         loadedBackend = ""
@@ -159,8 +185,26 @@ class LocalLlmEngine(
         spec: LocalModelSpec,
         backendPref: LocalBackendPreference,
     ): Pair<Engine, Long> {
+        val crashRecovery = pendingCrashRecovery
+        val forceCpu = crashRecovery && crashStreak >= 2
+        if (crashRecovery) {
+            pendingCrashRecovery = false
+            val keep = setOf(runMarker.name, crashCountFile.name)
+            storage.cacheDir().listFiles()?.forEach { f ->
+                if (f.name !in keep) runCatching { f.deleteRecursively() }
+            }
+            val reason = if (forceCpu) {
+                "连续 $crashStreak 次生成被中断，本次已清理 LiteRT 缓存并改用 CPU"
+            } else {
+                "上次生成被中断，本次已清理 LiteRT 缓存"
+            }
+            if (forceCpu) lastGpuErrorMessage = reason
+            android.util.Log.w("SidekickLlm", reason)
+        }
+        val effectivePref = if (forceCpu) LocalBackendPreference.CPU else backendPref
+
         engine?.let { cur ->
-            val backendMatches = when (backendPref) {
+            val backendMatches = when (effectivePref) {
                 LocalBackendPreference.CPU -> loadedBackend == "cpu"
                 LocalBackendPreference.GPU -> loadedBackend == "gpu"
                 LocalBackendPreference.AUTO ->
@@ -195,9 +239,9 @@ class LocalLlmEngine(
         }
 
         val created = try {
-            when (backendPref) {
+            when (effectivePref) {
                 LocalBackendPreference.CPU -> {
-                    lastGpuErrorMessage = null
+                    if (!forceCpu) lastGpuErrorMessage = null
                     tryInit(Backend.CPU(threadCount = optimalCpuThreads()), "cpu")
                 }
 
@@ -264,9 +308,10 @@ class LocalLlmEngine(
 
         val loadMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
         engine = created
+        runCatching { runMarker.writeText(System.currentTimeMillis().toString()) }
         loadedModelId = spec.id
         loadedPath = modelFile.absolutePath
-        loadedBackendPref = backendPref
+        loadedBackendPref = effectivePref
         _status.value = _status.value.copy(
             loadedModelId = spec.id,
             backendUsed = loadedBackend,
