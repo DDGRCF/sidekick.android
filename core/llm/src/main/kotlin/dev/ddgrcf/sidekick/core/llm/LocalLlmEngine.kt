@@ -96,7 +96,8 @@ class LocalLlmEngine(
      * The first load of this process wipes the cache; only a second consecutive crash also forces
      * the CPU backend, because a stale cache is the likely cause and CPU is several times slower.
      */
-    private val crashStreak: Int = run {
+    @Volatile
+    private var crashStreak: Int = run {
         if (!runMarker.exists()) {
             runCatching { crashCountFile.delete() }
             0
@@ -105,9 +106,6 @@ class LocalLlmEngine(
             (prev + 1).also { n -> runCatching { crashCountFile.writeText(n.toString()) } }
         }
     }
-
-    @Volatile
-    private var pendingCrashRecovery = crashStreak > 0
 
     fun isLowBattery(): Boolean {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return false
@@ -185,16 +183,16 @@ class LocalLlmEngine(
         spec: LocalModelSpec,
         backendPref: LocalBackendPreference,
     ): Pair<Engine, Long> {
-        val crashRecovery = pendingCrashRecovery
-        val forceCpu = crashRecovery && crashStreak >= 2
-        if (crashRecovery) {
-            pendingCrashRecovery = false
+        val streak = crashStreak
+        val forceCpu = streak >= 2
+        if (streak > 0) {
+            crashStreak = 0
             val keep = setOf(runMarker.name, crashCountFile.name)
             storage.cacheDir().listFiles()?.forEach { f ->
                 if (f.name !in keep) runCatching { f.deleteRecursively() }
             }
             val reason = if (forceCpu) {
-                "连续 $crashStreak 次生成被中断，本次已清理 LiteRT 缓存并改用 CPU"
+                "连续 $streak 次生成被中断，本次已清理 LiteRT 缓存并改用 CPU"
             } else {
                 "上次生成被中断，本次已清理 LiteRT 缓存"
             }

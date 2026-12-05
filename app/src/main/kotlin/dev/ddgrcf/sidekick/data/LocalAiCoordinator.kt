@@ -399,29 +399,22 @@ class LocalAiCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun loadStoredRows(bridgeId: String, convId: String, sid: String): List<MessageEntity> {
+    /**
+     * Cached rows of one conversation, newest [limit] only when a limit is given.
+     *
+     * Rows of another conversation are an earlier chat of the same session: reading them titled a
+     * fresh conversation after the old one, so a sid fallback that crosses conversations is dropped.
+     */
+    private suspend fun loadRows(bridgeId: String, convId: String, sid: String, limit: Int? = null): List<MessageEntity> {
         val cidValid = convId.isNotBlank() && !convId.startsWith("_pending_")
-        val byConv = if (cidValid) {
-            db.messageDao().observeMessages(bridgeId, convId).first()
-        } else {
-            emptyList()
+        val byConv = when {
+            !cidValid -> emptyList()
+            limit == null -> db.messageDao().observeMessages(bridgeId, convId).first()
+            else -> db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
         }
         if (byConv.isNotEmpty() || sid.isBlank()) return byConv
         val bySid = db.messageDao().observeMessagesBySid(bridgeId, sid).first()
-        // Rows of another conversation are an earlier chat of the same session: reading them
-        // titled a fresh conversation after the old one.
-        return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
-    }
-
-    private suspend fun loadRecentRows(bridgeId: String, convId: String, sid: String, limit: Int = 8): List<MessageEntity> {
-        val cidValid = convId.isNotBlank() && !convId.startsWith("_pending_")
-        val byConv = if (cidValid) {
-            db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
-        } else {
-            emptyList()
-        }
-        if (byConv.isNotEmpty() || sid.isBlank()) return byConv
-        val bySid = db.messageDao().observeMessagesBySid(bridgeId, sid).first().takeLast(limit)
+            .let { if (limit == null) it else it.takeLast(limit) }
         return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
@@ -449,7 +442,7 @@ class LocalAiCoordinator @Inject constructor(
                 val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
                 // The caller already holds the messages of this conversation; re-reading the
                 // database could fall back to an earlier conversation of the same session.
-                val titleRows = rows ?: loadStoredRows(bridgeId, convId, sid)
+                val titleRows = rows ?: loadRows(bridgeId, convId, sid)
                 if (titleRows.isEmpty()) return@launch
                 val compact = toCompactMessages(titleRows)
                 val latestSeq = compact.maxOfOrNull { it.seq } ?: 0L
@@ -529,7 +522,7 @@ class LocalAiCoordinator @Inject constructor(
             val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
             try {
                 val prefs = secretStore.current()
-                var rows = loadStoredRows(bridgeId, convId, sid)
+                var rows = loadRows(bridgeId, convId, sid)
                 val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
 
                 if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
@@ -568,7 +561,7 @@ class LocalAiCoordinator @Inject constructor(
                 if (rows.isEmpty() && convId.isNotBlank()) {
                     send(SummaryStreamState(fetchingMessages = true, modelId = installed.spec.id))
                     runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
-                    rows = loadStoredRows(bridgeId, convId, sid)
+                    rows = loadRows(bridgeId, convId, sid)
                 }
                 if (rows.isEmpty()) {
                     send(SummaryStreamState(error = "该会话暂无结构化消息可供总结", modelId = installed.spec.id))
@@ -746,7 +739,7 @@ class LocalAiCoordinator @Inject constructor(
                         ""
                     } else {
                         meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
-                            val rows = loadRecentRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
+                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
                             if (rows.isEmpty()) {
                                 live.statusText
                             } else {
