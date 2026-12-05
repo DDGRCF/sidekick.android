@@ -1286,6 +1286,41 @@ class SessionViewModel @Inject constructor(
     private val _pendingRuntimeRequests = MutableStateFlow<List<RuntimeRequestUi>>(emptyList())
     val pendingRuntimeRequests: StateFlow<List<RuntimeRequestUi>> = _pendingRuntimeRequests.asStateFlow()
 
+    /**
+     * Requests the user answered locally while the agent has not produced its result yet.
+     *
+     * Clearing the pending request alone made the transcript question reappear as unanswered and
+     * tappable: the transcript only hides a question while a request is pending or its tool result
+     * has arrived, and a second tap then fell through to `sendInput`, which posted the option text
+     * as an ordinary message.
+     */
+    private val _answeredRuntimeRequestIds = MutableStateFlow<Set<String>>(emptySet())
+    val answeredRuntimeRequestIds: StateFlow<Set<String>> = _answeredRuntimeRequestIds.asStateFlow()
+    private val answeredRequestJobs = mutableMapOf<String, Job>()
+
+    private fun markRuntimeRequestAnswered(requestId: String) {
+        _answeredRuntimeRequestIds.update { it + requestId }
+        answeredRequestJobs.remove(requestId)?.cancel()
+        answeredRequestJobs[requestId] = viewModelScope.launch {
+            delay(OPTIMISTIC_ANSWER_TTL_MS)
+            clearRuntimeRequestAnswered(requestId)
+        }
+    }
+
+    private fun clearRuntimeRequestAnswered(requestId: String) {
+        answeredRequestJobs.remove(requestId)?.cancel()
+        _answeredRuntimeRequestIds.update { it - requestId }
+    }
+
+    private fun clearAllAnsweredRuntimeRequests() {
+        answeredRequestJobs.values.forEach { it.cancel() }
+        answeredRequestJobs.clear()
+        _answeredRuntimeRequestIds.value = emptySet()
+    }
+
+    /** How long a locally answered question stays hidden before the transcript may offer it again. */
+    private val OPTIMISTIC_ANSWER_TTL_MS = 45_000L
+
     private val _isRpcSession = MutableStateFlow(false)
     val isRpcSession: StateFlow<Boolean> = _isRpcSession.asStateFlow()
 
@@ -1679,6 +1714,7 @@ class SessionViewModel @Inject constructor(
         _interactiveDialog.value = null
         _sessionConfig.value = null
         _pendingRuntimeRequests.value = emptyList()
+        clearAllAnsweredRuntimeRequests()
         _workspaceContext.value = null
         _workspaceContextLoading.value = false
         _turnStartedMs.value = null
@@ -2031,6 +2067,7 @@ class SessionViewModel @Inject constructor(
                             val req = se.runtime_request!!
                             if (req.resolved) {
                                 _pendingRuntimeRequests.value = _pendingRuntimeRequests.value.filterNot { it.requestId == req.request_id }
+                                clearRuntimeRequestAnswered(req.request_id)
                             } else {
                                 val mapped = req.toUi()
                                 _pendingRuntimeRequests.value = _pendingRuntimeRequests.value.filterNot { it.requestId == mapped.requestId } + mapped
@@ -2137,6 +2174,7 @@ class SessionViewModel @Inject constructor(
                             _streamingDraft.value = StreamingMessageState()
                             _interactiveDialog.value = null
                             _pendingRuntimeRequests.value = emptyList()
+                            clearAllAnsweredRuntimeRequests()
                             updateTurnClockAndContext()
                             _toast.value = "会话已关闭"
                         }
@@ -2764,6 +2802,7 @@ class SessionViewModel @Inject constructor(
                 _streamingDraft.value = StreamingMessageState()
                 _interactiveDialog.value = null
                 _pendingRuntimeRequests.value = emptyList()
+                clearAllAnsweredRuntimeRequests()
                 _turnStartedMs.value = null
                 _nvimHandover.value = NvimHandoverState(
                     active = true,
@@ -3080,6 +3119,7 @@ class SessionViewModel @Inject constructor(
         if (guardHandedOff()) return
         val removed = _pendingRuntimeRequests.value.filter { it.requestId == requestId }
         _pendingRuntimeRequests.update { list -> list.filterNot { it.requestId == requestId } }
+        if (!cancelled) markRuntimeRequestAnswered(requestId)
 
         val prevDraft = _streamingDraft.value
         val statusHint = if (cancelled) "已取消输入…" else "已提交回答，继续执行…"
@@ -3094,6 +3134,7 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             val targetSid = awaitResumeReady()
             if (targetSid == null) {
+                clearRuntimeRequestAnswered(requestId)
                 if (removed.isNotEmpty()) {
                     _pendingRuntimeRequests.update { cur ->
                         val existingIds = cur.mapTo(HashSet()) { it.requestId }
@@ -3121,6 +3162,7 @@ class SessionViewModel @Inject constructor(
                     cancelled = cancelled,
                 )
             }.onFailure { err ->
+                clearRuntimeRequestAnswered(requestId)
                 if (removed.isNotEmpty()) {
                     _pendingRuntimeRequests.update { cur ->
                         val existingIds = cur.mapTo(HashSet()) { it.requestId }

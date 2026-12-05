@@ -369,6 +369,7 @@ fun SessionScreen(
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
     val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
+    val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
@@ -402,6 +403,7 @@ fun SessionScreen(
         interactiveDialog = interactiveDialog,
         sessionConfig = sessionConfig,
         pendingRuntimeRequests = pendingRuntimeRequests,
+        answeredRuntimeRequestIds = answeredRuntimeRequestIds,
         optimisticUserMessages = optimisticUserMessages,
         workspaceContext = workspaceContext,
         workspaceContextLoading = workspaceContextLoading,
@@ -527,6 +529,7 @@ fun SessionContent(
     interactiveDialog: InteractiveDialogState? = null,
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
+    answeredRuntimeRequestIds: Set<String> = emptySet(),
     optimisticUserMessages: List<OptimisticUserMessage> = emptyList(),
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     workspaceContextLoading: Boolean = false,
@@ -1065,9 +1068,12 @@ fun SessionContent(
                     onLoadOlder = onLoadOlder,
                     // A live runtime request is answered by the docked card above the composer;
                     // the transcript must not draw a second, unreachable copy of the same question.
+                    // A request answered locally stays hidden too, until its tool result arrives or
+                    // the optimistic window runs out: otherwise it reappears as unanswered and a
+                    // second tap posts the option text as a normal message.
                     answeredByDock = pendingRuntimeRequests.any {
                         it.kind == RuntimeRequestKindUi.USER_INPUT
-                    },
+                    } || answeredRuntimeRequestIds.isNotEmpty(),
                     onSelectQuestionOption = if (live) {
                         { optionIndex, optionLabel, isSingleSelect ->
                             // A negative index means the reader typed their own answer: send it as
