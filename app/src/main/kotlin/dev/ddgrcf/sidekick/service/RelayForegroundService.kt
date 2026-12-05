@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -96,6 +97,23 @@ class RelayForegroundService : Service() {
         registerNetworkObserver()
         socketManager.start(scope)
         return START_STICKY
+    }
+
+    // Android 15+ gives timed foreground service types (dataSync, mediaProcessing) a runtime
+    // quota; when it runs out the system requires the service to stop itself and kills the
+    // process with ForegroundServiceDidNotStopInTimeException otherwise. The tunnel declares
+    // `specialUse`, which has no quota, but the callbacks stay so a future type change degrades
+    // to a clean stop (onDestroy tears the socket, wake lock and observers down) instead of a
+    // crash. `ReconnectWorker` brings the tunnel back on its next 15-minute pass.
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    override fun onTimeout(startId: Int) = stopAfterTimeout(startId)
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    override fun onTimeout(startId: Int, fgsType: Int) = stopAfterTimeout(startId)
+
+    private fun stopAfterTimeout(startId: Int) {
+        Log.w(TAG, "foreground service timeout (startId=$startId); stopping the relay tunnel")
+        stopSelf()
     }
 
     private fun openMainPendingIntent(): PendingIntent {
