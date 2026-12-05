@@ -1,9 +1,15 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,14 +17,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -35,6 +48,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -53,20 +67,40 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.widget.Toast
+import java.net.URLDecoder
+import java.net.URLEncoder
+import kotlin.math.roundToInt
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.BriefingStreamState
@@ -338,6 +372,279 @@ fun ConversationSummarySheet(
     }
 }
 
+private const val SESSION_REF_SCHEME = "sidekick://session/"
+private const val SESSION_REF_LABEL_QUERY = "?label="
+
+/** The title the briefing text, the citations and the jump buttons show for a session. */
+private fun sessionLabel(s: SessionEntity, aiTitlesByKey: Map<String, String>): String =
+    s.convId?.let { aiTitlesByKey[it] }
+        ?: aiTitlesByKey[s.sid]
+        ?: s.title?.takeIf { it.isNotBlank() }
+        ?: s.sid
+
+/** What a `sidekick://session/…` citation asks for: a session id, a title, or both. */
+private data class SessionRef(val sid: String, val label: String)
+
+private fun parseSessionRef(url: String): SessionRef? {
+    if (!url.startsWith(SESSION_REF_SCHEME)) return null
+    val rest = url.removePrefix(SESSION_REF_SCHEME)
+    val q = rest.indexOf(SESSION_REF_LABEL_QUERY)
+    if (q < 0) return SessionRef(rest, "")
+    return SessionRef(
+        sid = rest.substring(0, q),
+        label = runCatching {
+            URLDecoder.decode(rest.substring(q + SESSION_REF_LABEL_QUERY.length), "UTF-8")
+        }.getOrDefault(""),
+    )
+}
+
+/**
+ * Resolves a citation against the session list as it is *now*, not as it was when the text was
+ * rendered: a sid that no longer exists falls back to the title, and a title that fits several
+ * sessions returns all of them so the caller can ask instead of guessing.
+ */
+private fun resolveSessionRef(
+    ref: SessionRef,
+    sessions: List<SessionEntity>,
+    aiTitlesByKey: Map<String, String>,
+): List<SessionEntity> {
+    if (ref.sid.isNotBlank()) {
+        sessions.firstOrNull { it.sid == ref.sid || it.convId == ref.sid }?.let { return listOf(it) }
+    }
+    if (ref.label.isBlank()) return emptyList()
+    val want = ref.label.trim().lowercase()
+    val exact = sessions.filter { sessionLabel(it, aiTitlesByKey).lowercase() == want }
+    if (exact.isNotEmpty()) return exact
+    return sessions.filter {
+        val label = sessionLabel(it, aiTitlesByKey).lowercase()
+        label.contains(want) || want.contains(label)
+    }
+}
+
+/**
+ * Turns every citation the model can plausibly write into a link that opens the session.
+ *
+ * The model writes the title with or without brackets, in half-width or full-width brackets,
+ * copies a sid, or cites the `[n]` row number of the briefing snapshot, so all of those are
+ * recognised here instead of trusting the prompt. A title shared by two sessions becomes a
+ * label-only link: the tap resolves against the live list and asks which one, because a jump to
+ * the wrong session would land the user, and a queued message, in the wrong conversation.
+ *
+ * [ordered] is the briefing's own row order, which is what `[n]` refers to.
+ */
+internal fun linkifySessionRefs(
+    md: String,
+    sessions: List<SessionEntity>,
+    aiTitlesByKey: Map<String, String>,
+    ordered: List<SessionEntity> = emptyList(),
+): String {
+    if (sessions.isEmpty()) return md
+    // A short sid would match ordinary words and numbers in the prose, and a one-character title
+    // would match half of it. Inside brackets either is unambiguous, so both are allowed there.
+    val linkable = sessions.filter { it.sid.length >= 6 }
+    val labels = sessions
+        .map { sessionLabel(it, aiTitlesByKey) }
+        .filter { it.length >= 4 }
+        .distinct()
+        .sortedByDescending { it.length }
+    val byLabel = sessions.groupBy { sessionLabel(it, aiTitlesByKey).lowercase() }
+    val bySid = linkable.associateBy { it.sid }
+    val byAnySid = sessions.associateBy { it.sid }
+    val byNumber = ordered.mapIndexed { i, s -> (i + 1).toString() to s }.toMap()
+
+    // Links are parked behind placeholders so a later pass cannot rewrite a link it just made.
+    val links = ArrayList<String>()
+    fun link(sess: SessionEntity?, label: String): String {
+        if (label.any { it == '[' || it == ']' || it == ')' || it == '(' }) return label
+        val url = if (sess != null) {
+            "$SESSION_REF_SCHEME${sess.sid}"
+        } else {
+            // java.net, not android.net.Uri: this runs in plain JVM unit tests too.
+            "$SESSION_REF_SCHEME$SESSION_REF_LABEL_QUERY${URLEncoder.encode(label, "UTF-8")}"
+        }
+        links += "[$label]($url)"
+        return "\u0000${links.size - 1}\u0000"
+    }
+
+    val sidAlternatives = linkable.joinToString("|") { Regex.escape(it.sid) }
+    val citation = if (sidAlternatives.isEmpty()) {
+        Regex("[\\[【「《]([^\\[\\]】」》\\n]{1,60})[\\]】」》]")
+    } else {
+        Regex("[\\[【「《]([^\\[\\]】」》\\n]{1,60})[\\]】」》]|($sidAlternatives)")
+    }
+    var out = citation.replace(md) { m ->
+        val bracketed = m.groupValues[1].trim()
+        val sess = when {
+            m.groupValues.size > 2 && m.groupValues[2].isNotEmpty() -> bySid[m.groupValues[2]]
+            // A bracketed sid is the model quoting the session id instead of its title.
+            byAnySid[bracketed] != null -> byAnySid[bracketed]
+            // "[n]" is the row number of the briefing snapshot.
+            byNumber[bracketed] != null -> byNumber[bracketed]
+            else -> byLabel[bracketed.lowercase()]?.singleOrNull()
+        }
+        if (sess != null) {
+            link(sess, sessionLabel(sess, aiTitlesByKey))
+        } else {
+            // Ambiguous or unknown: keep the text, but make it tappable so the tap can ask.
+            val matches = byLabel[bracketed.lowercase()]
+            if (matches != null && matches.size > 1) link(null, bracketed) else m.value
+        }
+    }
+    if (labels.isNotEmpty()) {
+        out = Regex("(" + labels.joinToString("|") { Regex.escape(it) } + ")").replace(out) { m ->
+            val matches = byLabel[m.groupValues[1].lowercase()].orEmpty()
+            when (matches.size) {
+                1 -> link(matches[0], m.groupValues[1])
+                0 -> m.value
+                else -> link(null, m.groupValues[1])
+            }
+        }
+    }
+    return Regex("\u0000(\\d+)\u0000").replace(out) { m -> links[m.groupValues[1].toInt()] }
+}
+
+/**
+ * Bottom sheet that follows the finger and settles when it is released.
+ *
+ * ModalBottomSheet's own drag handling bounced between the finger and the settled position when
+ * the list was already at the top, so the pull is read from the nested-scroll channel, moved onto
+ * this sheet's own offset, and settled on release: past the threshold the sheet slides out,
+ * otherwise it goes back up.
+ */
+@Composable
+private fun PullDownSheet(
+    sheetHeight: Dp,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val heightPx = with(LocalDensity.current) { sheetHeight.toPx() }
+    val density = LocalDensity.current
+    val deadZonePx = with(density) { 12.dp.toPx() }
+    val closeThresholdPx = heightPx * 0.25f
+    val scope = rememberCoroutineScope()
+    // What the finger pulled, and what the sheet shows for it: the sheet moves at 45% of the
+    // pull after a small dead zone, so reaching the top of the list does not drag the sheet along.
+    val pullPx = remember { mutableFloatStateOf(0f) }
+    val shownPx = remember { mutableFloatStateOf(heightPx) }
+
+    fun render(raw: Float) {
+        pullPx.floatValue = raw
+        shownPx.floatValue = ((raw - deadZonePx).coerceAtLeast(0f) * 0.45f).coerceAtMost(heightPx)
+    }
+
+    fun animateShownTo(target: Float, then: () -> Unit = {}) {
+        scope.launch {
+            animate(shownPx.floatValue, target, animationSpec = tween(220)) { value, _ ->
+                shownPx.floatValue = value
+            }
+            if (target == 0f) pullPx.floatValue = 0f
+            then()
+        }
+    }
+
+    // Release: far enough or fast enough slides out, otherwise the sheet goes back up.
+    val settle: (Float) -> Unit = { velocityY ->
+        if (shownPx.floatValue > closeThresholdPx || velocityY > 1200f) {
+            animateShownTo(heightPx) { onDismiss() }
+        } else {
+            animateShownTo(0f)
+        }
+    }
+    val close = { animateShownTo(heightPx) { onDismiss() } }
+
+    LaunchedEffect(Unit) { animateShownTo(0f) }
+
+    val connection = remember(heightPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Pushing back up while the sheet is pulled down moves the sheet, not the list.
+                if (available.y < 0f && pullPx.floatValue > 0f) {
+                    val take = (-available.y).coerceAtMost(pullPx.floatValue)
+                    render(pullPx.floatValue - take)
+                    return Offset(0f, -take)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    render(pullPx.floatValue + available.y)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                // A fling that never pulled the sheet is the list's own: leave it alone.
+                if (pullPx.floatValue > 0f) settle(available.y)
+                return Velocity.Zero
+            }
+        }
+    }
+
+    // A Dialog window covers the whole screen; as a plain Box the sheet only covered the content
+    // area of the screen behind it and left its app bar visible.
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false,
+            // Without this the dialog window itself is resized by the keyboard and the sheet's
+            // height follows it; insets are delivered to the content instead.
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Color.Black.copy(
+                            alpha = 0.28f * (1f - shownPx.floatValue / heightPx).coerceIn(0f, 1f),
+                        ),
+                    )
+                    .clickable { close() },
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(sheetHeight)
+                    .offset { IntOffset(0, shownPx.floatValue.roundToInt()) }
+                    .nestedScroll(connection),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = { settle(0f) },
+                                    onDragCancel = { settle(0f) },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    render((pullPx.floatValue + dragAmount).coerceIn(0f, heightPx * 2f))
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)),
+                        )
+                    }
+                    content()
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WorkstationBriefingSheet(
@@ -346,6 +653,7 @@ fun WorkstationBriefingSheet(
     state: BriefingStreamState,
     followUpTurns: List<BriefingFollowUpTurn>,
     aiTitlesByKey: Map<String, String> = emptyMap(),
+    allSessions: List<SessionEntity> = emptyList(),
     pendingSends: List<dev.ddgrcf.sidekick.data.PendingSessionSend> = emptyList(),
     sendingPendingId: String = "",
     onConfirmSend: (String) -> Unit = {},
@@ -358,7 +666,6 @@ fun WorkstationBriefingSheet(
     onOpenSettings: () -> Unit,
 ) {
     if (!visible) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val extras = SidekickThemeExtras.colors
@@ -367,20 +674,89 @@ fun WorkstationBriefingSheet(
     val listState = rememberLazyListState()
     val newestTurn = followUpTurns.lastOrNull()
     val pinnedSend = pendingSends.firstOrNull()
-    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
+    // The display height, not the window's: a Dialog window is resized by the IME, so a height
+    // derived from the window configuration jumped tall on focus and settled back late on close.
+    val density = LocalDensity.current
+    val maxSheetHeight = with(density) {
+        LocalContext.current.resources.displayMetrics.heightPixels.toDp()
+    } * 0.9f
+
+    // Citations resolve against the bridge's own session list, not the briefing state: the state
+    // carries a different list on every emission while a briefing streams, and a citation that
+    // flips between link and plain text on each repaint is worse than no link.
+    val refSessions = allSessions.ifEmpty { state.sessions }
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    var pendingChoice by remember { mutableStateOf<List<SessionEntity>>(emptyList()) }
+
+    // A citation in the briefing text or in a follow-up answer opens the session it names. The
+    // lookup happens on the tap, against the list as it is now, and anything that is not a session
+    // citation is handed to the system: the link listener overrides the default for every link, so
+    // swallowing http(s) here would make ordinary links in the briefing dead.
+    val openSessionRef: (String) -> Unit = { url ->
+        val ref = parseSessionRef(url)
+        if (ref == null) {
+            runCatching { uriHandler.openUri(url) }
+                .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+        } else {
+            val matches = resolveSessionRef(ref, refSessions, aiTitlesByKey)
+            when {
+                matches.size == 1 -> {
+                    onDismiss()
+                    onOpenSession(matches[0])
+                }
+                matches.isEmpty() -> Toast.makeText(context, "未找到会话 ${ref.label.ifBlank { ref.sid }}", Toast.LENGTH_SHORT).show()
+                else -> pendingChoice = matches
+            }
+        }
+    }
+    val briefingMarkdown = remember(state.markdown, refSessions, aiTitlesByKey, state.sessions) {
+        linkifySessionRefs(state.markdown, refSessions, aiTitlesByKey, ordered = state.sessions)
+    }
+
+    if (pendingChoice.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingChoice = emptyList() },
+            title = { Text("选择会话") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    pendingChoice.take(6).forEach { sess ->
+                        TextButton(
+                            onClick = {
+                                pendingChoice = emptyList()
+                                onDismiss()
+                                onOpenSession(sess)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = sessionLabel(sess, aiTitlesByKey),
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingChoice = emptyList() }) { Text("取消") }
+            },
+        )
+    }
 
     // Follow the stream only while the user has not taken over. Any drag stops following, so a
-    // scroll gesture is never yanked back to the end; reaching the end hands control back.
+    // scroll gesture is never yanked back to the end.
     var followStream by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) followStream = false
         }
     }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollForward }.collect { canScrollForward ->
-            if (!canScrollForward) followStream = true
-        }
+    // Control comes back only when the stream ends. Recovering on "reached the end" fought the
+    // growing text: a short drag flipped between the user's position and the bottom.
+    LaunchedEffect(state.streaming, newestTurn?.running) {
+        if (!state.streaming && newestTurn?.running != true) followStream = true
     }
 
     // The growing block is one list item, so scrolling to the anchor item after it is what keeps
@@ -392,22 +768,13 @@ fun WorkstationBriefingSheet(
         if (count > 0) listState.scrollToItem(count - 1)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
+    PullDownSheet(sheetHeight = maxSheetHeight, onDismiss = onDismiss) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                // Fixed while text streams so the input row cannot move under the finger;
-                // content-sized otherwise, so a short cached briefing does not leave the sheet
-                // 90% empty.
-                .then(
-                    if (anyBusy) Modifier.fillMaxHeight(0.9f) else Modifier.heightIn(max = maxSheetHeight),
-                )
-                .navigationBarsPadding()
-                .imePadding(),
+                .fillMaxSize()
+                // One inset, not two: the IME inset already contains the navigation bar while the
+                // keyboard is up, so stacking navigationBarsPadding on imePadding left a gap.
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
         ) {
             Row(
                 modifier = Modifier
@@ -543,10 +910,11 @@ fun WorkstationBriefingSheet(
                 if (state.markdown.isNotBlank()) {
                     item {
                         MarkdownContent(
-                            md = state.markdown,
+                            md = briefingMarkdown,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                             selectionEnabled = !state.streaming,
+                            onLinkClick = openSessionRef,
                         )
                     }
                 }
@@ -564,10 +932,7 @@ fun WorkstationBriefingSheet(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 state.sessions.forEach { sess ->
-                                    val label = sess.convId?.let { aiTitlesByKey[it] }
-                                        ?: aiTitlesByKey[sess.sid]
-                                        ?: sess.title?.takeIf { it.isNotBlank() }
-                                        ?: sess.sid
+                                    val label = sessionLabel(sess, aiTitlesByKey)
                                     FilledTonalButton(
                                         onClick = {
                                             onDismiss()
@@ -652,10 +1017,13 @@ fun WorkstationBriefingSheet(
                             ErrorBanner(turn.error)
                         } else if (turn.answerMarkdown.isNotBlank()) {
                             MarkdownContent(
-                                md = turn.answerMarkdown,
+                                md = remember(turn.answerMarkdown, refSessions, aiTitlesByKey, state.sessions) {
+                                    linkifySessionRefs(turn.answerMarkdown, refSessions, aiTitlesByKey, ordered = state.sessions)
+                                },
                                 textColor = MaterialTheme.colorScheme.onSurface,
                                 onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                                 selectionEnabled = !turn.running,
+                                onLinkClick = openSessionRef,
                             )
                         } else if (turn.running) {
                             Text(

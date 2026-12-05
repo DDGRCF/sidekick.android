@@ -982,6 +982,13 @@ class BridgeViewModel @Inject constructor(
     ) {
         val bid = _bridgeId.value
         if (bid.isBlank()) return
+        // A summary that kept generating after the sheet was closed is still the freshest thing
+        // there is: show it instead of starting a second run over the stale cache.
+        val cur = _summarySheet.value
+        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && cur.sid == sid && cur.convId == convId) {
+            _summarySheet.update { it.copy(visible = true, fallbackTitle = fallbackTitle, cwd = cwd) }
+            return
+        }
         summaryJob?.cancel()
         _summarySheet.value = SummarySheetHostState(
             visible = true,
@@ -1048,14 +1055,20 @@ class BridgeViewModel @Inject constructor(
     }
 
     fun dismissSessionSummary() {
-        summaryJob?.cancel()
-        summaryJob = null
+        // Closing the sheet must not throw away a summary that is half generated: the run keeps
+        // going and stores its result, so the next open shows a finished summary.
         _summarySheet.update { it.copy(visible = false) }
     }
 
     fun openWorkstationBriefing(bridgeName: String, mode: AiRefreshMode = AiRefreshMode.OPEN) {
         val bid = _bridgeId.value
         if (bid.isBlank()) return
+        // A briefing that kept generating after the sheet was closed is still the freshest thing
+        // there is: show it instead of starting a second run over the stale cache.
+        if (mode == AiRefreshMode.OPEN && briefingJob?.isActive == true) {
+            _briefingSheet.update { it.copy(visible = true, bridgeId = bid, bridgeName = bridgeName) }
+            return
+        }
         briefingJob?.cancel()
         followUpJob?.cancel()
         // A cancelled follow-up never emits a final state, so its turn would stay `running` forever
@@ -1102,8 +1115,10 @@ class BridgeViewModel @Inject constructor(
     }
 
     fun dismissWorkstationBriefing() {
-        briefingJob?.cancel()
-        briefingJob = null
+        // Closing the sheet must not throw away a briefing that is half generated: the run keeps
+        // going and stores its result, so the next open shows a finished briefing instead of
+        // nothing. A follow-up is different — its answer only makes sense next to the question
+        // the user just walked away from.
         followUpJob?.cancel()
         followUpJob = null
         settleRunningFollowUps()
@@ -3424,6 +3439,12 @@ class SessionViewModel @Inject constructor(
         val bid = bridgeId
         val s = sid
         if (bid.isBlank() || s.isBlank()) return
+        // A summary that kept generating after the sheet was closed is still the freshest thing
+        // there is: show it instead of starting a second run over the stale cache.
+        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && _summarySheet.value.sid == s) {
+            _summarySheet.update { it.copy(visible = true) }
+            return
+        }
         summaryJob?.cancel()
         _summarySheet.value = SummarySheetHostState(
             visible = true,
@@ -3472,8 +3493,8 @@ class SessionViewModel @Inject constructor(
     }
 
     fun dismissCurrentSummary() {
-        summaryJob?.cancel()
-        summaryJob = null
+        // Closing the sheet must not throw away a summary that is half generated: the run keeps
+        // going and stores its result, so the next open shows a finished summary.
         _summarySheet.update { it.copy(visible = false) }
     }
 

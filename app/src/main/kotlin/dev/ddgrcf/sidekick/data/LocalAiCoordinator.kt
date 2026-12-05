@@ -881,7 +881,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。引用会话时只用方括号编号（如 [1]），不要抄写 sid。"""
+禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。每条开头写会话标题并加方括号（如 [修复登录跳转]），标题必须照抄快照里的原文；绝不输出 sid、编号或“会话 1”这类指代。"""
                 } else {
                     """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
 ### 需优先处理
@@ -890,7 +890,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实。引用会话时只用方括号编号（如 [1]），不要抄写 sid。"""
+禁止编造未提供的事实。每条开头写会话标题并加方括号（如 [修复登录跳转]），标题必须照抄快照里的原文；绝不输出 sid、编号或“会话 1”这类指代。"""
                 }
                 val userPrompt = if (isIncremental) {
                     "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
@@ -1034,7 +1034,8 @@ class LocalAiCoordinator @Inject constructor(
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
                     systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（只读工具最多 4 次，同样的调用重复一次不会带来新信息），只基于查到的真实内容用简明中文作答。" +
-                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：会话 [n] 标题 — 一句理由」，不要自己发消息。" +
+                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：[标题] — 一句理由」，不要自己发消息。" +
+                        "引用会话时一律写方括号标题（如 [修复登录跳转]），标题照抄工具返回的原文；绝不输出 sid 或编号。" +
                         "只有用户明确要求「把这段话发给某个会话」时才调用 requestSendToSession；它只会生成待确认卡片，不会发送。" +
                         "绝不能声称消息已发送、已提交或已转达，只能说已生成待确认请求、等待用户确认。",
                     userPrompt = contextPrompt,
@@ -1117,18 +1118,54 @@ class LocalAiCoordinator @Inject constructor(
         @Volatile
         private var sessionsSnapshot: List<SessionEntity>? = null
 
+        @Volatile
+        private var titlesSnapshot: Map<String, String>? = null
+
         /** The session list is the same for every tool of one question: read it once. */
         private suspend fun allSessions(): List<SessionEntity> =
             sessionsSnapshot ?: db.sessionDao().listByBridge(bridgeId).also { sessionsSnapshot = it }
 
-        private fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> =
-            sessions.filter { it.sid.contains(q, ignoreCase = true) || (it.title?.contains(q, ignoreCase = true) == true) }
+        /** Smart titles, keyed the way [aiSessionKey] keys them (convId, else sid). */
+        private suspend fun smartTitles(): Map<String, String> =
+            titlesSnapshot ?: db.sessionAiMetaDao().listByBridge(bridgeId)
+                .mapNotNull { meta -> meta.smartTitle.takeIf { it.isNotBlank() }?.let { meta.sessionKey to it } }
+                .toMap()
+                .also { titlesSnapshot = it }
+
+        /** The name the model was shown for a session: its smart title, else the bridge's own. */
+        private suspend fun labelOf(s: SessionEntity): String {
+            val titles = smartTitles()
+            return s.convId?.let { titles[it] }
+                ?: titles[s.sid]
+                ?: s.title?.takeIf { it.isNotBlank() }
+                ?: s.sid
+        }
+
+        // The model is shown smart titles in the briefing and in the tool output, so a reference
+        // has to resolve against those too: matching the raw bridge title only made every call
+        // that quoted the visible name fail with "未找到会话".
+        private suspend fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> {
+            val titles = smartTitles()
+            return sessions.filter { s ->
+                s.sid.contains(q, ignoreCase = true) ||
+                    s.convId?.contains(q, ignoreCase = true) == true ||
+                    s.title?.contains(q, ignoreCase = true) == true ||
+                    titles[s.convId]?.contains(q, ignoreCase = true) == true ||
+                    titles[s.sid]?.contains(q, ignoreCase = true) == true
+            }
+        }
 
         private suspend fun resolveSession(sidOrConvId: String): SessionEntity? {
             val q = sidOrConvId.trim()
             if (q.isEmpty()) return null
             val sessions = allSessions()
             sessions.firstOrNull { it.sid == q || it.convId == q }?.let { return it }
+            val titles = smartTitles()
+            sessions.firstOrNull { s ->
+                titles[s.convId]?.equals(q, ignoreCase = true) == true ||
+                    titles[s.sid]?.equals(q, ignoreCase = true) == true ||
+                    s.title?.equals(q, ignoreCase = true) == true
+            }?.let { return it }
             // A fuzzy title match is only safe when it is unambiguous: with two sessions named
             // "sidekick" a queued send must never point at the wrong one.
             return fuzzyMatches(sessions, q).singleOrNull()
@@ -1139,8 +1176,8 @@ class LocalAiCoordinator @Inject constructor(
             val q = rawRef.trim()
             val fuzzy = fuzzyMatches(allSessions(), q)
             if (fuzzy.size <= 1) return "未找到会话 $q。"
-            val list = fuzzy.take(4).joinToString("；") { "sid=${it.sid}（${it.title?.ifBlank { "无标题" } ?: "无标题"}）" }
-            return "「$q」匹配到多个会话：$list。请改用完整 sid 重新调用。"
+            val names = fuzzy.take(4).map { labelOf(it) }
+            return "「$q」匹配到多个会话：${names.joinToString("；")}。请用更完整的标题重新调用。"
         }
 
         /** The newest [limit] cached rows of a session, oldest first. */
@@ -1167,7 +1204,7 @@ class LocalAiCoordinator @Inject constructor(
             readTool("列出全部会话状态", "listSessionsWithState") {
                 val sessions = allSessions()
                 if (sessions.isEmpty()) return@readTool "当前工作站没有会话。"
-                val lines = sessions.mapIndexed { idx, sess ->
+                val lines = sessions.map { sess ->
                     val conv = sess.convId?.takeIf { it.isNotBlank() } ?: sess.sid
                     // Only the tail matters for state, last user turn and recent files; reading
                     // every full transcript made this the slowest tool of the agent.
@@ -1188,8 +1225,10 @@ class LocalAiCoordinator @Inject constructor(
                 val lastUser = compact.lastOrNull { it.isUser }
                     ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
                 buildString {
-                    append("[${idx + 1}] ${sess.title?.ifBlank { sess.sid } ?: sess.sid}")
-                    append(" · tool=${sess.tool} · sid=${sess.sid} · cwd=${sess.cwd}")
+                    // No sid here: the model cited it verbatim, and a citation the user cannot
+                    // recognise is worse than none. The name shown is the one resolveSession accepts.
+                    append("[").append(labelOf(sess)).append("]")
+                    append(" · tool=${sess.tool} · cwd=${sess.cwd}")
                     sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
                     if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
                     if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
@@ -1228,7 +1267,7 @@ class LocalAiCoordinator @Inject constructor(
                     createdMs = System.currentTimeMillis(),
                 ),
             )
-            val reply = "已生成待确认的发送请求，尚未发送。目标：${sess.title?.ifBlank { sess.sid } ?: sess.sid}（${sess.tool} · ${sess.sid}）。" +
+            val reply = "已生成待确认的发送请求，尚未发送。目标：${labelOf(sess)}（${sess.tool}）。" +
                 "请告诉用户：消息已排队，等待用户在卡片上确认；不要声称已发送。"
             ledger.remember(key, reply)
             reply

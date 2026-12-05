@@ -284,15 +284,19 @@ class TranscriptCompactorTest {
     }
 
     @Test
-    fun compactForWorkstationBriefingNumbersEntriesAndKeepsSidForTools() {
+    fun compactForWorkstationBriefingCitesTitlesAndKeepsSidsOut() {
         val out = TranscriptCompactor.compactForWorkstationBriefing(
             listOf(
                 BriefingSessionDigest("b1", "s-1", "pi", "修复分页", "等待审批", "/home/r/repo", "卡在权限确认", "3 分钟前"),
                 BriefingSessionDigest("b1", "s-2", "codex", "空闲会话", "空闲", "/home/r/other", "", "2 天前"),
             ),
         )
-        assertTrue(out.contains("- [1] pi sid=s-1"))
-        assertTrue(out.contains("- [2] codex sid=s-2"))
+        // The model cited sids verbatim into the briefing, where the user cannot tell which
+        // conversation they mean, so the snapshot names sessions by title only.
+        assertTrue(out.contains("- [修复分页] pi"))
+        assertTrue(out.contains("- [空闲会话] codex"))
+        assertFalse(out.contains("s-1"))
+        assertFalse(out.contains("s-2"))
         assertTrue(out.contains("(3 分钟前)"))
         assertTrue(out.contains("卡在权限确认"))
         // Only the non-idle entry carries a digest line.

@@ -5352,6 +5352,7 @@ internal fun MarkdownContent(
     textColor: Color,
     onCopyCode: (String) -> Unit,
     selectionEnabled: Boolean = true,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
     MarkdownBlocks(
@@ -5359,6 +5360,7 @@ internal fun MarkdownContent(
         textColor = textColor,
         onCopyCode = onCopyCode,
         selectionEnabled = selectionEnabled,
+        onLinkClick = onLinkClick,
     )
 }
 
@@ -5388,6 +5390,7 @@ private fun MarkdownBlocks(
     onCopyCode: (String) -> Unit,
     nested: Boolean = false,
     selectionEnabled: Boolean = true,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val codeBg = extras.codeBg
@@ -5399,7 +5402,7 @@ private fun MarkdownBlocks(
             when (block) {
                 is MdBlock.Paragraph -> {
                     val styled = remember(block.spans, codeBg, codeFg, linkColor, highlightBg) {
-                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg)
+                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
                     }
                     MaybeSelection(enabled = selectionEnabled) {
                         Text(
@@ -5415,7 +5418,7 @@ private fun MarkdownBlocks(
                 }
                 is MdBlock.Heading -> {
                     val styled = remember(block.spans, block.level, codeBg, codeFg, linkColor, highlightBg) {
-                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg)
+                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
                     }
                     val fontSize = when (block.level) {
                         1 -> 23.sp
@@ -5461,12 +5464,13 @@ private fun MarkdownBlocks(
                         onCopyCode = onCopyCode,
                         nested = true,
                         selectionEnabled = selectionEnabled,
+                        onLinkClick = onLinkClick,
                     )
                 }
                 is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     block.items.forEach { item ->
                         val styled = remember(item.spans, codeBg, codeFg, linkColor, highlightBg) {
-                            spansToAnnotatedString(item.spans, codeBg, codeFg, linkColor, highlightBg)
+                            spansToAnnotatedString(item.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
                         }
                         Row(
                             modifier = Modifier
@@ -5510,6 +5514,7 @@ private fun MarkdownBlocks(
                     linkColor = linkColor,
                     highlightBg = highlightBg,
                     selectionEnabled = selectionEnabled,
+                    onLinkClick = onLinkClick,
                 )
                 MdBlock.Divider -> HairlineDivider()
                 is MdBlock.Html -> MaybeSelection(enabled = selectionEnabled) {
@@ -5536,6 +5541,7 @@ private fun MarkdownTableBlock(
     linkColor: Color,
     highlightBg: Color,
     selectionEnabled: Boolean = true,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val colCount = table.header.size.coerceAtLeast(1)
@@ -5569,6 +5575,7 @@ private fun MarkdownTableBlock(
                             highlightBg = highlightBg,
                             columnWidth = columnWidth,
                             header = true,
+                            onLinkClick = onLinkClick,
                         )
                     }
                 }
@@ -5584,6 +5591,7 @@ private fun MarkdownTableBlock(
                                 highlightBg = highlightBg,
                                 columnWidth = columnWidth,
                                 header = false,
+                                onLinkClick = onLinkClick,
                             )
                         }
                     }
@@ -5602,9 +5610,10 @@ private fun TableCell(
     highlightBg: Color,
     columnWidth: Dp,
     header: Boolean,
+    onLinkClick: ((String) -> Unit)? = null,
 ) {
     val styled = remember(spans, codeBg, codeText, linkColor, highlightBg) {
-        spansToAnnotatedString(spans, codeBg, codeText, linkColor, highlightBg)
+        spansToAnnotatedString(spans, codeBg, codeText, linkColor, highlightBg, onLinkClick)
     }
     Text(
         text = styled,
@@ -5630,6 +5639,7 @@ private fun spansToAnnotatedString(
     codeFg: Color,
     linkColor: Color,
     highlightBg: Color,
+    onLinkClick: ((String) -> Unit)? = null,
 ): AnnotatedString = buildAnnotatedString {
     spans.forEach { span ->
         if (span.text.isEmpty()) return@forEach
@@ -5662,6 +5672,9 @@ private fun spansToAnnotatedString(
                 LinkAnnotation.Url(
                     url = url,
                     styles = TextLinkStyles(style = style),
+                    linkInteractionListener = onLinkClick?.let { cb ->
+                        androidx.compose.ui.text.LinkInteractionListener { cb(url) }
+                    },
                 ),
             ) {
                 withStyle(style) { append(span.text) }

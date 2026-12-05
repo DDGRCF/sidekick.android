@@ -234,6 +234,7 @@ fun BridgeScreen(
         state = briefingSheet.state,
         followUpTurns = briefingSheet.followUpTurns,
         aiTitlesByKey = aiTitlesByKey,
+        allSessions = sessions,
         pendingSends = vm.pendingSends.collectAsStateWithLifecycle().value,
         sendingPendingId = vm.sendingPendingId.collectAsStateWithLifecycle().value,
         onConfirmSend = vm::confirmPendingSend,

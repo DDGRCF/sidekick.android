@@ -356,13 +356,12 @@ object TranscriptCompactor {
         for ((number, e) in indexed) {
             val repo = e.cwd.trimEnd('/', '\\').substringAfterLast('/').ifBlank { e.cwd }
             val line = buildString {
-                // The model refers to sessions by this stable [n] label instead of copying sids.
-                append("- [").append(number).append("] ").append(e.tool)
-                append(" sid=").append(e.sid)
+                // The model cites a session by its title in brackets: a sid is long, unreadable,
+                // and it used to end up copied into the briefing instead of the title.
+                append("- [").append(e.title.ifBlank { "未命名会话 $number" }.take(40)).append("] ").append(e.tool)
                 append(" 状态=").append(e.stateLabel)
                 if (e.sinceLabel.isNotBlank()) append(" (").append(e.sinceLabel).append(")")
                 if (repo.isNotBlank()) append(" 目录=").append(repo)
-                append(" 标题=").append(e.title.ifBlank { e.sid }.take(40))
                 if (withDigest && e.digest.isNotBlank()) {
                     append("\n  摘要: ").append(e.digest.replace(Regex("\\s+"), " ").take((perItemBudget - 70).coerceAtLeast(48)))
                 }

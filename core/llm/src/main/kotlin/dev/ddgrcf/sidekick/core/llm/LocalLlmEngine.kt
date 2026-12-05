@@ -357,6 +357,18 @@ class LocalLlmEngine(
                 thinkingConfig = ThinkingConfig(enableThinking = false),
             ).collect { chunk ->
                 coroutineContext.ensureActive()
+                // Tool traffic is invisible in the streamed text, so a model that answers without
+                // calling anything looks exactly like one whose call the runtime dropped. Log both
+                // sides: the call the model emitted and the response the runtime fed back.
+                if (chunk.toolCalls.isNotEmpty()) {
+                    android.util.Log.i(
+                        "SidekickLlm",
+                        "tool calls: " + chunk.toolCalls.joinToString { it.name + it.arguments },
+                    )
+                }
+                chunk.contents.contents.filterIsInstance<Content.ToolResponse>().forEach { resp ->
+                    android.util.Log.i("SidekickLlm", "tool response ${resp.name}: ${resp.response.toString().take(120)}")
+                }
                 val piece = chunk.contents.contents
                     .filterIsInstance<Content.Text>()
                     .joinToString("") { it.text }
