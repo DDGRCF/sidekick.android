@@ -82,6 +82,7 @@ data class BriefingFollowUpTurn(
     val toolLogs: List<String> = emptyList(),
     val running: Boolean = false,
     val error: String? = null,
+    val staleBriefing: Boolean = false,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -518,7 +519,7 @@ fun WorkstationBriefingSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                state.sessions.take(6).forEach { sess ->
+                                state.sessions.forEach { sess ->
                                     val label = sess.convId?.let { aiTitlesByKey[it] }
                                         ?: aiTitlesByKey[sess.sid]
                                         ?: sess.title?.takeIf { it.isNotBlank() }
@@ -534,6 +535,9 @@ fun WorkstationBriefingSheet(
                                         ToolIcon(tool = sess.tool, size = 14.dp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(
+                                            // The briefing text still numbers its rows so the
+                                            // model can cite "[n]"; the jump buttons stay clean
+                                            // and keep the same order.
                                             text = label,
                                             style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1,
@@ -562,6 +566,14 @@ fun WorkstationBriefingSheet(
                                 text = "追问：${turn.question}",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                        if (turn.staleBriefing) {
+                            Text(
+                                text = "基于未更新的历史简报回答",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
                         turn.toolLogs.forEach { step ->
@@ -684,7 +696,7 @@ private fun MissingLocalModelGuideCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             Text(
-                text = "支持在手机离线运行 MiniCPM5-2B 或 LFM3-1.7B，请前往设置直接从 HuggingFace（或 HF-Mirror 镜像）断点续传下载。",
+                text = "支持在手机离线运行 ${LocalModelCatalog.specs.joinToString("、") { it.displayName }}，请前往设置直接从 HuggingFace（或 HF-Mirror 镜像）断点续传下载。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

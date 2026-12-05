@@ -55,6 +55,16 @@ interface MessageDao {
     suspend fun latestMessages(bridgeId: String, convId: String, limit: Int): List<MessageEntity>
 
     /**
+     * Earliest cached user message of a session, used as a last-resort title when neither the
+     * bridge nor the local AI meta has one (mux / lease sessions report an empty title).
+     */
+    @Query(
+        "SELECT * FROM messages WHERE bridgeId = :bridgeId AND role LIKE '%USER%' " +
+            "AND (convId = :convId OR sid = :sid) ORDER BY createdMs ASC, seq ASC LIMIT 1",
+    )
+    suspend fun firstUserMessage(bridgeId: String, convId: String, sid: String): MessageEntity?
+
+    /**
      * Local history for a session whose provider conversation id is not known yet. The screen
      * shows these messages immediately instead of waiting for the bridge round trip that resolves
      * the conversation.

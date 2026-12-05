@@ -377,6 +377,7 @@ fun SessionScreen(
     val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
+    val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
 
@@ -467,6 +468,7 @@ fun SessionScreen(
             vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
         },
         smartTitle = smartTitle,
+        handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
         onOpenSummary = if (structuredHistory) {
             { vm.openCurrentSummary() }
         } else {
@@ -596,6 +598,7 @@ fun SessionContent(
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
     smartTitle: String = "",
+    handoverSummary: String = "",
     onOpenSummary: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
 ) {
@@ -1231,6 +1234,9 @@ fun SessionContent(
         HandoverBottomSheet(
             sourceTool = tool,
             sourceSessionId = sessionId,
+            sourceTitle = smartTitle.ifBlank { title },
+            sourceSummary = handoverSummary,
+            sourceCwd = workspaceContext?.cwd.orEmpty(),
             availableTools = availableTools,
             otherSessions = otherSessions,
             busy = handoverBusy,
@@ -4757,11 +4763,30 @@ private fun VideoPlayerDialog(
     }
 }
 
+/** Collapse a cached summary into a one-paragraph snippet for the handover sheet. */
+internal fun handoverSummarySnippet(markdown: String): String =
+    markdown.lineSequence()
+        .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .joinToString(" ")
+        .take(240)
+
+/** The same summary, trimmed for prefilling the handover note. */
+internal fun handoverSummaryNote(markdown: String): String =
+    markdown.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
+        .take(1200)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun HandoverBottomSheet(
+internal fun HandoverBottomSheet(
     sourceTool: String,
     sourceSessionId: String,
+    sourceTitle: String,
+    sourceSummary: String,
+    sourceCwd: String,
     availableTools: List<ToolInfo>,
     otherSessions: List<SessionEntity>,
     busy: Boolean,
@@ -4800,15 +4825,62 @@ private fun HandoverBottomSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("移交给同机其他 Agent", style = MaterialTheme.typography.titleLarge)
-                val srcDesc = listOfNotNull(
-                    ToolVisuals.label(sourceTool),
-                    sourceSessionId.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
                 Text(
-                    text = "来源：$srcDesc（默认自动向目标 Agent 传入来源 Agent、Session ID 与工作区）",
+                    text = "选好目标后，下面会写明「交给谁」；确认后手机直接切进目标会话。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            // 来源卡片：把「正在移交什么」写清楚 —— 标题、简介、工作区、Session ID。
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "来源会话",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToolIcon(tool = sourceTool, size = 22.dp, contentDescription = null)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sourceTitle.ifBlank { ToolVisuals.label(sourceTool) },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    ToolVisuals.label(sourceTool),
+                                    sourceSessionId.takeIf { it.isNotBlank() }?.take(8),
+                                    sourceCwd.takeIf { it.isNotBlank() },
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val snippet = handoverSummarySnippet(sourceSummary)
+                    Text(
+                        text = if (snippet.isNotBlank()) "简介：$snippet" else "暂无会话简介（可在会话菜单里生成）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             if (selectableTools.isNotEmpty()) {
@@ -4829,7 +4901,7 @@ private fun HandoverBottomSheet(
                                     selectedTargetSid = null
                                     selectedTool = t.name
                                 },
-                                label = { Text(ToolVisuals.label(t.name)) },
+                                label = { Text("＋ 新建 ${ToolVisuals.label(t.name)}") },
                                 leadingIcon = { ToolIcon(tool = t.name, size = 18.dp, contentDescription = null) },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             )
@@ -4861,13 +4933,112 @@ private fun HandoverBottomSheet(
                                     }
                                 },
                                 label = {
-                                    val desc = sess.title?.take(12) ?: sess.sid.take(8)
-                                    Text("${ToolVisuals.label(sess.tool)} · $desc")
+                                    val title = sess.title?.takeIf { it.isNotBlank() }?.take(24) ?: "未命名会话"
+                                    Column {
+                                        Text(
+                                            text = "${ToolVisuals.label(sess.tool)} · $title",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                sess.cwd.takeIf { it.isNotBlank() }?.substringAfterLast('/'),
+                                                sess.sid.take(6),
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall
+                                                .copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 },
                                 leadingIcon = { ToolIcon(tool = sess.tool, size = 18.dp, contentDescription = null) },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            // 目标卡片：实时写明「交给谁」—— 新建同目录会话，还是注入某个运行中会话。
+            val targetSession = otherSessions.firstOrNull { it.sid == selectedTargetSid }
+            if (selectedTool.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "将移交给",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ToolIcon(tool = selectedTool, size = 22.dp, contentDescription = null)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (targetSession != null) {
+                                        val targetDesc = targetSession.title?.takeIf { it.isNotBlank() }
+                                            ?: targetSession.sid.take(8)
+                                        "${ToolVisuals.label(selectedTool)} · $targetDesc"
+                                    } else {
+                                        "${ToolVisuals.label(selectedTool)} · 新建会话"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (targetSession != null) {
+                                        listOfNotNull(
+                                            "注入到运行中会话",
+                                            targetSession.sid.take(8),
+                                            targetSession.cwd.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                    } else {
+                                        listOfNotNull(
+                                            "在来源会话同一工作区新建",
+                                            sourceCwd.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "自动附带：来源 Agent、Session ID、工作区" +
+                                if (includeContext) "、最近对话 / 终端上下文" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (sourceSummary.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = {
+                            val insert = handoverSummaryNote(sourceSummary)
+                            note = if (note.isBlank()) insert else "$note\n\n$insert"
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text("插入会话简介")
                     }
                 }
             }
@@ -4929,7 +5100,9 @@ private fun HandoverBottomSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("确认移交")
+                    Text(
+                        if (selectedTool.isNotBlank()) "移交给 ${ToolVisuals.label(selectedTool)}" else "确认移交",
+                    )
                 }
             }
         }

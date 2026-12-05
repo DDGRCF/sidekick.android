@@ -159,6 +159,16 @@ class LocalAiCoordinator @Inject constructor(
 
     companion object {
         private const val WORKSTATION_BRIEFING_KEY = "__workstation_briefing__"
+        private const val BRIEFING_MAX_SESSIONS = 12
+    }
+
+    /** Briefing order: anything waiting on the user first, idle last. */
+    private fun briefingStatePriority(state: SessionActivityState): Int = when (state) {
+        SessionActivityState.APPROVAL -> 0
+        SessionActivityState.ERROR -> 1
+        SessionActivityState.INPUT -> 2
+        SessionActivityState.WORKING -> 3
+        SessionActivityState.IDLE -> 4
     }
 
     fun aiSessionKey(convId: String, sid: String): String =
@@ -513,7 +523,7 @@ class LocalAiCoordinator @Inject constructor(
                             markdown = existing?.summaryMarkdown.orEmpty(),
                             touchedFiles = cachedTouched,
                             missingModel = true,
-                            error = "尚未安装端侧模型（MiniCPM5-2B 或 LFM3-1.7B），请前往设置从 HuggingFace 下载",
+                            error = "尚未安装端侧模型（${LocalModelCatalog.specs.joinToString(" 或 ") { it.displayName }}），请前往设置从 HuggingFace 下载",
                         ),
                     )
                     return@withContext
@@ -675,16 +685,16 @@ class LocalAiCoordinator @Inject constructor(
             try {
                 val prefs = secretStore.current()
                 val allSessions = db.sessionDao().listByBridge(bridgeId)
-                val sessions = allSessions.filter { it.live }.ifEmpty { allSessions.take(5) }
-                sessionsSnapshot = sessions
+                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.take(5) }
+                val nowMs = System.currentTimeMillis()
                 val liveMap = notifier.liveActivities.value
                 val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId)
                     .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
                     .associateBy { it.sessionKey }
 
-                val digests = ArrayList<BriefingSessionDigest>(sessions.size)
+                val built = ArrayList<Triple<SessionEntity, BriefingSessionDigest, SessionActivityState>>(candidates.size)
 
-                for (s in sessions) {
+                for (s in candidates) {
                     val live = liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()
                     when (live.state) {
                         SessionActivityState.APPROVAL -> approvalCount++
@@ -694,15 +704,21 @@ class LocalAiCoordinator @Inject constructor(
                     }
                     val meta = s.convId?.let { aiMetas[it] } ?: aiMetas[s.sid]
                     val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
-                    val digestText = meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
-                        val rows = loadRecentRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
-                        if (rows.isEmpty()) {
-                            live.statusText
-                        } else {
-                            val lastAssistant = toCompactMessages(rows).lastOrNull { it.isAssistant }
-                            val fallback = lastAssistant?.let { TranscriptCompactor.compactMessageLine(it, 180) }.orEmpty()
-                            if (live.statusText.isNotBlank() && fallback.isNotBlank()) "${live.statusText}；$fallback"
-                            else fallback.ifBlank { live.statusText }
+                    // An idle session contributes its title only: its last reply describes work that is
+                    // already over, and spending digest budget on it starves the sessions that need attention.
+                    val digestText = if (live.state == SessionActivityState.IDLE) {
+                        ""
+                    } else {
+                        meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
+                            val rows = loadRecentRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
+                            if (rows.isEmpty()) {
+                                live.statusText
+                            } else {
+                                val lastAssistant = toCompactMessages(rows).lastOrNull { it.isAssistant }
+                                val fallback = lastAssistant?.let { TranscriptCompactor.extractProgressLine(it, 180) }.orEmpty()
+                                if (live.statusText.isNotBlank() && fallback.isNotBlank()) "${live.statusText}；$fallback"
+                                else fallback.ifBlank { live.statusText }
+                            }
                         }
                     }
                     val stateLabel = when (live.state) {
@@ -712,16 +728,38 @@ class LocalAiCoordinator @Inject constructor(
                         SessionActivityState.ERROR -> "异常中断"
                         SessionActivityState.IDLE -> "空闲"
                     }
-                    digests += BriefingSessionDigest(
-                        bridgeId = bridgeId,
-                        sid = s.sid,
-                        tool = s.tool,
-                        title = title,
-                        stateLabel = stateLabel,
-                        cwd = s.cwd,
-                        digest = digestText,
+                    built += Triple(
+                        s,
+                        BriefingSessionDigest(
+                            bridgeId = bridgeId,
+                            sid = s.sid,
+                            tool = s.tool,
+                            title = title,
+                            stateLabel = stateLabel,
+                            cwd = s.cwd,
+                            digest = digestText,
+                            sinceLabel = TranscriptCompactor.formatAgeLabel(nowMs, s.lastActivityMs),
+                        ),
+                        live.state,
                     )
                 }
+
+                // Briefing order doubles as the [n] numbering the model uses and as the order of the
+                // "快速直达会话" buttons, so anything waiting on the user comes first and idle last.
+                val ordered = built
+                    .sortedWith(
+                        compareBy<Triple<SessionEntity, BriefingSessionDigest, SessionActivityState>> {
+                            briefingStatePriority(it.third)
+                        }.thenByDescending { it.first.lastActivityMs },
+                    )
+                    .take(BRIEFING_MAX_SESSIONS)
+                val sessions = ordered.map { it.first }
+                val digests = ordered.map { it.second }
+                sessionsSnapshot = sessions
+                val entryFingerprints = digests.associate { it.sid to TranscriptCompactor.briefingEntryFingerprint(it) }
+                val storedFingerprints = TranscriptCompactor.decodeBriefingFingerprints(
+                    existing?.touchedFilesCsv?.substringAfter('\n', "").orEmpty(),
+                )
 
                 val snapshotFingerprint = computeBriefingFingerprint(digests)
 
@@ -739,7 +777,7 @@ class LocalAiCoordinator @Inject constructor(
                             idleCount = idleCount,
                             sessions = sessions,
                             modelId = existing.modelId,
-                            backendUsed = existing.touchedFilesCsv,
+                            backendUsed = existing.touchedFilesCsv.substringBefore('\n'),
                         ),
                     )
                     return@withContext
@@ -793,7 +831,7 @@ class LocalAiCoordinator @Inject constructor(
                         idleCount = idleCount,
                         sessions = sessions,
                         modelId = installed.spec.id,
-                        backendUsed = if (isIncremental) existing?.touchedFilesCsv.orEmpty() else "",
+                        backendUsed = if (isIncremental) existing?.touchedFilesCsv?.substringBefore('\n').orEmpty() else "",
                     ),
                 )
 
@@ -801,6 +839,7 @@ class LocalAiCoordinator @Inject constructor(
                     TranscriptCompactor.compactForWorkstationBriefingIncremental(
                         existingBriefing = existing!!.summaryMarkdown,
                         entries = digests,
+                        previousFingerprints = storedFingerprints,
                     )
                 } else {
                     TranscriptCompactor.compactForWorkstationBriefing(digests)
@@ -813,7 +852,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实，保留会话 sid 便于识别。"""
+禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。引用会话时只用方括号编号（如 [1]），不要抄写 sid。"""
                 } else {
                     """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
 ### 需优先处理
@@ -822,7 +861,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实，保留会话 sid 便于识别。"""
+禁止编造未提供的事实。引用会话时只用方括号编号（如 [1]），不要抄写 sid。"""
                 }
                 val userPrompt = if (isIncremental) {
                     "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
@@ -856,7 +895,7 @@ class LocalAiCoordinator @Inject constructor(
                     )
                 }
 
-                val nowMs = System.currentTimeMillis()
+                val savedAtMs = System.currentTimeMillis()
                 db.sessionAiMetaDao().upsert(
                     SessionAiMetaEntity(
                         bridgeId = bridgeId,
@@ -864,10 +903,10 @@ class LocalAiCoordinator @Inject constructor(
                         smartTitle = "",
                         shortDigest = snapshotFingerprint,
                         summaryMarkdown = res.text,
-                        touchedFilesCsv = res.backendUsed,
+                        touchedFilesCsv = res.backendUsed + "\n" + TranscriptCompactor.encodeBriefingFingerprints(entryFingerprints),
                         coveredMsgSeq = sessions.size.toLong(),
                         modelId = res.modelId,
-                        updatedMs = nowMs,
+                        updatedMs = savedAtMs,
                     ),
                 )
 
@@ -877,7 +916,7 @@ class LocalAiCoordinator @Inject constructor(
                         streaming = false,
                         cachedUsed = false,
                         hasPendingUpdates = false,
-                        cachedUpdatedMs = nowMs,
+                        cachedUpdatedMs = savedAtMs,
                         markdown = res.text,
                         sessionCount = sessions.size,
                         approvalCount = approvalCount,
@@ -907,7 +946,7 @@ class LocalAiCoordinator @Inject constructor(
                         idleCount = idleCount,
                         sessions = sessionsSnapshot,
                         modelId = existing?.modelId.orEmpty(),
-                        backendUsed = existing?.touchedFilesCsv.orEmpty(),
+                        backendUsed = existing?.touchedFilesCsv?.substringBefore('\n').orEmpty(),
                         error = t.message ?: "生成工作站简报失败",
                     ),
                 )

@@ -247,6 +247,90 @@ class TranscriptCompactorTest {
     }
 
     @Test
+    fun formatAgeLabelBucketsRecentActivity() {
+        val now = 1_000_000_000L
+        assertEquals("", TranscriptCompactor.formatAgeLabel(now, 0L))
+        assertEquals("刚刚", TranscriptCompactor.formatAgeLabel(now, now - 30_000L))
+        assertEquals("5 分钟前", TranscriptCompactor.formatAgeLabel(now, now - 5 * 60_000L))
+        assertEquals("3 小时前", TranscriptCompactor.formatAgeLabel(now, now - 3 * 3_600_000L))
+        assertEquals("2 天前", TranscriptCompactor.formatAgeLabel(now, now - 2 * 86_400_000L))
+        assertEquals("刚刚", TranscriptCompactor.formatAgeLabel(now, now + 60_000L))
+    }
+
+    @Test
+    fun extractProgressLineDropsToolMarkers() {
+        val msg = CompactMessage(
+            seq = 2,
+            role = "ROLE_ASSISTANT",
+            textParts = listOf("已修复分页回退并补上测试"),
+            toolCalls = listOf("edit_file" to "app/server/internal/runtime/proc.go"),
+            toolErrors = listOf("INSTALL_FAILED_UPDATE_INCOMPATIBLE"),
+        )
+        val line = TranscriptCompactor.extractProgressLine(msg, 180)
+        assertTrue(line.contains("已修复分页回退并补上测试"))
+        assertFalse(line.contains("[操作:"))
+        assertFalse(line.contains("proc.go"))
+        assertFalse(line.contains("INSTALL_FAILED"))
+    }
+
+    @Test
+    fun extractProgressLineFallsBackWhenThereIsNoProse() {
+        val msg = CompactMessage(
+            seq = 2,
+            role = "ROLE_ASSISTANT",
+            toolCalls = listOf("edit_file" to "proc.go"),
+        )
+        assertTrue(TranscriptCompactor.extractProgressLine(msg, 180).contains("edit_file"))
+    }
+
+    @Test
+    fun compactForWorkstationBriefingNumbersEntriesAndKeepsSidForTools() {
+        val out = TranscriptCompactor.compactForWorkstationBriefing(
+            listOf(
+                BriefingSessionDigest("b1", "s-1", "pi", "修复分页", "等待审批", "/home/r/repo", "卡在权限确认", "3 分钟前"),
+                BriefingSessionDigest("b1", "s-2", "codex", "空闲会话", "空闲", "/home/r/other", "", "2 天前"),
+            ),
+        )
+        assertTrue(out.contains("- [1] pi sid=s-1"))
+        assertTrue(out.contains("- [2] codex sid=s-2"))
+        assertTrue(out.contains("(3 分钟前)"))
+        assertTrue(out.contains("卡在权限确认"))
+        // Only the non-idle entry carries a digest line.
+        assertEquals(1, out.lines().count { it.trim().startsWith("摘要:") })
+    }
+
+    @Test
+    fun compactForWorkstationBriefingIncrementalOnlyDigestsChangedSessions() {
+        val unchanged = BriefingSessionDigest("b1", "s-1", "pi", "修复分页", "工作中", "/home/r/repo", "已定位分页 bug")
+        val changed = BriefingSessionDigest("b1", "s-2", "pi", "标题跑偏", "等待审批", "/home/r/repo", "等用户确认")
+        val previous = mapOf(
+            "s-1" to TranscriptCompactor.briefingEntryFingerprint(unchanged),
+            "s-2" to "deadbeef",
+            "s-3" to "cafebabe",
+        )
+        val out = TranscriptCompactor.compactForWorkstationBriefingIncremental(
+            existingBriefing = "### 进行中\n- [1] 修复分页",
+            entries = listOf(unchanged, changed),
+            previousFingerprints = previous,
+            maxChars = 2000,
+        )
+        assertTrue(out.contains("## 未变化的会话"))
+        assertTrue(out.contains("## 变化或新增的会话"))
+        assertTrue(out.contains("等用户确认"))
+        assertTrue(out.contains("## 已结束的会话"))
+        assertTrue(out.contains("sid=s-3"))
+        // The unchanged row keeps its number but carries no digest to re-merge.
+        assertFalse(out.contains("已定位分页 bug"))
+    }
+
+    @Test
+    fun briefingFingerprintsRoundTrip() {
+        val map = mapOf("s-1" to "aa", "s-2" to "bb")
+        assertEquals(map, TranscriptCompactor.decodeBriefingFingerprints(TranscriptCompactor.encodeBriefingFingerprints(map)))
+        assertEquals(emptyMap<String, String>(), TranscriptCompactor.decodeBriefingFingerprints(""))
+    }
+
+    @Test
     fun compactForWorkstationBriefingIncrementalPreservesHistoryWithinBudget() {
         val digests = listOf(
             BriefingSessionDigest(

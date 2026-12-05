@@ -32,6 +32,7 @@ data class LocalModelSpec(
 object LocalModelCatalog {
     const val ID_MINICPM5_2B = "minicpm5-2b"
     const val ID_LFM3_1_7B = "lfm3-1.7b"
+    const val ID_QWEN3_1_7B = "qwen3-1.7b"
 
     val specs: List<LocalModelSpec> = listOf(
         LocalModelSpec(
@@ -67,6 +68,24 @@ object LocalModelCatalog {
             architecture = "Liquid AI 1.7B 三混合架构",
             repoSlug = "litert-community/LFM3-1.7B-LiteRT",
         ),
+        LocalModelSpec(
+            id = ID_QWEN3_1_7B,
+            displayName = "Qwen3-1.7B (int4)",
+            filename = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            approxSizeBytes = 977_184_032L,
+            defaultDownloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm?download=true",
+            summary = "阿里 Qwen3 1.7B 动态 int4，中文理解与工具调用均衡，体积最小（约 0.93 GB）",
+            defaultMaxTokens = 4096,
+            aliases = listOf(
+                "qwen3-1.7b",
+                "qwen3_1.7b",
+                "qwen3",
+                "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            ),
+            quantization = "dynamic int4 (block-32)",
+            architecture = "Qwen3 1.7B 稠密 Transformer",
+            repoSlug = "litert-community/Qwen3-1.7B",
+        ),
     )
 
     fun byId(id: String?): LocalModelSpec {
@@ -83,6 +102,9 @@ object LocalModelCatalog {
         return when {
             low.contains("minicpm5") || low.contains("minicpm") -> specs[0]
             low.contains("lfm3") || low.contains("flm3") -> specs[1]
+            // Only the int4 `Qwen3-1.7B_*` artifact: the int8 `Qwen3_1.7B.litertlm`
+            // file must not be picked up under an int4 spec.
+            low.contains("qwen3-1.7b") -> byId(ID_QWEN3_1_7B)
             else -> null
         }
     }

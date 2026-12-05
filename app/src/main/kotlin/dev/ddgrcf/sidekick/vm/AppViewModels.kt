@@ -707,6 +707,9 @@ class BridgeViewModel @Inject constructor(
     private val _hiddenHistoryCount = MutableStateFlow(0)
     val hiddenHistoryCount: StateFlow<Int> = _hiddenHistoryCount.asStateFlow()
 
+    private val _handoverBusy = MutableStateFlow(false)
+    val handoverBusy: StateFlow<Boolean> = _handoverBusy.asStateFlow()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val aiTitlesByKey: StateFlow<Map<String, String>> = _bridgeId
         .flatMapLatest { bid ->
@@ -836,6 +839,47 @@ class BridgeViewModel @Inject constructor(
     fun isStructured(tool: String): Boolean {
         val info = _tools.value.firstOrNull { it.name == tool }
         return info?.structured_history ?: true
+    }
+
+    /** Hand a session on to another agent / running session, then navigate into the target. */
+    fun handover(
+        sourceSid: String,
+        targetTool: String,
+        targetSid: String?,
+        note: String,
+        includeContext: Boolean,
+        onNavigated: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
+    ) {
+        val bridgeId = _bridgeId.value
+        if (bridgeId.isBlank() || sourceSid.isBlank() || _handoverBusy.value) return
+        viewModelScope.launch {
+            _handoverBusy.value = true
+            runCatching {
+                repo.handoverSession(
+                    bridgeId = bridgeId,
+                    sourceSid = sourceSid,
+                    targetTool = targetTool,
+                    targetSid = targetSid,
+                    handoverNote = note,
+                    includeContext = includeContext,
+                )
+            }.onSuccess { target ->
+                if (target != null) {
+                    onNavigated(
+                        target.id,
+                        target.tool,
+                        target.title.ifBlank { "${target.tool} · handover" },
+                        target.conversation?.id.orEmpty(),
+                        isStructured(target.tool),
+                    )
+                } else {
+                    _error.value = "移交已完成，未返回目标会话"
+                }
+            }.onFailure { err ->
+                _error.value = "移交失败: ${err.message ?: err}"
+            }
+            _handoverBusy.value = false
+        }
     }
 
     fun startOrResume(
@@ -974,6 +1018,9 @@ class BridgeViewModel @Inject constructor(
         if (bid.isBlank()) return
         briefingJob?.cancel()
         followUpJob?.cancel()
+        // A cancelled follow-up never emits a final state, so its turn would stay `running` forever
+        // and keep the whole sheet disabled through `anyBusy`.
+        settleRunningFollowUps()
         val prevTurns = if (mode == AiRefreshMode.FULL) emptyList() else _briefingSheet.value.followUpTurns
         _briefingSheet.value = BriefingSheetHostState(
             visible = true,
@@ -1019,7 +1066,23 @@ class BridgeViewModel @Inject constructor(
         briefingJob = null
         followUpJob?.cancel()
         followUpJob = null
+        settleRunningFollowUps()
         _briefingSheet.update { it.copy(visible = false) }
+    }
+
+    /** Turns a cancelled follow-up into a finished one so reopening the sheet is not stuck busy. */
+    private fun settleRunningFollowUps() {
+        _briefingSheet.update { sheet ->
+            if (sheet.followUpTurns.none { it.running }) {
+                sheet
+            } else {
+                sheet.copy(
+                    followUpTurns = sheet.followUpTurns.map { turn ->
+                        if (turn.running) turn.copy(running = false, error = "已取消") else turn
+                    },
+                )
+            }
+        }
     }
 
     fun askBriefingFollowUp(question: String) {
@@ -1031,9 +1094,15 @@ class BridgeViewModel @Inject constructor(
         val priorPairs = cur.followUpTurns
             .filter { it.answerMarkdown.isNotBlank() }
             .map { it.question to it.answerMarkdown }
-        val newTurn = BriefingFollowUpTurn(id = turnId, question = q, running = true)
-        _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
         followUpJob?.cancel()
+        settleRunningFollowUps()
+        val newTurn = BriefingFollowUpTurn(
+            id = turnId,
+            question = q,
+            running = true,
+            staleBriefing = cur.state.hasPendingUpdates,
+        )
+        _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
         followUpJob = viewModelScope.launch {
             try {
                 localAi.askBriefingFollowUp(
@@ -1216,7 +1285,29 @@ class SessionViewModel @Inject constructor(
     val availableTools: StateFlow<List<ToolInfo>> = _availableTools.asStateFlow()
 
     private val _otherSessions = MutableStateFlow<List<SessionEntity>>(emptyList())
-    val otherSessions: StateFlow<List<SessionEntity>> = _otherSessions.asStateFlow()
+
+    private val _aiTitles = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    // First cached user message per session, used when neither the bridge nor the local AI meta
+    // has a title (mux / lease sessions report an empty `Session.title`).
+    private val _derivedTitles = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    // The bridge only fills `Session.title` from its own state record, so a mux / lease session
+    // without one reaches the handover sheet as "tool · sid" while the session list shows the
+    // locally generated smart title. Overlay the cached AI titles the same way BridgeScreen does,
+    // then fall back to the first user message.
+    val otherSessions: StateFlow<List<SessionEntity>> =
+        combine(_otherSessions, _aiTitles, _derivedTitles) { list, ai, derived ->
+            list.map { s ->
+                val aiTitle = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
+                    ?.let { ai[it] }
+                    ?: ai[s.sid]
+                val title = aiTitle?.takeIf { it.isNotBlank() }
+                    ?: derived[s.sid]?.takeIf { it.isNotBlank() }
+                    ?: s.title
+                if (title == s.title) s else s.copy(title = title)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _handoverBusy = MutableStateFlow(false)
     val handoverBusy: StateFlow<Boolean> = _handoverBusy.asStateFlow()
@@ -1271,6 +1362,9 @@ class SessionViewModel @Inject constructor(
 
     private val _smartTitle = MutableStateFlow("")
     val smartTitle: StateFlow<String> = _smartTitle.asStateFlow()
+
+    private val _sessionSummary = MutableStateFlow("")
+    val sessionSummary: StateFlow<String> = _sessionSummary.asStateFlow()
 
     private val _summarySheet = MutableStateFlow(SummarySheetHostState())
     val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
@@ -1532,6 +1626,7 @@ class SessionViewModel @Inject constructor(
             _messages.value = emptyList()
             _historyExhausted.value = false
             _smartTitle.value = ""
+            _sessionSummary.value = ""
             summaryJob?.cancel()
             summaryJob = null
             _summarySheet.value = SummarySheetHostState()
@@ -1593,6 +1688,33 @@ class SessionViewModel @Inject constructor(
                 }
             }
             launch {
+                localAi.observeMetaByBridge(bridgeId).collect { byKey ->
+                    _aiTitles.value = byKey.mapNotNull { (key, meta) ->
+                        meta.smartTitle.trim().takeIf { it.isNotEmpty() }?.let { key to it }
+                    }.toMap()
+                }
+            }
+            launch {
+                _otherSessions.collect { list ->
+                    val missing = list.filter { s ->
+                        s.title.isNullOrBlank() &&
+                            _aiTitles.value[s.convId].isNullOrBlank() &&
+                            _aiTitles.value[s.sid].isNullOrBlank() &&
+                            !_derivedTitles.value.containsKey(s.sid)
+                    }
+                    if (missing.isEmpty()) return@collect
+                    val fetched = missing.mapNotNull { s ->
+                        val text = runCatching {
+                            repo.firstUserText(bridgeId, s.convId.orEmpty(), s.sid)
+                        }.getOrDefault("")
+                        text.takeIf { it.isNotBlank() }?.let { s.sid to it.take(40) }
+                    }
+                    if (fetched.isNotEmpty()) {
+                        _derivedTitles.value = _derivedTitles.value + fetched
+                    }
+                }
+            }
+            launch {
                 repo.observeSessions(bridgeId).collect { list ->
                     _otherSessions.value = list.filter { it.live && it.sid != sid }
                     val self = list.firstOrNull { it.sid == sid }
@@ -1647,6 +1769,7 @@ class SessionViewModel @Inject constructor(
                         }
                         .collect { meta ->
                             _smartTitle.value = meta?.smartTitle.orEmpty()
+                            _sessionSummary.value = meta?.summaryMarkdown.orEmpty()
                         }
                 }
             messagesJob = launch {

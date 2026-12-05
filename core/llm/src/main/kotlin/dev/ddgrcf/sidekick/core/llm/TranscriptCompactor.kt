@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.core.llm
 
 import kotlin.math.max
+import java.security.MessageDigest
 
 data class CompactMessage(
     val seq: Long,
@@ -304,40 +305,119 @@ object TranscriptCompactor {
         )
     }
 
-    fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 2400): String {
-        if (entries.isEmpty()) return ""
+    /**
+     * Progress line for a session digest: the assistant's own prose, without the `[操作: …]` /
+     * `[报错: …]` markers a 1.7B~2B model reads as "the progress" and copies into the briefing.
+     */
+    fun extractProgressLine(msg: CompactMessage, limit: Int = 180): String {
+        val prose = extractUserIntent(msg.textParts.joinToString("\n"), limit)
+        if (prose.isNotBlank()) return prose
+        return compactMessageLine(msg, limit)
+    }
+
+    /** Relative age shown next to a session state, so "近期已完成" can be told apart from last week. */
+    fun formatAgeLabel(nowMs: Long, lastActivityMs: Long): String {
+        if (lastActivityMs <= 0L) return ""
+        val deltaMin = (nowMs - lastActivityMs).coerceAtLeast(0L) / 60_000L
+        return when {
+            deltaMin < 1 -> "刚刚"
+            deltaMin < 60 -> "$deltaMin 分钟前"
+            deltaMin < 24 * 60 -> "${deltaMin / 60} 小时前"
+            else -> "${deltaMin / (24 * 60)} 天前"
+        }
+    }
+
+    /** Per-session fingerprint used to tell which briefing rows actually changed. */
+    fun briefingEntryFingerprint(e: BriefingSessionDigest): String {
+        val raw = "${e.sid}|${e.stateLabel}|${e.title}|${e.digest.take(120)}"
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    fun encodeBriefingFingerprints(map: Map<String, String>): String =
+        map.entries.joinToString(",") { "${it.key}:${it.value}" }
+
+    fun decodeBriefingFingerprints(raw: String): Map<String, String> =
+        raw.split(',')
+            .mapNotNull { part ->
+                val sep = part.lastIndexOf(':')
+                if (sep <= 0) null else part.substring(0, sep) to part.substring(sep + 1)
+            }
+            .toMap()
+
+    private fun renderBriefingLines(
+        indexed: List<Pair<Int, BriefingSessionDigest>>,
+        maxChars: Int,
+        withDigest: Boolean,
+    ): String {
+        if (indexed.isEmpty()) return ""
         val sb = StringBuilder()
-        val perItemBudget = ((maxChars - 160) / entries.size.coerceAtLeast(1)).coerceIn(140, 360)
-        for (e in entries) {
+        val perItemBudget = ((maxChars - 160) / indexed.size.coerceAtLeast(1)).coerceIn(140, 360)
+        for ((number, e) in indexed) {
             val repo = e.cwd.trimEnd('/', '\\').substringAfterLast('/').ifBlank { e.cwd }
             val line = buildString {
-                append("- [").append(e.sid).append(" | ").append(e.tool).append("] ")
-                append("状态=").append(e.stateLabel)
+                // The model refers to sessions by this stable [n] label instead of copying sids.
+                append("- [").append(number).append("] ").append(e.tool)
+                append(" sid=").append(e.sid)
+                append(" 状态=").append(e.stateLabel)
                 if (e.sinceLabel.isNotBlank()) append(" (").append(e.sinceLabel).append(")")
                 if (repo.isNotBlank()) append(" 目录=").append(repo)
                 append(" 标题=").append(e.title.ifBlank { e.sid }.take(40))
-                if (e.digest.isNotBlank()) {
+                if (withDigest && e.digest.isNotBlank()) {
                     append("\n  摘要: ").append(e.digest.replace(Regex("\\s+"), " ").take((perItemBudget - 70).coerceAtLeast(48)))
                 }
             }
-            if (sb.length + line.length + 1 > maxChars) break
+            if (sb.length + line.length + 1 > maxChars && sb.isNotEmpty()) break
             sb.append(line).append('\n')
         }
         return sb.toString().trim()
     }
 
+    fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 2400): String =
+        renderBriefingLines(entries.mapIndexed { i, e -> (i + 1) to e }, maxChars, withDigest = true)
+
+    /**
+     * Incremental briefing input. When [previousFingerprints] is available only the sessions that
+     * actually changed carry a digest, unchanged sessions are listed as "keep the previous wording"
+     * and ended sessions are listed for removal — a 1.7B~2B model no longer has to re-merge every
+     * row of a 1000-char briefing from scratch.
+     */
     fun compactForWorkstationBriefingIncremental(
         existingBriefing: String,
         entries: List<BriefingSessionDigest>,
+        previousFingerprints: Map<String, String> = emptyMap(),
         maxChars: Int = 2200,
     ): String {
-        val snapshotBudget = (maxChars - 1050).coerceAtLeast(800)
-        val snapshot = compactForWorkstationBriefing(entries, maxChars = snapshotBudget)
+        val indexed = entries.mapIndexed { i, e -> (i + 1) to e }
+        val existingBlock = existingBriefing.trim().take(1000)
+        if (previousFingerprints.isEmpty()) {
+            val snapshotBudget = (maxChars - 1050).coerceAtLeast(800)
+            return buildString {
+                append("## 上次工作站简报\n")
+                append(existingBlock)
+                append("\n\n## 当前最新会话快照\n")
+                append(renderBriefingLines(indexed, snapshotBudget, withDigest = true))
+            }.take(maxChars).trim()
+        }
+
+        val changed = indexed.filter { (_, e) -> previousFingerprints[e.sid] != briefingEntryFingerprint(e) }
+        val unchanged = indexed.filter { (_, e) -> previousFingerprints[e.sid] == briefingEntryFingerprint(e) }
+        val ended = previousFingerprints.keys.filter { sid -> entries.none { it.sid == sid } }.sorted()
+        val changedBudget = (maxChars - existingBlock.length - 420).coerceAtLeast(600)
+
         return buildString {
             append("## 上次工作站简报\n")
-            append(existingBriefing.trim().take(1000))
-            append("\n\n## 当前最新会话快照\n")
-            append(snapshot)
+            append(existingBlock)
+            if (unchanged.isNotEmpty()) {
+                append("\n\n## 未变化的会话（沿用上次描述，不要重写）\n")
+                append(renderBriefingLines(unchanged, 400, withDigest = false))
+            }
+            append("\n\n## 变化或新增的会话（只更新这些）\n")
+            append(renderBriefingLines(changed, changedBudget, withDigest = true).ifBlank { "（无）" })
+            if (ended.isNotEmpty()) {
+                append("\n\n## 已结束的会话（从简报中移除）\n")
+                ended.forEach { append("- sid=").append(it).append('\n') }
+            }
         }.take(maxChars).trim()
     }
 

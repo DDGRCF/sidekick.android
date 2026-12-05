@@ -175,6 +175,16 @@ class SessionRepository @Inject constructor(
             runCatching { json.decodeFromString<List<UiPart>>(raw) }.getOrDefault(emptyList())
         }
 
+    /** First cached user message of a session as one line of plain text ("" when unknown). */
+    suspend fun firstUserText(bridgeId: String, convId: String, sid: String): String {
+        val msg = db.messageDao().firstUserMessage(bridgeId, convId, sid) ?: return ""
+        return decodeParts(msg.partsJson)
+            .filterIsInstance<UiPart.Text>()
+            .joinToString(" ") { it.text }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     fun cachedTools(bridgeId: String): List<ToolInfo>? = helloCache[bridgeId]?.first
 
     fun cachedHello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>>? = helloCache[bridgeId]

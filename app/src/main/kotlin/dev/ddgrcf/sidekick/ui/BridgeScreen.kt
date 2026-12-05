@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -125,6 +126,7 @@ fun BridgeScreen(
     val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val briefingSheet by vm.briefingSheet.collectAsStateWithLifecycle()
+    val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
 
     BridgeContent(
         bridgeName = bridgeName,
@@ -170,6 +172,12 @@ fun BridgeScreen(
         onStartNew = { tool, cwd ->
             vm.startOrResume(tool, cwd) { sid, convId, structured ->
                 onOpenSession(sid, tool, sid, convId, structured)
+            }
+        },
+        handoverBusy = handoverBusy,
+        onHandoverSession = { sourceSid, targetTool, targetSid, note, includeCtx ->
+            vm.handover(sourceSid, targetTool, targetSid, note, includeCtx) { sid, tool, title, convId, structured ->
+                onOpenSession(sid, tool, title, convId, structured)
             }
         },
         onDeleteSession = vm::deleteSession,
@@ -266,12 +274,21 @@ fun BridgeContent(
     onOpenBriefing: (() -> Unit)? = null,
     onOpenSessionSummary: ((SessionEntity) -> Unit)? = null,
     onOpenHistorySummary: ((HistoryEntity) -> Unit)? = null,
+    handoverBusy: Boolean = false,
+    onHandoverSession: (
+        sourceSid: String,
+        targetTool: String,
+        targetSid: String?,
+        note: String,
+        includeContext: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
     var revealedKey by remember { mutableStateOf<String?>(null) }
     var pendingStopSession by remember { mutableStateOf<SessionEntity?>(null) }
     var sheetSession by remember { mutableStateOf<SessionEntity?>(null) }
+    var handoverSource by remember { mutableStateOf<SessionEntity?>(null) }
     var sheetHistory by remember { mutableStateOf<HistoryEntity?>(null) }
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
@@ -682,6 +699,16 @@ fun BridgeContent(
                         sheetSession = null
                     },
                 )
+                if (s.live && (tools.isNotEmpty() || sessions.any { it.live && it.sid != s.sid })) {
+                    SheetActionRow(
+                        icon = Icons.Rounded.SwapHoriz,
+                        label = "移交给其他 Agent",
+                        onClick = {
+                            sheetSession = null
+                            handoverSource = s
+                        },
+                    )
+                }
                 SheetActionRow(
                     icon = Icons.Rounded.DeleteOutline,
                     label = if (s.live) "停止并移除会话" else "从列表移除",
@@ -697,6 +724,31 @@ fun BridgeContent(
                 )
             }
         }
+    }
+
+    handoverSource?.let { s ->
+        // Target chips must show the same title the session list shows: the bridge leaves
+        // `Session.title` empty for mux / lease sessions, and only `aiTitlesByKey` has their
+        // locally generated smart title.
+        val resolvedTitle: (SessionEntity) -> String = { o ->
+            o.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[o.sid] ?: (o.title ?: o.sid)
+        }
+        HandoverBottomSheet(
+            sourceTool = s.tool,
+            sourceSessionId = s.sid,
+            sourceTitle = resolvedTitle(s),
+            sourceSummary = "",
+            sourceCwd = s.cwd,
+            availableTools = tools,
+            otherSessions = sessions.filter { it.live && it.sid != s.sid }
+                .map { it.copy(title = resolvedTitle(it)) },
+            busy = handoverBusy,
+            onDismiss = { handoverSource = null },
+            onSubmit = { targetTool, targetSid, note, includeCtx ->
+                handoverSource = null
+                onHandoverSession(s.sid, targetTool, targetSid, note, includeCtx)
+            },
+        )
     }
 
     sheetHistory?.let { h ->

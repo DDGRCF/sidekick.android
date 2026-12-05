@@ -242,445 +242,438 @@ private fun LocalModelSettingsItem(
     var downloadDialogModelId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadDialogUrl by rememberSaveable { mutableStateOf("") }
 
+    val installedById = remember(installedLocalModels) {
+        installedLocalModels.associateBy { it.spec.id }
+    }
+    val selectedSpec = LocalModelCatalog.byId(localLlmModelId)
+    val selectedInstalled = installedById[selectedSpec.id]
     SectionHeader(
-        title = "端侧小模型（离线运行）",
+        title = "端侧小模型",
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
     Column(modifier = Modifier.fillMaxWidth()) {
-            val installedById = remember(installedLocalModels) {
-                installedLocalModels.associateBy { it.spec.id }
-            }
-            val selectedSpec = LocalModelCatalog.byId(localLlmModelId)
-            val selectedInstalled = installedById[selectedSpec.id]
-            SectionHeader(
-                title = "端侧小模型（离线运行）",
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-            )
-            Column(modifier = Modifier.fillMaxWidth()) {
-                NotificationSwitchRow(
-                    title = "启用端侧摘要与智能标题",
-                    subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
-                    checked = localLlmEnabled,
-                    onCheckedChange = { enabled ->
-                        onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null)
-                    },
-                )
+        NotificationSwitchRow(
+            title = "启用端侧摘要与智能标题",
+            subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
+            checked = localLlmEnabled,
+            onCheckedChange = { enabled ->
+                onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null)
+            },
+        )
 
-                AnimatedVisibility(visible = localLlmEnabled || localModelTransfer.active) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+        AnimatedVisibility(visible = localLlmEnabled || localModelTransfer.active) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (localModelTransfer.active) {
+                    val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (localModelTransfer.active) {
-                            val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = localModelTransfer.sourceLabel.ifBlank { "正在下载模型" },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        TextButton(onClick = onCancelLocalModelTransfer) {
-                                            Text("取消")
-                                        }
-                                    }
-                                    if (localModelTransfer.totalBytes > 0L) {
-                                        LinearProgressIndicator(
-                                            progress = { localModelTransfer.progress },
-                                            modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        )
-                                        Text(
-                                            text = "$pct% · ${formatModelBytes(localModelTransfer.transferredBytes)} / ${formatModelBytes(localModelTransfer.totalBytes)}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else {
-                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
-                                    }
-                                }
-                            }
-                        } else if (!localModelTransfer.error.isNullOrBlank()) {
-                            ErrorBanner(localModelTransfer.error)
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "选择端侧模型",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = !localModelTransfer.active) {
-                                            modelMenuExpanded = true
-                                        },
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 56.dp)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selectedInstalled != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
-                                            contentDescription = null,
-                                            tint = if (selectedInstalled != null) {
-                                                SidekickThemeExtras.colors.success
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Text(
-                                                text = selectedSpec.displayName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = if (selectedInstalled != null) {
-                                                    "已下载 · ${formatModelBytes(selectedInstalled.sizeBytes)}"
-                                                } else {
-                                                    "未下载 · 约 ${formatModelBytes(selectedSpec.approxSizeBytes)}"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDropDown,
-                                            contentDescription = "展开模型列表",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-
-                                DropdownMenu(
-                                    expanded = modelMenuExpanded,
-                                    onDismissRequest = { modelMenuExpanded = false },
-                                ) {
-                                    LocalModelCatalog.specs.forEach { spec ->
-                                        val itemInstalled = installedById[spec.id]
-                                        val isCurrent = spec.id == selectedSpec.id
-                                        DropdownMenuItem(
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (isCurrent) Icons.Rounded.Check else Icons.Rounded.Memory,
-                                                    contentDescription = null,
-                                                    tint = if (isCurrent) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                )
-                                            },
-                                            text = {
-                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text(
-                                                        text = spec.displayName,
-                                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                                        ),
-                                                    )
-                                                    Text(
-                                                        text = buildString {
-                                                            append(
-                                                                if (itemInstalled != null) {
-                                                                    "已下载 ${formatModelBytes(itemInstalled.sizeBytes)}"
-                                                                } else {
-                                                                    "未下载 · 约 ${formatModelBytes(spec.approxSizeBytes)}"
-                                                                },
-                                                            )
-                                                            if (spec.architecture.isNotBlank()) {
-                                                                append(" · ").append(spec.architecture)
-                                                            }
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                modelMenuExpanded = false
-                                                onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (selectedInstalled == null) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            downloadDialogModelId = selectedSpec.id
-                                            downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
-                                                .ifBlank { selectedSpec.defaultDownloadUrl }
-                                        },
-                                        enabled = !localModelTransfer.active,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 44.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("从 HuggingFace 下载")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { detailModelId = selectedSpec.id },
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("详情")
-                                    }
-                                } else {
-                                    FilledTonalButton(
-                                        onClick = { detailModelId = selectedSpec.id },
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 44.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("模型详情与管理")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onBenchmarkLocalModel(selectedSpec.id) },
-                                        enabled = !localLlmBenchmark.running,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("测速")
-                                    }
-                                }
-                            }
-                        }
-
-                        if (localLlmEngineStatus.loadedModelId.isNotBlank() ||
-                            localLlmEngineStatus.loading ||
-                            !localLlmEngineStatus.lastGpuError.isNullOrBlank()
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (localLlmEngineStatus.loadedModelId.isNotBlank() || localLlmEngineStatus.loading) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(
-                                                text = if (localLlmEngineStatus.loading) {
-                                                    "正在加载端侧模型…"
-                                                } else {
-                                                    "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()})"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            if (!localLlmEngineStatus.loading) {
-                                                TextButton(onClick = onUnloadLocalModel) {
-                                                    Text("立即释放")
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
-                                        Text(
-                                            text = "GPU 说明：${localLlmEngineStatus.lastGpuError}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (localLlmBenchmark.running || localLlmBenchmark.charsPerSec > 0f || !localLlmBenchmark.error.isNullOrBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (localLlmBenchmark.running) {
-                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                            Text("正在运行本地测速…", style = MaterialTheme.typography.labelSmall)
-                                        } else if (!localLlmBenchmark.error.isNullOrBlank()) {
-                                            Text(
-                                                text = "测速失败：${localLlmBenchmark.error}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                            )
-                                        }
-                                    }
-                                    if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
-                                        Text(
-                                            text = "自动模式已回退 CPU：${localLlmBenchmark.gpuFallbackReason}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        HairlineDivider()
-
-                        val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
-                        val idleSummary = when (localLlmIdleUnloadSec) {
-                            0 -> "用完即卸"
-                            60 -> "闲置 1 分钟释放"
-                            300 -> "闲置 5 分钟释放"
-                            else -> "闲置 ${localLlmIdleUnloadSec / 60} 分钟释放"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { advancedLlmExpanded = !advancedLlmExpanded }
-                                .defaultMinSize(minHeight = 48.dp)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("高级与功耗设置", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "$backendSummary · $idleSummary",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = localModelTransfer.sourceLabel.ifBlank { "正在下载模型" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = onCancelLocalModelTransfer) {
+                                    Text("取消")
+                                }
+                            }
+                            if (localModelTransfer.totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { localModelTransfer.progress },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                )
+                                Text(
+                                    text = "$pct% · ${formatModelBytes(localModelTransfer.transferredBytes)} / ${formatModelBytes(localModelTransfer.totalBytes)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
                             }
-                            Icon(
-                                imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = if (advancedLlmExpanded) "收起高级设置" else "展开高级设置",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
+                    }
+                } else if (!localModelTransfer.error.isNullOrBlank()) {
+                    ErrorBanner(localModelTransfer.error)
+                }
 
-                        AnimatedVisibility(visible = advancedLlmExpanded) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "选择端侧模型",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !localModelTransfer.active) {
+                                    modelMenuExpanded = true
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 56.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                NotificationSwitchRow(
-                                    title = "打开会话自动提炼标题",
-                                    subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
-                                    checked = localLlmAutoTitle,
-                                    onCheckedChange = { auto ->
-                                        onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null)
+                                Icon(
+                                    imageVector = if (selectedInstalled != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
+                                    contentDescription = null,
+                                    tint = if (selectedInstalled != null) {
+                                        SidekickThemeExtras.colors.success
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                NotificationSwitchRow(
-                                    title = "低电量暂停后台自动推理",
-                                    subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
-                                    checked = localLlmPauseLowBattery,
-                                    onCheckedChange = { pause ->
-                                        onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null)
-                                    },
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("推理后端偏好", style = MaterialTheme.typography.bodyMedium)
-                                    val backendOpts = LocalBackendPreference.entries
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        backendOpts.forEachIndexed { idx, pref ->
-                                            SegmentedButton(
-                                                selected = localLlmBackend.equals(pref.key, ignoreCase = true),
-                                                onClick = {
-                                                    onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
-                                                },
-                                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
-                                            ) {
-                                                Text(pref.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
-                                    val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
-                                        LocalBackendPreference.AUTO -> "自动：优先尝试 GPU，初始化或推理异常时自动回退 CPU 兜底"
-                                        LocalBackendPreference.GPU -> "GPU：强制使用 GPU；初始化或推理失败时直接报错，不回退 CPU"
-                                        LocalBackendPreference.CPU -> "CPU：强制仅使用 CPU 多线程推理，稳定性高但速度较 GPU 慢"
-                                    }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
                                     Text(
-                                        text = backendExplain,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = selectedSpec.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (selectedInstalled != null) {
+                                            "已下载 · ${formatModelBytes(selectedInstalled.sizeBytes)}"
+                                        } else {
+                                            "未下载 · 约 ${formatModelBytes(selectedSpec.approxSizeBytes)}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyMedium)
-                                    val idleOptions = remember {
-                                        listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
-                                    }
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        idleOptions.forEachIndexed { idx, (sec, label) ->
-                                            SegmentedButton(
-                                                selected = localLlmIdleUnloadSec == sec,
-                                                onClick = {
-                                                    onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = "展开模型列表",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = modelMenuExpanded,
+                            onDismissRequest = { modelMenuExpanded = false },
+                        ) {
+                            LocalModelCatalog.specs.forEach { spec ->
+                                val itemInstalled = installedById[spec.id]
+                                val isCurrent = spec.id == selectedSpec.id
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isCurrent) Icons.Rounded.Check else Icons.Rounded.Memory,
+                                            contentDescription = null,
+                                            tint = if (isCurrent) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = spec.displayName,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(
+                                                        if (itemInstalled != null) {
+                                                            "已下载 ${formatModelBytes(itemInstalled.sizeBytes)}"
+                                                        } else {
+                                                            "未下载 · 约 ${formatModelBytes(spec.approxSizeBytes)}"
+                                                        },
+                                                    )
+                                                    if (spec.architecture.isNotBlank()) {
+                                                        append(" · ").append(spec.architecture)
+                                                    }
                                                 },
-                                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
-                                            ) {
-                                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
+                                    },
+                                    onClick = {
+                                        modelMenuExpanded = false
+                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (selectedInstalled == null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    downloadDialogModelId = selectedSpec.id
+                                    downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
+                                        .ifBlank { selectedSpec.defaultDownloadUrl }
+                                },
+                                enabled = !localModelTransfer.active,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("从 HuggingFace 下载")
+                            }
+                            OutlinedButton(
+                                onClick = { detailModelId = selectedSpec.id },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("详情")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { detailModelId = selectedSpec.id },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("模型详情与管理")
+                            }
+                            OutlinedButton(
+                                onClick = { onBenchmarkLocalModel(selectedSpec.id) },
+                                enabled = !localLlmBenchmark.running,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("测速")
+                            }
+                        }
+                    }
+                }
+
+                if (localLlmEngineStatus.loadedModelId.isNotBlank() ||
+                    localLlmEngineStatus.loading ||
+                    !localLlmEngineStatus.lastGpuError.isNullOrBlank()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (localLlmEngineStatus.loadedModelId.isNotBlank() || localLlmEngineStatus.loading) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = if (localLlmEngineStatus.loading) {
+                                            "正在加载端侧模型…"
+                                        } else {
+                                            "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()})"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!localLlmEngineStatus.loading) {
+                                        TextButton(onClick = onUnloadLocalModel) {
+                                            Text("立即释放")
+                                        }
+                                    }
+                                }
+                            }
+                            if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
+                                Text(
+                                    text = "GPU 说明：${localLlmEngineStatus.lastGpuError}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (localLlmBenchmark.running || localLlmBenchmark.charsPerSec > 0f || !localLlmBenchmark.error.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (localLlmBenchmark.running) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    Text("正在运行本地测速…", style = MaterialTheme.typography.labelSmall)
+                                } else if (!localLlmBenchmark.error.isNullOrBlank()) {
+                                    Text(
+                                        text = "测速失败：${localLlmBenchmark.error}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    )
+                                }
+                            }
+                            if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
+                                Text(
+                                    text = "自动模式已回退 CPU：${localLlmBenchmark.gpuFallbackReason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HairlineDivider()
+
+                val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
+                val idleSummary = when (localLlmIdleUnloadSec) {
+                    0 -> "用完即卸"
+                    60 -> "闲置 1 分钟释放"
+                    300 -> "闲置 5 分钟释放"
+                    else -> "闲置 ${localLlmIdleUnloadSec / 60} 分钟释放"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { advancedLlmExpanded = !advancedLlmExpanded }
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("高级与功耗设置", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "$backendSummary · $idleSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (advancedLlmExpanded) "收起高级设置" else "展开高级设置",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                AnimatedVisibility(visible = advancedLlmExpanded) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NotificationSwitchRow(
+                            title = "打开会话自动提炼标题",
+                            subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
+                            checked = localLlmAutoTitle,
+                            onCheckedChange = { auto ->
+                                onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null)
+                            },
+                        )
+                        NotificationSwitchRow(
+                            title = "低电量暂停后台自动推理",
+                            subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
+                            checked = localLlmPauseLowBattery,
+                            onCheckedChange = { pause ->
+                                onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null)
+                            },
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("推理后端偏好", style = MaterialTheme.typography.bodyMedium)
+                            val backendOpts = LocalBackendPreference.entries
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                backendOpts.forEachIndexed { idx, pref ->
+                                    SegmentedButton(
+                                        selected = localLlmBackend.equals(pref.key, ignoreCase = true),
+                                        onClick = {
+                                            onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
+                                    ) {
+                                        Text(pref.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
+                                LocalBackendPreference.AUTO -> "自动：优先尝试 GPU，初始化或推理异常时自动回退 CPU 兜底"
+                                LocalBackendPreference.GPU -> "GPU：强制使用 GPU；初始化或推理失败时直接报错，不回退 CPU"
+                                LocalBackendPreference.CPU -> "CPU：强制仅使用 CPU 多线程推理，稳定性高但速度较 GPU 慢"
+                            }
+                            Text(
+                                text = backendExplain,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyMedium)
+                            val idleOptions = remember {
+                                listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
+                            }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                idleOptions.forEachIndexed { idx, (sec, label) ->
+                                    SegmentedButton(
+                                        selected = localLlmIdleUnloadSec == sec,
+                                        onClick = {
+                                            onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
+                                    ) {
+                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -688,8 +681,7 @@ private fun LocalModelSettingsItem(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            HairlineDivider()
+        }
     }
     Spacer(Modifier.height(6.dp))
     HairlineDivider()
