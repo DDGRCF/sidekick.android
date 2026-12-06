@@ -1,0 +1,119 @@
+package dev.ddgrcf.sidekick
+
+import android.content.Context
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import dev.ddgrcf.sidekick.ui.MarkdownLinkHandler
+import dev.ddgrcf.sidekick.ui.fileLinkPath
+import dev.ddgrcf.sidekick.ui.isExternalLinkScheme
+import dev.ddgrcf.sidekick.ui.linkScheme
+import dev.ddgrcf.sidekick.ui.workspaceRelativeLinkPath
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * Regression for the crash where an agent-written `file:///…` link in prose was handed to
+ * `Intent(ACTION_VIEW)` by Compose's default UriHandler and the system threw
+ * `FileUriExposedException` out of `Instrumentation.execStartActivity`.
+ */
+@RunWith(RobolectricTestRunner::class)
+class MarkdownLinkTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    private fun nextStartedActivity(): Intent? =
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
+
+    @Test
+    fun `scheme parsing separates http from everything else`() {
+        assertEquals("http", linkScheme("http://example.com/a"))
+        assertEquals("https", linkScheme("HTTPS://example.com"))
+        assertEquals("file", linkScheme("file:///home/r/x.txt"))
+        assertEquals("sidekick", linkScheme("sidekick://session/s-1"))
+        assertEquals("mailto", linkScheme("mailto:me@example.com"))
+        assertNull(linkScheme("/home/r/relative.txt"))
+        assertNull(linkScheme("foo/bar:baz"))
+        assertNull(linkScheme("C:/Users/x"))
+    }
+
+    @Test
+    fun `only http mail and tel are handed to another app`() {
+        assertTrue(isExternalLinkScheme("http"))
+        assertTrue(isExternalLinkScheme("https"))
+        assertTrue(isExternalLinkScheme("mailto"))
+        assertTrue(isExternalLinkScheme("tel"))
+        assertFalse(isExternalLinkScheme("file"))
+        assertFalse(isExternalLinkScheme("sidekick"))
+        assertFalse(isExternalLinkScheme("javascript"))
+        assertFalse(isExternalLinkScheme("intent"))
+        assertFalse(isExternalLinkScheme("data"))
+        assertFalse(isExternalLinkScheme(null))
+    }
+
+    @Test
+    fun `file link paths are percent-decoded`() {
+        assertEquals("/home/r/build log.txt", fileLinkPath("file:///home/r/build%20log.txt"))
+        assertEquals("/home/r/x.apk", fileLinkPath("file:///home/r/x.apk"))
+    }
+
+    @Test
+    fun `only paths inside the workspace become relative`() {
+        val cwd = "/home/r/Scripts/sidekick.nvim"
+        assertEquals(
+            "app/server/bin/sidekick-bridge",
+            workspaceRelativeLinkPath("file://$cwd/app/server/bin/sidekick-bridge", cwd),
+        )
+        assertEquals("", workspaceRelativeLinkPath("file://$cwd", cwd))
+        assertNull(workspaceRelativeLinkPath("file:///etc/passwd", cwd))
+        assertNull(workspaceRelativeLinkPath("file://$cwd-sibling/x", cwd))
+        assertNull(workspaceRelativeLinkPath("file://$cwd/x", ""))
+    }
+
+    @Test
+    fun `a file link inside the workspace opens the viewer and starts no system activity`() {
+        val opened = mutableListOf<String>()
+        val handler = MarkdownLinkHandler(
+            workspaceCwd = "/home/r/Scripts/sidekick.nvim",
+            onOpenWorkspaceFile = { opened += it },
+        )
+        handler.open(context, "file:///home/r/Scripts/sidekick.nvim/app/server/bin/sidekick-bridge")
+        assertEquals(listOf("app/server/bin/sidekick-bridge"), opened)
+        assertNull(nextStartedActivity())
+    }
+
+    @Test
+    fun `a file link outside the workspace is refused instead of exposed`() {
+        val opened = mutableListOf<String>()
+        val handler = MarkdownLinkHandler(
+            workspaceCwd = "/home/r/Scripts/sidekick.nvim",
+            onOpenWorkspaceFile = { opened += it },
+        )
+        handler.open(context, "file:///etc/passwd")
+        assertTrue(opened.isEmpty())
+        assertNull(nextStartedActivity())
+    }
+
+    @Test
+    fun `a custom scheme link is dropped`() {
+        val handler = MarkdownLinkHandler(workspaceCwd = "/repo")
+        handler.open(context, "javascript:alert(1)")
+        handler.open(context, "intent://scan/#Intent;scheme=zxing;end")
+        handler.open(context, "data:text/html,<script>alert(1)</script>")
+        assertNull(nextStartedActivity())
+    }
+
+    @Test
+    fun `an http link is handed to another app with a new task flag`() {
+        val handler = MarkdownLinkHandler(workspaceCwd = "/repo")
+        handler.open(context, "https://example.com/docs")
+        val intent = nextStartedActivity()
+        assertEquals(Intent.ACTION_VIEW, intent?.action)
+        assertEquals("https://example.com/docs", intent?.data?.toString())
+        assertTrue(intent!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+}

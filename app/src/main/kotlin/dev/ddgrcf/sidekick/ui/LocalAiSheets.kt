@@ -79,7 +79,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -686,7 +685,7 @@ fun WorkstationBriefingSheet(
     // flips between link and plain text on each repaint is worse than no link.
     val refSessions = allSessions.ifEmpty { state.sessions }
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
+    val linkHandler = LocalMarkdownLinkHandler.current ?: DefaultMarkdownLinkHandler
     var pendingChoice by remember { mutableStateOf<List<SessionEntity>>(emptyList()) }
 
     // A citation in the briefing text or in a follow-up answer opens the session it names. The
@@ -696,8 +695,9 @@ fun WorkstationBriefingSheet(
     val openSessionRef: (String) -> Unit = { url ->
         val ref = parseSessionRef(url)
         if (ref == null) {
-            runCatching { uriHandler.openUri(url) }
-                .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+            // `file://` and other non-browsable schemes must not reach Compose's default handler:
+            // it builds a raw system Intent and a `file://` target throws FileUriExposedException.
+            linkHandler.open(context, url)
         } else {
             val matches = resolveSessionRef(ref, refSessions, aiTitlesByKey)
             when {

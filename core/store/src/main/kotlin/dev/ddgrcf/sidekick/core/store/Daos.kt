@@ -179,4 +179,7 @@ interface SessionAiMetaDao {
 
     @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId")
     suspend fun deleteByBridge(bridgeId: String)
+
+    @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey")
+    suspend fun deleteByKey(bridgeId: String, sessionKey: String)
 }

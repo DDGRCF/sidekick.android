@@ -25,7 +25,9 @@ internal object NotificationVisuals {
         "claude", "claude-code" -> "claude"
         "codex" -> "codex"
         "pi" -> "pi"
+        "omp" -> "omp"
         "devin" -> "devin"
+        "grok" -> "grok"
         else -> tool.trim().lowercase().ifBlank { "agent" }
     }
 
@@ -34,7 +36,9 @@ internal object NotificationVisuals {
         "claude" -> "Claude"
         "codex" -> "Codex"
         "pi" -> "Pi"
+        "omp" -> "OMP"
         "devin" -> "Devin"
+        "grok" -> "Grok"
         else -> tool.trim().replaceFirstChar { it.uppercaseChar() }.ifBlank { "Agent" }
     }
 
@@ -42,8 +46,10 @@ internal object NotificationVisuals {
         "codex" -> Triple(0xFF10A37F.toInt(), 0xFF047857.toInt(), "CX")
         "claude" -> Triple(0xFFD97757.toInt(), 0xFFB45309.toInt(), "CL")
         "pi" -> Triple(0xFF38BDF8.toInt(), 0xFF0369A1.toInt(), "π")
+        "omp" -> Triple(0xFFA78BFA.toInt(), 0xFF6D28D9.toInt(), "Ω")
         "devin" -> Triple(0xFF34D399.toInt(), 0xFF047857.toInt(), "DV")
         "antigravity" -> Triple(0xFF60A5FA.toInt(), 0xFF1D4ED8.toInt(), "AG")
+        "grok" -> Triple(0xFFF59E0B.toInt(), 0xFFB45309.toInt(), "GK")
         else -> {
             val monogram = key.filter { it.isLetterOrDigit() }.take(2).uppercase().ifBlank { "SK" }
             Triple(0xFF64748B.toInt(), 0xFF334155.toInt(), monogram)

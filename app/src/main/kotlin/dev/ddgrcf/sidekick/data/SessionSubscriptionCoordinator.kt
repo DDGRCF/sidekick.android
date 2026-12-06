@@ -10,6 +10,7 @@ import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
 import dev.ddgrcf.sidekick.util.ChatTrace
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
         val sid: String,
         val streams: List<Stream>,
         val convId: String,
+        val generation: Long = 0L,
     )
 
     /** Emitted after a subscribe round trip succeeded, i.e. a new subscription generation. */
@@ -61,10 +63,15 @@ class SessionSubscriptionCoordinator @Inject constructor(
         val streams: List<Stream>,
     )
 
-    private data class Applied(val streams: List<Stream>, val convId: String)
+    internal data class Applied(
+        val streams: List<Stream>,
+        val convId: String,
+        val generation: Long = 0L,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
+    private val nextContentGen = AtomicLong(0L)
 
     private val contentDemands = kotlinx.coroutines.flow.MutableStateFlow<Map<String, ContentDemand>>(emptyMap())
     private val notifyDemandsByBridge = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Set<String>>>(emptyMap())
@@ -214,22 +221,47 @@ class SessionSubscriptionCoordinator @Inject constructor(
     fun setContentDemand(bridgeId: String, sid: String, streams: List<Stream>, convId: String) {
         if (bridgeId.isBlank() || sid.isBlank()) return
         val key = key(bridgeId, sid)
-        val prev = contentDemands.value[key]
-        contentDemands.update { it + (key to ContentDemand(bridgeId, sid, streams, convId)) }
-        if (prev == null || prev.convId != convId || prev.streams != streams) {
+        var prev: ContentDemand? = null
+        var next: ContentDemand? = null
+        contentDemands.update { cur ->
+            prev = cur[key]
+            // Entering a session screen (prev == null) starts a fresh UI lifecycle whose local
+            // StreamingDraft / pending requests were reset. Bumping generation forces a fresh
+            // Subscribe so the bridge replays the active draft/config/request snapshot even when
+            // the background lane had not yet downgraded the previous foreground subscription.
+            val gen = prev?.generation ?: nextContentGen.incrementAndGet()
+            val demand = ContentDemand(bridgeId, sid, streams, convId, generation = gen)
+            next = demand
+            cur + (key to demand)
+        }
+        val p = prev
+        val n = next
+        if (p == null || p.convId != convId || p.streams != streams) {
             ChatTrace.i(
                 "sub",
-                "demand bridge=${bridgeId.take(8)} sid=$sid conv=$convId streams=$streams " +
-                    "(prev conv=${prev?.convId} streams=${prev?.streams})",
+                "demand bridge=${bridgeId.take(8)} sid=$sid conv=$convId streams=$streams gen=${n?.generation} " +
+                    "(prev conv=${p?.convId} streams=${p?.streams} gen=${p?.generation})",
             )
         }
     }
 
     fun clearContentDemand(bridgeId: String, sid: String) {
         val key = key(bridgeId, sid)
-        val had = contentDemands.value.containsKey(key)
-        contentDemands.update { cur -> if (cur.containsKey(key)) cur - key else cur }
-        if (had) ChatTrace.i("sub", "clear demand bridge=${bridgeId.take(8)} sid=$sid")
+        var had = false
+        contentDemands.update { cur ->
+            if (cur.containsKey(key)) {
+                had = true
+                cur - key
+            } else {
+                cur
+            }
+        }
+        if (had) {
+            ChatTrace.i("sub", "clear demand bridge=${bridgeId.take(8)} sid=$sid")
+            // Let the background lane promptly downgrade this session to STREAM_NOTIFY
+            // (or unsubscribe it) rather than waiting for the next discovery tick.
+            reconcileNow()
+        }
     }
 
     /** Replaces the notify-demand session set for one bridge (discovery loop output). */
@@ -277,10 +309,12 @@ class SessionSubscriptionCoordinator @Inject constructor(
             }
             val desired = demand?.streams ?: listOf(Stream.STREAM_NOTIFY)
             val convId = demand?.convId.orEmpty()
+            val generation = demand?.generation ?: 0L
             val current = synchronized(mu) { applied[key] }
-            // The conversation is part of the applied state: it decides the replay cursor, so a
-            // conversation switch with unchanged streams still needs a fresh subscribe.
-            if (current != null && current.streams == desired && current.convId == convId) return
+            // Both conversation and foreground generation belong to the applied state: convId
+            // decides the replay cursor, while a new generation means the user re-entered the
+            // session screen and needs a fresh snapshot replay (active draft / config / requests).
+            if (!shouldApplySubscription(current, desired, convId, generation)) return
             val (bridgeId, sid) = splitKey(key)
             if (bridgeId.isBlank() || sid.isBlank()) return
             // The bridge forgets a peer's capabilities when the connection drops, and it
@@ -313,7 +347,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 ChatTrace.w("sub", "subscribe failed sid=$sid streams=$desired afterSeq=$afterSeq")
             }
             if (ok) {
-                synchronized(mu) { applied[key] = Applied(desired, convId) }
+                synchronized(mu) { applied[key] = Applied(desired, convId, generation) }
                 _established.tryEmit(SubscriptionEstablished(bridgeId, sid, convId, desired))
             }
         }
@@ -381,4 +415,16 @@ class SessionSubscriptionCoordinator @Inject constructor(
             }
         }
     }
+}
+
+internal fun shouldApplySubscription(
+    current: SessionSubscriptionCoordinator.Applied?,
+    desired: List<Stream>,
+    convId: String,
+    generation: Long,
+): Boolean {
+    if (current == null) return true
+    return current.streams != desired ||
+        current.convId != convId ||
+        current.generation != generation
 }

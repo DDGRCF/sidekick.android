@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -52,10 +53,14 @@ import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.Conversation
+import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.Session
+import dev.ddgrcf.sidekick.proto.v1.ToolInfo
+import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
+import dev.ddgrcf.sidekick.ui.BtwBottomSheet
 import dev.ddgrcf.sidekick.ui.ConversationSummarySheet
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
 import dev.ddgrcf.sidekick.ui.DockedUserInputCard
@@ -70,6 +75,9 @@ import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
+import dev.ddgrcf.sidekick.vm.BtwSheetState
+import dev.ddgrcf.sidekick.vm.BtwTurnUi
+import dev.ddgrcf.sidekick.vm.ContextUsageUi
 import dev.ddgrcf.sidekick.vm.MediaKind
 import dev.ddgrcf.sidekick.vm.ModelOptionUi
 import dev.ddgrcf.sidekick.vm.InteractiveDialogOptionUi
@@ -77,6 +85,9 @@ import dev.ddgrcf.sidekick.vm.InteractiveDialogState
 import dev.ddgrcf.sidekick.vm.NvimHandoverState
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.PendingAttachment
+import dev.ddgrcf.sidekick.vm.QuotaInfoUi
+import dev.ddgrcf.sidekick.vm.QuotaWindowUi
+import dev.ddgrcf.sidekick.vm.QuotedMessage
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
 import dev.ddgrcf.sidekick.vm.RuntimeModeUi
 import dev.ddgrcf.sidekick.vm.RuntimeQuestionUi
@@ -92,6 +103,7 @@ import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
 import dev.ddgrcf.sidekick.vm.ChangedFileUi
 import dev.ddgrcf.sidekick.vm.DiagnosticItemUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
+import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import dev.ddgrcf.sidekick.vm.findNvimMuxSession
 import org.junit.Assert.assertEquals
@@ -644,7 +656,7 @@ class AppUiTest {
         val expandedCanvasBounds = composeRule.onNodeWithTag("session_canvas").fetchSemanticsNode().boundsInRoot
         composeRule.onNode(hasStateDescription("已展开会话标题")).assertIsDisplayed()
         composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
-        composeRule.onNodeWithText("已连接").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
 
         // Tapping the compact tool anchor collapses the overlay without shifting the canvas bounds.
         composeRule.onNode(hasStateDescription("已展开会话标题")).performClick()
@@ -3775,6 +3787,616 @@ class AppUiTest {
         composeRule.onNodeWithText("CPU").assertIsDisplayed()
         composeRule.onNodeWithText("GPU").performClick()
         assertEquals("gpu", backendState.value)
+    }
+
+    @Test
+    fun sessionBtwBypassesPendingApprovalAndApprovalCardShortcutAttachesQuote() {
+        val approvalCalls = mutableListOf<Triple<String, String, String>>()
+        val btwCalls = mutableListOf<Pair<QuotedMessage?, String?>>()
+        val approval = RuntimeRequestUi(
+            requestId = "req-app-btw",
+            kind = RuntimeRequestKindUi.APPROVAL,
+            title = "允许执行 bash？",
+            detail = "rm -rf build && ./gradlew test",
+            toolName = "bash",
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "codex rpc",
+                    tool = "codex",
+                    structuredHistory = true,
+                    isRpcSession = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    pendingRuntimeRequests = listOf(approval),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onRespondApproval = { id, dec, fb -> approvalCalls += Triple(id, dec, fb) },
+                    onOpenBtw = { q, auto -> btwCalls += q to auto },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/btw 这个命令安全吗")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.waitForIdle()
+        assertTrue("expected approval not declined by /btw", approvalCalls.isEmpty())
+        assertEquals(listOf<Pair<QuotedMessage?, String?>>(null to "这个命令安全吗"), btwCalls)
+
+        composeRule.onNodeWithTag("approval_btw_button").performClick()
+        composeRule.waitForIdle()
+        val cardCall = btwCalls.last()
+        assertTrue(cardCall.first?.author?.contains("bash") == true)
+        assertTrue(cardCall.first?.excerpt?.contains("rm -rf build") == true)
+        assertNull(cardCall.second)
+    }
+
+    @Test
+    fun sessionLongPressBtwActionOpensSheetWithStructuredQuote() {
+        val btwCalls = mutableListOf<Pair<QuotedMessage?, String?>>()
+        val sentInputs = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "claude session",
+                    tool = "claude",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(
+                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 10L, "claude-sonnet"),
+                    ),
+                    decodeParts = { listOf(UiPart.Text("主线程已采用 SQLite 存储")) },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { t, _ -> sentInputs += t },
+                    onSendKey = {},
+                    onOpenBtw = { q, auto -> btwCalls += q to auto },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(2600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("claude-sonnet").performTouchInput { longClick() }
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("旁白追问 (/btw)").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, btwCalls.size)
+        assertEquals("claude-sonnet", btwCalls[0].first?.author)
+        assertTrue(btwCalls[0].first?.excerpt?.contains("SQLite") == true)
+        assertNull(btwCalls[0].second)
+        assertTrue(sentInputs.isEmpty())
+    }
+
+    @Test
+    fun btwBottomSheetSupportsQuickChipsLoadingCancelRetryAndMarkdown() {
+        val state = androidx.compose.runtime.mutableStateOf(
+            BtwSheetState(
+                visible = true,
+                pendingQuote = QuotedMessage("claude-sonnet", "限流逻辑在这里"),
+            ),
+        )
+        val sentQuestions = mutableListOf<String>()
+        var cancelClicks = 0
+        val retriedIds = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BtwBottomSheet(
+                    tool = "codex",
+                    state = state.value,
+                    onDismiss = {},
+                    onSendQuestion = { sentQuestions += it },
+                    onCancelQuery = { cancelClicks++ },
+                    onRetryTurn = { retriedIds += it },
+                    onClearQuote = { state.value = state.value.copy(pendingQuote = null) },
+                    onClearHistory = {},
+                    onCopyText = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("解释这段内容").performClick()
+        assertEquals(listOf("解释这段内容"), sentQuestions)
+
+        state.value = state.value.copy(
+            turns = listOf(BtwTurnUi(id = "t1", question = "解释这段内容", isLoading = true)),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("旁白思考中…").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+        assertEquals(1, cancelClicks)
+
+        state.value = state.value.copy(
+            turns = listOf(BtwTurnUi(id = "t1", question = "解释这段内容", isLoading = false, error = "超时")),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("重试").performClick()
+        assertEquals(listOf("t1"), retriedIds)
+
+        state.value = state.value.copy(
+            turns = listOf(
+                BtwTurnUi(
+                    id = "t1",
+                    question = "解释这段内容",
+                    answer = "这里使用令牌桶限制并发。",
+                    model = "gpt-5.4",
+                    isLoading = false,
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("这里使用令牌桶限制并发。", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("复制").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionSystemEventDividersAndCompactFocusCommandWorkCleanly() {
+        val compactCalls = mutableListOf<String>()
+        val sentInputs = mutableListOf<String>()
+        val parts = mapOf(
+            "s1" to listOf(UiPart.SystemEvent("compact_started", "正在压缩上下文…", "保留接口改动", false)),
+            "s2" to listOf(UiPart.SystemEvent("compact_completed", "上下文已压缩", "84k → 18k · 关键状态已保留", false)),
+            "s3" to listOf(UiPart.SystemEvent("compact_failed", "上下文压缩失败", "nothing to compact", true)),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "codex session",
+                    tool = "codex",
+                    structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(
+                        MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "s1", 10L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "s2", 20L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "s3", 30L, "gpt-5.4"),
+                    ),
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { t, _ -> sentInputs += t },
+                    onSendKey = {},
+                    onCompactSession = { compactCalls += it },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("system_event_row_compact_started").assertIsDisplayed()
+        composeRule.onNodeWithTag("system_event_row_compact_completed").assertIsDisplayed()
+        composeRule.onNodeWithTag("system_event_row_compact_failed").assertIsDisplayed()
+        composeRule.onNodeWithText("84k → 18k · 关键状态已保留").assertIsDisplayed()
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("/compact 保留接口改动")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("保留接口改动"), compactCalls)
+        assertTrue(sentInputs.isEmpty())
+    }
+
+    @Test
+    fun sessionSettingsSheetAutoRefreshesOnOpen() {
+        val refreshCalls = mutableListOf<Boolean>()
+        val cfg = SessionConfigUi(
+            sessionId = "s1",
+            model = "gpt-5.4",
+            thinkingLevel = "medium",
+            availableThinkingLevels = listOf("low", "medium", "high"),
+            contextUsage = ContextUsageUi(usedTokens = 40_000L, maxTokens = 200_000L, percent = 20),
+            quota = QuotaInfoUi(
+                plan = "pro",
+                windows = listOf(QuotaWindowUi(label = "5h", usedPercent = 30)),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "codex session",
+                    tool = "codex",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    sessionConfig = cfg,
+                    sessionConfigRefreshing = false,
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onRefreshSessionConfig = { refreshCalls += it },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Focus/type to expand composer action row revealing composer_config_pill.
+        composeRule.onNode(hasSetTextAction()).performTextInput("hi")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("composer_config_pill").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_settings_sheet").assertIsDisplayed()
+        assertEquals(listOf(false), refreshCalls)
+
+        composeRule.onNodeWithTag("settings_refresh_usage_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(false, true), refreshCalls)
+    }
+
+    @Test
+    fun sessionSettingsUsageRefreshAndCompactStates() {
+        var refreshClicks = 0
+        var compactClicks = 0
+        val cfgState = androidx.compose.runtime.mutableStateOf(
+            SessionConfigUi(
+                sessionId = "s1",
+                model = "gpt-5.4",
+                isRunning = false,
+                contextUsage = ContextUsageUi(usedTokens = 90_000L, maxTokens = 200_000L, percent = 45),
+                quota = QuotaInfoUi(
+                    plan = "pro",
+                    windows = listOf(QuotaWindowUi(label = "5h", usedPercent = 25)),
+                ),
+            ),
+        )
+        val refreshingState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(
+                    config = cfgState.value,
+                    onSelectModel = {},
+                    onSelectThinking = {},
+                    onSelectRuntimeMode = {},
+                    onCompactContext = { compactClicks++ },
+                    onRefreshUsage = { refreshClicks++ },
+                    refreshingUsage = refreshingState.value,
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_refresh_usage_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertContentDescriptionEquals("刷新额度与用量")
+            .performClick()
+        assertEquals(1, refreshClicks)
+        composeRule.onNodeWithText("刷新").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("settings_compact_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertContentDescriptionEquals("压缩上下文")
+            .performClick()
+        assertEquals(1, compactClicks)
+        composeRule.onNodeWithText("压缩").assertDoesNotExist()
+
+        refreshingState.value = true
+        cfgState.value = cfgState.value.copy(isRunning = true)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_refresh_usage_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("正在刷新额度与用量")
+        composeRule.onNodeWithText("刷新中").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_compact_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("当前正在运行，暂不可压缩")
+
+        refreshingState.value = false
+        composeRule.waitForIdle()
+
+        // Usage only (no quota): inline refresh action stays visible and clickable.
+        cfgState.value = cfgState.value.copy(isRunning = false, quota = null)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_refresh_usage_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(2, refreshClicks)
+
+        // Neither context usage nor quota: header refresh action remains reachable.
+        cfgState.value = cfgState.value.copy(contextUsage = null, quota = null)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_refresh_usage_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(3, refreshClicks)
+    }
+
+    @Test
+    fun sessionComposerStopButtonShowsInterruptingIndicatorAndRemainsTappable() {
+        var interruptClicks = 0
+        val interruptingState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "antigravity",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    streamingDraft = StreamingMessageState(active = true, status = "思考中…"),
+                    interruptingTurn = interruptingState.value,
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onInterruptTurn = { interruptClicks++ },
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_stop_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, interruptClicks)
+
+        interruptingState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_stop_progress").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_stop_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, interruptClicks)
+    }
+
+    @Test
+    fun sessionChatStartsAtBottomWithoutSpuriousLoadOlderAndBackfillsOnScrollUp() {
+        var loadOlderCalls = 0
+        val msgs = (1..20).flatMap { idx ->
+            listOf(
+                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
+                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-4-neon"),
+            )
+        }
+        val longTail = (1..50).joinToString("\n\n") { "第 $it 段详情：验证长会话首屏直接定位到底部且文字不重叠。" }
+        val parts = (1..20).associate { idx ->
+            "u$idx" to listOf(UiPart.Text("用户问题 $idx"))
+        } + (1..19).associate { idx ->
+            "a$idx" to listOf(UiPart.Text("助手回复 $idx\n" + "内容行 ".repeat(6)))
+        } + mapOf(
+            "a20" to listOf(UiPart.Text("$longTail\n\n长对话首屏尾行标记")),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy session",
+                    tool = "antigravity",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    transcriptLoadState = TranscriptLoadState.READY,
+                    messages = msgs,
+                    decodeParts = { parts[it].orEmpty() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onLoadOlder = { loadOlderCalls++ },
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("长对话首屏尾行标记", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
+        assertEquals(0, loadOlderCalls)
+
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        assertTrue("expected backfill when user scrolls to top", loadOlderCalls >= 1)
+        composeRule.onNodeWithText("用户问题 1", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionTitleDetailsMetaRowStaysSingleLineWithCompactSidAndLongQuota() {
+        val connState = androidx.compose.runtime.mutableStateOf(ConnectionState.CONNECTED)
+        val cfg = SessionConfigUi(
+            sessionId = "antigravity 59bb8 d556c567",
+            model = "gemini-3.1-pro",
+            contextUsage = dev.ddgrcf.sidekick.vm.ContextUsageUi(
+                usedTokens = 84_000L,
+                maxTokens = 200_000L,
+                percent = 42,
+            ),
+            quota = dev.ddgrcf.sidekick.vm.QuotaInfoUi(
+                windows = listOf(
+                    dev.ddgrcf.sidekick.vm.QuotaWindowUi(
+                        label = "Gemini 3.1 Pro Ultra Preview",
+                        usedPercent = 20,
+                    ),
+                ),
+            ),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "agy 标题单行验证",
+                    tool = "antigravity",
+                    sessionId = "antigravity 59bb8 d556c567",
+                    structuredHistory = true,
+                    live = true,
+                    connectionState = connState.value,
+                    messages = emptyList(),
+                    sessionConfig = cfg,
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 1L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
+        composeRule.onNodeWithText("Ctx 42%").assertIsDisplayed()
+        composeRule.onNodeWithText("#d556c5").assertIsDisplayed()
+        composeRule.onNodeWithText("antigravity 59", substring = true).assertDoesNotExist()
+
+        val ctxBounds = composeRule.onNodeWithText("Ctx 42%").fetchSemanticsNode().boundsInRoot
+        val sidBounds = composeRule.onNodeWithText("#d556c5").fetchSemanticsNode().boundsInRoot
+        val centerDiff = kotlin.math.abs(ctxBounds.center.y - sidBounds.center.y)
+        assertTrue("expected Ctx and compact sid on one line, centerDiff=$centerDiff", centerDiff <= 4f)
+
+        connState.value = ConnectionState.OFFLINE
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("离线").assertIsDisplayed()
+    }
+
+    @Test
+    fun startSessionSheetOpensDirectoryPickerNavigatesAndCreatesWorkspace() {
+        val workspacesState = androidx.compose.runtime.mutableStateOf<List<Workspace>>(emptyList())
+        val pickerState = androidx.compose.runtime.mutableStateOf(WorkspacePickerUiState())
+        var started: Pair<String, String>? = null
+
+        val homeDirs = listOf(
+            HostDirEntry(name = "Scripts", path = "/home/r/Scripts", is_workspace = false, is_git_repo = true),
+        )
+
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BridgeContent(
+                    bridgeName = "workstation",
+                    sessions = emptyList(),
+                    history = emptyList(),
+                    tools = listOf(ToolInfo(name = "codex", installed = true, structured_history = true)),
+                    workspaces = workspacesState.value,
+                    error = null,
+                    onBack = {},
+                    onRefresh = {},
+                    onClickSession = {},
+                    onClickHistory = {},
+                    onStartNew = { tool, cwd -> started = tool to cwd },
+                    workspacePicker = pickerState.value,
+                    onOpenWorkspacePicker = {
+                        pickerState.value = WorkspacePickerUiState(
+                            visible = true,
+                            currentPath = "/home/r",
+                            parentPath = "",
+                            homePath = "/home/r",
+                            dirs = homeDirs,
+                        )
+                    },
+                    onCloseWorkspacePicker = {
+                        pickerState.value = pickerState.value.copy(visible = false)
+                    },
+                    onBrowseWorkspaceDir = { path ->
+                        pickerState.value = when (path) {
+                            "/home/r/Scripts" -> pickerState.value.copy(
+                                currentPath = "/home/r/Scripts",
+                                parentPath = "/home/r",
+                                dirs = emptyList(),
+                            )
+                            "/home/r" -> pickerState.value.copy(
+                                currentPath = "/home/r",
+                                parentPath = "",
+                                dirs = homeDirs,
+                            )
+                            else -> pickerState.value
+                        }
+                    },
+                    onCreateWorkspaceFolder = { folderName, registerAsWorkspace, onSelected ->
+                        val createdPath = pickerState.value.currentPath.trimEnd('/') + "/" + folderName
+                        if (registerAsWorkspace) {
+                            workspacesState.value = workspacesState.value + Workspace(cwd = createdPath, name = folderName)
+                            pickerState.value = WorkspacePickerUiState()
+                            onSelected(createdPath)
+                        } else {
+                            pickerState.value = pickerState.value.copy(
+                                currentPath = createdPath,
+                                parentPath = pickerState.value.currentPath,
+                                dirs = emptyList(),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Even with 0 existing workspaces, users can start a session by creating/picking a workspace.
+        composeRule.onNodeWithText("新建会话").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选择或新建工作区").assertIsDisplayed()
+        composeRule.onNodeWithText("启动会话").assertIsNotEnabled()
+
+        // Open host directory picker at $HOME, drill into Scripts, then create-only "sandbox".
+        composeRule.onNodeWithText("选择或新建工作区").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选择工作区目录").assertIsDisplayed()
+        composeRule.onNodeWithText("Git").assertIsDisplayed()
+        composeRule.onNodeWithText("Scripts").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("上级").assertIsDisplayed()
+        composeRule.onNodeWithText("在此新建文件夹").performClick()
+        composeRule.waitForIdle()
+
+        // Invalid path separator shows inline error and keeps buttons disabled.
+        composeRule.onNode(hasSetTextAction()).performTextInput("bad/name")
+        composeRule.onNodeWithText("名称不能包含斜杠或空字符").assertIsDisplayed()
+        composeRule.onNodeWithText("创建并选为工作区").assertIsNotEnabled()
+
+        // Valid folder creation: "仅创建并进入" enters /home/r/Scripts/sandbox.
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("sandbox")
+        composeRule.onNodeWithText("仅创建并进入").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("当前目录：/home/r/Scripts/sandbox").assertIsDisplayed()
+
+        // Inside sandbox, create "fresh-repo" with "创建并选为工作区", auto-selecting it back in the sheet.
+        composeRule.onNodeWithText("在此新建文件夹").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasSetTextAction()).performTextInput("fresh-repo")
+        composeRule.onNodeWithText("创建并选为工作区").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("fresh-repo").assertIsDisplayed()
+        composeRule.onNodeWithText("/home/r/Scripts/sandbox/fresh-repo").assertIsDisplayed()
+        composeRule.onNodeWithText("启动会话").assertIsEnabled().performClick()
+        assertEquals("codex" to "/home/r/Scripts/sandbox/fresh-repo", started)
     }
 
 }

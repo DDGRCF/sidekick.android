@@ -1,9 +1,11 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,11 +16,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,13 +59,16 @@ import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -80,6 +89,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +104,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -103,6 +114,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -111,9 +123,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -128,12 +142,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.vm.ContextUsageUi
 import dev.ddgrcf.sidekick.vm.ModelOptionUi
+import dev.ddgrcf.sidekick.vm.QuotaInfoUi
+import dev.ddgrcf.sidekick.vm.QuotaWindowUi
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
 import dev.ddgrcf.sidekick.vm.RuntimeModeUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
+import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
+import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -262,6 +285,41 @@ internal fun thinkingEffortAccentColor(
     return sampleAiPrismSpectrum(thinkingEffortFraction(level, levels), isDark)
 }
 
+internal fun formatCompactTokens(tokens: Long): String = when {
+    tokens >= 1_000_000L -> {
+        val v = tokens / 1_000_000.0
+        String.format(Locale.US, "%.1fM", v).replace(".0M", "M")
+    }
+    tokens >= 1_000L -> {
+        val v = tokens / 1_000.0
+        String.format(Locale.US, "%.1fk", v).replace(".0k", "k")
+    }
+    else -> tokens.toString()
+}
+
+internal fun formatQuotaResetTime(resetsAtUnixSec: Long): String {
+    if (resetsAtUnixSec <= 0L) return ""
+    val nowMs = System.currentTimeMillis()
+    val resetMs = resetsAtUnixSec * 1000L
+    val diffMs = resetMs - nowMs
+    val fmt = if (diffMs > 24L * 3600L * 1000L) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    } else {
+        SimpleDateFormat("HH:mm", Locale.getDefault())
+    }
+    return fmt.format(Date(resetMs))
+}
+
+@Composable
+internal fun usageSeverityColor(percent: Int): Color {
+    val isDark = SidekickThemeExtras.colors.isDark
+    return when {
+        percent >= 85 -> MaterialTheme.colorScheme.error
+        percent >= 60 -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    }
+}
+
 @Composable
 fun ComposerConfigIcon(
     config: SessionConfigUi,
@@ -283,20 +341,91 @@ fun ComposerConfigIcon(
     )
     val nonDefaultMode = config.runtimeMode != RuntimeModeUi.APPROVAL_REQUIRED &&
         config.runtimeMode != RuntimeModeUi.UNSPECIFIED
+    val ctxPercent = config.contextUsage?.percent ?: -1
+    val showRing = ctxPercent in 0..100
+    val ringColor = if (showRing) usageSeverityColor(ctxPercent) else Color.Transparent
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            SidekickHaptics.click(view)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "composerConfigIconScale",
+    )
+
     IconButton(
-        onClick = onClick,
+        onClick = {
+            if (!hapticFiredOnPress) {
+                SidekickHaptics.click(view)
+            }
+            hapticFiredOnPress = false
+            onClick()
+        },
+        interactionSource = interactionSource,
         modifier = modifier.testTag("composer_config_pill"),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Psychology,
-            contentDescription = "模型与思考设置",
-            tint = when {
-                isThinkingActive -> thinkingAccent
-                nonDefaultMode -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (showRing) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.dp.toPx()
+                    val inset = strokePx / 2f + 1.dp.toPx()
+                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                    val topLeft = Offset(inset, inset)
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                    val sweep = (ctxPercent.coerceIn(0, 100) / 100f) * 360f
+                    if (sweep > 0f) {
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.Psychology,
+                contentDescription = if (showRing) "模型与思考设置（上下文 $ctxPercent%）" else "模型与思考设置",
+                tint = when {
+                    isThinkingActive -> thinkingAccent
+                    nonDefaultMode -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -311,7 +440,7 @@ fun ThinkingEffortSlider(
     val isDark = SidekickThemeExtras.colors.isDark
     val hairlineColor = SidekickThemeExtras.colors.hairline
     val spectrumColors = remember(isDark) { aiPrismSpectrumColors(isDark) }
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val maxIdx = (levels.size - 1).coerceAtLeast(0)
 
     val effectiveSelected = remember(levels, selectedLevel) {
@@ -360,6 +489,35 @@ fun ThinkingEffortSlider(
     }
     val liveLevel = levels[liveIdx]
     val liveIsOff = isOffThinkingLevel(liveLevel)
+    val dragKnobScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.15f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "thinkingKnobScale",
+    )
+    val dragLiftDp by animateDpAsState(
+        targetValue = if (isDragging) 3.5.dp else 1.5.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "thinkingKnobLift",
+    )
+    val badgeScale = remember { Animatable(1f) }
+    var badgeInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(liveIdx) {
+        if (!badgeInitialized) {
+            badgeInitialized = true
+        } else {
+            badgeScale.snapTo(1.12f)
+            badgeScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessHigh,
+                ),
+            )
+        }
+    }
     val liveAccent by animateColorAsState(
         targetValue = thinkingEffortAccentColor(liveLevel, levels, isDark),
         label = "thinkingLiveAccent",
@@ -408,6 +566,10 @@ fun ThinkingEffortSlider(
             )
             Surface(
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = badgeScale.value
+                        scaleY = badgeScale.value
+                    }
                     .semantics(mergeDescendants = true) {}
                     .testTag("settings_sheet_thinking_badge"),
                 shape = RoundedCornerShape(999.dp),
@@ -443,6 +605,7 @@ fun ThinkingEffortSlider(
                         )
                         setProgress { value ->
                             val idx = value.roundToInt().coerceIn(0, maxIdx)
+                            SidekickHaptics.click(view)
                             optimisticIdx = idx
                             onSelectLevel(levels[idx])
                             true
@@ -469,8 +632,10 @@ fun ThinkingEffortSlider(
                         dragFraction = latestFraction
                         val startIdx = fToIdx(latestFraction)
                         if (startIdx != lastHapticIdx) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            SidekickHaptics.click(view)
                             lastHapticIdx = startIdx
+                        } else {
+                            SidekickHaptics.tick(view)
                         }
 
                         while (true) {
@@ -487,15 +652,19 @@ fun ThinkingEffortSlider(
                             dragFraction = latestFraction
                             val nearest = fToIdx(latestFraction)
                             if (nearest != lastHapticIdx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                SidekickHaptics.click(view)
                                 lastHapticIdx = nearest
                             }
                         }
 
                         val finalIdx = fToIdx(latestFraction)
+                        val snappedFraction = if (localMaxIdx <= 0) 0f else finalIdx.toFloat() / localMaxIdx.toFloat()
+                        if (abs(latestFraction - snappedFraction) > 0.04f) {
+                            SidekickHaptics.tick(view)
+                        }
                         optimisticIdx = finalIdx
                         lastHapticIdx = finalIdx
-                        dragFraction = if (localMaxIdx <= 0) 0f else finalIdx.toFloat() / localMaxIdx.toFloat()
+                        dragFraction = snappedFraction
                         isDragging = false
                         currentOnSelectLevel(lvls[finalIdx])
                     }
@@ -620,17 +789,24 @@ fun ThinkingEffortSlider(
                     val f = if (maxIdx == 0) 0f else i.toFloat() / maxIdx.toFloat()
                     val tx = trackLeft + usableW * f
                     val onActiveSide = !liveIsOff && tx <= thumbCx
+                    val isCurrentTick = i == liveIdx
+                    val curTickH = if (isCurrentTick) tickH * (if (isDragging) 1.45f else 1.2f) else tickH
+                    val curTickW = if (isCurrentTick) tickW * 1.25f else tickW
                     drawRoundRect(
-                        color = if (onActiveSide) Color.White.copy(alpha = 0.82f) else onSurfaceVariant.copy(alpha = 0.45f),
-                        topLeft = Offset(tx - tickW / 2f, centerY - tickH / 2f),
-                        size = Size(tickW, tickH),
-                        cornerRadius = CornerRadius(tickW / 2f, tickW / 2f),
+                        color = when {
+                            isCurrentTick && !liveIsOff -> Color.White.copy(alpha = 0.96f)
+                            onActiveSide -> Color.White.copy(alpha = 0.82f)
+                            else -> onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                        topLeft = Offset(tx - curTickW / 2f, centerY - curTickH / 2f),
+                        size = Size(curTickW, curTickH),
+                        cornerRadius = CornerRadius(curTickW / 2f, curTickW / 2f),
                     )
                 }
 
                 // Radial luminous halo behind knob when active
                 if (!liveIsOff) {
-                    val haloRadius = thumbW * 0.95f
+                    val haloRadius = thumbW * (if (isDragging) 1.25f else 0.95f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -646,30 +822,32 @@ fun ThinkingEffortSlider(
                 }
 
                 // Obsidian-crystal lever knob with luminous rim and white-hot light filament
-                val knobLeft = thumbCx - thumbW / 2f
-                val knobTop = centerY - thumbH / 2f
-                val knobRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
+                val drawW = thumbW * dragKnobScale
+                val drawH = thumbH * dragKnobScale
+                val knobLeft = thumbCx - drawW / 2f
+                val knobTop = centerY - drawH / 2f
+                val knobRadius = CornerRadius(drawH / 2f, drawH / 2f)
                 drawRoundRect(
                     color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
-                    topLeft = Offset(knobLeft, knobTop + 1.5.dp.toPx()),
-                    size = Size(thumbW, thumbH),
+                    topLeft = Offset(knobLeft, knobTop + dragLiftDp.toPx()),
+                    size = Size(drawW, drawH),
                     cornerRadius = knobRadius,
                 )
                 drawRoundRect(
                     color = thumbCore,
                     topLeft = Offset(knobLeft, knobTop),
-                    size = Size(thumbW, thumbH),
+                    size = Size(drawW, drawH),
                     cornerRadius = knobRadius,
                 )
                 drawRoundRect(
                     color = liveAccent,
                     topLeft = Offset(knobLeft, knobTop),
-                    size = Size(thumbW, thumbH),
+                    size = Size(drawW, drawH),
                     cornerRadius = knobRadius,
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = Stroke(width = if (isDragging) 2.5.dp.toPx() else 2.dp.toPx()),
                 )
 
-                val filamentHalfH = 5.dp.toPx()
+                val filamentHalfH = 5.dp.toPx() * dragKnobScale
                 val filamentColor = if (liveIsOff) {
                     Color(0xFF64748B)
                 } else if (isDark) {
@@ -700,13 +878,40 @@ fun ThinkingEffortSlider(
                     levels.lastIndex -> Alignment.CenterEnd
                     else -> Alignment.Center
                 }
+                val labelInteraction = remember(level) { MutableInteractionSource() }
+                val labelPressed by labelInteraction.collectIsPressedAsState()
+                var labelHapticFired by remember(level) { mutableStateOf(false) }
+                LaunchedEffect(labelPressed) {
+                    if (labelPressed) {
+                        SidekickHaptics.click(view)
+                        labelHapticFired = true
+                    }
+                }
+                val labelScale by animateFloatAsState(
+                    targetValue = if (labelPressed) 0.90f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessHigh,
+                    ),
+                    label = "thinkingLabelScale_$idx",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 40.dp)
+                        .graphicsLayer {
+                            scaleX = labelScale
+                            scaleY = labelScale
+                        }
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        .clickable(
+                            interactionSource = labelInteraction,
+                            indication = ripple(bounded = true),
+                        ) {
+                            if (!labelHapticFired) {
+                                SidekickHaptics.click(view)
+                            }
+                            labelHapticFired = false
                             optimisticIdx = idx
                             lastHapticIdx = idx
                             onSelectLevel(level)
@@ -738,10 +943,17 @@ fun SessionSettingsBottomSheet(
     onSelectModel: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit,
+    onCompactContext: (() -> Unit)? = null,
+    onRefreshUsage: (() -> Unit)? = null,
+    refreshingUsage: Boolean = false,
     onDismiss: () -> Unit,
 ) {
+    val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    val hasQuota = config.quota != null &&
+        (config.quota.windows.isNotEmpty() || config.quota.summary.isNotBlank())
+    val showUsageCard = config.contextUsage != null || hasQuota
     fun isModelSelected(m: ModelOptionUi): Boolean =
         m.id == config.model || (config.model.isBlank() && m.current)
 
@@ -830,6 +1042,13 @@ fun SessionSettingsBottomSheet(
                         )
                     }
                 }
+                if (!showUsageCard && onRefreshUsage != null) {
+                    SettingsRefreshButton(
+                        refreshing = refreshingUsage,
+                        onClick = onRefreshUsage,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -845,6 +1064,18 @@ fun SessionSettingsBottomSheet(
                     .testTag("session_settings_sheet"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (showUsageCard) {
+                    item(key = "usage-and-quota") {
+                        SessionUsageSection(
+                            usage = config.contextUsage,
+                            quota = config.quota,
+                            isRunning = config.isRunning,
+                            refreshingUsage = refreshingUsage,
+                            onCompactContext = onCompactContext,
+                            onRefreshUsage = onRefreshUsage,
+                        )
+                    }
+                }
                 if (thinkingLevels.isNotEmpty()) {
                     item(key = "thinking") {
                         ThinkingEffortSlider(
@@ -873,7 +1104,12 @@ fun SessionSettingsBottomSheet(
                             },
                             trailingIcon = if (searchQuery.isNotEmpty()) {
                                 {
-                                    IconButton(onClick = { searchQuery = "" }) {
+                                    IconButton(
+                                        onClick = {
+                                            SidekickHaptics.tick(view)
+                                            searchQuery = ""
+                                        },
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "清空搜索",
@@ -902,12 +1138,27 @@ fun SessionSettingsBottomSheet(
                 } else {
                     itemsIndexed(filteredModels, key = { _, m -> "model-${m.id}" }) { idx, m ->
                         val isSelected = isModelSelected(m)
+                        val rowInteraction = remember(m.id) { MutableInteractionSource() }
+                        val rowPressed by rowInteraction.collectIsPressedAsState()
+                        val rowScale by animateFloatAsState(
+                            targetValue = if (rowPressed) 0.985f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                            label = "modelRowScale_${m.id}",
+                        )
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Surface(
-                                onClick = { onSelectModel(m.id) },
+                                onClick = {
+                                    SidekickHaptics.click(view)
+                                    onSelectModel(m.id)
+                                },
+                                interactionSource = rowInteraction,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
+                                    .graphicsLayer {
+                                        scaleX = rowScale
+                                        scaleY = rowScale
+                                    }
                                     .testTag("settings_sheet_model_item"),
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -983,12 +1234,27 @@ fun SessionSettingsBottomSheet(
             val visibleModes = runtimeModes.filter { it != RuntimeModeUi.UNSPECIFIED }
             itemsIndexed(visibleModes, key = { _, m -> "mode-${m.name}" }) { idx, mode ->
                 val isSelected = config.runtimeMode == mode
+                val modeInteraction = remember(mode.name) { MutableInteractionSource() }
+                val modePressed by modeInteraction.collectIsPressedAsState()
+                val modeScale by animateFloatAsState(
+                    targetValue = if (modePressed) 0.985f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                    label = "modeRowScale_${mode.name}",
+                )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Surface(
-                        onClick = { onSelectRuntimeMode(mode) },
+                        onClick = {
+                            SidekickHaptics.click(view)
+                            onSelectRuntimeMode(mode)
+                        },
+                        interactionSource = modeInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
+                            .defaultMinSize(minHeight = 48.dp)
+                            .graphicsLayer {
+                                scaleX = modeScale
+                                scaleY = modeScale
+                            },
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                         } else {
@@ -1038,8 +1304,10 @@ fun DockedApprovalCard(
     request: RuntimeRequestUi,
     onDecision: (decision: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBtw: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
     val title = request.title.ifBlank { "请求执行工具" }
     var detailExpanded by rememberSaveable(request.requestId) { mutableStateOf(false) }
     val showToolTag = request.toolName.isNotBlank() &&
@@ -1085,6 +1353,12 @@ fun DockedApprovalCard(
                         maxLines = 1,
                     )
                 }
+                if (onOpenBtw != null) {
+                    DockedCardBtwPill(
+                        onClick = onOpenBtw,
+                        modifier = Modifier.testTag("approval_btw_button"),
+                    )
+                }
             }
             if (request.detail.isNotBlank()) {
                 val scrollModifier = if (detailExpanded) {
@@ -1099,7 +1373,10 @@ fun DockedApprovalCard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .clickable { detailExpanded = !detailExpanded }
+                        .clickable {
+                            SidekickHaptics.tick(view)
+                            detailExpanded = !detailExpanded
+                        }
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                 ) {
                     Text(
@@ -1126,7 +1403,10 @@ fun DockedApprovalCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalButton(
-                    onClick = { onDecision("accept") },
+                    onClick = {
+                        SidekickHaptics.click(view)
+                        onDecision("accept")
+                    },
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -1134,7 +1414,10 @@ fun DockedApprovalCard(
                     Text("允许一次", style = MaterialTheme.typography.labelMedium)
                 }
                 TextButton(
-                    onClick = { onDecision("acceptForSession") },
+                    onClick = {
+                        SidekickHaptics.click(view)
+                        onDecision("acceptForSession")
+                    },
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -1142,7 +1425,10 @@ fun DockedApprovalCard(
                     Text("本会话允许", style = MaterialTheme.typography.labelMedium)
                 }
                 TextButton(
-                    onClick = { onDecision("decline") },
+                    onClick = {
+                        SidekickHaptics.heavy(view)
+                        onDecision("decline")
+                    },
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -1154,6 +1440,70 @@ fun DockedApprovalCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DockedCardBtwPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            SidekickHaptics.click(view)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "dockedBtwPillScale",
+    )
+
+    Surface(
+        onClick = {
+            if (!hapticFiredOnPress) {
+                SidekickHaptics.click(view)
+            }
+            hapticFiredOnPress = false
+            onClick()
+        },
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.5.dp, extras.hairline),
+        modifier = modifier.graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.QuestionAnswer,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = "旁白",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -1337,9 +1687,11 @@ fun DockedUserInputCard(
     onSubmit: (answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     expandSignal: Int = 0,
+    onOpenBtw: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(220.dp, 380.dp)
 
@@ -1422,6 +1774,7 @@ fun DockedUserInputCard(
                         val value = opt.id.ifBlank { opt.label }
                         val isPicked = value in chosen
                         val pickOption = {
+                            SidekickHaptics.tick(view)
                             selectedMap[q.id] = if (q.multiSelect) {
                                 if (isPicked) chosen - value else chosen + value
                             } else {
@@ -1567,7 +1920,10 @@ fun DockedUserInputCard(
         ) {
             if (request.dismissible) {
                 TextButton(
-                    onClick = { onSubmit(emptyList(), true) },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        onSubmit(emptyList(), true)
+                    },
                     modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                 ) {
                     Text("取消")
@@ -1588,6 +1944,7 @@ fun DockedUserInputCard(
             Button(
                 enabled = canSubmit,
                 onClick = {
+                    SidekickHaptics.click(view)
                     val answers = request.questions.map { q ->
                         RuntimeAnswerInput(
                             questionId = q.id,
@@ -1645,7 +2002,10 @@ fun DockedUserInputCard(
                         )
                     }
                     IconButton(
-                        onClick = { expandedSheet = false },
+                        onClick = {
+                            SidekickHaptics.tick(view)
+                            expandedSheet = false
+                        },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "收起全屏作答")
@@ -1663,7 +2023,10 @@ fun DockedUserInputCard(
 
     if (collapsed) {
         Surface(
-            onClick = { collapsed = false },
+            onClick = {
+                SidekickHaptics.tick(view)
+                collapsed = false
+            },
             modifier = modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
@@ -1734,8 +2097,17 @@ fun DockedUserInputCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (onOpenBtw != null) {
+                    DockedCardBtwPill(
+                        onClick = onOpenBtw,
+                        modifier = Modifier.testTag("user_input_btw_button"),
+                    )
+                }
                 IconButton(
-                    onClick = { expandedSheet = true },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        expandedSheet = true
+                    },
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
                     Icon(
@@ -1746,7 +2118,10 @@ fun DockedUserInputCard(
                     )
                 }
                 IconButton(
-                    onClick = { collapsed = true },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        collapsed = true
+                    },
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
                     Icon(
@@ -1775,8 +2150,15 @@ fun HeaderWorkspacePill(
     turnStartedMs: Long?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** True while the first workspace-context RPC is still in flight for this session. */
+    loading: Boolean = false,
 ) {
-    if (workspaceContext == null && turnStartedMs == null) return
+    // The pill used to stay invisible until the first GetWorkspaceContext round trip came back, so
+    // entering a session showed an empty header slot and the pill then popped in. Render a placeholder
+    // instead and let the data fill it in.
+    val pending = workspaceContext == null && turnStartedMs == null
+    val showPlaceholder = pending && loading
+    if (pending && !showPlaceholder) return
     val extras = SidekickThemeExtras.colors
     var nowMs by remember(turnStartedMs) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(turnStartedMs) {
@@ -1810,20 +2192,26 @@ fun HeaderWorkspacePill(
         showNvim -> workspaceContext.nvimFile.substringAfterLast('/').ifBlank { "Neovim" }
         else -> ""
     }
-    val label = buildList {
-        if (branchBase.isNotBlank()) add(branchBase)
-        if (changedCount > 0) add("$changedCount 改动")
-        if (errCount > 0) add("${errCount}错")
-        if (secsText.isNotBlank()) add(secsText)
-    }.joinToString(" · ").ifBlank { "工作区" }
+    val label = if (showPlaceholder) {
+        "工作区"
+    } else {
+        buildList {
+            if (branchBase.isNotBlank()) add(branchBase)
+            if (changedCount > 0) add("$changedCount 改动")
+            if (errCount > 0) add("${errCount}错")
+            if (secsText.isNotBlank()) add(secsText)
+        }.joinToString(" · ").ifBlank { "工作区" }
+    }
 
     val icon = when {
+        showPlaceholder -> Icons.Rounded.FolderOpen
         errCount > 0 -> Icons.Rounded.ErrorOutline
         changedCount > 0 || showGit -> Icons.Rounded.Edit
         showNvim -> Icons.Rounded.Code
         else -> Icons.Rounded.Schedule
     }
     val iconTint = when {
+        showPlaceholder -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
         errCount > 0 -> MaterialTheme.colorScheme.error
         changedCount > 0 -> MaterialTheme.colorScheme.primary
         showNvim -> extras.success
@@ -1859,11 +2247,23 @@ fun HeaderWorkspacePill(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (errCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        showPlaceholder -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        errCount > 0 -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (showPlaceholder) {
+                    // Small inline spinner: the placeholder reads as "loading", not as a stale value.
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    )
+                }
                 if (showNvim && errCount == 0 && (showGit || changedCount > 0)) {
                     Icon(
                         imageVector = Icons.Rounded.Code,
@@ -2262,13 +2662,29 @@ fun WorkspaceContextSheet(
     onAttachDiffSummary: () -> Unit,
     onInsertNvimSnippet: (kind: String) -> Unit,
     onOpenInNvim: (() -> Unit)? = null,
+    fileBrowser: WorkspaceFileBrowserUi = WorkspaceFileBrowserUi(),
+    fileViewer: WorkspaceFileViewerUi = WorkspaceFileViewerUi(),
+    onOpenFileBrowser: () -> Unit = {},
+    onToggleDir: (String) -> Unit = {},
+    onRetryDir: (String) -> Unit = {},
+    onReloadFileBrowser: () -> Unit = {},
+    onCollapseLastDir: () -> Boolean = { false },
+    onOpenFile: (String) -> Unit = {},
+    onLoadMoreFile: () -> Unit = {},
+    onCloseFileViewer: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     val changedCount = workspaceContext.changedFiles.size
     val errCount = remember(workspaceContext.diagnostics) {
         workspaceContext.diagnostics.count { it.severity.equals("error", ignoreCase = true) }
+    }
+
+    // Restores the directory this session last stayed in when the file tab becomes visible.
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == "files") onOpenFileBrowser()
     }
 
     ModalBottomSheet(
@@ -2330,7 +2746,14 @@ fun WorkspaceContextSheet(
                     )
                 } else {
                     IconButton(
-                        onClick = { onRefresh(selectedTab == "diff") },
+                        onClick = {
+                            SidekickHaptics.click(view)
+                            if (selectedTab == "files") {
+                                onReloadFileBrowser()
+                            } else {
+                                onRefresh(selectedTab == "diff")
+                            }
+                        },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新工作区上下文")
@@ -2355,6 +2778,7 @@ fun WorkspaceContextSheet(
                         onRefresh(true)
                     }
                 },
+                onSelectFiles = { selectedTab = "files" },
                 onSelectNvim = { selectedTab = "nvim" },
             )
 
@@ -2364,6 +2788,19 @@ fun WorkspaceContextSheet(
                     onInsertSnippet = onInsertNvimSnippet,
                     onOpenInNvim = onOpenInNvim,
                     onDismiss = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                )
+            } else if (selectedTab == "files") {
+                WorkspaceFileBrowser(
+                    state = fileBrowser,
+                    onToggleDir = onToggleDir,
+                    onOpenFile = onOpenFile,
+                    onRetryDir = onRetryDir,
+                    onReloadRoot = onReloadFileBrowser,
+                    onCollapseLastDir = onCollapseLastDir,
+                    onBackAtRoot = onDismiss,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
@@ -2381,6 +2818,13 @@ fun WorkspaceContextSheet(
             }
         }
     }
+
+    WorkspaceFileViewerDialog(
+        state = fileViewer,
+        onClose = onCloseFileViewer,
+        onLoadMore = onLoadMoreFile,
+        onRetry = { onOpenFile(fileViewer.relPath) },
+    )
 }
 
 @Composable
@@ -2390,6 +2834,7 @@ private fun WorkspaceSheetSegmentedTabs(
     nvimConnected: Boolean,
     errCount: Int,
     onSelectDiff: () -> Unit,
+    onSelectFiles: () -> Unit,
     onSelectNvim: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -2406,6 +2851,7 @@ private fun WorkspaceSheetSegmentedTabs(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val diffSelected = selectedTab == "diff"
+            val filesSelected = selectedTab == "files"
             val nvimSelected = selectedTab == "nvim"
             WorkspaceSegmentTab(
                 label = if (changedCount > 0) "变更 Diff ($changedCount)" else "变更 Diff",
@@ -2415,6 +2861,15 @@ private fun WorkspaceSheetSegmentedTabs(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("workspace_sheet_tab_diff"),
+            )
+            WorkspaceSegmentTab(
+                label = "文件",
+                icon = Icons.Rounded.FolderOpen,
+                selected = filesSelected,
+                onClick = onSelectFiles,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("workspace_sheet_tab_files"),
             )
             WorkspaceSegmentTab(
                 label = when {
@@ -2442,8 +2897,12 @@ private fun WorkspaceSegmentTab(
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
     Surface(
-        onClick = onClick,
+        onClick = {
+            SidekickHaptics.tick(view)
+            onClick()
+        },
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
             .semantics {
@@ -2534,6 +2993,417 @@ private fun WorkspaceActionButton(
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SessionUsageSection(
+    usage: ContextUsageUi?,
+    quota: QuotaInfoUi?,
+    isRunning: Boolean,
+    refreshingUsage: Boolean = false,
+    onCompactContext: (() -> Unit)?,
+    onRefreshUsage: (() -> Unit)?,
+) {
+    val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    var showTokenDetails by rememberSaveable { mutableStateOf(false) }
+    val activeQuota = quota?.takeIf { it.windows.isNotEmpty() || it.summary.isNotBlank() }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, extras.hairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("session_usage_section"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (usage != null) {
+                val pct = usage.percent
+                val accent = if (pct in 0..100) usageSeverityColor(pct) else MaterialTheme.colorScheme.primary
+                val usedLabel = formatCompactTokens(usage.usedTokens)
+                val summaryText = buildString {
+                    append(usedLabel)
+                    if (usage.maxTokens > 0L) {
+                        append(" / ")
+                        append(formatCompactTokens(usage.maxTokens))
+                    }
+                    if (pct in 0..100) {
+                        append(" ($pct%)")
+                    }
+                }
+                val hasBreakdown = usage.inputTokens > 0L || usage.outputTokens > 0L ||
+                    usage.cacheReadTokens > 0L || usage.hasCost
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = hasBreakdown) {
+                                SidekickHaptics.tick(view)
+                                showTokenDetails = !showTokenDetails
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "上下文窗口",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (hasBreakdown) {
+                                    Icon(
+                                        imageVector = if (showTokenDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (showTokenDetails) "收起明细" else "展开明细",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = if (pct >= 60) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (pct in 0..100) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction = (pct / 100f).coerceIn(0f, 1f))
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(accent),
+                                )
+                            }
+                        }
+                    }
+
+                    val inlineRefresh = onRefreshUsage?.takeIf { activeQuota == null }
+                    if (inlineRefresh != null || onCompactContext != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (inlineRefresh != null) {
+                                SettingsRefreshButton(
+                                    refreshing = refreshingUsage,
+                                    onClick = inlineRefresh,
+                                )
+                            }
+                            if (onCompactContext != null) {
+                                SettingsTactileIconButton(
+                                    onClick = onCompactContext,
+                                    enabled = !isRunning,
+                                    urgent = pct >= 85,
+                                    dimWhenDisabled = true,
+                                    contentDescription = if (isRunning) "当前正在运行，暂不可压缩" else "压缩上下文",
+                                    modifier = Modifier.testTag("settings_compact_button"),
+                                ) { contentColor ->
+                                    Icon(
+                                        imageVector = Icons.Rounded.Compress,
+                                        contentDescription = null,
+                                        tint = contentColor,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showTokenDetails && hasBreakdown) {
+                    val parts = buildList {
+                        if (usage.inputTokens > 0L) add("输入 ${formatCompactTokens(usage.inputTokens)}")
+                        if (usage.cacheReadTokens > 0L) add("缓存 ${formatCompactTokens(usage.cacheReadTokens)}")
+                        if (usage.outputTokens > 0L) add("输出 ${formatCompactTokens(usage.outputTokens)}")
+                        if (usage.hasCost) add(String.format(Locale.US, "花费 $%.3f", usage.costUsd))
+                    }
+                    if (parts.isNotEmpty()) {
+                        Text(
+                            text = parts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (usage != null && activeQuota != null) {
+                HairlineDivider()
+            }
+
+            if (activeQuota != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "额度余量",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (activeQuota.plan.isNotBlank()) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                                ) {
+                                    Text(
+                                        text = activeQuota.plan.uppercase(Locale.US),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            if (activeQuota.summary.isNotBlank()) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = activeQuota.summary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (onRefreshUsage != null) {
+                            SettingsRefreshButton(
+                                refreshing = refreshingUsage,
+                                onClick = onRefreshUsage,
+                            )
+                        }
+                    }
+
+                    activeQuota.windows.forEach { w ->
+                        QuotaWindowRow(window = w)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTactileIconButton(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    urgent: Boolean = false,
+    dimWhenDisabled: Boolean = true,
+    content: @Composable (contentColor: Color) -> Unit,
+) {
+    val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed, enabled) {
+        if (pressed && enabled) {
+            SidekickHaptics.click(view)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "settings_chip_scale",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            urgent && pressed && enabled -> MaterialTheme.colorScheme.errorContainer
+            urgent -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+            (pressed && enabled) || highlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "settings_chip_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            urgent -> MaterialTheme.colorScheme.onErrorContainer
+            (pressed && enabled) || highlighted -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "settings_chip_fg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            urgent && pressed && enabled -> MaterialTheme.colorScheme.error
+            (pressed && enabled) || highlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            else -> extras.hairline
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "settings_chip_border",
+    )
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(if (!enabled && dimWhenDisabled) Modifier.alpha(0.42f) else Modifier)
+            .clip(shape)
+            .background(containerColor, shape)
+            .border(
+                width = if ((pressed && enabled) || highlighted) 1.dp else 0.5.dp,
+                color = borderColor,
+                shape = shape,
+            )
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = {
+                    if (!hapticFiredOnPress && enabled) {
+                        SidekickHaptics.click(view)
+                    }
+                    hapticFiredOnPress = false
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content(contentColor)
+    }
+}
+
+@Composable
+private fun SettingsRefreshButton(
+    refreshing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spinDegState = if (refreshing) {
+        val transition = rememberInfiniteTransition(label = "settings_refresh_spin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "settings_refresh_deg",
+        )
+    } else {
+        null
+    }
+
+    SettingsTactileIconButton(
+        onClick = onClick,
+        enabled = !refreshing,
+        highlighted = refreshing,
+        dimWhenDisabled = false,
+        contentDescription = if (refreshing) "正在刷新额度与用量" else "刷新额度与用量",
+        modifier = modifier.testTag("settings_refresh_usage_button"),
+    ) { contentColor ->
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer { rotationZ = spinDegState?.value ?: 0f },
+        )
+    }
+}
+
+@Composable
+private fun QuotaWindowRow(window: QuotaWindowUi) {
+    val accent = usageSeverityColor(window.usedPercent)
+    val resetText = remember(window.resetsAtUnixSec) { formatQuotaResetTime(window.resetsAtUnixSec) }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = buildString {
+                    append(window.label.ifBlank { "窗口" })
+                    append(" · 剩余 ")
+                    append(window.remainingPercent)
+                    append("%")
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = if (window.usedPercent >= 60) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (resetText.isNotBlank()) {
+                Text(
+                    text = "$resetText 重置",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = (window.usedPercent / 100f).coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent),
             )
         }
     }

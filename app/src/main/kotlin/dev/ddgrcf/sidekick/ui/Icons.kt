@@ -19,8 +19,10 @@ object ToolVisuals {
         "codex" -> if (isDark) Color(0xFF10A37F) else Color(0xFF047857)
         "claude" -> if (isDark) Color(0xFFD97757) else Color(0xFFC25E3D)
         "pi" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        "omp" -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
         "devin" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
         "antigravity", "agy" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+        "grok" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
         else -> if (isDark) Color(0xFF8B949E) else Color(0xFF475569)
     }
 
@@ -28,8 +30,10 @@ object ToolVisuals {
         "codex" -> CodexIcon
         "claude" -> ClaudeIcon
         "pi" -> PiIcon
+        "omp" -> OmpIcon
         "devin" -> DevinIcon
         "antigravity", "agy" -> AntigravityIcon
+        "grok" -> GrokIcon
         else -> Icons.Rounded.Terminal
     }
 
@@ -137,5 +141,36 @@ private val AntigravityIcon: ImageVector by lazy {
         lineTo(12f, 16f)
         lineTo(5f, 19f)
         close()
+    }
+}
+
+private val OmpIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickOmp") {
+        // Outer circle (cx=12, cy=12, r=9)
+        moveTo(21f, 12f)
+        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
+        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
+        close()
+        // Inner pi glyph
+        moveTo(8f, 9f)
+        lineTo(16f, 9f)
+        moveTo(10f, 9f)
+        lineTo(10f, 16f)
+        moveTo(14f, 9f)
+        lineTo(14f, 14.8f)
+        quadTo(14f, 16f, 15.5f, 16f)
+    }
+}
+
+private val GrokIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickGrok") {
+        // Core ring (cx=12, cy=12, r=7.5)
+        moveTo(19.5f, 12f)
+        arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.5f, 12f)
+        arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.5f, 12f)
+        close()
+        // Slashed orbit bar
+        moveTo(5.5f, 18.5f)
+        lineTo(18.5f, 5.5f)
     }
 }

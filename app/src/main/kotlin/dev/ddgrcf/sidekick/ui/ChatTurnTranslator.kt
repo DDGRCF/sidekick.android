@@ -121,6 +121,16 @@ sealed interface ChatTurn {
         val mediaParts: List<UiPart.Media>,
         override val lastSeq: Long = seq,
     ) : ChatTurn
+
+    data class SystemEvent(
+        override val key: String,
+        override val seq: Long,
+        val kind: String,
+        val title: String,
+        val detail: String = "",
+        val isError: Boolean = false,
+        override val lastSeq: Long = seq,
+    ) : ChatTurn
 }
 
 fun hasNonQuestionToolCall(parts: List<UiPart>): Boolean =
@@ -262,6 +272,7 @@ fun groupMessagesIntoChatTurns(
                     }
                 }
                 is UiPart.Media -> timeline += TurnWorkStep.Media(entry)
+                is UiPart.SystemEvent -> Unit
             }
         }
         for (oa in orphanActivities) {
@@ -310,10 +321,25 @@ fun groupMessagesIntoChatTurns(
 
     for (msg in messages) {
         val role = msg.role.uppercase()
+        val parts = decodeParts(msg.partsJson)
+        val systemEvents = parts.filterIsInstance<UiPart.SystemEvent>()
+        if (systemEvents.isNotEmpty()) {
+            flushAssistant()
+            systemEvents.forEachIndexed { idx, ev ->
+                turns += ChatTurn.SystemEvent(
+                    key = if (systemEvents.size == 1) "sys-${msg.seq}" else "sys-${msg.seq}-$idx",
+                    seq = msg.seq,
+                    kind = ev.kind,
+                    title = ev.title,
+                    detail = ev.detail,
+                    isError = ev.isError,
+                )
+            }
+            continue
+        }
         if (role.contains("SYSTEM") || role.contains("DEVELOPER")) {
             continue
         }
-        val parts = decodeParts(msg.partsJson)
         if (parts.isEmpty()) continue
 
         if (role.contains("USER")) {
@@ -397,6 +423,7 @@ fun groupMessagesIntoChatTurns(
                     pendingMedia += p
                     rawOrder += p
                 }
+                is UiPart.SystemEvent -> Unit
             }
         }
     }
@@ -527,6 +554,7 @@ fun collectSessionAttachments(
                     }
                 }
             }
+            is ChatTurn.SystemEvent -> Unit
         }
     }
     return out

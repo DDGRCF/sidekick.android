@@ -1,0 +1,115 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.runtime.staticCompositionLocalOf
+import java.net.URI
+
+/**
+ * Schemes an agent-written link is allowed to hand to another app.
+ *
+ * Everything else is dropped on purpose. Compose's default `UriHandler` turns any click target
+ * into `Intent(ACTION_VIEW, Uri.parse(url))`, so a `file:///…` link in prose (agents write them all
+ * the time when they mention a build artifact) crashed the app with `FileUriExposedException`, and
+ * `javascript:` / `intent:` / `data:` targets would be handed to whatever app claims them. A
+ * workspace file is not a system intent — it goes back through the bridge's read-only file viewer.
+ */
+private val EXTERNAL_LINK_SCHEMES = setOf("http", "https", "mailto", "tel")
+
+/** Lowercased scheme of [rawUrl], or `null` when the link is relative / has no scheme. */
+internal fun linkScheme(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    val colon = trimmed.indexOf(':')
+    if (colon <= 0) return null
+    val scheme = trimmed.substring(0, colon)
+    // `C:\path` and `foo/bar:baz` are not schemes; no real scheme is a single letter.
+    if (scheme.length < 2) return null
+    if (!scheme.first().isLetter()) return null
+    if (scheme.any { !(it.isLetterOrDigit() || it == '+' || it == '-' || it == '.') }) return null
+    return scheme.lowercase()
+}
+
+internal fun isExternalLinkScheme(scheme: String?): Boolean = scheme in EXTERNAL_LINK_SCHEMES
+
+/**
+ * Absolute path behind a `file://` link. Percent-escapes are decoded so a file called
+ * `build log.txt` resolves; a raw (unparseable) URL is used as-is.
+ */
+internal fun fileLinkPath(rawUrl: String): String {
+    val fromUri = runCatching { URI(rawUrl.trim()).path }.getOrNull()
+    if (!fromUri.isNullOrBlank()) return fromUri
+    val rest = rawUrl.trim().removePrefix("file://")
+    return if (rest.startsWith("/")) rest else "/$rest"
+}
+
+/**
+ * Path of [rawUrl] relative to the session workspace root, or `null` when it points outside it.
+ * The bridge reads files by workspace-relative path, so this is what makes a `file://` link
+ * openable on the phone at all.
+ */
+internal fun workspaceRelativeLinkPath(rawUrl: String, workspaceCwd: String): String? {
+    val cwd = workspaceCwd.trim().trimEnd('/')
+    if (cwd.isEmpty()) return null
+    val path = fileLinkPath(rawUrl)
+    if (path == cwd) return ""
+    if (!path.startsWith("$cwd/")) return null
+    return path.removePrefix("$cwd/")
+}
+
+internal fun toastShort(context: Context, message: String) {
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
+/**
+ * Opens a link found in agent prose: workspace files through the bridge file viewer, http(s) and
+ * mail/tel through another app, nothing else.
+ */
+internal class MarkdownLinkHandler(
+    private val workspaceCwd: String = "",
+    private val onOpenWorkspaceFile: ((relPath: String) -> Unit)? = null,
+) {
+    fun open(context: Context, rawUrl: String) {
+        val url = rawUrl.trim()
+        if (url.isEmpty()) return
+        when (val scheme = linkScheme(url)) {
+            null -> openExternal(context, url)
+            "file" -> openWorkspaceFile(context, url)
+            else ->
+                if (isExternalLinkScheme(scheme)) {
+                    openExternal(context, url)
+                } else {
+                    toastShort(context, "不支持在手机打开 $scheme: 链接")
+                }
+        }
+    }
+
+    private fun openWorkspaceFile(context: Context, url: String) {
+        val rel = workspaceRelativeLinkPath(url, workspaceCwd)
+        when {
+            rel == null -> toastShort(context, "该路径不在会话工作区内，手机无法打开")
+            rel.isEmpty() -> toastShort(context, "这是工作区目录，请用文件面板浏览")
+            onOpenWorkspaceFile == null -> toastShort(context, "无法在手机打开该文件")
+            else -> onOpenWorkspaceFile(rel)
+        }
+    }
+
+    private fun openExternal(context: Context, url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            toastShort(context, "没有可打开此链接的应用")
+        } catch (_: Throwable) {
+            toastShort(context, "无法打开链接")
+        }
+    }
+}
+
+/** The handler used by [MarkdownContent] unless a screen provides a workspace-aware one. */
+internal val DefaultMarkdownLinkHandler = MarkdownLinkHandler()
+
+internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<MarkdownLinkHandler?> { null }

@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -82,6 +85,8 @@ import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
+import dev.ddgrcf.sidekick.vm.QuotaInfoUi
+import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -116,6 +121,7 @@ fun BridgeScreen(
     val history by vm.history.collectAsStateWithLifecycle()
     val tools by vm.tools.collectAsStateWithLifecycle()
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
+    val toolQuotas by vm.toolQuotas.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val syncingHistory by vm.syncingHistory.collectAsStateWithLifecycle()
     val pullRefreshing by vm.pullRefreshing.collectAsStateWithLifecycle()
@@ -127,6 +133,7 @@ fun BridgeScreen(
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val briefingSheet by vm.briefingSheet.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
+    val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
     BridgeContent(
         bridgeName = bridgeName,
@@ -136,6 +143,7 @@ fun BridgeScreen(
         aiTitlesByKey = aiTitlesByKey,
         tools = tools,
         workspaces = workspaces,
+        toolQuotas = toolQuotas,
         loading = loading,
         syncingHistory = syncingHistory,
         pullRefreshing = pullRefreshing,
@@ -183,6 +191,17 @@ fun BridgeScreen(
         onDeleteSession = vm::deleteSession,
         onDeleteHistory = vm::deleteHistory,
         onRestoreHiddenHistory = vm::restoreHiddenHistory,
+        workspacePicker = workspacePicker,
+        onOpenWorkspacePicker = { vm.openWorkspacePicker() },
+        onCloseWorkspacePicker = vm::closeWorkspacePicker,
+        onBrowseWorkspaceDir = { path -> vm.browseWorkspaceDir(path) },
+        onToggleWorkspaceHidden = vm::toggleWorkspacePickerHidden,
+        onCreateWorkspaceFolder = { folderName, registerAsWorkspace, onSelected ->
+            vm.createWorkspaceFolder(folderName, registerAsWorkspace, onSelected)
+        },
+        onSelectCurrentWorkspace = { onSelected ->
+            vm.selectCurrentDirAsWorkspace(onSelected)
+        },
     )
 
     ConversationSummarySheet(
@@ -260,6 +279,7 @@ fun BridgeContent(
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
     error: String?,
+    toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
     sessionActivities: Map<String, SessionLiveActivity> = emptyMap(),
     loading: Boolean = false,
     syncingHistory: Boolean = false,
@@ -287,9 +307,18 @@ fun BridgeContent(
         note: String,
         includeContext: Boolean,
     ) -> Unit = { _, _, _, _, _ -> },
+    workspacePicker: WorkspacePickerUiState = WorkspacePickerUiState(),
+    onOpenWorkspacePicker: () -> Unit = {},
+    onCloseWorkspacePicker: () -> Unit = {},
+    onBrowseWorkspaceDir: (String) -> Unit = {},
+    onToggleWorkspaceHidden: () -> Unit = {},
+    onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
+    onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
+    var pickedWorkspaceCwd by remember { mutableStateOf<String?>(null) }
+    var pickedWorkspaceSeq by remember { mutableIntStateOf(0) }
     var revealedKey by remember { mutableStateOf<String?>(null) }
     var pendingStopSession by remember { mutableStateOf<SessionEntity?>(null) }
     var sheetSession by remember { mutableStateOf<SessionEntity?>(null) }
@@ -351,7 +380,7 @@ fun BridgeContent(
             )
         },
         floatingActionButton = {
-            if (tools.isNotEmpty() && workspaces.isNotEmpty()) {
+            if (tools.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = { showStartSheet = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -457,13 +486,13 @@ fun BridgeContent(
                                     EmptyStateView(
                                         icon = Icons.Rounded.Terminal,
                                         title = "暂无运行中会话",
-                                        subtitle = if (tools.isNotEmpty() && workspaces.isNotEmpty()) {
+                                        subtitle = if (tools.isNotEmpty()) {
                                             "点击右下角 + 启动一个新会话，或切换到“全部历史”继续之前的对话"
                                         } else {
                                             "当前未检测到运行中的会话"
                                         },
-                                        actionLabel = if (tools.isNotEmpty() && workspaces.isNotEmpty()) "新建会话" else null,
-                                        onAction = if (tools.isNotEmpty() && workspaces.isNotEmpty()) {
+                                        actionLabel = if (tools.isNotEmpty()) "新建会话" else null,
+                                        onAction = if (tools.isNotEmpty()) {
                                             { showStartSheet = true }
                                         } else null,
                                     )
@@ -828,10 +857,39 @@ fun BridgeContent(
         StartSessionSheet(
             tools = tools,
             workspaces = workspaces,
-            onDismiss = { showStartSheet = false },
+            toolQuotas = toolQuotas,
+            pickedWorkspaceSeq = pickedWorkspaceSeq,
+            pickedWorkspaceCwd = pickedWorkspaceCwd,
+            onOpenWorkspacePicker = onOpenWorkspacePicker,
+            onDismiss = {
+                onCloseWorkspacePicker()
+                pickedWorkspaceCwd = null
+                showStartSheet = false
+            },
             onStart = { tool, cwd ->
+                onCloseWorkspacePicker()
+                pickedWorkspaceCwd = null
                 showStartSheet = false
                 onStartNew(tool, cwd)
+            },
+        )
+        WorkspaceDirectoryPickerDialog(
+            state = workspacePicker,
+            existingWorkspaces = workspaces,
+            onDismiss = onCloseWorkspacePicker,
+            onBrowseDir = onBrowseWorkspaceDir,
+            onToggleHidden = onToggleWorkspaceHidden,
+            onCreateFolder = { folderName, registerAsWorkspace ->
+                onCreateWorkspaceFolder(folderName, registerAsWorkspace) { chosen ->
+                    pickedWorkspaceCwd = chosen
+                    pickedWorkspaceSeq++
+                }
+            },
+            onSelectCurrentDir = {
+                onSelectCurrentWorkspace { chosen ->
+                    pickedWorkspaceCwd = chosen
+                    pickedWorkspaceSeq++
+                }
             },
         )
     }
@@ -1011,6 +1069,10 @@ private fun HistoryItemRow(
 private fun StartSessionSheet(
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
+    toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
+    pickedWorkspaceSeq: Int = 0,
+    pickedWorkspaceCwd: String? = null,
+    onOpenWorkspacePicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onStart: (String, String) -> Unit,
 ) {
@@ -1018,17 +1080,37 @@ private fun StartSessionSheet(
     var selectedCwd by remember { mutableStateOf(workspaces.firstOrNull()?.cwd ?: "") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    LaunchedEffect(pickedWorkspaceSeq, pickedWorkspaceCwd) {
+        val picked = pickedWorkspaceCwd
+        if (!picked.isNullOrBlank()) {
+            selectedCwd = picked
+        }
+    }
+    LaunchedEffect(workspaces) {
+        if (selectedCwd.isBlank() || workspaces.none { it.cwd == selectedCwd }) {
+            val fallback = pickedWorkspaceCwd?.takeIf { it.isNotBlank() } ?: workspaces.firstOrNull()?.cwd.orEmpty()
+            if (fallback.isNotBlank()) {
+                selectedCwd = fallback
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+            ) {
             item {
                 Text("新建会话", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(14.dp))
@@ -1058,6 +1140,17 @@ private fun StartSessionSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        val normTool = t.name.trim().lowercase().let { if (it == "agy") "antigravity" else it }
+                        val primaryQuota = toolQuotas[normTool]?.windows?.firstOrNull()
+                        if (primaryQuota != null) {
+                            val qColor = usageSeverityColor(primaryQuota.usedPercent)
+                            Text(
+                                text = "${primaryQuota.label.ifBlank { "额度" }} 剩 ${primaryQuota.remainingPercent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = if (primaryQuota.usedPercent >= 60) qColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                        }
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
@@ -1075,7 +1168,30 @@ private fun StartSessionSheet(
             }
             item {
                 Spacer(Modifier.height(16.dp))
-                SectionHeader("选择工作区", modifier = Modifier.padding(bottom = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SectionHeader("选择工作区")
+                    if (onOpenWorkspacePicker != null) {
+                        TextButton(
+                            onClick = onOpenWorkspacePicker,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("浏览目录")
+                        }
+                    }
+                }
                 HairlineDivider()
             }
             itemsIndexed(workspaces, key = { _, ws -> ws.cwd }) { idx, ws ->
@@ -1124,19 +1240,73 @@ private fun StartSessionSheet(
                     HairlineDivider()
                 }
             }
-            item {
-                Spacer(Modifier.height(18.dp))
-                Button(
-                    onClick = { onStart(selectedTool, selectedCwd) },
-                    enabled = selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp)
-                        .defaultMinSize(minHeight = 52.dp),
-                ) {
-                    Text("启动会话")
+            if (onOpenWorkspacePicker != null) {
+                item {
+                    Surface(
+                        onClick = onOpenWorkspacePicker,
+                        color = if (workspaces.isEmpty()) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = if (workspaces.isEmpty()) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (workspaces.isEmpty()) 8.dp else 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (workspaces.isEmpty()) "选择或新建工作区" else "浏览目录或新建工作区",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "在电脑目录中选择文件夹或新建项目目录",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
+            }
+            }
+            HairlineDivider()
+            Button(
+                onClick = { onStart(selectedTool, selectedCwd) },
+                enabled = selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .defaultMinSize(minHeight = 52.dp),
+            ) {
+                Text("启动会话")
             }
         }
     }

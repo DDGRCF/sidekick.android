@@ -207,6 +207,17 @@ class LocalAiCoordinator @Inject constructor(
     fun aiSessionKey(convId: String, sid: String): String =
         convId.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: sid
 
+    /**
+     * Single key the caller should read for a session: the conversation id once the provider has
+     * assigned one, the session id only while it has not. Callers must not fall back from one to the
+     * other: a sid row survives the rebind and describes an earlier chat.
+     */
+    fun metaKeyFor(convId: String, sid: String): String? = when {
+        convId.isNotBlank() && !convId.startsWith("_pending_") -> convId
+        sid.isNotBlank() -> sid
+        else -> null
+    }
+
     fun observeMetaByBridge(bridgeId: String): Flow<Map<String, SessionAiMetaEntity>> =
         db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
             list.filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
@@ -216,8 +227,11 @@ class LocalAiCoordinator @Inject constructor(
     fun observeMetaForSession(bridgeId: String, convId: String, sid: String): Flow<SessionAiMetaEntity?> =
         db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
             val byKey = list.associateBy { it.sessionKey }
-            (convId.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }?.let { byKey[it] })
-                ?: byKey[sid]
+            // A sid key only ever holds the title/digest of the conversation that was running when
+            // the session had no conversation id yet. Falling back to it once the id is known made a
+            // fresh conversation show the previous chat's title and digest until the model wrote a
+            // new row, which is exactly the stale-title bug users hit right after switching chats.
+            metaKeyFor(convId, sid)?.let { byKey[it] }
         }
 
     fun refreshInstalledModels() {
@@ -386,6 +400,7 @@ class LocalAiCoordinator @Inject constructor(
                     }
                     is UiPart.Media -> mediaNames += p.name.ifBlank { p.kind }
                     is UiPart.Thinking -> Unit // L0 discards thinking traces
+                    is UiPart.SystemEvent -> Unit
                 }
             }
             CompactMessage(
@@ -731,7 +746,9 @@ class LocalAiCoordinator @Inject constructor(
                         SessionActivityState.WORKING -> workingCount++
                         SessionActivityState.IDLE, SessionActivityState.ERROR -> idleCount++
                     }
-                    val meta = s.convId?.let { aiMetas[it] } ?: aiMetas[s.sid]
+                    // One key only: a sid row holds an earlier chat's title and digest, so reading it
+                    // after the conversation id is known puts month-old text in the briefing.
+                    val meta = metaKeyFor(s.convId.orEmpty(), s.sid)?.let { aiMetas[it] }
                     val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
                     // An idle session contributes its title only: its last reply describes work that is
                     // already over, and spending digest budget on it starves the sessions that need attention.
@@ -1132,11 +1149,18 @@ class LocalAiCoordinator @Inject constructor(
                 .toMap()
                 .also { titlesSnapshot = it }
 
+        /**
+         * The single meta key for a session: the conversation id once the provider assigned one, the
+         * session id only before that. The two are never mixed, because a sid row survives the rebind
+         * and describes an earlier chat.
+         */
+        private fun metaKeyOf(s: SessionEntity): String =
+            s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: s.sid
+
         /** The name the model was shown for a session: its smart title, else the bridge's own. */
         private suspend fun labelOf(s: SessionEntity): String {
             val titles = smartTitles()
-            return s.convId?.let { titles[it] }
-                ?: titles[s.sid]
+            return titles[metaKeyOf(s)]
                 ?: s.title?.takeIf { it.isNotBlank() }
                 ?: s.sid
         }
@@ -1150,8 +1174,9 @@ class LocalAiCoordinator @Inject constructor(
                 s.sid.contains(q, ignoreCase = true) ||
                     s.convId?.contains(q, ignoreCase = true) == true ||
                     s.title?.contains(q, ignoreCase = true) == true ||
-                    titles[s.convId]?.contains(q, ignoreCase = true) == true ||
-                    titles[s.sid]?.contains(q, ignoreCase = true) == true
+                    // Only the key the session is on right now: a stale sid title belongs to an
+                    // earlier chat and would make an unrelated session answer to that name.
+                    titles[metaKeyOf(s)]?.contains(q, ignoreCase = true) == true
             }
         }
 
@@ -1162,8 +1187,9 @@ class LocalAiCoordinator @Inject constructor(
             sessions.firstOrNull { it.sid == q || it.convId == q }?.let { return it }
             val titles = smartTitles()
             sessions.firstOrNull { s ->
-                titles[s.convId]?.equals(q, ignoreCase = true) == true ||
-                    titles[s.sid]?.equals(q, ignoreCase = true) == true ||
+                // Only the key the session is on right now; a leftover sid row names an earlier chat.
+                val key = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: s.sid
+                titles[key]?.equals(q, ignoreCase = true) == true ||
                     s.title?.equals(q, ignoreCase = true) == true
             }?.let { return it }
             // A fuzzy title match is only safe when it is unambiguous: with two sessions named

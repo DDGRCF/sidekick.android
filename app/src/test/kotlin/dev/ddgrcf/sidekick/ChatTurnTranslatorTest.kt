@@ -598,4 +598,38 @@ class PulseAndCurrentActionTest {
         assertEquals("后台任务", asst.activities[2].verb)
         assertEquals("status", asst.activities[2].target)
     }
+
+    @Test
+    fun translatesRoleSystemSystemEventPartsAndSplitsAssistantTurns() {
+        val partsByKey = mapOf(
+            "sys_plain" to listOf(UiPart.Text("internal system instructions")),
+            "a1" to listOf(UiPart.Text("压缩前回复")),
+            "sys_compact" to listOf(
+                UiPart.SystemEvent(
+                    kind = "compact_completed",
+                    title = "上下文已压缩",
+                    detail = "84k → 18k · 关键状态已保留",
+                    isError = false,
+                ),
+            ),
+            "a2" to listOf(UiPart.Text("压缩后继续回复")),
+        )
+        val raw = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "sys_plain", 5L, null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 10L, "codex"),
+            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "sys_compact", 20L, "codex"),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 30L, "codex"),
+        )
+        val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
+        assertEquals(3, turns.size)
+        val firstAsst = turns[0] as ChatTurn.Assistant
+        val sys = turns[1] as ChatTurn.SystemEvent
+        val secondAsst = turns[2] as ChatTurn.Assistant
+        assertEquals(listOf("压缩前回复"), firstAsst.textBlocks)
+        assertEquals("sys-3", sys.key)
+        assertEquals("compact_completed", sys.kind)
+        assertEquals("上下文已压缩", sys.title)
+        assertEquals("84k → 18k · 关键状态已保留", sys.detail)
+        assertEquals(listOf("压缩后继续回复"), secondAsst.textBlocks)
+    }
 }

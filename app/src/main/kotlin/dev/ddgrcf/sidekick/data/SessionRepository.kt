@@ -10,7 +10,16 @@ import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
+import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceRequest
+import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceResponse
 import dev.ddgrcf.sidekick.proto.v1.Backend
+import dev.ddgrcf.sidekick.proto.v1.BrowseHostDirsRequest
+import dev.ddgrcf.sidekick.proto.v1.BrowseHostDirsResponse
+import dev.ddgrcf.sidekick.proto.v1.BtwMessage
+import dev.ddgrcf.sidekick.proto.v1.BtwQueryRequest
+import dev.ddgrcf.sidekick.proto.v1.BtwQueryResponse
+import dev.ddgrcf.sidekick.proto.v1.CompactSessionRequest
+import dev.ddgrcf.sidekick.proto.v1.CompactSessionResponse
 import dev.ddgrcf.sidekick.proto.v1.FileEntry
 import dev.ddgrcf.sidekick.proto.v1.Frame
 import dev.ddgrcf.sidekick.proto.v1.GetMediaRequest
@@ -25,6 +34,8 @@ import dev.ddgrcf.sidekick.proto.v1.InterruptTurnRequest
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.KeysRequest
 import dev.ddgrcf.sidekick.proto.v1.ListCommandsRequest
+import dev.ddgrcf.sidekick.proto.v1.ListDirRequest
+import dev.ddgrcf.sidekick.proto.v1.ListDirResponse
 import dev.ddgrcf.sidekick.proto.v1.ListFilesRequest
 import dev.ddgrcf.sidekick.proto.v1.ListHistoryRequest
 import dev.ddgrcf.sidekick.proto.v1.ListSessionsRequest
@@ -34,6 +45,9 @@ import dev.ddgrcf.sidekick.proto.v1.OpenInNvimRequest
 import dev.ddgrcf.sidekick.proto.v1.OpenInNvimResponse
 import dev.ddgrcf.sidekick.proto.v1.Presence
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
+import dev.ddgrcf.sidekick.proto.v1.QuotaInfo
+import dev.ddgrcf.sidekick.proto.v1.ReadFileRequest
+import dev.ddgrcf.sidekick.proto.v1.ReadFileResponse
 import dev.ddgrcf.sidekick.proto.v1.RespondRuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswer
 import dev.ddgrcf.sidekick.proto.v1.RuntimeMode
@@ -59,6 +73,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -97,6 +112,14 @@ sealed interface UiPart {
     data class ToolResult(val callId: String, val output: String, val isError: Boolean, val truncated: Boolean) : UiPart
 
     @Serializable
+    data class SystemEvent(
+        val kind: String,
+        val title: String,
+        val detail: String = "",
+        val isError: Boolean = false,
+    ) : UiPart
+
+    @Serializable
     data class Media(
         val mediaId: String,
         val kind: String, // "image" | "video" | "audio"
@@ -125,6 +148,7 @@ class SessionRepository @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val rpcSessionKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val helloCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<ToolInfo>, List<Workspace>>>()
+    private val _toolQuotasByBridge = MutableStateFlow<Map<String, Map<String, QuotaInfo>>>(emptyMap())
     private val uiPrefs by lazy { context.getSharedPreferences("sidekick_ui_prefs", Context.MODE_PRIVATE) }
     private val hiddenHistoryKeys by lazy {
         MutableStateFlow(uiPrefs.getStringSet("hidden_history_keys", emptySet())?.toSet() ?: emptySet())
@@ -189,6 +213,21 @@ class SessionRepository @Inject constructor(
 
     fun cachedHello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>>? = helloCache[bridgeId]
 
+    fun observeToolQuotas(bridgeId: String): Flow<Map<String, QuotaInfo>> =
+        _toolQuotasByBridge.map { it[bridgeId].orEmpty() }
+
+    private fun mergeToolQuotas(bridgeId: String, incoming: Map<String, QuotaInfo>) {
+        if (incoming.isEmpty()) return
+        _toolQuotasByBridge.value = _toolQuotasByBridge.value.toMutableMap().apply {
+            val cur = this[bridgeId].orEmpty().toMutableMap()
+            incoming.forEach { (k, v) ->
+                val norm = k.trim().lowercase().let { if (it == "agy") "antigravity" else it }
+                if (norm.isNotEmpty()) cur[norm] = v
+            }
+            this[bridgeId] = cur
+        }
+    }
+
     suspend fun hasCachedMessages(bridgeId: String, convId: String): Boolean =
         convId.isNotBlank() && !convId.startsWith("_pending_") && db.messageDao().maxSeq(bridgeId, convId) > 0L
 
@@ -220,6 +259,12 @@ class SessionRepository @Inject constructor(
         }
         val result = (h.tools ?: emptyList()) to (h.workspaces ?: emptyList())
         helloCache[bridgeId] = result
+        val helloQuotas = buildMap<String, QuotaInfo> {
+            result.first.forEach { t ->
+                t.quota?.let { q -> put(t.name, q) }
+            }
+        }
+        mergeToolQuotas(bridgeId, helloQuotas)
         ChatTrace.i("hello", "bridge=${bridgeId.take(8)} agent='${h.agent}' caps=${h.capabilities}")
         return result
     }
@@ -228,6 +273,7 @@ class SessionRepository @Inject constructor(
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, list_sessions = ListSessionsRequest())
         }
+        resp.sessions?.tool_quotas?.let { mergeToolQuotas(bridgeId, it) }
         val list = resp.sessions?.sessions ?: emptyList()
         list.forEach { recordBackend(bridgeId, it) }
         notifier.seedFromSessions(bridgeId, list)
@@ -278,6 +324,13 @@ class SessionRepository @Inject constructor(
         if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
         val before = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
         db.messageDao().rebindConversation(bridgeId, sid, fromConvId, toConvId)
+        // The title/digest row written while the conversation id was unknown belongs to the chat
+        // that was running then, which is exactly what this rebind is moving away from. Keeping it
+        // let the old text reappear as the new chat's title through any sid fallback.
+        if (fromConvId.startsWith("_pending_")) {
+            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, fromConvId) }
+            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, sid) }
+        }
         val after = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
         ChatTrace.i(
             "repo.rebind",
@@ -661,9 +714,16 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun stopSession(bridgeId: String, sid: String) {
-        socketManager.request(bridgeId) { id ->
-            Frame(id = id, stop_session = StopSessionRequest(session_id = sid))
+        runCatching {
+            socketManager.request(bridgeId) { id ->
+                Frame(id = id, stop_session = StopSessionRequest(session_id = sid))
+            }
+        }.onFailure { err ->
+            if (!err.message.orEmpty().contains("not found", ignoreCase = true)) {
+                throw err
+            }
         }
+        rpcSessionKeys.remove("$bridgeId:$sid")
         markSessionClosed(bridgeId, sid)
     }
 
@@ -711,6 +771,101 @@ class SessionRepository @Inject constructor(
         return resp.files?.files ?: emptyList()
     }
 
+    /**
+     * Lists one directory of the session workspace. `relPath` is relative to the workspace root,
+     * an empty string means the root itself. The bridge already sorts directories first and
+     * omits symlinks that point outside the workspace.
+     */
+    suspend fun listDir(
+        bridgeId: String,
+        sid: String,
+        relPath: String,
+        cwd: String = "",
+    ): ListDirResponse {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                list_dir = ListDirRequest(session_id = sid, cwd = cwd, rel_path = relPath),
+            )
+        }
+        return resp.list_dir_resp ?: error("empty list_dir response")
+    }
+
+    /** Reads one chunk of a workspace file; `limit = 0` lets the bridge pick its default size. */
+    suspend fun readFile(
+        bridgeId: String,
+        sid: String,
+        relPath: String,
+        offset: Long = 0L,
+        limit: Int = 0,
+        cwd: String = "",
+    ): ReadFileResponse {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                read_file = ReadFileRequest(
+                    session_id = sid,
+                    cwd = cwd,
+                    rel_path = relPath,
+                    offset = offset,
+                    limit = limit,
+                ),
+            )
+        }
+        return resp.read_file_resp ?: error("empty read_file response")
+    }
+
+    /**
+     * Browses subdirectories under the bridge host's allowed roots (home directory and
+     * allowlisted workspaces) for picking or creating a session workspace.
+     */
+    suspend fun browseHostDirs(
+        bridgeId: String,
+        path: String = "",
+        includeHidden: Boolean = false,
+    ): BrowseHostDirsResponse {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                browse_host_dirs = BrowseHostDirsRequest(
+                    path = path,
+                    include_hidden = includeHidden,
+                ),
+            )
+        }
+        return resp.browse_host_dirs_resp ?: error("工作站未返回目录列表")
+    }
+
+    /**
+     * Optionally creates a folder under [parentPath] and/or registers a host directory into
+     * the bridge's allowlisted workspaces, refreshing cached Hello workspaces when updated.
+     */
+    suspend fun addWorkspace(
+        bridgeId: String,
+        path: String = "",
+        parentPath: String = "",
+        folderName: String = "",
+        registerWorkspace: Boolean = true,
+    ): AddWorkspaceResponse {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                add_workspace = AddWorkspaceRequest(
+                    parent_path = parentPath,
+                    folder_name = folderName,
+                    path = path,
+                    register_workspace = registerWorkspace,
+                ),
+            )
+        }
+        val added = resp.add_workspace_resp ?: error("工作站未返回工作区结果")
+        if (registerWorkspace && added.workspaces.isNotEmpty()) {
+            val prev = helloCache[bridgeId]
+            helloCache[bridgeId] = (prev?.first ?: emptyList()) to added.workspaces
+        }
+        return added
+    }
+
     suspend fun listCommands(bridgeId: String, sid: String, tool: String): List<SlashCommand> {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
@@ -719,6 +874,52 @@ class SessionRepository @Inject constructor(
             )
         }
         return resp.commands?.commands ?: emptyList()
+    }
+
+    suspend fun queryBtw(
+        bridgeId: String,
+        sid: String,
+        tool: String,
+        cwd: String,
+        convId: String,
+        question: String,
+        quoteAuthor: String = "",
+        quoteExcerpt: String = "",
+        history: List<Pair<String, String>> = emptyList(),
+    ): BtwQueryResponse {
+        val resp = socketManager.request(bridgeId, timeoutMs = 100_000L) { id ->
+            Frame(
+                id = id,
+                btw_query = BtwQueryRequest(
+                    session_id = sid,
+                    tool = tool,
+                    cwd = cwd,
+                    conversation_id = convId,
+                    question = question,
+                    quote_author = quoteAuthor,
+                    quote_excerpt = quoteExcerpt,
+                    history = history.map { (role, text) -> BtwMessage(role = role, text = text) },
+                ),
+            )
+        }
+        return resp.btw_query_resp ?: error("empty btw_query response")
+    }
+
+    suspend fun compactSession(
+        bridgeId: String,
+        sid: String,
+        instructions: String = "",
+    ): CompactSessionResponse {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                compact_session = CompactSessionRequest(
+                    session_id = sid,
+                    instructions = instructions,
+                ),
+            )
+        }
+        return resp.compact_session_resp ?: error("empty compact_session response")
     }
 
     private val safeIdRegex = Regex("[^a-zA-Z0-9_-]")
@@ -997,6 +1198,15 @@ class SessionRepository @Inject constructor(
                 p.tool_result != null -> {
                     val tr = p.tool_result!!
                     UiPart.ToolResult(tr.call_id, tr.output, tr.is_error, tr.truncated)
+                }
+                p.system_event != null -> {
+                    val se = p.system_event!!
+                    UiPart.SystemEvent(
+                        kind = se.kind,
+                        title = se.title,
+                        detail = se.detail,
+                        isError = se.is_error,
+                    )
                 }
                 p.media != null -> {
                     val mp = p.media!!

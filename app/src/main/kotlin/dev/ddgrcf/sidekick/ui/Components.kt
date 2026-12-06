@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -397,6 +398,7 @@ internal fun SwipeRevealActionRow(
     var isDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
 
     LaunchedEffect(revealed, isDragging) {
         if (isDragging) return@LaunchedEffect
@@ -421,7 +423,7 @@ internal fun SwipeRevealActionRow(
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.error)
                     .clickable(enabled = revealed || offsetX.value <= -actionWidthPx * 0.45f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        SidekickHaptics.heavy(view)
                         onAction()
                     }
                     .testTag("swipe_action_$actionContentDescription"),

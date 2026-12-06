@@ -347,7 +347,6 @@ fun DiffCodeBlock(
 private fun DiffCodeRow(
     ln: DiffLine,
     showGutter: Boolean,
-    hScroll: ScrollState? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val errorColor = MaterialTheme.colorScheme.error
@@ -366,16 +365,13 @@ private fun DiffCodeRow(
         DiffLineKind.CONTEXT -> extras.codeText.copy(alpha = 0.88f)
     }
 
-    val baseMod = if (hScroll != null) {
-        Modifier
-            .fillMaxWidth()
-            .background(bg)
-            .horizontalScroll(hScroll)
-    } else {
-        Modifier
-            .widthIn(min = 320.dp)
-            .background(bg)
-    }
+    // Rows size to their content and never scroll on their own: the whole block scrolls
+    // horizontally through one shared container. A per-row scroll state is measured
+    // independently by every row, so short rows clamp the shared offset back to 0 and
+    // long lines cannot be panned.
+    val baseMod = Modifier
+        .widthIn(min = 320.dp)
+        .background(bg)
 
     Row(
         modifier = baseMod.padding(horizontal = 10.dp, vertical = 1.5.dp),
@@ -487,10 +483,14 @@ fun FullscreenDiffDialog(
                 HairlineDivider()
                 SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        // One scroll container for the whole file: the viewport stays the
+                        // dialog width (fillMaxSize first) while the rows below may be wider.
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(sharedHScroll),
                     ) {
                         itemsIndexed(lines, key = { idx, _ -> idx }) { _, ln ->
-                            DiffCodeRow(ln = ln, showGutter = hasLineNums, hScroll = sharedHScroll)
+                            DiffCodeRow(ln = ln, showGutter = hasLineNums)
                         }
                     }
                 }

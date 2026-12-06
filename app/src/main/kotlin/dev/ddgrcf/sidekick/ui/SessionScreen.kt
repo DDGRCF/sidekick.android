@@ -38,6 +38,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -57,7 +58,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -122,6 +122,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -161,6 +162,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -250,6 +252,7 @@ import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.MediaKind
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
 import dev.ddgrcf.sidekick.vm.NvimHandoverState
@@ -266,7 +269,9 @@ import dev.ddgrcf.sidekick.vm.SessionViewModel
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import dev.ddgrcf.sidekick.vm.TranscriptLoadState
+import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
+import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -363,6 +368,7 @@ fun SessionScreen(
     val availableTools by vm.availableTools.collectAsStateWithLifecycle()
     val otherSessions by vm.otherSessions.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
+    val btwState by vm.btwState.collectAsStateWithLifecycle()
     val syncingHistory by vm.syncingHistory.collectAsStateWithLifecycle()
     val transcriptLoadState by vm.transcriptLoadState.collectAsStateWithLifecycle()
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
@@ -374,6 +380,16 @@ fun SessionScreen(
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
     val workspaceContextLoading by vm.workspaceContextLoading.collectAsStateWithLifecycle()
+    val sessionConfigRefreshing by vm.sessionConfigRefreshing.collectAsStateWithLifecycle()
+    val interruptingTurn by vm.interruptingTurn.collectAsStateWithLifecycle()
+    val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
+    val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
+    val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
+        MarkdownLinkHandler(
+            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
+            onOpenWorkspaceFile = vm::openFile,
+        )
+    }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
     val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
@@ -382,115 +398,144 @@ fun SessionScreen(
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
 
-    SessionContent(
-        sessionId = sid,
-        title = title,
-        tool = tool,
-        convId = convId,
-        structuredHistory = structuredHistory,
-        isRpcSession = isRpcSession,
-        connectionState = connState,
-        messages = messages,
-        precomputedTurns = precomputedTurns,
-        precomputedAttachments = precomputedAttachments,
-        syncingHistory = syncingHistory,
-        transcriptLoadState = transcriptLoadState,
-        loadingOlder = loadingOlder,
-        onLoadOlder = vm::loadOlderMessages,
-        streamingDraft = if (isStreamingActive) StreamingMessageState(active = true) else StreamingMessageState(),
-        streamingDraftFlow = vm.streamingDraft,
-        lastEventMsFlow = vm.lastEventMs,
-        interactiveDialog = interactiveDialog,
-        sessionConfig = sessionConfig,
-        pendingRuntimeRequests = pendingRuntimeRequests,
-        answeredRuntimeRequestIds = answeredRuntimeRequestIds,
-        optimisticUserMessages = optimisticUserMessages,
-        workspaceContext = workspaceContext,
-        workspaceContextLoading = workspaceContextLoading,
-        turnStartedMs = turnStartedMs,
-        lastEventMs = 0L,
-        lastResumeCommand = lastResumeCommand,
-        nvimHandover = nvimHandover,
-        decodeParts = vm::decodeParts,
-        screenLines = screenLines,
-        screenRevision = screenRev,
-        pendingAttachments = pendingAttachments,
-        fetchedMediaPaths = fetchedMediaPaths,
-        loadingMediaIds = loadingMediaIds,
-        mediaDownloadProgress = mediaDownloadProgress,
-        fileSuggestions = fileSuggestions,
-        slashCommands = slashCommands,
-        availableTools = availableTools,
-        otherSessions = otherSessions,
-        handoverBusy = handoverBusy,
-        toast = toast,
-        onClearToast = vm::clearToast,
-        onBack = onBack,
-        onSendInput = vm::sendWithAttachments,
-        onSendKey = vm::sendKey,
-        onSendKeys = vm::sendKeys,
-        onSelectDialogOption = vm::selectDialogOption,
-        onDialogSearch = vm::updateDialogSearch,
-        onDismissDialog = vm::dismissDialog,
-        onSelectModel = vm::updateModel,
-        onSelectThinkingLevel = vm::updateThinkingLevel,
-        onSelectRuntimeMode = vm::updateRuntimeMode,
-        onRespondApproval = vm::respondApproval,
-        onRespondUserInput = vm::respondUserInput,
-        onInterruptTurn = vm::interruptTurn,
-        onRefreshWorkspaceContext = vm::refreshWorkspaceContext,
-        onFormatContextInjection = vm::formatContextInjection,
-        onOpenInNvim = { vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession) },
-        onDismissResumeCommand = vm::clearResumeCommand,
-        onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
-            { vm.takeOverAsRpc(onOpenSession) }
-        } else {
-            null
-        },
-        onFocusChanged = vm::onFocusChanged,
-        onSearchFiles = vm::searchWorkspaceFiles,
-        onAddAttachment = vm::addAttachment,
-        onRemoveAttachment = vm::removeAttachment,
-        onRefreshMessages = vm::refreshMessages,
-        onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
-        onStopSession = { vm.stopSession(onBack) },
-        onRequestMedia = vm::fetchMediaIfNeeded,
-        onOpenFile = { media ->
-            val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
-            if (cached != null) {
-                openOrInstallMediaFile(context, File(cached), media.mimeType, media.name)?.let(vm::showToast)
+    CompositionLocalProvider(LocalMarkdownLinkHandler provides markdownLinkHandler) {
+        SessionContent(
+            sessionId = sid,
+            title = title,
+            tool = tool,
+            convId = convId,
+            structuredHistory = structuredHistory,
+            isRpcSession = isRpcSession,
+            connectionState = connState,
+            messages = messages,
+            precomputedTurns = precomputedTurns,
+            precomputedAttachments = precomputedAttachments,
+            syncingHistory = syncingHistory,
+            transcriptLoadState = transcriptLoadState,
+            loadingOlder = loadingOlder,
+            onLoadOlder = vm::loadOlderMessages,
+            streamingDraft = if (isStreamingActive) StreamingMessageState(active = true) else StreamingMessageState(),
+            streamingDraftFlow = vm.streamingDraft,
+            lastEventMsFlow = vm.lastEventMs,
+            interactiveDialog = interactiveDialog,
+            sessionConfig = sessionConfig,
+            pendingRuntimeRequests = pendingRuntimeRequests,
+            answeredRuntimeRequestIds = answeredRuntimeRequestIds,
+            optimisticUserMessages = optimisticUserMessages,
+            workspaceContext = workspaceContext,
+            workspaceContextLoading = workspaceContextLoading,
+            sessionConfigRefreshing = sessionConfigRefreshing,
+            interruptingTurn = interruptingTurn,
+            turnStartedMs = turnStartedMs,
+            lastEventMs = 0L,
+            lastResumeCommand = lastResumeCommand,
+            nvimHandover = nvimHandover,
+            decodeParts = vm::decodeParts,
+            screenLines = screenLines,
+            screenRevision = screenRev,
+            pendingAttachments = pendingAttachments,
+            fetchedMediaPaths = fetchedMediaPaths,
+            loadingMediaIds = loadingMediaIds,
+            mediaDownloadProgress = mediaDownloadProgress,
+            fileSuggestions = fileSuggestions,
+            slashCommands = slashCommands,
+            availableTools = availableTools,
+            otherSessions = otherSessions,
+            handoverBusy = handoverBusy,
+            toast = toast,
+            onClearToast = vm::clearToast,
+            onBack = onBack,
+            onSendInput = vm::sendWithAttachments,
+            onSendKey = vm::sendKey,
+            onSendKeys = vm::sendKeys,
+            onSelectDialogOption = vm::selectDialogOption,
+            onDialogSearch = vm::updateDialogSearch,
+            onDismissDialog = vm::dismissDialog,
+            onSelectModel = vm::updateModel,
+            onSelectThinkingLevel = vm::updateThinkingLevel,
+            onSelectRuntimeMode = vm::updateRuntimeMode,
+            onRefreshSessionConfig = vm::refreshSessionConfig,
+            onRespondApproval = vm::respondApproval,
+            onRespondUserInput = vm::respondUserInput,
+            onInterruptTurn = vm::interruptTurn,
+            onRefreshWorkspaceContext = vm::refreshWorkspaceContext,
+            onFormatContextInjection = vm::formatContextInjection,
+            onOpenInNvim = { vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession) },
+            fileBrowser = fileBrowser,
+            fileViewer = fileViewer,
+            onOpenFileBrowser = vm::openFileBrowser,
+            onToggleDir = vm::toggleDir,
+            onRetryDir = vm::retryDir,
+            onReloadFileBrowser = vm::reloadFileBrowser,
+            onCollapseLastDir = vm::collapseLastExpanded,
+            onOpenWorkspaceFile = vm::openFile,
+            onLoadMoreFile = vm::loadMoreFile,
+            onCloseFileViewer = vm::closeFileViewer,
+            onDismissResumeCommand = vm::clearResumeCommand,
+            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
+                { vm.takeOverAsRpc(onOpenSession) }
             } else {
-                vm.fetchMediaAndOpen(media) { downloaded ->
-                    openOrInstallMediaFile(context, downloaded, media.mimeType, media.name)?.let(vm::showToast)
+                null
+            },
+            onFocusChanged = vm::onFocusChanged,
+            onSearchFiles = vm::searchWorkspaceFiles,
+            onAddAttachment = vm::addAttachment,
+            onRemoveAttachment = vm::removeAttachment,
+            onRefreshMessages = vm::refreshMessages,
+            onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
+            onStopSession = { vm.stopSession(onBack) },
+            onRequestMedia = vm::fetchMediaIfNeeded,
+            onOpenFile = { media ->
+                val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
+                if (cached != null) {
+                    openOrInstallMediaFile(context, File(cached), media.mimeType, media.name)?.let(vm::showToast)
+                } else {
+                    vm.fetchMediaAndOpen(media) { downloaded ->
+                        openOrInstallMediaFile(context, downloaded, media.mimeType, media.name)?.let(vm::showToast)
+                    }
                 }
-            }
-        },
-        onCancelFileDownload = vm::cancelMediaFetch,
-        onHandoverSession = { targetTool, targetSid, note, includeCtx ->
-            vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
-        },
-        smartTitle = smartTitle,
-        handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
-        onOpenSummary = if (structuredHistory) {
-            { vm.openCurrentSummary() }
-        } else {
-            null
-        },
-        onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
-    )
+            },
+            onCancelFileDownload = vm::cancelMediaFetch,
+            onHandoverSession = { targetTool, targetSid, note, includeCtx ->
+                vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
+            },
+            smartTitle = smartTitle,
+            handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
+            onOpenSummary = if (structuredHistory) {
+                { vm.openCurrentSummary() }
+            } else {
+                null
+            },
+            onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
+            btwState = btwState,
+            onOpenBtw = vm::openBtwSheet,
+            onDismissBtw = vm::dismissBtwSheet,
+            onSendBtwQuestion = vm::sendBtwQuestion,
+            onCancelBtwQuery = vm::cancelBtwQuery,
+            onRetryBtwTurn = vm::retryBtwTurn,
+            onClearBtwQuote = vm::clearBtwQuote,
+            onClearBtwHistory = vm::clearBtwHistory,
+            onCompactSession = vm::compactSession,
+        )
+    }
 
-    ConversationSummarySheet(
-        visible = summarySheet.visible,
-        tool = tool,
-        fallbackTitle = smartTitle.ifBlank { title },
-        cwd = summarySheet.cwd,
-        state = summarySheet.state,
-        showOpenSessionButton = false,
-        onDismiss = vm::dismissCurrentSummary,
-        onIncrementalUpdate = vm::incrementalUpdateCurrentSummary,
-        onRefreshSummary = vm::refreshCurrentSummary,
-        onOpenSettings = onOpenSettings,
-    )
+    // Everything that renders agent prose in this screen inherits a link handler that knows the
+    // workspace root, so `file:///…` links open the bridge file viewer instead of throwing
+    // FileUriExposedException out of a system Intent.
+    CompositionLocalProvider(LocalMarkdownLinkHandler provides markdownLinkHandler) {
+        ConversationSummarySheet(
+            visible = summarySheet.visible,
+            tool = tool,
+            fallbackTitle = smartTitle.ifBlank { title },
+            cwd = summarySheet.cwd,
+            state = summarySheet.state,
+            showOpenSessionButton = false,
+            onDismiss = vm::dismissCurrentSummary,
+            onIncrementalUpdate = vm::incrementalUpdateCurrentSummary,
+            onRefreshSummary = vm::refreshCurrentSummary,
+            onOpenSettings = onOpenSettings,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -533,6 +578,8 @@ fun SessionContent(
     optimisticUserMessages: List<OptimisticUserMessage> = emptyList(),
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     workspaceContextLoading: Boolean = false,
+    sessionConfigRefreshing: Boolean = false,
+    interruptingTurn: Boolean = false,
     turnStartedMs: Long? = null,
     lastEventMs: Long = 0L,
     lastResumeCommand: String? = null,
@@ -563,6 +610,7 @@ fun SessionContent(
     onSelectModel: (String) -> Unit = {},
     onSelectThinkingLevel: (String) -> Unit = {},
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit = {},
+    onRefreshSessionConfig: (userInitiated: Boolean) -> Unit = {},
     onRespondApproval: (requestId: String, decision: String, feedback: String) -> Unit = { _, _, _ -> },
     onRespondUserInput: (requestId: String, answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit = { _, _, _ -> },
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
@@ -583,6 +631,16 @@ fun SessionContent(
         }
     },
     onOpenInNvim: (() -> Unit)? = null,
+    fileBrowser: WorkspaceFileBrowserUi = WorkspaceFileBrowserUi(),
+    fileViewer: WorkspaceFileViewerUi = WorkspaceFileViewerUi(),
+    onOpenFileBrowser: () -> Unit = {},
+    onToggleDir: (String) -> Unit = {},
+    onRetryDir: (String) -> Unit = {},
+    onReloadFileBrowser: () -> Unit = {},
+    onCollapseLastDir: () -> Boolean = { false },
+    onOpenWorkspaceFile: (String) -> Unit = {},
+    onLoadMoreFile: () -> Unit = {},
+    onCloseFileViewer: () -> Unit = {},
     onDismissResumeCommand: () -> Unit = {},
     nvimHandover: NvimHandoverState = NvimHandoverState(),
     onTakeOverAsRpc: (() -> Unit)? = null,
@@ -604,6 +662,18 @@ fun SessionContent(
     handoverSummary: String = "",
     onOpenSummary: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
+    btwState: BtwSheetState = BtwSheetState(),
+    onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
+    onDismissBtw: () -> Unit = {},
+    onSendBtwQuestion: (String) -> Unit = {},
+    onCancelBtwQuery: () -> Unit = {},
+    onRetryBtwTurn: (String) -> Unit = {},
+    onClearBtwQuote: () -> Unit = {},
+    onClearBtwHistory: () -> Unit = {},
+    onCompactSession: (String) -> Unit = { instructions ->
+        val cmd = if (instructions.isBlank()) "/compact" else "/compact ${instructions.trim()}"
+        onSendInput(cmd, true)
+    },
 ) {
     val context = LocalContext.current
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
@@ -666,7 +736,6 @@ fun SessionContent(
     val showExpandedHeader = headerExpanded || headerPinned || connectionAttention
 
     val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
     DisposableEffect(view, isRunning) {
         val prev = view.keepScreenOn
         if (isRunning) {
@@ -680,7 +749,7 @@ fun SessionContent(
     var wasRunningForHaptic by remember(sessionId) { mutableStateOf(false) }
     LaunchedEffect(isRunning) {
         if (wasRunningForHaptic && !isRunning) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            SidekickHaptics.tick(view)
         }
         wasRunningForHaptic = isRunning
     }
@@ -688,7 +757,7 @@ fun SessionContent(
     val topPendingReqId = pendingRuntimeRequests.firstOrNull()?.requestId
     LaunchedEffect(topPendingReqId) {
         if (!topPendingReqId.isNullOrBlank()) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            SidekickHaptics.click(view)
             jumpToPendingSignal++
         }
     }
@@ -804,6 +873,7 @@ fun SessionContent(
                 },
                 onBack = onBack,
                 workspaceContext = workspaceContext,
+                workspaceContextLoading = workspaceContextLoading,
                 turnStartedMs = turnStartedMs,
                 onOpenWorkspaceSheet = {
                     val wcNow = workspaceContext
@@ -843,6 +913,7 @@ fun SessionContent(
                     notify("已复制会话 ID")
                 },
                 onRequestStopSession = { confirmStop = true },
+                onOpenBtw = { onOpenBtw(null, null) },
                 smartTitle = smartTitle,
                 onOpenSummary = onOpenSummary,
             )
@@ -852,6 +923,7 @@ fun SessionContent(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
                 isRunning = isRunning,
+                interruptingTurn = interruptingTurn,
                 sessionConfig = sessionConfig,
                 pendingRuntimeRequests = pendingRuntimeRequests,
                 expandRequestSignal = jumpToPendingSignal,
@@ -873,7 +945,14 @@ fun SessionContent(
                 onSendKey = onSendKey,
                 onInterruptTurn = onInterruptTurn,
                 onToggleLivePtyStream = onToggleLivePtyStream,
-                onOpenSettingsSheet = { showSettingsSheet = true },
+                onOpenSettingsSheet = {
+                    showSettingsSheet = true
+                    if (live) {
+                        onRefreshSessionConfig(false)
+                    }
+                },
+                onOpenBtw = onOpenBtw,
+                onCompactSession = onCompactSession,
                 onRespondApproval = onRespondApproval,
                 onRespondUserInput = onRespondUserInput,
                 onFocusChanged = { focused ->
@@ -1040,14 +1119,20 @@ fun SessionContent(
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
                     onCopyText = { txt, label ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        SidekickHaptics.tick(view)
                         clipboard.setText(AnnotatedString(txt))
                         notify("已复制$label")
                     },
                     onQuoteMessage = { author, excerpt ->
+                        SidekickHaptics.tick(view)
                         quotedMessage = QuotedMessage(author, excerpt)
                     },
+                    onBtwQuoteMessage = { author, excerpt ->
+                        SidekickHaptics.tick(view)
+                        onOpenBtw(QuotedMessage(author, excerpt), null)
+                    },
                     onReeditMessage = { txt ->
+                        SidekickHaptics.tick(view)
                         pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to txt
                     },
                     onAutoFetchMedia = onRequestMedia,
@@ -1128,6 +1213,7 @@ fun SessionContent(
                     sessionId = sessionId,
                     connectionState = connectionState,
                     isDemo = isDemo,
+                    sessionConfig = sessionConfig,
                     onOpenSummary = onOpenSummary,
                     onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -1261,6 +1347,20 @@ fun SessionContent(
             onSelectModel = onSelectModel,
             onSelectThinking = onSelectThinkingLevel,
             onSelectRuntimeMode = onSelectRuntimeMode,
+            onCompactContext = if (live) {
+                {
+                    showSettingsSheet = false
+                    onCompactSession("")
+                }
+            } else {
+                null
+            },
+            onRefreshUsage = if (live) {
+                { onRefreshSessionConfig(true) }
+            } else {
+                null
+            },
+            refreshingUsage = sessionConfigRefreshing,
             onDismiss = { showSettingsSheet = false },
         )
     }
@@ -1285,6 +1385,16 @@ fun SessionContent(
                 }
             },
             onOpenInNvim = onOpenInNvim,
+            fileBrowser = fileBrowser,
+            fileViewer = fileViewer,
+            onOpenFileBrowser = onOpenFileBrowser,
+            onToggleDir = onToggleDir,
+            onRetryDir = onRetryDir,
+            onReloadFileBrowser = onReloadFileBrowser,
+            onCollapseLastDir = onCollapseLastDir,
+            onOpenFile = onOpenWorkspaceFile,
+            onLoadMoreFile = onLoadMoreFile,
+            onCloseFileViewer = onCloseFileViewer,
             onDismiss = { showWorkspaceSheet = false },
         )
     }
@@ -1321,6 +1431,24 @@ fun SessionContent(
             onDismiss = { showAttachmentsSheet = false },
         )
     }
+
+    if (btwState.visible) {
+        BtwBottomSheet(
+            tool = tool,
+            state = btwState,
+            onDismiss = onDismissBtw,
+            onSendQuestion = onSendBtwQuestion,
+            onCancelQuery = onCancelBtwQuery,
+            onRetryTurn = onRetryBtwTurn,
+            onClearQuote = onClearBtwQuote,
+            onClearHistory = onClearBtwHistory,
+            onCopyText = { txt, label ->
+                SidekickHaptics.tick(view)
+                clipboard.setText(AnnotatedString(txt))
+                notify("已复制$label")
+            },
+        )
+    }
 }
 
 @Composable
@@ -1334,6 +1462,7 @@ private fun SessionAdaptiveHeader(
     onToggleExpanded: () -> Unit,
     onBack: () -> Unit,
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
+    workspaceContextLoading: Boolean = false,
     turnStartedMs: Long? = null,
     onOpenWorkspaceSheet: (() -> Unit)? = null,
     onOpenOverflow: () -> Unit,
@@ -1348,6 +1477,7 @@ private fun SessionAdaptiveHeader(
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
     onRequestStopSession: () -> Unit,
+    onOpenBtw: (() -> Unit)? = null,
     smartTitle: String = "",
     onOpenSummary: (() -> Unit)? = null,
 ) {
@@ -1397,6 +1527,7 @@ private fun SessionAdaptiveHeader(
                     HeaderWorkspacePill(
                         workspaceContext = workspaceContext,
                         turnStartedMs = turnStartedMs,
+                        loading = workspaceContextLoading,
                         onClick = onOpenWorkspaceSheet,
                     )
                 }
@@ -1455,6 +1586,16 @@ private fun SessionAdaptiveHeader(
                             )
                         }
                         if (structuredHistory) {
+                            if (onOpenBtw != null) {
+                                DropdownMenuItem(
+                                    text = { Text("旁白追问 (/btw)") },
+                                    leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenBtw()
+                                    },
+                                )
+                            }
                             if (onOpenSummary != null) {
                                 DropdownMenuItem(
                                     text = { Text("查看对话概要") },
@@ -1524,7 +1665,14 @@ private fun SessionAdaptiveHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+internal fun compactSessionIdBadge(sessionId: String): String {
+    val trimmed = sessionId.trim()
+    if (trimmed.isEmpty()) return ""
+    val parts = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+    val tail = if (parts.size > 1) parts.last() else trimmed
+    return "#${tail.take(6)}"
+}
+
 @Composable
 private fun SessionTitleDetailsOverlay(
     visible: Boolean,
@@ -1534,6 +1682,7 @@ private fun SessionTitleDetailsOverlay(
     sessionId: String,
     connectionState: ConnectionState,
     isDemo: Boolean,
+    sessionConfig: SessionConfigUi? = null,
     onOpenSummary: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1599,19 +1748,57 @@ private fun SessionTitleDetailsOverlay(
                             }
                         }
                     }
-                    FlowRow(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("session_details_meta_row"),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ConnectionStatusPill(connectionState, compact = false)
-                        if (sessionId.isNotBlank()) {
+                        ConnectionStatusPill(
+                            state = connectionState,
+                            compact = connectionState == ConnectionState.CONNECTED,
+                        )
+                        val ctxUsage = sessionConfig?.contextUsage
+                        if (ctxUsage != null && ctxUsage.percent in 0..100) {
+                            val ctxColor = usageSeverityColor(ctxUsage.percent)
                             Text(
-                                text = sessionId.take(14),
+                                text = "Ctx ${ctxUsage.percent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = if (ctxUsage.percent >= 60) ctxColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        val primaryQuota = sessionConfig?.quota?.windows?.firstOrNull()
+                        if (primaryQuota != null) {
+                            val qColor = usageSeverityColor(primaryQuota.usedPercent)
+                            Text(
+                                text = "${primaryQuota.label.ifBlank { "额度" }} 剩${primaryQuota.remainingPercent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = if (primaryQuota.usedPercent >= 60) qColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .basicMarquee(iterations = 2, initialDelayMillis = 900),
+                            )
+                        }
+                        val shortSid = remember(sessionId) { compactSessionIdBadge(sessionId) }
+                        if (shortSid.isNotEmpty()) {
+                            Text(
+                                text = shortSid,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
                             )
                         }
                         if (isDemo) {
@@ -1743,7 +1930,11 @@ internal sealed interface ChatItem {
 
     data class Turn(val turn: ChatTurn) : ChatItem {
         override val key: String get() = turn.key
-        override val contentType: String get() = if (turn is ChatTurn.User) "user_turn" else "assistant_turn"
+        override val contentType: String get() = when (turn) {
+            is ChatTurn.User -> "user_turn"
+            is ChatTurn.Assistant -> "assistant_turn"
+            is ChatTurn.SystemEvent -> "system_event_turn"
+        }
     }
 
     data class Optimistic(val message: OptimisticUserMessage) : ChatItem {
@@ -1937,6 +2128,7 @@ private fun ChatView(
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String) -> Unit,
+    onBtwQuoteMessage: (String, String) -> Unit = { author, excerpt -> onQuoteMessage(author, excerpt) },
     onReeditMessage: (String) -> Unit = {},
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
@@ -2060,14 +2252,6 @@ private fun ChatView(
         return
     }
 
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    var followBottom by remember { mutableStateOf(true) }
-    val showJumpToBottom by remember {
-        derivedStateOf { !followBottom && listState.canScrollForward }
-    }
-    var programmaticScrolling by remember { mutableStateOf(false) }
-    var programmaticScrollJob by remember { mutableStateOf<Job?>(null) }
     val mergeStreamingIntoLastTurn = liveStreaming &&
         optimisticUserMessages.isEmpty() &&
         turns.lastOrNull() is ChatTurn.Assistant
@@ -2083,7 +2267,20 @@ private fun ChatView(
     // relay landed above the bubble the user just sent. Optimistic prompts anchor on the seq they
     // were queued after instead, which keeps them at the bottom of the transcript.
     val chatItems = remember(turns, optimisticUserMessages) { buildChatItems(turns, optimisticUserMessages) }
-    val totalItems = chatItems.size + if (showStandaloneStreaming) 1 else 0 + if (showAwaitingLine) 1 else 0
+    val totalItems = chatItems.size + (if (showStandaloneStreaming) 1 else 0) + (if (showAwaitingLine) 1 else 0)
+
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (totalItems - 1).coerceAtLeast(0),
+        initialFirstVisibleItemScrollOffset = if (totalItems > 0) 1_000_000 else 0,
+    )
+    val scope = rememberCoroutineScope()
+    var followBottom by remember { mutableStateOf(true) }
+    var initialBottomAnchored by remember { mutableStateOf(false) }
+    val showJumpToBottom by remember {
+        derivedStateOf { !followBottom && listState.canScrollForward }
+    }
+    var programmaticScrolling by remember { mutableStateOf(false) }
+    var programmaticScrollJob by remember { mutableStateOf<Job?>(null) }
 
     fun bottomGapPx(): Int {
         val info = listState.layoutInfo
@@ -2122,6 +2319,11 @@ private fun ChatView(
                 last.key,
                 last.mediaParts.size,
                 last.textParts.sumOf { it.text.length },
+            )
+            is ChatTurn.SystemEvent -> Triple(
+                last.key,
+                last.kind,
+                last.detail,
             )
             null -> null
         }
@@ -2167,6 +2369,7 @@ private fun ChatView(
             if (programmaticScrolling) return@collect
 
             if ((scrolling || scrolledUp) && !atBottom) {
+                initialBottomAnchored = true
                 followBottom = false
                 return@collect
             }
@@ -2225,18 +2428,31 @@ private fun ChatView(
                     withFrameNanos {}
                 }
             } finally {
+                initialBottomAnchored = true
                 programmaticScrolling = false
             }
+        } else {
+            initialBottomAnchored = true
         }
     }
 
     // Backfill: reaching the top of the cached window asks for the previous page. Without this the
-    // screen could only ever show the newest page fetched on attach.
+    // screen could only ever show the newest page fetched on attach. Gate behind initial bottom
+    // anchoring so large transcripts never trigger an extra prepend while settling to the tail.
+    val currentLoadingOlder by rememberUpdatedState(loadingOlder)
+    val currentOnLoadOlder by rememberUpdatedState(onLoadOlder)
     LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .collect { first ->
-                if (first <= 1 && !loadingOlder) onLoadOlder()
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                initialBottomAnchored && !programmaticScrolling && !followBottom,
+                currentLoadingOlder,
+            )
+        }.collect { (first, canTriggerBackfill, isLoading) ->
+            if (canTriggerBackfill && first <= 1 && !isLoading) {
+                currentOnLoadOlder()
             }
+        }
     }
 
     LaunchedEffect(scrollToBottomSignal) {
@@ -2316,63 +2532,12 @@ private fun ChatView(
                         is ChatItem.Turn -> {
                             val turn = item.turn
                             val isLastTurn = turn === turns.lastOrNull()
-                            Box(modifier = Modifier.animateItem()) {
-                                when (turn) {
-                                    is ChatTurn.User -> UserPromptTurn(
-                                        parts = turn.textParts + turn.mediaParts,
-                                        fetchedMediaPaths = fetchedMediaPaths,
-                                        mediaDownloadProgress = mediaDownloadProgress,
-                                        highlightedMediaId = highlightedMediaId,
-                                        onLongPressText = { text -> bubbleMenuText = text },
-                                        onAutoFetchMedia = onAutoFetchMedia,
-                                        onOpenImage = onOpenImage,
-                                        onOpenVideo = onOpenVideo,
-                                        onOpenFile = onOpenFile,
-                                        onCancelFileDownload = onCancelFileDownload,
-                                    )
-                                    is ChatTurn.Assistant -> {
-                                        val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
-                                        ModernAssistantTurn(
-                                            tool = tool,
-                                            turn = turn,
-                                            liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
-                                            lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
-                                            liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
-                                            lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
-                                            turnWorkLogCommand = workLogCommands[turn.key],
-                                            chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
-                                            collapseAllSignal = collapseAllSignal,
-                                            onChainCollapsedChange = { collapsed ->
-                                                chainCollapsedByTurn[turn.key] = collapsed
-                                                if (!collapsed && workLogCommands[turn.key]?.second == false) {
-                                                    workLogCommands.remove(turn.key)
-                                                }
-                                            },
-                                            onLongPressTurn = { target -> assistantMenuTarget = target },
-                                            fetchedMediaPaths = fetchedMediaPaths,
-                                            mediaDownloadProgress = mediaDownloadProgress,
-                                            highlightedMediaId = highlightedMediaId,
-                                            onCopyText = onCopyText,
-                                            onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
-                                            onAutoFetchMedia = onAutoFetchMedia,
-                                            onOpenImage = onOpenImage,
-                                            onOpenVideo = onOpenVideo,
-                                            onOpenFile = onOpenFile,
-                                            onCancelFileDownload = onCancelFileDownload,
-                                            onSelectQuestionOption = onSelectQuestionOption,
-                                            answeredByDock = answeredByDock,
-                                            turnStartedMs = turnStartedMs,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        is ChatItem.Optimistic -> {
-                            Box(modifier = Modifier.animateItem()) {
-                                UserPromptTurn(
-                                    parts = listOf(UiPart.Text(item.message.text)),
+                            when (turn) {
+                                is ChatTurn.User -> UserPromptTurn(
+                                    parts = turn.textParts + turn.mediaParts,
                                     fetchedMediaPaths = fetchedMediaPaths,
                                     mediaDownloadProgress = mediaDownloadProgress,
+                                    highlightedMediaId = highlightedMediaId,
                                     onLongPressText = { text -> bubbleMenuText = text },
                                     onAutoFetchMedia = onAutoFetchMedia,
                                     onOpenImage = onOpenImage,
@@ -2380,7 +2545,55 @@ private fun ChatView(
                                     onOpenFile = onOpenFile,
                                     onCancelFileDownload = onCancelFileDownload,
                                 )
+                                is ChatTurn.Assistant -> {
+                                    val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
+                                    ModernAssistantTurn(
+                                        tool = tool,
+                                        turn = turn,
+                                        liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
+                                        lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
+                                        liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
+                                        lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
+                                        turnWorkLogCommand = workLogCommands[turn.key],
+                                        chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
+                                        collapseAllSignal = collapseAllSignal,
+                                        onChainCollapsedChange = { collapsed ->
+                                            chainCollapsedByTurn[turn.key] = collapsed
+                                            if (!collapsed && workLogCommands[turn.key]?.second == false) {
+                                                workLogCommands.remove(turn.key)
+                                            }
+                                        },
+                                        onLongPressTurn = { target -> assistantMenuTarget = target },
+                                        fetchedMediaPaths = fetchedMediaPaths,
+                                        mediaDownloadProgress = mediaDownloadProgress,
+                                        highlightedMediaId = highlightedMediaId,
+                                        onCopyText = onCopyText,
+                                        onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
+                                        onAutoFetchMedia = onAutoFetchMedia,
+                                        onOpenImage = onOpenImage,
+                                        onOpenVideo = onOpenVideo,
+                                        onOpenFile = onOpenFile,
+                                        onCancelFileDownload = onCancelFileDownload,
+                                        onSelectQuestionOption = onSelectQuestionOption,
+                                        answeredByDock = answeredByDock,
+                                        turnStartedMs = turnStartedMs,
+                                    )
+                                }
+                                is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
                             }
+                        }
+                        is ChatItem.Optimistic -> {
+                            UserPromptTurn(
+                                parts = listOf(UiPart.Text(item.message.text)),
+                                fetchedMediaPaths = fetchedMediaPaths,
+                                mediaDownloadProgress = mediaDownloadProgress,
+                                onLongPressText = { text -> bubbleMenuText = text },
+                                onAutoFetchMedia = onAutoFetchMedia,
+                                onOpenImage = onOpenImage,
+                                onOpenVideo = onOpenVideo,
+                                onOpenFile = onOpenFile,
+                                onCancelFileDownload = onCancelFileDownload,
+                            )
                         }
                     }
                 }
@@ -2449,6 +2662,10 @@ private fun ChatView(
                 bubbleMenuText = null
                 onReeditMessage(targetText)
             },
+            Triple(Icons.Rounded.QuestionAnswer, "旁白追问 (/btw)") {
+                bubbleMenuText = null
+                onBtwQuoteMessage("你", summarizeExcerpt(targetText))
+            },
         )
         ChatTurnActionSheet(
             headerText = summarizeExcerpt(targetText),
@@ -2505,6 +2722,12 @@ private fun ChatView(
                     Triple(Icons.Rounded.FormatQuote, "引用回复") {
                         assistantMenuTarget = null
                         onQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText))
+                    },
+                )
+                add(
+                    Triple(Icons.Rounded.QuestionAnswer, "旁白追问 (/btw)") {
+                        assistantMenuTarget = null
+                        onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText))
                     },
                 )
             }
@@ -2798,11 +3021,20 @@ private fun ModernAssistantTurn(
             // A plain answer with no tool activity: one Markdown pass over the whole reply so a
             // code fence split across text parts cannot break in half.
             val mergedMd = remember(turn.textBlocks) { turn.textBlocks.joinToString("\n\n") }
-            MarkdownContent(
-                md = mergedMd,
-                textColor = MaterialTheme.colorScheme.onBackground,
-                onCopyCode = { code -> onCopyText(code, "代码") },
-            )
+            val btwAside = remember(mergedMd) { parseBtwAsideMessage(mergedMd) }
+            if (btwAside != null) {
+                BtwAsideCard(
+                    question = btwAside.first,
+                    answer = btwAside.second,
+                    onCopyCode = { code -> onCopyText(code, "代码") },
+                )
+            } else {
+                MarkdownContent(
+                    md = mergedMd,
+                    textColor = MaterialTheme.colorScheme.onBackground,
+                    onCopyCode = { code -> onCopyText(code, "代码") },
+                )
+            }
         }
 
         if (activeDraft != null && activeDraft.active && liveText.isNotBlank() && liveText != plainText) {
@@ -3778,7 +4010,7 @@ private fun LiveThinkingBlock(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .then(if (isStreaming) Modifier else Modifier.animateContentSize())
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -4799,6 +5031,7 @@ internal fun HandoverBottomSheet(
     onDismiss: () -> Unit,
     onSubmit: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit,
 ) {
+    val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val selectableTools = remember(availableTools, otherSessions) {
         if (availableTools.isNotEmpty()) availableTools
@@ -5063,7 +5296,10 @@ internal fun HandoverBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
-                    .clickable { includeContext = !includeContext },
+                    .clickable {
+                        SidekickHaptics.tick(view)
+                        includeContext = !includeContext
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -5077,7 +5313,10 @@ internal fun HandoverBottomSheet(
                 }
                 Switch(
                     checked = includeContext,
-                    onCheckedChange = { includeContext = it },
+                    onCheckedChange = {
+                        SidekickHaptics.tick(view)
+                        includeContext = it
+                    },
                 )
             }
 
@@ -5355,12 +5594,19 @@ internal fun MarkdownContent(
     onLinkClick: ((String) -> Unit)? = null,
 ) {
     val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
+    // Every link must go through [MarkdownLinkHandler]: the default Compose UriHandler would turn
+    // an agent-written `file:///…` into a system Intent and crash the app.
+    val context = LocalContext.current
+    val handler = LocalMarkdownLinkHandler.current ?: DefaultMarkdownLinkHandler
+    val click = onLinkClick ?: remember(handler) {
+        { url: String -> handler.open(context, url) }
+    }
     MarkdownBlocks(
         blocks = blocks,
         textColor = textColor,
         onCopyCode = onCopyCode,
         selectionEnabled = selectionEnabled,
-        onLinkClick = onLinkClick,
+        onLinkClick = click,
     )
 }
 
@@ -5873,6 +6119,7 @@ private fun SessionComposer(
     tool: String,
     draftKey: String = "",
     isRunning: Boolean = false,
+    interruptingTurn: Boolean = false,
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
     expandRequestSignal: Int = 0,
@@ -5895,6 +6142,11 @@ private fun SessionComposer(
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
     onToggleLivePtyStream: (Boolean) -> Unit = {},
     onOpenSettingsSheet: () -> Unit = {},
+    onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
+    onCompactSession: (String) -> Unit = { instructions ->
+        val cmd = if (instructions.isBlank()) "/compact" else "/compact ${instructions.trim()}"
+        onSendInput(cmd, true)
+    },
     onRespondApproval: (requestId: String, decision: String, feedback: String) -> Unit = { _, _, _ -> },
     onRespondUserInput: (requestId: String, answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit = { _, _, _ -> },
     onFocusChanged: (Boolean) -> Unit,
@@ -5929,7 +6181,7 @@ private fun SessionComposer(
     val extras = SidekickThemeExtras.colors
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
 
     fun hideKeyboard() {
         focusManager.clearFocus(force = true)
@@ -6024,6 +6276,17 @@ private fun SessionComposer(
     }
 
     fun dispatchSend() {
+        val trimmedRaw = text.trim()
+        val lowerRaw = trimmedRaw.lowercase()
+        if (lowerRaw == "/btw" || lowerRaw.startsWith("/btw ")) {
+            val q = trimmedRaw.drop(4).trim()
+            val quote = quotedMessage
+            livePtySlashMode = false
+            onClearQuote()
+            clearComposer()
+            onOpenBtw(quote, q.ifBlank { null })
+            return
+        }
         val payload = formatMessageWithQuote(quotedMessage, text)
         val pendingApproval = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
         val pendingUserInput = if (pendingApproval == null) {
@@ -6037,23 +6300,31 @@ private fun SessionComposer(
             pendingAttachments.isEmpty() &&
             quotedMessage == null &&
             sessionConfig != null &&
-            trimmedCmd in setOf("/model", "/models", "/thinking", "/settings", "/config")
+            trimmedCmd in setOf("/model", "/models", "/thinking", "/settings", "/config", "/context")
+        val isCompactSlashCmd = pendingApproval == null &&
+            pendingUserInput == null &&
+            pendingAttachments.isEmpty() &&
+            quotedMessage == null &&
+            (trimmedCmd == "/compact" || trimmedCmd.startsWith("/compact "))
         when {
             isSettingsSlashCmd -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 livePtySlashMode = false
                 clearComposer()
                 onOpenSettingsSheet()
             }
+            isCompactSlashCmd -> {
+                val focus = trimmedRaw.drop(8).trim()
+                livePtySlashMode = false
+                clearComposer()
+                onCompactSession(focus)
+            }
             payload.isNotEmpty() && pendingApproval != null -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onRespondApproval(pendingApproval.requestId, "decline", payload)
                 livePtySlashMode = false
                 onClearQuote()
                 clearComposer()
             }
             payload.isNotEmpty() && pendingUserInput != null -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 val qid = pendingUserInput.questions.firstOrNull()?.id ?: pendingUserInput.requestId
                 onRespondUserInput(
                     pendingUserInput.requestId,
@@ -6065,7 +6336,6 @@ private fun SessionComposer(
                 clearComposer()
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSendInput(payload, true)
                 livePtySlashMode = false
                 onClearQuote()
@@ -6093,8 +6363,15 @@ private fun SessionComposer(
             DockedApprovalCard(
                 request = topApproval,
                 onDecision = { dec ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onRespondApproval(topApproval.requestId, dec, "")
+                },
+                onOpenBtw = {
+                    val excerpt = listOf(topApproval.title, topApproval.detail)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                        .take(240)
+                    val author = "待审批 · ${topApproval.toolName.ifBlank { "工具" }}"
+                    onOpenBtw(QuotedMessage(author, excerpt), null)
                 },
             )
         } else if (topUserInput != null) {
@@ -6102,9 +6379,14 @@ private fun SessionComposer(
                 request = topUserInput,
                 expandSignal = expandRequestSignal,
                 onSubmit = { answers, cancelled ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onRespondUserInput(topUserInput.requestId, answers, cancelled)
                     hideKeyboard()
+                },
+                onOpenBtw = {
+                    val excerpt = topUserInput.questions
+                        .joinToString("\n") { it.question }
+                        .take(240)
+                    onOpenBtw(QuotedMessage("Agent 提问", excerpt), null)
                 },
             )
         }
@@ -6134,8 +6416,14 @@ private fun SessionComposer(
                 onSelectCommand = { cmd ->
                     livePtySlashMode = false
                     val lower = cmd.name.lowercase()
-                    val isSettingsCmd = lower in setOf("model", "models", "thinking", "settings", "config")
-                    if (isSettingsCmd && sessionConfig != null) {
+                    val isSettingsCmd = lower in setOf("model", "models", "thinking", "settings", "config", "context")
+                    if (lower == "btw") {
+                        val quote = quotedMessage
+                        onClearQuote()
+                        clearComposer()
+                        onOpenBtw(quote, null)
+                    } else if (isSettingsCmd && sessionConfig != null) {
+                        SidekickHaptics.tick(view)
                         updateText("")
                         hideKeyboard()
                         onOpenSettingsSheet()
@@ -6143,7 +6431,7 @@ private fun SessionComposer(
                             "model", "models", "thinking", "settings", "config", "theme", "resume", "tree",
                         )
                     ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        SidekickHaptics.tick(view)
                         updateText("")
                         onSendInput("/${cmd.name}", true)
                         hideKeyboard()
@@ -6168,6 +6456,57 @@ private fun SessionComposer(
                     }
                 },
             )
+        }
+
+        var highContextNudgeDismissed by rememberSaveable(draftKey) { mutableStateOf(false) }
+        val highCtxPercent = sessionConfig?.contextUsage?.percent ?: -1
+        AnimatedVisibility(visible = highCtxPercent >= 85 && !highContextNudgeDismissed && !isRunning) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("high_context_nudge_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "上下文已用 $highCtxPercent%，建议压缩释放空间",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            SidekickHaptics.click(view)
+                            highContextNudgeDismissed = true
+                            onCompactSession("")
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("压缩", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    IconButton(
+                        onClick = { highContextNudgeDismissed = true },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "忽略提示",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(visible = quotedMessage != null) {
@@ -6266,6 +6605,7 @@ private fun SessionComposer(
                     if (!composerExpanded) {
                         ComposerTrailingControls(
                             isRunning = isRunning,
+                            interrupting = interruptingTurn,
                             hasPayload = hasPayloadNow,
                             onSend = { dispatchSend() },
                             onInterrupt = onInterruptTurn,
@@ -6302,6 +6642,7 @@ private fun SessionComposer(
                         Spacer(Modifier.weight(1f))
                         ComposerTrailingControls(
                             isRunning = isRunning,
+                            interrupting = interruptingTurn,
                             hasPayload = hasPayloadNow,
                             onSend = { dispatchSend() },
                             onInterrupt = onInterruptTurn,
@@ -6411,20 +6752,50 @@ private fun SessionComposer(
 @Composable
 private fun ComposerTrailingControls(
     isRunning: Boolean,
+    interrupting: Boolean = false,
     hasPayload: Boolean,
     onSend: () -> Unit,
     onInterrupt: () -> Unit,
 ) {
     if (isRunning) {
-        ComposerStopButton(onClick = onInterrupt)
+        ComposerStopButton(interrupting = interrupting, onClick = onInterrupt)
         if (hasPayload) {
             Spacer(Modifier.width(4.dp))
+            val view = LocalView.current
+            val steerInteraction = remember { MutableInteractionSource() }
+            val steerPressed by steerInteraction.collectIsPressedAsState()
+            var steerHapticFired by remember { mutableStateOf(false) }
+            LaunchedEffect(steerPressed) {
+                if (steerPressed) {
+                    SidekickHaptics.click(view)
+                    steerHapticFired = true
+                }
+            }
+            val steerScale by animateFloatAsState(
+                targetValue = if (steerPressed) 0.92f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessHigh,
+                ),
+                label = "composer_steer_scale",
+            )
             Surface(
-                onClick = onSend,
+                onClick = {
+                    if (!steerHapticFired) {
+                        SidekickHaptics.click(view)
+                    }
+                    steerHapticFired = false
+                    onSend()
+                },
+                interactionSource = steerInteraction,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 44.dp)
+                    .graphicsLayer {
+                        scaleX = steerScale
+                        scaleY = steerScale
+                    }
                     .semantics { contentDescription = "插队发送" }
                     .testTag("composer_steer_button"),
             ) {
@@ -6462,17 +6833,45 @@ private fun ComposerSendButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed, enabled) {
+        if (pressed && enabled) {
+            SidekickHaptics.click(view)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "composer_send_scale",
+    )
+
     val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = modifier
             .size(44.dp)
             .clip(CircleShape)
-            .clickable(enabled = enabled) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                enabled = enabled,
+                onClick = {
+                    if (!hapticFiredOnPress && enabled) {
+                        SidekickHaptics.click(view)
+                    }
+                    hapticFiredOnPress = false
+                    onClick()
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -6480,6 +6879,10 @@ private fun ComposerSendButton(
             color = bg,
             modifier = Modifier
                 .size(36.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .alpha(if (enabled) 1f else 0.45f),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -6495,30 +6898,80 @@ private fun ComposerSendButton(
 }
 
 @Composable
-private fun ComposerStopButton(onClick: () -> Unit) {
-    val haptic = LocalHapticFeedback.current
+private fun ComposerStopButton(
+    interrupting: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            SidekickHaptics.heavy(view)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "composer_stop_scale",
+    )
+
     Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
+        modifier = Modifier.size(44.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier.size(36.dp),
+        if (interrupting) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(42.dp)
+                    .testTag("composer_stop_progress"),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .testTag("composer_stop_button")
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true),
+                    onClick = {
+                        if (!hapticFiredOnPress) {
+                            SidekickHaptics.heavy(view)
+                        }
+                        hapticFiredOnPress = false
+                        onClick()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Stop,
-                    contentDescription = "停止生成",
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(19.dp),
-                )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier
+                    .size(36.dp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = "停止生成",
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }
@@ -7033,4 +7486,171 @@ private fun formatDuration(ms: Long): String {
     val min = totalSec / 60L
     val sec = totalSec % 60L
     return String.format(Locale.US, "%02d:%02d", min, sec)
+}
+
+internal fun parseBtwAsideMessage(raw: String): Pair<String, String>? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val quotePrefix = "> **[旁白 /btw]**"
+    if (trimmed.startsWith(quotePrefix)) {
+        val rest = trimmed.removePrefix(quotePrefix)
+        val firstNewline = rest.indexOf('\n')
+        return if (firstNewline >= 0) {
+            val q = rest.substring(0, firstNewline).trim()
+            val body = rest.substring(firstNewline + 1).trim()
+            q to body
+        } else {
+            rest.trim() to ""
+        }
+    }
+    val boldPrefix = "**[旁白 /btw]**"
+    if (trimmed.startsWith(boldPrefix)) {
+        return "" to trimmed.removePrefix(boldPrefix).trim()
+    }
+    val plainPrefix = "[旁白 /btw]"
+    if (trimmed.startsWith(plainPrefix)) {
+        return "" to trimmed.removePrefix(plainPrefix).trim()
+    }
+    return null
+}
+
+@Composable
+private fun BtwAsideCard(
+    question: String,
+    answer: String,
+    onCopyCode: (String) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("btw_aside_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.QuestionAnswer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "旁白 /btw · 未计入主上下文",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (question.isNotBlank()) {
+                Text(
+                    text = question,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HairlineDivider()
+            }
+            if (answer.isNotBlank()) {
+                MarkdownContent(
+                    md = answer,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    onCopyCode = onCopyCode,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent) {
+    val extras = SidekickThemeExtras.colors
+    val isPending = turn.kind == "compact_started"
+    val borderColor = when {
+        turn.isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+        isPending -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        else -> extras.hairline
+    }
+    val containerColor = when {
+        turn.isError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.32f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = when {
+        turn.isError -> MaterialTheme.colorScheme.error
+        isPending -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .testTag("system_event_row_${turn.kind}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HairlineDivider(modifier = Modifier.weight(1f))
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = containerColor,
+            border = BorderStroke(0.5.dp, borderColor),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    when {
+                        isPending -> CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.6.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        turn.isError -> Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Text(
+                        text = turn.title,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (turn.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (turn.detail.isNotBlank()) {
+                    Text(
+                        text = turn.detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        HairlineDivider(modifier = Modifier.weight(1f))
+    }
 }

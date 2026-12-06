@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -231,6 +232,7 @@ private fun LocalModelSettingsItem(
     onBenchmarkLocalModel: (String) -> Unit,
     onCopyValue: (label: String, value: String) -> Unit,
 ) {
+    val view = LocalView.current
     // Page-local UI state: keeping it here means toggling the advanced section
     // re-renders only this card, not the whole settings list.
     var advancedLlmExpanded by rememberSaveable { mutableStateOf(false) }
@@ -640,6 +642,7 @@ private fun LocalModelSettingsItem(
                                     SegmentedButton(
                                         selected = localLlmBackend.equals(pref.key, ignoreCase = true),
                                         onClick = {
+                                            SidekickHaptics.tick(view)
                                             onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
                                         },
                                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
@@ -669,6 +672,7 @@ private fun LocalModelSettingsItem(
                                     SegmentedButton(
                                         selected = localLlmIdleUnloadSec == sec,
                                         onClick = {
+                                            SidekickHaptics.tick(view)
                                             onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
                                         },
                                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
@@ -904,14 +908,20 @@ private fun LocalModelSettingsItem(
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = !usingMirror,
-                            onClick = { downloadDialogUrl = spec.defaultDownloadUrl },
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                downloadDialogUrl = spec.defaultDownloadUrl
+                            },
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         ) {
                             Text("HuggingFace 官方", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         SegmentedButton(
                             selected = usingMirror,
-                            onClick = { downloadDialogUrl = spec.mirrorDownloadUrl() },
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                downloadDialogUrl = spec.mirrorDownloadUrl()
+                            },
                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         ) {
                             Text("HF-Mirror 镜像", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1015,6 +1025,7 @@ fun SettingsContent(
     
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val currentTheme = ThemeMode.fromKey(themeModeKey)
@@ -1080,7 +1091,10 @@ fun SettingsContent(
                             }
                             SegmentedButton(
                                 selected = currentTheme == mode,
-                                onClick = { onSetThemeMode(mode.key) },
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onSetThemeMode(mode.key)
+                                },
                                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = ThemeMode.entries.size),
                                 icon = {
                                     Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1163,7 +1177,10 @@ fun SettingsContent(
                             thresholds.forEachIndexed { idx, (sec, label) ->
                                 SegmentedButton(
                                     selected = notifyMinTurnSeconds == sec,
-                                    onClick = { onUpdateNotificationPrefs(null, null, null, null, null, null, sec) },
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        onUpdateNotificationPrefs(null, null, null, null, null, null, sec)
+                                    },
                                     shape = SegmentedButtonDefaults.itemShape(index = idx, count = thresholds.size),
                                 ) {
                                     Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1637,10 +1654,14 @@ private fun NotificationSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable {
+                SidekickHaptics.tick(view)
+                onCheckedChange(!checked)
+            }
             .defaultMinSize(minHeight = 56.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1656,7 +1677,10 @@ private fun NotificationSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = { next ->
+                SidekickHaptics.tick(view)
+                onCheckedChange(next)
+            },
         )
     }
 }
