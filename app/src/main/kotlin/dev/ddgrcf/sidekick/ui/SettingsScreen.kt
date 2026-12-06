@@ -120,6 +120,8 @@ import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
 import dev.ddgrcf.sidekick.data.ModelTransferState
+import dev.ddgrcf.sidekick.service.PushDistributorInfo
+import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
 import dev.ddgrcf.sidekick.vm.SettingsViewModel
@@ -143,10 +145,13 @@ fun SettingsScreen(
     val localModelTransfer by vm.localModelTransfer.collectAsStateWithLifecycle()
     val localLlmEngineStatus by vm.localLlmEngineStatus.collectAsStateWithLifecycle()
     val localLlmBenchmark by vm.localLlmBenchmark.collectAsStateWithLifecycle()
+    val pushDistributors by vm.pushDistributors.collectAsStateWithLifecycle()
+    val pushBusy by vm.pushBusy.collectAsStateWithLifecycle()
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         vm.refreshDevices()
         vm.refreshLocalModels()
+        vm.refreshPushDistributors()
     }
 
     SettingsContent(
@@ -190,6 +195,17 @@ fun SettingsScreen(
         onDeleteLocalModel = vm::deleteLocalModel,
         onUnloadLocalModel = vm::unloadLocalModel,
         onBenchmarkLocalModel = vm::benchmarkLocalModel,
+        pushEnabled = prefs.pushEnabled,
+        pushMode = prefs.pushMode,
+        pushDistributor = prefs.pushDistributor,
+        pushEndpoint = prefs.pushEndpoint,
+        pushDistributors = pushDistributors,
+        pushBusy = pushBusy,
+        onRefreshPushDistributors = vm::refreshPushDistributors,
+        onEnableUnifiedPush = vm::enableUnifiedPush,
+        onSaveDirectNtfyUrl = vm::saveDirectNtfyUrl,
+        onDisableOfflinePush = vm::disableOfflinePush,
+        onSendTestPush = vm::sendTestPush,
     )
 }
 
@@ -1018,6 +1034,17 @@ fun SettingsContent(
     onDeleteLocalModel: (String) -> Unit = {},
     onUnloadLocalModel: () -> Unit = {},
     onBenchmarkLocalModel: (String) -> Unit = {},
+    pushEnabled: Boolean = false,
+    pushMode: String = UnifiedPushManager.MODE_UNIFIED_PUSH,
+    pushDistributor: String = "",
+    pushEndpoint: String = "",
+    pushDistributors: List<PushDistributorInfo> = emptyList(),
+    pushBusy: Boolean = false,
+    onRefreshPushDistributors: () -> Unit = {},
+    onEnableUnifiedPush: (String) -> Unit = {},
+    onSaveDirectNtfyUrl: (String) -> Unit = {},
+    onDisableOfflinePush: () -> Unit = {},
+    onSendTestPush: () -> Unit = {},
 ) {
     var totpCode by rememberSaveable { mutableStateOf("") }
     var deviceToRevoke by remember { mutableStateOf<RelayDevice?>(null) }
@@ -1212,6 +1239,23 @@ fun SettingsContent(
                 }
                 Spacer(Modifier.height(6.dp))
                 HairlineDivider()
+            }
+
+            item {
+                OfflinePushSettingsItem(
+                    pushEnabled = pushEnabled,
+                    pushMode = pushMode,
+                    pushDistributor = pushDistributor,
+                    pushEndpoint = pushEndpoint,
+                    pushDistributors = pushDistributors,
+                    pushBusy = pushBusy,
+                    onRefreshDistributors = onRefreshPushDistributors,
+                    onEnableUnifiedPush = onEnableUnifiedPush,
+                    onSaveDirectNtfyUrl = onSaveDirectNtfyUrl,
+                    onDisablePush = onDisableOfflinePush,
+                    onSendTestPush = onSendTestPush,
+                    onCopyValue = { label, value -> copyWithToast(label, value) },
+                )
             }
 
             item {

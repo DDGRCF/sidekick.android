@@ -58,6 +58,8 @@ import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
+import dev.ddgrcf.sidekick.service.PushDistributorInfo
+import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.ui.BtwBottomSheet
@@ -4397,6 +4399,132 @@ class AppUiTest {
         composeRule.onNodeWithText("/home/r/Scripts/sandbox/fresh-repo").assertIsDisplayed()
         composeRule.onNodeWithText("启动会话").assertIsEnabled().performClick()
         assertEquals("codex" to "/home/r/Scripts/sandbox/fresh-repo", started)
+    }
+
+    @Test
+    fun settingsOfflinePushSupportsUnifiedPushAndNtfyDirectModes() {
+        val pushEnabled = androidx.compose.runtime.mutableStateOf(false)
+        val pushMode = androidx.compose.runtime.mutableStateOf(UnifiedPushManager.MODE_UNIFIED_PUSH)
+        val pushDistributor = androidx.compose.runtime.mutableStateOf("")
+        val pushEndpoint = androidx.compose.runtime.mutableStateOf("")
+        var enabledDistributor: String? = null
+        var savedNtfyUrl: String? = null
+        var testPushCount = 0
+        var disableCount = 0
+
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SettingsContent(
+                    themeModeKey = "dark",
+                    relayUrl = "https://relay.example.com",
+                    deviceId = "phone-1",
+                    devices = emptyList(),
+                    otpauthUri = null,
+                    recoveryCodes = emptyList(),
+                    message = null,
+                    onBack = {},
+                    onSetThemeMode = {},
+                    onEnrollTotp = {},
+                    onConfirmTotp = {},
+                    onDismissRecoveryCodes = {},
+                    onRevokeDevice = {},
+                    onLogout = {},
+                    pushEnabled = pushEnabled.value,
+                    pushMode = pushMode.value,
+                    pushDistributor = pushDistributor.value,
+                    pushEndpoint = pushEndpoint.value,
+                    pushDistributors = listOf(
+                        PushDistributorInfo(packageName = "io.heckel.ntfy", label = "ntfy"),
+                    ),
+                    onEnableUnifiedPush = { pkg ->
+                        enabledDistributor = pkg
+                        pushEnabled.value = true
+                        pushMode.value = UnifiedPushManager.MODE_UNIFIED_PUSH
+                        pushDistributor.value = pkg
+                        pushEndpoint.value = "https://ntfy.sh/up-secret-token"
+                    },
+                    onSaveDirectNtfyUrl = { url ->
+                        savedNtfyUrl = url
+                        pushEnabled.value = true
+                        pushMode.value = UnifiedPushManager.MODE_NTFY
+                        pushDistributor.value = ""
+                        pushEndpoint.value = url
+                    },
+                    onDisableOfflinePush = {
+                        disableCount++
+                        pushEnabled.value = false
+                        pushDistributor.value = ""
+                        pushEndpoint.value = ""
+                    },
+                    onSendTestPush = { testPushCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Scroll to Offline Push section and select installed UnifiedPush distributor.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("ntfy"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ntfy").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("io.heckel.ntfy", enabledDistributor)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("https://ntfy.sh/up-secret-token"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("https://ntfy.sh/up-secret-token").assertIsDisplayed()
+
+        // Test push and disable actions work when endpoint is active.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("发送测试推送"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("发送测试推送").performClick()
+        assertEquals(1, testPushCount)
+
+        composeRule.onNodeWithText("关闭离线推送").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, disableCount)
+
+        // Switch to direct ntfy topic URL mode and validate https:// gating + save.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("ntfy 主题 URL"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ntfy 主题 URL").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存并启用"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存并启用").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextInput("https://ntfy.sh/my-private-topic-99")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存并启用").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://ntfy.sh/my-private-topic-99", savedNtfyUrl)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("已启用 · ntfy 直连"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已启用 · ntfy 直连").assertIsDisplayed()
+    }
+
+    @Test
+    fun workspaceSheetHidesOpenInNvimButtonWhenNoNvimConnected() {
+        val wc = WorkspaceContextUi(
+            cwd = "/repo/sidekick.nvim",
+            gitBranch = "main",
+            nvimConnected = false,
+            nvimFile = "",
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkspaceContextSheet(
+                    workspaceContext = wc,
+                    loading = false,
+                    initialTab = "nvim",
+                    onRefresh = {},
+                    onDismiss = {},
+                    onAttachDiffSummary = {},
+                    onInsertNvimSnippet = {},
+                    onOpenInNvim = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("当前工作区未检测到运行中的 Neovim 实例").assertIsDisplayed()
+        composeRule.onNodeWithText("在 Neovim 打开当前会话").assertDoesNotExist()
     }
 
 }

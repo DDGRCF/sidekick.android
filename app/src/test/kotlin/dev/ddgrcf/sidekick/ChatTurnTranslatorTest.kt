@@ -632,4 +632,30 @@ class PulseAndCurrentActionTest {
         assertEquals("84k → 18k · 关键状态已保留", sys.detail)
         assertEquals(listOf("压缩后继续回复"), secondAsst.textBlocks)
     }
+
+    @Test
+    fun foldsAdjacentDuplicateUserMessagesFromCrashRestartButKeepsIntentionalRepeats() {
+        val partsByKey = mapOf(
+            "u" to listOf(UiPart.Text("帮我修一下这个 bug")),
+            "u_again" to listOf(UiPart.Text("帮我修一下这个 bug")),
+        )
+        // Two adjacent identical user rows within 2s (e.g. crash/restart seq shift) -> folded.
+        val duplicated = listOf(
+            MessageEntity("b1", "c1", 10, "ROLE_USER", "u", 10_000L, null),
+            MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", 11_500L, null),
+        )
+        val folded = groupMessagesIntoChatTurns(duplicated) { partsByKey[it].orEmpty() }
+        assertEquals(1, folded.size)
+        val merged = folded.single() as ChatTurn.User
+        assertEquals(10L, merged.seq)
+        assertEquals(11L, merged.lastSeq)
+
+        // Two intentional identical prompts sent 20 seconds apart -> preserved.
+        val separate = listOf(
+            MessageEntity("b1", "c1", 10, "ROLE_USER", "u", 10_000L, null),
+            MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", 30_000L, null),
+        )
+        val preserved = groupMessagesIntoChatTurns(separate) { partsByKey[it].orEmpty() }
+        assertEquals(2, preserved.size)
+    }
 }

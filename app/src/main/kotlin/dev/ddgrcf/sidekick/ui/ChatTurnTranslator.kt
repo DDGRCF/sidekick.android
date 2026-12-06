@@ -167,6 +167,7 @@ fun groupMessagesIntoChatTurns(
     decodeParts: (String) -> List<UiPart>,
 ): List<ChatTurn> {
     val turns = mutableListOf<ChatTurn>()
+    var lastUserCreatedMs = 0L
 
     var pendingStartSeq: Long? = null
     var pendingLastSeq: Long = 0L
@@ -370,6 +371,24 @@ fun groupMessagesIntoChatTurns(
                 continue
             }
             flushAssistant()
+            val prevTurn = turns.lastOrNull() as? ChatTurn.User
+            val sameAsPrevUser = prevTurn != null &&
+                prevTurn.textParts.map { it.text.trim() } == cleanedTexts.map { it.text.trim() } &&
+                prevTurn.mediaParts == media
+            val nearDuplicateWindow = prevTurn != null && (
+                lastUserCreatedMs <= 0L ||
+                    msg.createdMs <= 0L ||
+                    kotlin.math.abs(msg.createdMs - lastUserCreatedMs) <= 5_000L
+                )
+            if (sameAsPrevUser && nearDuplicateWindow) {
+                ChatTrace.w(
+                    "turn.user",
+                    "fold adjacent duplicate user turn seq=${msg.seq} into ${prevTurn!!.key}",
+                )
+                turns[turns.lastIndex] = prevTurn.copy(lastSeq = maxOf(prevTurn.lastSeq, msg.seq))
+                if (msg.createdMs > 0L) lastUserCreatedMs = msg.createdMs
+                continue
+            }
             ChatTrace.d(
                 "turn.user",
                 "user turn key=user-${msg.seq} seq=${msg.seq} texts=${cleanedTexts.size} media=${media.size}",
@@ -380,6 +399,7 @@ fun groupMessagesIntoChatTurns(
                 textParts = cleanedTexts,
                 mediaParts = media,
             )
+            lastUserCreatedMs = msg.createdMs
             continue
         }
 

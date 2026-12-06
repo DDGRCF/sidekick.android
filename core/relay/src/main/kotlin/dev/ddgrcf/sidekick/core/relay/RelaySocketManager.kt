@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,6 +56,14 @@ data class PeerFrameEvent(
 )
 
 class PinMismatchException(val bridgeId: String) : SecurityException("设备密钥已变更 (bridge=$bridgeId)")
+
+/**
+ * Raised when an in-flight Noise handshake or RPC is interrupted by a transient
+ * tunnel reconnect (e.g. waking from screen-off / background). Distinct from
+ * [kotlinx.coroutines.CancellationException] so callers never surface raw
+ * "Job was cancelled" messages and can retry once the tunnel reconnects.
+ */
+class RelayTransientDisconnectException(message: String = "连接已断开，正在重连") : IllegalStateException(message)
 
 class RelaySocketManager(
     private val client: OkHttpClient,
@@ -221,9 +230,10 @@ class RelaySocketManager(
         pongWaiter.getAndSet(null)?.cancel()
         noiseSessions.values.forEach { it.close() }
         noiseSessions.clear()
-        pendingHandshakes.values.forEach { it.cancel() }
+        val disconnectErr = RelayTransientDisconnectException("连接已断开，正在重连")
+        pendingHandshakes.values.forEach { it.completeExceptionally(disconnectErr) }
         pendingHandshakes.clear()
-        rpcs.values.forEach { it.failAll(IllegalStateException("disconnected")) }
+        rpcs.values.forEach { it.failAll(disconnectErr) }
         rpcs.clear()
     }
 
@@ -439,7 +449,9 @@ class RelaySocketManager(
         val kp = secretStore.ensureNoiseKeyPair()
         val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
         val (sess, ready) = lock.withLock {
-            pendingHandshakes.remove(bridgeId)?.cancel()
+            pendingHandshakes.remove(bridgeId)?.completeExceptionally(
+                RelayTransientDisconnectException("重新配对，已重置旧握手"),
+            )
             noiseSessions.remove(bridgeId)?.close()
             if (!expectedBridgePubB64.isNullOrBlank()) {
                 expectedBridgePub[bridgeId] = Base64.getDecoder().decode(expectedBridgePubB64.trim())
@@ -466,54 +478,82 @@ class RelaySocketManager(
         }
     }
 
+    private suspend fun awaitConnectedIfLoopActive(timeoutMs: Long = 8_000L): Boolean {
+        if (activeSocket != null && _connectionState.value == ConnectionState.CONNECTED) return true
+        if (loopJob?.isActive != true) return false
+        reconnectNow(resetActiveSocket = false)
+        val ok = withTimeoutOrNull(timeoutMs) {
+            _connectionState.first { it == ConnectionState.CONNECTED && activeSocket != null }
+        } != null
+        return ok && activeSocket != null
+    }
+
     suspend fun ensureSession(bridgeId: String) {
         val existing = noiseSessions[bridgeId]
         if (existing != null && existing.isReady && !pendingHandshakes.containsKey(bridgeId)) return
 
-        val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
-        var initiatedSess: NoiseSession? = null
-        val ready = lock.withLock {
-            val cur = noiseSessions[bridgeId]
-            if (cur != null && cur.isReady && !pendingHandshakes.containsKey(bridgeId)) {
-                return
+        var attempt = 0
+        while (true) {
+            if (activeSocket == null && loopJob?.isActive == true) {
+                if (!awaitConnectedIfLoopActive()) {
+                    throw RelayTransientDisconnectException("连接正在恢复，请稍候重试")
+                }
             }
-            pendingHandshakes[bridgeId]?.let { return@withLock it }
 
-            if (activeSocket == null) {
-                error("relay websocket offline")
+            val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
+            var initiatedSess: NoiseSession? = null
+            val ready = lock.withLock {
+                val cur = noiseSessions[bridgeId]
+                if (cur != null && cur.isReady && !pendingHandshakes.containsKey(bridgeId)) {
+                    return
+                }
+                pendingHandshakes[bridgeId]?.let { return@withLock it }
+
+                if (activeSocket == null) {
+                    error("relay websocket offline")
+                }
+                val pinned = secretStore.getPeerPin(bridgeId)
+                    ?: throw IllegalStateException("Bridge $bridgeId is not paired yet")
+                expectedBridgePub[bridgeId] = pinned
+                val kp = secretStore.ensureNoiseKeyPair()
+                val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
+                val createdReady = CompletableDeferred<Unit>()
+                noiseSessions[bridgeId] = sess
+                pendingHandshakes[bridgeId] = createdReady
+                try {
+                    val (m1, _) = sess.writeHandshake()
+                    sendBinary(bridgeId, m1)
+                } catch (t: Throwable) {
+                    pendingHandshakes.remove(bridgeId, createdReady)
+                    if (noiseSessions.remove(bridgeId, sess)) {
+                        sess.close()
+                    }
+                    throw t
+                }
+                initiatedSess = sess
+                createdReady
             }
-            val pinned = secretStore.getPeerPin(bridgeId)
-                ?: throw IllegalStateException("Bridge $bridgeId is not paired yet")
-            expectedBridgePub[bridgeId] = pinned
-            val kp = secretStore.ensureNoiseKeyPair()
-            val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
-            val createdReady = CompletableDeferred<Unit>()
-            noiseSessions[bridgeId] = sess
-            pendingHandshakes[bridgeId] = createdReady
+
             try {
-                val (m1, _) = sess.writeHandshake()
-                sendBinary(bridgeId, m1)
+                withTimeout(15_000L) { ready.await() }
+                return
             } catch (t: Throwable) {
-                pendingHandshakes.remove(bridgeId, createdReady)
-                if (noiseSessions.remove(bridgeId, sess)) {
-                    sess.close()
+                if (initiatedSess != null) {
+                    pendingHandshakes.remove(bridgeId, ready)
+                    if (noiseSessions.remove(bridgeId, initiatedSess)) {
+                        initiatedSess.close()
+                    }
+                }
+                // A single silent retry absorbs the common wake-from-background race where the
+                // stale socket dies mid-handshake right as the user re-enters a session screen.
+                if (attempt == 0 && t is RelayTransientDisconnectException && loopJob?.isActive == true) {
+                    attempt++
+                    if (awaitConnectedIfLoopActive()) {
+                        continue
+                    }
                 }
                 throw t
             }
-            initiatedSess = sess
-            createdReady
-        }
-
-        try {
-            withTimeout(15_000L) { ready.await() }
-        } catch (t: Throwable) {
-            if (initiatedSess != null) {
-                pendingHandshakes.remove(bridgeId, ready)
-                if (noiseSessions.remove(bridgeId, initiatedSess)) {
-                    initiatedSess.close()
-                }
-            }
-            throw t
         }
     }
 

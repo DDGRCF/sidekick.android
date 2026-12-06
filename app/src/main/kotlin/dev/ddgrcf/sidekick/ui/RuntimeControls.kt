@@ -2506,13 +2506,14 @@ private fun NvimContextContent(
         val hasSnippetActions = workspaceContext.nvimFile.isNotBlank() ||
             workspaceContext.diagnostics.isNotEmpty() ||
             workspaceContext.changedFiles.isNotEmpty()
-        val hasActions = onOpenInNvim != null || hasSnippetActions
+        val showOpenInNvim = workspaceContext.nvimConnected && onOpenInNvim != null
+        val hasActions = showOpenInNvim || hasSnippetActions
         if (hasActions) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (onOpenInNvim != null) {
+                if (showOpenInNvim) {
                     WorkspaceActionButton(
                         icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         label = "在 Neovim 打开当前会话",

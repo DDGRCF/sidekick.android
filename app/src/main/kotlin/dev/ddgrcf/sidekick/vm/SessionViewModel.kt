@@ -1,38 +1,17 @@
 package dev.ddgrcf.sidekick.vm
 
-import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
-import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
-import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
-import dev.ddgrcf.sidekick.core.relay.AuthResult
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
-import dev.ddgrcf.sidekick.core.relay.QrPairingPayload
-import dev.ddgrcf.sidekick.core.relay.RelayApi
-import dev.ddgrcf.sidekick.core.relay.RelayDevice
-import dev.ddgrcf.sidekick.core.relay.RelayHttpException
-import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
-import dev.ddgrcf.sidekick.core.relay.TokenManager
-import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
-import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
-import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.data.AiRefreshMode
-import dev.ddgrcf.sidekick.data.BriefingStreamState
-import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
-import dev.ddgrcf.sidekick.data.ModelTransferState
-import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
-import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
-import dev.ddgrcf.sidekick.data.toFallbackActivity
-import dev.ddgrcf.sidekick.service.AgentEventNotifier
-import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.SessionAttachmentEntry
 import dev.ddgrcf.sidekick.ui.ToolVisuals
@@ -41,24 +20,14 @@ import dev.ddgrcf.sidekick.ui.groupMessagesIntoChatTurns
 import dev.ddgrcf.sidekick.ui.hasNonQuestionToolCall
 import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.proto.v1.Backend
-import dev.ddgrcf.sidekick.proto.v1.ContextUsage
-import dev.ddgrcf.sidekick.proto.v1.DirEntry
-import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
-import dev.ddgrcf.sidekick.proto.v1.QuotaInfo
 import dev.ddgrcf.sidekick.proto.v1.ReadFileResponse
 import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswer
-import dev.ddgrcf.sidekick.proto.v1.RuntimeMode
-import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
-import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
 import dev.ddgrcf.sidekick.proto.v1.Session
-import dev.ddgrcf.sidekick.proto.v1.SessionConfig
 import dev.ddgrcf.sidekick.proto.v1.SlashCommandSource
 import dev.ddgrcf.sidekick.proto.v1.Stream
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
-import dev.ddgrcf.sidekick.proto.v1.Workspace
-import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,7 +45,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -84,1532 +52,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
-
-enum class TranscriptLoadState {
-    LOADING_CACHE,
-    CONNECTING,
-    SYNCING,
-    READY,
-}
-
-@Serializable
-data class QuotedMessage(
-    val author: String,
-    val excerpt: String,
-)
-
-data class BtwTurnUi(
-    val id: String,
-    val question: String,
-    val quoteAuthor: String = "",
-    val quoteExcerpt: String = "",
-    val answer: String = "",
-    val model: String = "",
-    val isLoading: Boolean = false,
-    val error: String? = null,
-)
-
-data class BtwSheetState(
-    val visible: Boolean = false,
-    val pendingQuote: QuotedMessage? = null,
-    val turns: List<BtwTurnUi> = emptyList(),
-) {
-    val isBusy: Boolean get() = turns.any { it.isLoading }
-}
-
-data class StreamingMessageState(
-    val active: Boolean = false,
-    val text: String = "",
-    val thinking: String = "",
-    val status: String = "",
-    val model: String? = null,
-)
-
-data class InteractiveDialogOptionUi(
-    val label: String,
-    val description: String = "",
-    val selected: Boolean = false,
-    val current: Boolean = false,
-)
-
-data class InteractiveDialogState(
-    val open: Boolean = false,
-    val kind: String = "select",
-    val title: String = "",
-    val subtitle: String = "",
-    val query: String = "",
-    val options: List<InteractiveDialogOptionUi> = emptyList(),
-    val selectedIndex: Int = 0,
-    val hint: String = "",
-    val searchable: Boolean = false,
-)
-
-data class ModelOptionUi(
-    val id: String,
-    val provider: String = "",
-    val name: String = "",
-    val reasoning: Boolean = true,
-    val thinkingLevels: List<String> = emptyList(),
-    val current: Boolean = false,
-)
-
-enum class RuntimeModeUi(val label: String, val description: String) {
-    UNSPECIFIED("默认", ""),
-    APPROVAL_REQUIRED("受控审批", "修改与命令执行前弹窗确认"),
-    AUTO_ACCEPT_EDITS("自动接受编辑", "自动允许读写编辑，高危命令仍需确认"),
-    AUTO("智能自动", "常规操作自动放行，敏感动作确认"),
-    FULL_ACCESS("完全访问", "全部工具与命令免确认执行"),
-}
-
-data class ContextUsageUi(
-    val usedTokens: Long = 0L,
-    val maxTokens: Long = 0L,
-    val percent: Int = -1,
-    val inputTokens: Long = 0L,
-    val outputTokens: Long = 0L,
-    val cacheReadTokens: Long = 0L,
-    val cacheWriteTokens: Long = 0L,
-    val costUsd: Double = 0.0,
-    val hasCost: Boolean = false,
-)
-
-data class QuotaWindowUi(
-    val label: String = "",
-    val usedPercent: Int = 0,
-    val windowMinutes: Long = 0L,
-    val resetsAtUnixSec: Long = 0L,
-) {
-    val remainingPercent: Int get() = (100 - usedPercent).coerceIn(0, 100)
-}
-
-data class QuotaInfoUi(
-    val plan: String = "",
-    val windows: List<QuotaWindowUi> = emptyList(),
-    val summary: String = "",
-    val updatedUnixMs: Long = 0L,
-)
-
-data class SessionConfigUi(
-    val sessionId: String = "",
-    val model: String = "",
-    val thinkingLevel: String = "",
-    val runtimeMode: RuntimeModeUi = RuntimeModeUi.APPROVAL_REQUIRED,
-    val availableModels: List<ModelOptionUi> = emptyList(),
-    val availableThinkingLevels: List<String> = emptyList(),
-    val supportedRuntimeModes: List<RuntimeModeUi> = emptyList(),
-    val supportsMidTurnConfig: Boolean = false,
-    val supportsSteer: Boolean = false,
-    val supportsInterrupt: Boolean = true,
-    val isRunning: Boolean = false,
-    val contextUsage: ContextUsageUi? = null,
-    val quota: QuotaInfoUi? = null,
-)
-
-enum class RuntimeRequestKindUi {
-    APPROVAL,
-    USER_INPUT,
-}
-
-data class RuntimeRequestOptionUi(
-    val id: String,
-    val label: String,
-    val description: String = "",
-    val preview: String = "",
-)
-
-data class RuntimeQuestionUi(
-    val id: String,
-    val header: String = "",
-    val question: String = "",
-    val options: List<RuntimeRequestOptionUi> = emptyList(),
-    val multiSelect: Boolean = false,
-    val allowCustomAnswer: Boolean = true,
-)
-
-data class ChangedFileUi(
-    val path: String,
-    val status: String,
-    val added: Int = 0,
-    val removed: Int = 0,
-)
-
-data class DiagnosticItemUi(
-    val file: String,
-    val line: Int,
-    val col: Int,
-    val severity: String,
-    val message: String,
-    val source: String = "",
-)
-
-data class WorkspaceContextUi(
-    val cwd: String = "",
-    val gitBranch: String = "",
-    val changedFiles: List<ChangedFileUi> = emptyList(),
-    val gitDiff: String = "",
-    val nvimConnected: Boolean = false,
-    val nvimServer: String = "",
-    val nvimFile: String = "",
-    val nvimLine: Int = 0,
-    val diagnostics: List<DiagnosticItemUi> = emptyList(),
-    val openBuffers: List<String> = emptyList(),
-)
-
-data class RuntimeRequestUi(
-    val requestId: String,
-    val kind: RuntimeRequestKindUi,
-    val title: String = "",
-    val detail: String = "",
-    val toolName: String = "",
-    val approvalOptions: List<RuntimeRequestOptionUi> = emptyList(),
-    val questions: List<RuntimeQuestionUi> = emptyList(),
-    val dismissible: Boolean = true,
-)
-
-data class RuntimeAnswerInput(
-    val questionId: String,
-    val selectedValues: List<String> = emptyList(),
-    val customText: String = "",
-)
-
-private fun RuntimeMode.toUi(): RuntimeModeUi = when (this) {
-    RuntimeMode.RUNTIME_MODE_APPROVAL_REQUIRED -> RuntimeModeUi.APPROVAL_REQUIRED
-    RuntimeMode.RUNTIME_MODE_AUTO_ACCEPT_EDITS -> RuntimeModeUi.AUTO_ACCEPT_EDITS
-    RuntimeMode.RUNTIME_MODE_AUTO -> RuntimeModeUi.AUTO
-    RuntimeMode.RUNTIME_MODE_FULL_ACCESS -> RuntimeModeUi.FULL_ACCESS
-    else -> RuntimeModeUi.UNSPECIFIED
-}
-
-private fun RuntimeModeUi.toProto(): RuntimeMode = when (this) {
-    RuntimeModeUi.APPROVAL_REQUIRED -> RuntimeMode.RUNTIME_MODE_APPROVAL_REQUIRED
-    RuntimeModeUi.AUTO_ACCEPT_EDITS -> RuntimeMode.RUNTIME_MODE_AUTO_ACCEPT_EDITS
-    RuntimeModeUi.AUTO -> RuntimeMode.RUNTIME_MODE_AUTO
-    RuntimeModeUi.FULL_ACCESS -> RuntimeMode.RUNTIME_MODE_FULL_ACCESS
-    RuntimeModeUi.UNSPECIFIED -> RuntimeMode.RUNTIME_MODE_UNSPECIFIED
-}
-
-private fun ContextUsage.toUi(): ContextUsageUi = ContextUsageUi(
-    usedTokens = used_tokens,
-    maxTokens = max_tokens,
-    percent = percent,
-    inputTokens = input_tokens,
-    outputTokens = output_tokens,
-    cacheReadTokens = cache_read_tokens,
-    cacheWriteTokens = cache_write_tokens,
-    costUsd = cost_usd,
-    hasCost = has_cost,
-)
-
-internal fun QuotaInfo.toUi(): QuotaInfoUi = QuotaInfoUi(
-    plan = plan,
-    windows = windows.map {
-        QuotaWindowUi(
-            label = it.label,
-            usedPercent = it.used_percent,
-            windowMinutes = it.window_minutes,
-            resetsAtUnixSec = it.resets_at_unix_sec,
-        )
-    },
-    summary = summary,
-    updatedUnixMs = updated_unix_ms,
-)
-
-private fun SessionConfig.toUi(): SessionConfigUi = SessionConfigUi(
-    sessionId = session_id,
-    model = model,
-    thinkingLevel = thinking_level,
-    runtimeMode = runtime_mode.toUi(),
-    availableModels = available_models.map {
-        ModelOptionUi(
-            id = it.id,
-            provider = it.provider,
-            name = it.name,
-            reasoning = it.reasoning,
-            thinkingLevels = it.thinking_levels,
-            current = it.current,
-        )
-    },
-    availableThinkingLevels = available_thinking_levels,
-    supportedRuntimeModes = supported_runtime_modes.map { it.toUi() }.filter { it != RuntimeModeUi.UNSPECIFIED },
-    supportsMidTurnConfig = supports_mid_turn_config,
-    supportsSteer = supports_steer,
-    supportsInterrupt = supports_interrupt,
-    isRunning = is_running,
-    contextUsage = context_usage?.toUi(),
-    quota = quota?.toUi(),
-)
-
-private fun RuntimeRequest.toUi(): RuntimeRequestUi = RuntimeRequestUi(
-    requestId = request_id,
-    kind = if (kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT) {
-        RuntimeRequestKindUi.USER_INPUT
-    } else {
-        RuntimeRequestKindUi.APPROVAL
-    },
-    title = title,
-    detail = detail,
-    toolName = tool_name,
-    approvalOptions = approval_options.map {
-        RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
-    },
-    questions = questions.map { q ->
-        RuntimeQuestionUi(
-            id = q.id,
-            header = q.header_,
-            question = q.question,
-            options = q.options.map {
-                RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
-            },
-            multiSelect = q.multi_select,
-            allowCustomAnswer = q.allow_custom_answer,
-        )
-    },
-    dismissible = dismissible,
-)
-
-data class OptimisticUserMessage(
-    val id: String,
-    val text: String,
-    val afterSeq: Long,
-    val createdMs: Long = System.currentTimeMillis(),
-)
-
-data class WorkspaceFileSuggestion(
-    val relPath: String,
-    val isDir: Boolean = false,
-    val sizeBytes: Long = 0L,
-)
-
-/**
- * One node of the workspace directory tree. Directories load their children lazily: [loaded] only
- * turns true after a `list_dir` round trip, so an unexpanded subtree costs nothing.
- */
-data class WorkspaceTreeNode(
-    val name: String,
-    val relPath: String,
-    val isDir: Boolean,
-    val sizeBytes: Long = 0L,
-    val depth: Int = 0,
-    val expanded: Boolean = false,
-    val loading: Boolean = false,
-    val loaded: Boolean = false,
-    val error: String? = null,
-    val truncated: Boolean = false,
-    val children: List<WorkspaceTreeNode> = emptyList(),
-)
-
-/** State of the workspace panel's read-only file tree ([loading] / [error] describe the root). */
-data class WorkspaceFileBrowserUi(
-    val rootCwd: String = "",
-    val root: WorkspaceTreeNode? = null,
-    val loading: Boolean = false,
-    val error: String? = null,
-    val loaded: Boolean = false,
-)
-
-/** Builds the tree node for one `list_dir` entry; children start collapsed and unloaded. */
-private fun DirEntry.toTreeNode(parentRelPath: String, depth: Int) = WorkspaceTreeNode(
-    name = name,
-    relPath = if (parentRelPath.isBlank()) name else "$parentRelPath/$name",
-    isDir = is_dir,
-    sizeBytes = size_bytes,
-    depth = depth,
-)
-
-/** Finds a node by its workspace-relative path; `""` is the root. */
-private fun findTreeNode(node: WorkspaceTreeNode?, relPath: String): WorkspaceTreeNode? {
-    if (node == null) return null
-    if (node.relPath == relPath) return node
-    for (child in node.children) {
-        findTreeNode(child, relPath)?.let { return it }
-    }
-    return null
-}
-
-/**
- * Copies only the path down to [relPath] and applies [transform] there; every untouched subtree
- * keeps its identity, so expanding one directory does not recompose the whole tree.
- * Returns `null` when the path is not in the tree.
- */
-private fun updateTreeNode(
-    node: WorkspaceTreeNode,
-    relPath: String,
-    transform: (WorkspaceTreeNode) -> WorkspaceTreeNode,
-): WorkspaceTreeNode? {
-    if (node.relPath == relPath) return transform(node)
-    if (node.children.isEmpty()) return null
-    var changed = false
-    val children = node.children.map { child ->
-        val updated = updateTreeNode(child, relPath, transform)
-        if (updated == null) {
-            child
-        } else {
-            changed = true
-            updated
-        }
-    }
-    return if (changed) node.copy(children = children) else null
-}
-
-/** State of the full-screen read-only file viewer, including paging over `Frame.read_file_resp`. */
-data class WorkspaceFileViewerUi(
-    val visible: Boolean = false,
-    val relPath: String = "",
-    val totalSize: Long = 0L,
-    val data: ByteArray = ByteArray(0),
-    val nextOffset: Long = 0L,
-    val eof: Boolean = true,
-    val isBinary: Boolean = false,
-    val truncated: Boolean = false,
-    val loading: Boolean = false,
-    val loadingMore: Boolean = false,
-    val error: String? = null,
-)
-
-private const val IMAGE_PREVIEW_CHUNK_BYTES = 1024 * 1024
-private const val MAX_PREVIEW_BYTES = 2 * 1024 * 1024
-
-private val imagePreviewExtensions = setOf("png", "jpg", "jpeg", "webp", "gif")
-
-/** Images are decoded from the whole file, so they are pulled in full instead of paged. */
-fun isImageRelPath(relPath: String): Boolean =
-    relPath.substringAfterLast('.', "").lowercase() in imagePreviewExtensions
-
-enum class SlashCommandSourceUi(val tag: String) {
-    BUILTIN("内置"),
-    SKILL("Skill"),
-    PROJECT("项目"),
-    USER("全局"),
-    PLUGIN("插件"),
-}
-
-data class SlashCommandSuggestion(
-    val name: String,
-    val description: String = "",
-    val argsHint: String = "",
-    val source: SlashCommandSourceUi = SlashCommandSourceUi.BUILTIN,
-)
-
-fun coreBuiltinSlashCommands(tool: String): List<SlashCommandSuggestion> {
-    fun b(name: String, desc: String, args: String = "") = SlashCommandSuggestion(
-        name = name,
-        description = desc,
-        argsHint = args,
-        source = SlashCommandSourceUi.BUILTIN,
-    )
-    return when (tool.lowercase().trim()) {
-        "claude" -> listOf(
-            b("compact", "压缩会话上下文（可选重点说明）", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("clear", "清空当前对话上下文"),
-            b("model", "切换当前对话模型"),
-            b("context", "查看上下文窗口占用情况"),
-            b("diff", "查看当前工作区变更"),
-            b("review", "代码变更审查", "[target]"),
-        )
-        "codex" -> listOf(
-            b("compact", "压缩会话上下文摘要", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "切换模型或推理强度"),
-            b("diff", "查看工作区 Git diff"),
-            b("approvals", "调整审批与权限策略"),
-            b("status", "显示当前会话状态"),
-            b("review", "发起代码审查", "[target]"),
-        )
-        "pi" -> listOf(
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "打开模型选择弹窗"),
-            b("thinking", "调整思考强度"),
-            b("settings", "打开 Pi 会话设置"),
-            b("compact", "压缩上下文并保留关键状态", "[focus]"),
-            b("clear", "开启新会话 / 清空上下文"),
-            b("tree", "浏览对话分支树"),
-            b("reload", "重载扩展与技能配置"),
-        )
-        "omp" -> listOf(
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "打开模型选择弹窗"),
-            b("thinking", "调整思考强度"),
-            b("compact", "压缩上下文并保留关键状态", "[focus]"),
-            b("clear", "开启新会话 / 清空上下文"),
-            b("tree", "浏览对话分支树"),
-            b("status", "查看会话状态"),
-        )
-        "grok" -> listOf(
-            b("compact", "压缩对话历史释放上下文", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("context", "查看上下文窗口与会话统计"),
-            b("model", "切换当前对话模型"),
-            b("always-approve", "切换自动审批模式", "[on|off]"),
-            b("session-info", "查看会话详情"),
-            b("goal", "设置或查看自主目标", "[objective]"),
-            b("help", "显示内置命令帮助"),
-        )
-        else -> listOf(
-            b("model", "切换当前对话模型"),
-            b("compact", "压缩上下文摘要", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("clear", "清空当前会话上下文"),
-            b("status", "查看会话状态"),
-            b("help", "显示内置命令帮助"),
-        )
-    }
-}
-
-sealed interface AuthNavEvent {
-    data object Idle : AuthNavEvent
-    data object LoggedIn : AuthNavEvent
-    data class RequireTotp(val mfaTicket: String, val totpEnrolled: Boolean) : AuthNavEvent
-}
-
-enum class MediaKind(val label: String) {
-    IMAGE("图片"),
-    VIDEO("视频"),
-    AUDIO("音频"),
-    FILE("文件"),
-}
-
-data class PendingAttachment(
-    val id: String,
-    val uri: String,
-    val name: String,
-    val mimeType: String,
-    val sizeBytes: Long,
-    val kind: MediaKind,
-    val durationMs: Long = 0L,
-    // Set once this attachment has been uploaded to the bridge workspace.
-    // Server-side attachment paths are content-addressed (sha256), so a cached
-    // rel path stays valid across retries and re-uploading is never needed.
-    val uploadedRelPath: String? = null,
-) {
-    val usesBlobTier: Boolean get() = sizeBytes > 2L * 1024 * 1024
-}
-
-@HiltViewModel
-class AuthViewModel @Inject constructor(
-    private val api: RelayApi,
-    private val secretStore: SecretStore,
-    private val tokenManager: TokenManager,
-) : ViewModel() {
-    val isLoggedIn: StateFlow<Boolean?> = secretStore.prefs
-        .map { it.refreshToken.isNotBlank() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val themeMode: StateFlow<String> = secretStore.prefs
-        .map { it.themeMode }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "system")
-
-    private val _relayUrl = MutableStateFlow("https://relay.example.com")
-    val relayUrl: StateFlow<String> = _relayUrl.asStateFlow()
-
-    private val _loading = MutableStateFlow(false)
-    val loading: StateFlow<Boolean> = _loading.asStateFlow()
-
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
-
-    private val _navEvent = MutableStateFlow<AuthNavEvent>(AuthNavEvent.Idle)
-    val navEvent: StateFlow<AuthNavEvent> = _navEvent.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            val saved = secretStore.current().relayUrl
-            if (saved.isNotBlank()) _relayUrl.value = saved
-            tokenManager.logoutEvents.collect {
-                _navEvent.value = AuthNavEvent.Idle
-            }
-        }
-    }
-
-    fun setRelayUrl(url: String) {
-        _relayUrl.value = url
-    }
-
-    fun buildGitHubStartUrl(): String {
-        val base = RelayApi.normalizeHttp(_relayUrl.value)
-        viewModelScope.launch { secretStore.updateRelayUrl(base) }
-        return "$base/auth/github/start?redirect_uri=sidekick://auth/callback"
-    }
-
-    fun handleOAuthCallback(code: String) {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            runCatching {
-                val base = secretStore.current().relayUrl.ifBlank { RelayApi.normalizeHttp(_relayUrl.value) }
-                switchRelayIfNeeded(base)
-                secretStore.updateRelayUrl(base)
-                when (val res = api.exchangeAuthCode(base, code)) {
-                    is AuthResult.Authenticated -> {
-                        completeAuthenticatedSession(base, res.tokens)
-                    }
-                    is AuthResult.MfaRequired -> {
-                        _navEvent.value = AuthNavEvent.RequireTotp(res.mfaTicket, res.totpEnrolled)
-                    }
-                }
-            }.onFailure { e ->
-                _error.value = e.message ?: "登录失败"
-            }
-            _loading.value = false
-        }
-    }
-
-    fun loginDev() {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            runCatching {
-                val base = RelayApi.normalizeHttp(_relayUrl.value)
-                switchRelayIfNeeded(base)
-                secretStore.updateRelayUrl(base)
-                val tok = api.devLogin(base)
-                completeAuthenticatedSession(base, tok)
-            }.onFailure { e ->
-                _error.value = e.message ?: "本地开发登录失败"
-            }
-            _loading.value = false
-        }
-    }
-
-    fun verifyTotp(mfaTicket: String, code: String) {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            runCatching {
-                val base = secretStore.current().relayUrl
-                val tok = api.verifyTotp(base, mfaTicket, code.trim())
-                completeAuthenticatedSession(base, tok)
-            }.onFailure { e ->
-                _error.value = e.message ?: "验证码错误"
-            }
-            _loading.value = false
-        }
-    }
-
-    private suspend fun switchRelayIfNeeded(newBase: String) {
-        val prev = secretStore.current().relayUrl
-        if (prev.isNotBlank() && prev != newBase) {
-            secretStore.clearAuth()
-        }
-    }
-
-    private suspend fun completeAuthenticatedSession(base: String, tok: dev.ddgrcf.sidekick.core.relay.TokenPair) {
-        secretStore.updateTokens(
-            tok.access_token,
-            tok.expires_at_ms,
-            tok.refresh_token,
-            tok.user_id,
-            tok.device_id,
-        )
-        ensurePhoneDeviceRegistered(base, tok.access_token)
-        _navEvent.value = AuthNavEvent.LoggedIn
-    }
-
-    fun consumeNavEvent() {
-        _navEvent.value = AuthNavEvent.Idle
-    }
-
-    fun setThemeMode(mode: String) {
-        viewModelScope.launch {
-            secretStore.updateThemeMode(mode)
-        }
-    }
-
-    private suspend fun ensurePhoneDeviceRegistered(base: String, accessToken: String) {
-        val prefs = secretStore.current()
-        if (prefs.deviceId.isNotBlank()) return
-        val kp = secretStore.ensureNoiseKeyPair()
-        val pubB64 = java.util.Base64.getEncoder().encodeToString(kp.publicKey)
-        val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
-        val reg = api.registerDevice(base, accessToken, model, pubB64)
-        secretStore.updateTokens(reg.access_token, reg.expires_at_ms, reg.refresh_token, deviceId = reg.device_id)
-    }
-}
-
-@HiltViewModel
-class HomeViewModel @Inject constructor(
-    private val api: RelayApi,
-    private val tokenManager: TokenManager,
-    private val socketManager: RelaySocketManager,
-    private val secretStore: SecretStore,
-    private val db: SidekickDatabase,
-    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-) : ViewModel() {
-    val connectionState: StateFlow<ConnectionState> = socketManager.connectionState
-
-    val pairedBridgeIds: StateFlow<Set<String>> = secretStore.prefs
-        .map { it.peerPins.keys }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
-
-    private val _bridges = MutableStateFlow<List<RelayDevice>>(emptyList())
-    val bridges: StateFlow<List<RelayDevice>> = _bridges.asStateFlow()
-
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
-
-    private val _pullRefreshing = MutableStateFlow(false)
-    val pullRefreshing: StateFlow<Boolean> = _pullRefreshing.asStateFlow()
-
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
-
-    @Volatile
-    private var lastRefreshOkMs: Long = 0L
-
-    init {
-        viewModelScope.launch {
-            socketManager.bridges.collect { list ->
-                if (list.isNotEmpty()) {
-                    _bridges.value = list
-                    secretStore.cacheBridgeNames(list.associate { it.id to it.name })
-                }
-            }
-        }
-        viewModelScope.launch {
-            socketManager.pinMismatches.collect { bid ->
-                _error.value = "设备 $bid 密钥已变更，已拒绝连接（防 MITM）"
-            }
-        }
-        refresh(userInitiated = false)
-    }
-
-    fun refresh(userInitiated: Boolean = false) {
-        if (!userInitiated && _bridges.value.isNotEmpty() &&
-            (_refreshing.value || System.currentTimeMillis() - lastRefreshOkMs < 1_500L)
-        ) {
-            return
-        }
-        viewModelScope.launch {
-            _refreshing.value = true
-            if (userInitiated) _pullRefreshing.value = true
-            _error.value = null
-            runCatching {
-                val devs = tokenManager.withValidToken { url, tok -> api.listDevices(url, tok) }
-                val bridgeDevs = devs.filter { it.kind == "bridge" }
-                _bridges.value = bridgeDevs
-                secretStore.cacheBridgeNames(bridgeDevs.associate { it.id to it.name })
-                lastRefreshOkMs = System.currentTimeMillis()
-            }.onFailure { e ->
-                _error.value = e.message
-            }
-            _refreshing.value = false
-            _pullRefreshing.value = false
-        }
-    }
-
-    fun deleteBridge(dev: RelayDevice) {
-        viewModelScope.launch {
-            _error.value = null
-            runCatching {
-                try {
-                    tokenManager.withValidToken { url, tok -> api.revokeDevice(url, tok, dev.id) }
-                } catch (e: RelayHttpException) {
-                    if (e.statusCode != 404) throw e
-                }
-                secretStore.removePeerPin(dev.id)
-                socketManager.removeBridge(dev.id)
-                coordinator.clearBridge(dev.id)
-                db.sessionDao().deleteByBridge(dev.id)
-                db.historyDao().deleteByBridge(dev.id)
-                db.messageDao().deleteByBridge(dev.id)
-                _bridges.value = _bridges.value.filterNot { it.id == dev.id }
-            }.onFailure { e ->
-                _error.value = e.message ?: "删除工作站失败"
-            }
-        }
-    }
-
-    fun unpairBridge(dev: RelayDevice) {
-        viewModelScope.launch {
-            _error.value = null
-            runCatching {
-                secretStore.removePeerPin(dev.id)
-                socketManager.disconnectPeer(dev.id)
-                coordinator.clearBridge(dev.id)
-                db.sessionDao().deleteByBridge(dev.id)
-                db.historyDao().deleteByBridge(dev.id)
-                db.messageDao().deleteByBridge(dev.id)
-            }.onFailure { e ->
-                _error.value = e.message ?: "取消配对失败"
-            }
-        }
-    }
-}
-
-data class SummarySheetHostState(
-    val visible: Boolean = false,
-    val bridgeId: String = "",
-    val sid: String = "",
-    val convId: String = "",
-    val tool: String = "",
-    val fallbackTitle: String = "",
-    val cwd: String = "",
-    val state: SummaryStreamState = SummaryStreamState(),
-)
-
-data class BriefingSheetHostState(
-    val visible: Boolean = false,
-    val bridgeId: String = "",
-    val bridgeName: String = "",
-    val state: BriefingStreamState = BriefingStreamState(),
-    val followUpTurns: List<BriefingFollowUpTurn> = emptyList(),
-)
-
-data class WorkspacePickerUiState(
-    val visible: Boolean = false,
-    val currentPath: String = "",
-    val parentPath: String = "",
-    val homePath: String = "",
-    val dirs: List<HostDirEntry> = emptyList(),
-    val includeHidden: Boolean = false,
-    val loading: Boolean = false,
-    val busy: Boolean = false,
-    val error: String? = null,
-)
-
-@HiltViewModel
-class BridgeViewModel @Inject constructor(
-    private val repo: SessionRepository,
-    private val notifier: AgentEventNotifier,
-    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-    private val localAi: LocalAiCoordinator,
-) : ViewModel() {
-    private val _bridgeId = MutableStateFlow("")
-    private val _sessions = MutableStateFlow<List<SessionEntity>>(emptyList())
-    val sessions: StateFlow<List<SessionEntity>> = _sessions.asStateFlow()
-
-    val sessionActivities: StateFlow<Map<String, SessionLiveActivity>> =
-        combine(_bridgeId, _sessions, notifier.liveActivities) { bid, list, liveMap ->
-            if (bid.isBlank()) {
-                emptyMap()
-            } else {
-                list.associate { s ->
-                    s.sid to (liveMap["$bid:${s.sid}"] ?: s.toFallbackActivity())
-                }
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-    private val _history = MutableStateFlow<List<HistoryEntity>>(emptyList())
-    val history: StateFlow<List<HistoryEntity>> = _history.asStateFlow()
-
-    private val _tools = MutableStateFlow<List<ToolInfo>>(emptyList())
-    val tools: StateFlow<List<ToolInfo>> = _tools.asStateFlow()
-
-    private val _workspaces = MutableStateFlow<List<Workspace>>(emptyList())
-    val workspaces: StateFlow<List<Workspace>> = _workspaces.asStateFlow()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val toolQuotas: StateFlow<Map<String, QuotaInfoUi>> = _bridgeId
-        .flatMapLatest { bid ->
-            if (bid.isBlank()) {
-                flowOf(emptyMap())
-            } else {
-                repo.observeToolQuotas(bid).map { map -> map.mapValues { it.value.toUi() } }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-    private val _loading = MutableStateFlow(false)
-    val loading: StateFlow<Boolean> = _loading.asStateFlow()
-
-    private val _syncingHistory = MutableStateFlow(false)
-    val syncingHistory: StateFlow<Boolean> = _syncingHistory.asStateFlow()
-
-    private val _pullRefreshing = MutableStateFlow(false)
-    val pullRefreshing: StateFlow<Boolean> = _pullRefreshing.asStateFlow()
-
-    private val _startingSession = MutableStateFlow(false)
-    val startingSession: StateFlow<Boolean> = _startingSession.asStateFlow()
-
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
-
-    private val _hiddenHistoryCount = MutableStateFlow(0)
-    val hiddenHistoryCount: StateFlow<Int> = _hiddenHistoryCount.asStateFlow()
-
-    private val _handoverBusy = MutableStateFlow(false)
-    val handoverBusy: StateFlow<Boolean> = _handoverBusy.asStateFlow()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val aiTitlesByKey: StateFlow<Map<String, String>> = combine(
-        _bridgeId.flatMapLatest { bid ->
-            if (bid.isBlank()) {
-                flowOf(emptyMap())
-            } else {
-                localAi.observeMetaByBridge(bid)
-            }
-        },
-        sessions,
-    ) { byKey, sessionList ->
-        // A row keyed by sid was written while the conversation id was still unknown. Once the
-        // session has a conversation id its title must come from that id: the sid row still holds
-        // the title of an earlier conversation of the same session.
-        val boundSids = sessionList
-            .filter { !it.convId.isNullOrBlank() }
-            .map { it.sid }
-            .filter { it.isNotBlank() }
-            .toSet()
-        byKey.mapNotNull { (k, v) ->
-            val title = v.smartTitle.trim()
-            when {
-                title.isEmpty() -> null
-                k in boundSids -> null
-                else -> k to title
-            }
-        }.toMap()
-    }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-    private val _summarySheet = MutableStateFlow(SummarySheetHostState())
-    val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
-
-    private val _briefingSheet = MutableStateFlow(BriefingSheetHostState())
-    val briefingSheet: StateFlow<BriefingSheetHostState> = _briefingSheet.asStateFlow()
-
-    private val _workspacePicker = MutableStateFlow(WorkspacePickerUiState())
-    val workspacePicker: StateFlow<WorkspacePickerUiState> = _workspacePicker.asStateFlow()
-
-    // Sends the on-device model queued during a briefing follow-up. They stay here until the
-    // user taps 发送 on the card, so nothing reaches an agent session without confirmation.
-    val pendingSends: StateFlow<List<dev.ddgrcf.sidekick.data.PendingSessionSend>> =
-        combine(localAi.pendingSends, _bridgeId) { list, bid ->
-            if (bid.isBlank()) emptyList() else list.filter { it.bridgeId == bid }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val _sendingPendingId = MutableStateFlow("")
-    val sendingPendingId: StateFlow<String> = _sendingPendingId.asStateFlow()
-
-    /** Deliver one queued send through the normal bridge input path. */
-    fun confirmPendingSend(id: String) {
-        val bid = _bridgeId.value
-        val req = localAi.pendingSends.value.firstOrNull { it.id == id && it.bridgeId == bid } ?: return
-        if (_sendingPendingId.value.isNotEmpty()) return
-        viewModelScope.launch {
-            _sendingPendingId.value = id
-            runCatching { repo.sendInput(bid, req.sid, req.text, submit = true) }
-                .onSuccess { localAi.dismissPendingSend(id) }
-                .onFailure { err -> _error.value = "发送失败: ${err.message ?: err}" }
-            _sendingPendingId.value = ""
-        }
-    }
-
-    fun dismissPendingSend(id: String) = localAi.dismissPendingSend(id)
-
-    private var observeJob: Job? = null
-    private var refreshJob: Job? = null
-    private var quietRefreshJob: Job? = null
-    private var summaryJob: Job? = null
-    private var briefingJob: Job? = null
-    private var followUpJob: Job? = null
-    private var browseDirJob: Job? = null
-
-    fun onScreenVisible(bridgeId: String) {
-        if (_bridgeId.value != bridgeId) {
-            load(bridgeId)
-        } else {
-            refreshSessionsQuietly(bridgeId)
-        }
-    }
-
-    fun refreshSessionsQuietly(bridgeId: String = _bridgeId.value) {
-        if (bridgeId.isBlank()) return
-        quietRefreshJob?.cancel()
-        quietRefreshJob = viewModelScope.launch {
-            runCatching {
-                val latest = repo.refreshSessions(bridgeId)
-                coordinator.setNotifyDemands(
-                    bridgeId,
-                    latest.filter { it.live }.map { it.id }.toSet(),
-                )
-                coordinator.reconcileNow()
-            }
-        }
-    }
-
-    fun load(bridgeId: String) {
-        if (_bridgeId.value == bridgeId) return
-        _bridgeId.value = bridgeId
-        browseDirJob?.cancel()
-        _workspacePicker.value = WorkspacePickerUiState()
-        repo.cachedHello(bridgeId)?.let { (toolsList, wsList) ->
-            _tools.value = toolsList
-            _workspaces.value = wsList
-        }
-        observeJob?.cancel()
-        observeJob = viewModelScope.launch {
-            launch { repo.observeSessions(bridgeId).collect { _sessions.value = it } }
-            launch { repo.observeHistory(bridgeId).collect { _history.value = it } }
-            launch { repo.observeHiddenHistoryCount(bridgeId).collect { _hiddenHistoryCount.value = it } }
-            launch {
-                repo.events.collect { ev ->
-                    if (ev.bridgeId != bridgeId) return@collect
-                    val se = ev.frame.event ?: return@collect
-                    when {
-                        se.updated != null -> repo.updateSession(bridgeId, se.updated!!)
-                        se.closed != null -> repo.markSessionClosed(bridgeId, se.session_id)
-                    }
-                }
-            }
-        }
-        refresh(userInitiated = false)
-    }
-
-    fun refresh(userInitiated: Boolean = false) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            _loading.value = true
-            _syncingHistory.value = true
-            if (userInitiated) _pullRefreshing.value = true
-            _error.value = null
-
-            val fastJob = launch {
-                runCatching {
-                    coroutineScope {
-                        val helloDeferred = async { repo.hello(bid) }
-                        val sessionsDeferred = async { repo.refreshSessions(bid) }
-                        val (toolsList, wsList) = helloDeferred.await()
-                        _tools.value = toolsList
-                        _workspaces.value = wsList
-                        val latest = sessionsDeferred.await()
-                        coordinator.setNotifyDemands(
-                            bid,
-                            latest.filter { it.live }.map { it.id }.toSet(),
-                        )
-                        coordinator.reconcileNow()
-                    }
-                }.onFailure { e ->
-                    _error.value = e.message ?: "连接工作站失败"
-                }
-                _loading.value = false
-                _pullRefreshing.value = false
-            }
-
-            val historyJob = launch {
-                runCatching {
-                    repo.refreshHistory(bid)
-                }.onFailure { e ->
-                    if (_error.value == null) {
-                        _error.value = e.message ?: "历史同步失败"
-                    }
-                }
-                _syncingHistory.value = false
-            }
-
-            fastJob.join()
-            historyJob.join()
-        }
-    }
-
-    fun isStructured(tool: String): Boolean {
-        val info = _tools.value.firstOrNull { it.name == tool }
-        return info?.structured_history ?: true
-    }
-
-    /** Hand a session on to another agent / running session, then navigate into the target. */
-    fun handover(
-        sourceSid: String,
-        targetTool: String,
-        targetSid: String?,
-        note: String,
-        includeContext: Boolean,
-        onNavigated: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
-    ) {
-        val bridgeId = _bridgeId.value
-        if (bridgeId.isBlank() || sourceSid.isBlank() || _handoverBusy.value) return
-        viewModelScope.launch {
-            _handoverBusy.value = true
-            runCatching {
-                repo.handoverSession(
-                    bridgeId = bridgeId,
-                    sourceSid = sourceSid,
-                    targetTool = targetTool,
-                    targetSid = targetSid,
-                    handoverNote = note,
-                    includeContext = includeContext,
-                )
-            }.onSuccess { target ->
-                if (target != null) {
-                    onNavigated(
-                        target.id,
-                        target.tool,
-                        target.title.ifBlank { "${target.tool} · handover" },
-                        target.conversation?.id.orEmpty(),
-                        isStructured(target.tool),
-                    )
-                } else {
-                    _error.value = "移交已完成，未返回目标会话"
-                }
-            }.onFailure { err ->
-                _error.value = "移交失败: ${err.message ?: err}"
-            }
-            _handoverBusy.value = false
-        }
-    }
-
-    fun startOrResume(
-        tool: String,
-        cwd: String,
-        resumeConvId: String = "",
-        onStarted: (sid: String, convId: String, structured: Boolean) -> Unit,
-    ) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        viewModelScope.launch {
-            _startingSession.value = true
-            _error.value = null
-            runCatching {
-                val sess = repo.startSession(bid, tool, cwd, resumeConvId, attachExisting = resumeConvId.isNotEmpty())
-                if (sess != null) {
-                    onStarted(sess.id, sess.conversation?.id ?: resumeConvId, isStructured(tool))
-                }
-            }.onFailure { e ->
-                _error.value = e.message ?: "启动会话失败"
-            }
-            _startingSession.value = false
-        }
-    }
-
-    fun deleteSession(session: SessionEntity) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        viewModelScope.launch {
-            runCatching { repo.removeSession(bid, session.sid, session.live) }
-                .onSuccess { refreshSessionsQuietly(bid) }
-                .onFailure { e -> _error.value = e.message ?: "停止或移除会话失败" }
-        }
-    }
-
-    fun deleteHistory(entry: HistoryEntity) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        viewModelScope.launch {
-            runCatching { repo.hideHistory(bid, entry.convId) }
-                .onFailure { e -> _error.value = e.message ?: "移除历史失败" }
-        }
-    }
-
-    fun restoreHiddenHistory() {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        viewModelScope.launch {
-            runCatching { repo.restoreHiddenHistory(bid) }
-                .onFailure { e -> _error.value = e.message ?: "恢复历史失败" }
-        }
-    }
-
-    fun openSessionSummary(
-        sid: String,
-        convId: String,
-        tool: String,
-        fallbackTitle: String,
-        cwd: String,
-        mode: AiRefreshMode = AiRefreshMode.OPEN,
-    ) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        // A summary that kept generating after the sheet was closed is still the freshest thing
-        // there is: show it instead of starting a second run over the stale cache.
-        val cur = _summarySheet.value
-        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && cur.sid == sid && cur.convId == convId) {
-            _summarySheet.update { it.copy(visible = true, fallbackTitle = fallbackTitle, cwd = cwd) }
-            return
-        }
-        summaryJob?.cancel()
-        _summarySheet.value = SummarySheetHostState(
-            visible = true,
-            bridgeId = bid,
-            sid = sid,
-            convId = convId,
-            tool = tool,
-            fallbackTitle = fallbackTitle,
-            cwd = cwd,
-        )
-        summaryJob = viewModelScope.launch {
-            try {
-                localAi.streamConversationSummary(
-                    bridgeId = bid,
-                    sid = sid,
-                    tool = tool,
-                    convId = convId,
-                    cwd = cwd,
-                    mode = mode,
-                ).collect { st ->
-                    _summarySheet.update { it.copy(state = st) }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _summarySheet.update {
-                    it.copy(
-                        state = it.state.copy(
-                            loadingModel = false,
-                            fetchingMessages = false,
-                            streaming = false,
-                            error = t.message ?: "生成对话概要失败",
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun incrementalUpdateSessionSummary() {
-        val cur = _summarySheet.value
-        if (!cur.visible) return
-        openSessionSummary(
-            sid = cur.sid,
-            convId = cur.convId,
-            tool = cur.tool,
-            fallbackTitle = cur.fallbackTitle,
-            cwd = cur.cwd,
-            mode = AiRefreshMode.INCREMENTAL,
-        )
-    }
-
-    fun refreshSessionSummary() {
-        val cur = _summarySheet.value
-        if (!cur.visible) return
-        openSessionSummary(
-            sid = cur.sid,
-            convId = cur.convId,
-            tool = cur.tool,
-            fallbackTitle = cur.fallbackTitle,
-            cwd = cur.cwd,
-            mode = AiRefreshMode.FULL,
-        )
-    }
-
-    fun dismissSessionSummary() {
-        // Closing the sheet must not throw away a summary that is half generated: the run keeps
-        // going and stores its result, so the next open shows a finished summary.
-        _summarySheet.update { it.copy(visible = false) }
-    }
-
-    fun openWorkstationBriefing(bridgeName: String, mode: AiRefreshMode = AiRefreshMode.OPEN) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        // A briefing that kept generating after the sheet was closed is still the freshest thing
-        // there is: show it instead of starting a second run over the stale cache.
-        if (mode == AiRefreshMode.OPEN && briefingJob?.isActive == true) {
-            _briefingSheet.update { it.copy(visible = true, bridgeId = bid, bridgeName = bridgeName) }
-            return
-        }
-        briefingJob?.cancel()
-        followUpJob?.cancel()
-        // A cancelled follow-up never emits a final state, so its turn would stay `running` forever
-        // and keep the whole sheet disabled through `anyBusy`.
-        settleRunningFollowUps()
-        val prevTurns = if (mode == AiRefreshMode.FULL) emptyList() else _briefingSheet.value.followUpTurns
-        _briefingSheet.value = BriefingSheetHostState(
-            visible = true,
-            bridgeId = bid,
-            bridgeName = bridgeName,
-            followUpTurns = prevTurns,
-        )
-        briefingJob = viewModelScope.launch {
-            try {
-                localAi.streamWorkstationBriefing(bid, mode = mode).collect { st ->
-                    _briefingSheet.update { it.copy(state = st) }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _briefingSheet.update {
-                    it.copy(
-                        state = it.state.copy(
-                            loadingModel = false,
-                            streaming = false,
-                            error = t.message ?: "生成工作站简报失败",
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun incrementalUpdateWorkstationBriefing() {
-        val cur = _briefingSheet.value
-        if (!cur.visible) return
-        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.INCREMENTAL)
-    }
-
-    fun refreshWorkstationBriefing() {
-        val cur = _briefingSheet.value
-        if (!cur.visible) return
-        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.FULL)
-    }
-
-    fun dismissWorkstationBriefing() {
-        // Closing the sheet must not throw away a briefing that is half generated: the run keeps
-        // going and stores its result, so the next open shows a finished briefing instead of
-        // nothing. A follow-up is different — its answer only makes sense next to the question
-        // the user just walked away from.
-        followUpJob?.cancel()
-        followUpJob = null
-        settleRunningFollowUps()
-        // Queued sends are tied to a follow-up answer the user is walking away from; keeping
-        // them would let a stale card fire into a session minutes later.
-        localAi.clearPendingSends(_bridgeId.value)
-        _briefingSheet.update { it.copy(visible = false) }
-    }
-
-    /** Turns a cancelled follow-up into a finished one so reopening the sheet is not stuck busy. */
-    private fun settleRunningFollowUps() {
-        _briefingSheet.update { sheet ->
-            if (sheet.followUpTurns.none { it.running }) {
-                sheet
-            } else {
-                sheet.copy(
-                    followUpTurns = sheet.followUpTurns.map { turn ->
-                        if (turn.running) turn.copy(running = false, error = "已取消") else turn
-                    },
-                )
-            }
-        }
-    }
-
-    fun askBriefingFollowUp(question: String) {
-        val q = question.trim()
-        val bid = _bridgeId.value
-        if (q.isEmpty() || bid.isBlank()) return
-        val cur = _briefingSheet.value
-        val turnId = UUID.randomUUID().toString()
-        val priorPairs = cur.followUpTurns
-            .filter { it.answerMarkdown.isNotBlank() }
-            .map { it.question to it.answerMarkdown }
-        followUpJob?.cancel()
-        settleRunningFollowUps()
-        val newTurn = BriefingFollowUpTurn(
-            id = turnId,
-            question = q,
-            running = true,
-            staleBriefing = cur.state.hasPendingUpdates,
-        )
-        _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
-        followUpJob = viewModelScope.launch {
-            try {
-                localAi.askBriefingFollowUp(
-                    bridgeId = bid,
-                    briefingMarkdown = cur.state.markdown,
-                    priorTurns = priorPairs,
-                    question = q,
-                ).collect { st ->
-                    _briefingSheet.update { sheet ->
-                        sheet.copy(
-                            followUpTurns = sheet.followUpTurns.map { item ->
-                                if (item.id == turnId) {
-                                    item.copy(
-                                        answerMarkdown = st.answerMarkdown,
-                                        toolLogs = st.toolLogs,
-                                        running = st.running,
-                                        error = st.error,
-                                    )
-                                } else {
-                                    item
-                                }
-                            },
-                        )
-                    }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _briefingSheet.update { sheet ->
-                    sheet.copy(
-                        followUpTurns = sheet.followUpTurns.map { item ->
-                            if (item.id == turnId) {
-                                item.copy(
-                                    running = false,
-                                    error = t.message ?: "追问失败",
-                                )
-                            } else {
-                                item
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-
-    fun openWorkspacePicker(initialPath: String = "") {
-        _workspacePicker.update {
-            it.copy(visible = true, error = null)
-        }
-        browseWorkspaceDir(path = initialPath, includeHidden = _workspacePicker.value.includeHidden)
-    }
-
-    fun closeWorkspacePicker() {
-        browseDirJob?.cancel()
-        _workspacePicker.update {
-            it.copy(visible = false, loading = false, busy = false, error = null)
-        }
-    }
-
-    fun browseWorkspaceDir(
-        path: String = _workspacePicker.value.currentPath,
-        includeHidden: Boolean = _workspacePicker.value.includeHidden,
-    ) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        browseDirJob?.cancel()
-        _workspacePicker.update { it.copy(loading = true, error = null) }
-        browseDirJob = viewModelScope.launch {
-            runCatching {
-                repo.browseHostDirs(bid, path = path, includeHidden = includeHidden)
-            }.onSuccess { resp ->
-                _workspacePicker.update {
-                    it.copy(
-                        currentPath = resp.current_path,
-                        parentPath = resp.parent_path,
-                        homePath = resp.home_path,
-                        dirs = resp.dirs,
-                        includeHidden = includeHidden,
-                        loading = false,
-                        error = null,
-                    )
-                }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _workspacePicker.update {
-                    it.copy(
-                        loading = false,
-                        error = err.message ?: "无法读取电脑目录",
-                    )
-                }
-            }
-        }
-    }
-
-    fun toggleWorkspacePickerHidden() {
-        val cur = _workspacePicker.value
-        val nextHidden = !cur.includeHidden
-        _workspacePicker.update { it.copy(includeHidden = nextHidden) }
-        browseWorkspaceDir(path = cur.currentPath, includeHidden = nextHidden)
-    }
-
-    fun createWorkspaceFolder(
-        folderName: String,
-        registerAsWorkspace: Boolean,
-        onSelected: (String) -> Unit = {},
-    ) {
-        val bid = _bridgeId.value
-        val cur = _workspacePicker.value
-        val trimmed = folderName.trim()
-        if (trimmed.isEmpty()) {
-            _workspacePicker.update { it.copy(error = "请输入文件夹名称") }
-            return
-        }
-        if (bid.isBlank() || cur.busy || cur.currentPath.isBlank()) return
-        viewModelScope.launch {
-            _workspacePicker.update { it.copy(busy = true, error = null) }
-            runCatching {
-                repo.addWorkspace(
-                    bridgeId = bid,
-                    parentPath = cur.currentPath,
-                    folderName = trimmed,
-                    registerWorkspace = registerAsWorkspace,
-                )
-            }.onSuccess { resp ->
-                if (registerAsWorkspace) {
-                    if (resp.workspaces.isNotEmpty()) {
-                        _workspaces.value = resp.workspaces
-                    }
-                    _workspacePicker.value = WorkspacePickerUiState()
-                    onSelected(resp.path)
-                } else {
-                    _workspacePicker.update { it.copy(busy = false, error = null) }
-                    browseWorkspaceDir(path = resp.path, includeHidden = _workspacePicker.value.includeHidden)
-                }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _workspacePicker.update {
-                    it.copy(busy = false, error = err.message ?: "创建文件夹失败")
-                }
-            }
-        }
-    }
-
-    fun selectCurrentDirAsWorkspace(onSelected: (String) -> Unit) {
-        val bid = _bridgeId.value
-        val cur = _workspacePicker.value
-        if (bid.isBlank() || cur.busy || cur.currentPath.isBlank()) return
-        viewModelScope.launch {
-            _workspacePicker.update { it.copy(busy = true, error = null) }
-            runCatching {
-                repo.addWorkspace(
-                    bridgeId = bid,
-                    path = cur.currentPath,
-                    registerWorkspace = true,
-                )
-            }.onSuccess { resp ->
-                if (resp.workspaces.isNotEmpty()) {
-                    _workspaces.value = resp.workspaces
-                }
-                val chosen = resp.path.ifBlank { cur.currentPath }
-                _workspacePicker.value = WorkspacePickerUiState()
-                onSelected(chosen)
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _workspacePicker.update {
-                    it.copy(busy = false, error = err.message ?: "添加工作区失败")
-                }
-            }
-        }
-    }
-
-    override fun onCleared() {
-        summaryJob?.cancel()
-        briefingJob?.cancel()
-        followUpJob?.cancel()
-        browseDirJob?.cancel()
-        super.onCleared()
-    }
-}
-
-data class NvimHandoverState(
-    val active: Boolean = false,
-    val switching: Boolean = false,
-    val message: String = "",
-    val canTakeOverBack: Boolean = false,
-)
-
-internal fun findNvimMuxSession(
-    sessions: List<Session>,
-    previousSid: String,
-    existingSidsBeforeHandover: Set<String>,
-    tool: String,
-    cwd: String,
-    convId: String,
-): Session? {
-    val normCwd = cwd.trim().trimEnd('/')
-    val candidates = sessions.filter { s ->
-        s.live &&
-            s.id.isNotBlank() &&
-            s.id != previousSid &&
-            s.backend != Backend.BACKEND_RPC &&
-            s.tool.equals(tool, ignoreCase = true)
-    }
-    if (convId.isNotBlank()) {
-        candidates
-            .filter { it.conversation?.id == convId }
-            .maxByOrNull { it.last_activity_unix_ms }
-            ?.let { return it }
-    }
-    return candidates
-        .filter { s ->
-            s.id !in existingSidsBeforeHandover &&
-                (normCwd.isEmpty() || s.cwd.isBlank() || s.cwd.trim().trimEnd('/') == normCwd)
-        }
-        .maxByOrNull { it.last_activity_unix_ms }
-}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -1903,6 +348,36 @@ class SessionViewModel @Inject constructor(
     private suspend fun awaitResumeReady(): String? {
         resumeJob?.let { job ->
             if (job.isActive) job.join()
+        }
+        // If this session was previously opened in local Neovim without mux co-control,
+        // typing and sending from the phone seamlessly re-attaches/resumes it on demand
+        // instead of blocking input behind a read-only handover lock.
+        if (_nvimHandover.value.active && !_nvimHandover.value.switching) {
+            val targetConv = convId.ifBlank { _activeConvId.value.takeUnless { it.startsWith("_pending_") }.orEmpty() }
+            val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
+            if (bridgeId.isNotBlank() && targetConv.isNotBlank() && cwd.isNotBlank()) {
+                val resumed = runCatchingNonCancel {
+                    repo.startSession(bridgeId, tool, cwd, targetConv, attachExisting = true)
+                }.getOrElse { err ->
+                    _toast.value = formatUserFacingError(err, "续接会话失败")
+                    return null
+                }
+                if (resumed != null) {
+                    _nvimHandover.value = NvimHandoverState()
+                    sid = resumed.id
+                    _isRpcSession.value = repo.isRpcSession(bridgeId, resumed.id)
+                    dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, resumed.id)
+                    coordinator.setContentDemand(
+                        bridgeId,
+                        resumed.id,
+                        desiredStreams(structured, _livePtyStreamEnabled.value),
+                        resumed.conversation?.id?.ifBlank { targetConv } ?: targetConv,
+                    )
+                    return resumed.id
+                }
+            }
+            _toast.value = "当前会话尚无完整上下文，无法续接发送"
+            return null
         }
         val cur = sid
         if (cur.startsWith("_resume_")) {
@@ -2207,14 +682,13 @@ class SessionViewModel @Inject constructor(
 
             if (cachedTools == null) {
                 launch {
-                    runCatching { repo.hello(bridgeId) }
+                    runCatchingNonCancel { repo.hello(bridgeId) }
                         .onSuccess { (toolsList, _) -> _availableTools.value = toolsList }
                         .onFailure { e ->
-                            // A bridge without chat identity is refused, not worked around:
-                            // the subscription coordinator will refuse to subscribe too, and
-                            // the user must see why the session stays empty.
                             ChatTrace.e("vm.attach", "hello failed: ${e.message}")
-                            _toast.value = e.message ?: "连接工作站失败"
+                            if (!isTransientConnectionError(e)) {
+                                _toast.value = formatUserFacingError(e, "连接工作站失败")
+                            }
                         }
                 }
             }
@@ -2624,13 +1098,14 @@ class SessionViewModel @Inject constructor(
                             // fresh turn, so the draft revision baseline resets with it.
                             lastDraftTurnId = ""
                             lastDraftRevision = 0L
+                            reanchorOptimisticAfterReset()
                             val realCid = this@SessionViewModel.convId
                             if (realCid.isNotBlank()) {
                                 repo.resetMessages(bridgeId, realCid)
                                 _toast.value = "历史已刷新"
                                 _syncingHistory.value = true
                                 try {
-                                    runCatching { repo.fetchMessages(bridgeId, tool, realCid, sid = sid) }
+                                    runCatchingNonCancel { repo.fetchMessages(bridgeId, tool, realCid, sid = sid) }
                                         .onFailure { android.util.Log.w("SidekickAttach", "reset fetchMessages failed", it) }
                                 } finally {
                                     _syncingHistory.value = false
@@ -2640,6 +1115,7 @@ class SessionViewModel @Inject constructor(
                         }
                         se.closed != null -> {
                             compactingInFlight = false
+                            _optimisticUserMessages.value = emptyList()
                             _streamingDraft.value = StreamingMessageState()
                             _interactiveDialog.value = null
                             _pendingRuntimeRequests.value = emptyList()
@@ -2661,38 +1137,44 @@ class SessionViewModel @Inject constructor(
                 }
             }
 
-            if (pendingResume && convId.isNotBlank()) {
-                // Optimistically paint the Room cache first while startSession resumes in the background.
-                resumeJob = launch {
-                    val res = runCatching {
-                        repo.startSession(bridgeId, tool, resumeCwd, convId, attachExisting = true)
-                    }
-                    val sess = res.getOrNull()
-                    if (sess == null) {
-                        val msg = res.exceptionOrNull()?.message ?: "恢复会话失败"
-                        resumeError = msg
+            suspend fun runPendingResume() {
+                val res = runCatchingNonCancel {
+                    repo.startSession(bridgeId, tool, resumeCwd, convId, attachExisting = true)
+                }
+                val sess = res.getOrNull()
+                if (sess == null) {
+                    val err = res.exceptionOrNull()
+                    val msg = formatUserFacingError(err, "恢复会话失败")
+                    resumeError = msg
+                    if (!isTransientConnectionError(err)) {
                         _toast.value = msg
-                        return@launch
                     }
-                    this@SessionViewModel.sid = sess.id
-                    _isRpcSession.value = repo.isRpcSession(bridgeId, sess.id)
-                    dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sess.id)
-                    coordinator.setContentDemand(
-                        bridgeId,
-                        sess.id,
-                        desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
-                        resolvedConvId,
-                    )
-                    launch { refreshCommands() }
-                    refreshWorkspaceContext(includeDiff = false)
-                    runCatching { repo.getSessionConfig(bridgeId, sess.id) }.getOrNull()?.let { cfg ->
-                        val ui = cfg.toUi()
-                        applyServerConfig(ui)
-                        if (ui.supportedRuntimeModes.isNotEmpty()) {
-                            _isRpcSession.value = true
-                        }
+                    return
+                }
+                resumeError = null
+                this@SessionViewModel.sid = sess.id
+                _isRpcSession.value = repo.isRpcSession(bridgeId, sess.id)
+                dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sess.id)
+                coordinator.setContentDemand(
+                    bridgeId,
+                    sess.id,
+                    desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
+                    resolvedConvId,
+                )
+                launch { refreshCommands() }
+                refreshWorkspaceContext(includeDiff = false)
+                runCatchingNonCancel { repo.getSessionConfig(bridgeId, sess.id) }.getOrNull()?.let { cfg ->
+                    val ui = cfg.toUi()
+                    applyServerConfig(ui)
+                    if (ui.supportedRuntimeModes.isNotEmpty()) {
+                        _isRpcSession.value = true
                     }
                 }
+            }
+
+            if (pendingResume && convId.isNotBlank()) {
+                // Optimistically paint the Room cache first while startSession resumes in the background.
+                resumeJob = launch { runPendingResume() }
                 if (structuredHistory && resolvedConvId.isNotBlank()) {
                     launch {
                         _syncingHistory.value = true
@@ -2704,7 +1186,10 @@ class SessionViewModel @Inject constructor(
                             _syncingHistory.value = false
                             maybeTriggerSmartTitle()
                         }
-                        if (reset) _toast.value = "历史已刷新"
+                        if (reset) {
+                            reanchorOptimisticAfterReset()
+                            _toast.value = "历史已刷新"
+                        }
                     }
                 }
             } else if (structuredHistory && resolvedConvId.isNotBlank()) {
@@ -2720,7 +1205,7 @@ class SessionViewModel @Inject constructor(
                 launch {
                     _syncingHistory.value = true
                     val reset = try {
-                        runCatching { repo.fetchMessages(bridgeId, tool, resolvedConvId, sid = sid) }
+                        runCatchingNonCancel { repo.fetchMessages(bridgeId, tool, resolvedConvId, sid = sid) }
                             .onFailure { android.util.Log.w("SidekickAttach", "fetchMessages failed", it) }
                             .getOrDefault(false)
                     } finally {
@@ -2728,6 +1213,7 @@ class SessionViewModel @Inject constructor(
                         maybeTriggerSmartTitle()
                     }
                     if (reset) {
+                        reanchorOptimisticAfterReset()
                         _toast.value = "历史已刷新"
                     }
                     if (!hasCached) {
@@ -2765,13 +1251,22 @@ class SessionViewModel @Inject constructor(
                 var hadConnectedOnce = false
                 repo.connectionState.collect { state ->
                     if (state == ConnectionState.CONNECTED) {
+                        if (_availableTools.value.isEmpty()) {
+                            launch {
+                                runCatchingNonCancel { repo.hello(bridgeId) }
+                                    .onSuccess { (toolsList, _) -> _availableTools.value = toolsList }
+                            }
+                        }
                         val activeSid = this@SessionViewModel.sid
                         if (activeSid.startsWith("_resume_")) {
+                            if (pendingResume && convId.isNotBlank() && resumeJob?.isActive != true) {
+                                resumeJob = launch { runPendingResume() }
+                            }
                             hadConnectedOnce = true
                             return@collect
                         }
                         val currentCid = this@SessionViewModel.convId
-                        runCatching { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
+                        runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
                             val ui = cfg.toUi()
                             applyServerConfig(ui)
                             if (ui.supportedRuntimeModes.isNotEmpty()) {
@@ -2783,7 +1278,12 @@ class SessionViewModel @Inject constructor(
                             if (structuredHistory && currentCid.isNotBlank()) {
                                 _syncingHistory.value = true
                                 try {
-                                    runCatching { repo.fetchMessages(bridgeId, tool, currentCid, sid = activeSid) }
+                                    val wasReset = runCatchingNonCancel {
+                                        repo.fetchMessages(bridgeId, tool, currentCid, sid = activeSid)
+                                    }.getOrDefault(false)
+                                    if (wasReset) {
+                                        reanchorOptimisticAfterReset()
+                                    }
                                 } finally {
                                     _syncingHistory.value = false
                                     maybeTriggerSmartTitle()
@@ -2801,12 +1301,8 @@ class SessionViewModel @Inject constructor(
 
     private fun guardHandedOff(): Boolean {
         val ho = _nvimHandover.value
-        if (!ho.active) return false
-        _toast.value = if (ho.switching) {
-            "正在切换至本地 Neovim 同步会话…"
-        } else {
-            "会话已移交至本地 Neovim，请点「切回手机接管」或返回列表"
-        }
+        if (!ho.active || !ho.switching) return false
+        _toast.value = "正在同步本地 Neovim 会话，请稍候…"
         return true
     }
 
@@ -2848,10 +1344,10 @@ class SessionViewModel @Inject constructor(
                 rollbackOptimisticTurn(optId)
                 return@launch
             }
-            runCatching { repo.sendInput(bridgeId, targetSid, normalized, submit) }
+            runCatchingNonCancel { repo.sendInput(bridgeId, targetSid, normalized, submit) }
                 .onFailure {
                     rollbackOptimisticTurn(optId)
-                    _toast.value = it.message ?: "发送失败"
+                    _toast.value = formatUserFacingError(it, "发送失败")
                 }
         }
     }
@@ -2874,13 +1370,13 @@ class SessionViewModel @Inject constructor(
         if (_loadingOlder.value || _historyExhausted.value) return
         _loadingOlder.value = true
         viewModelScope.launch {
-            runCatching { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
+            runCatchingNonCancel { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
                 .onSuccess { added ->
                     // Stop asking only when the provider actually confirmed there is nothing
                     // left to send; transient RPC/network failures must remain retryable.
                     if (!added) _historyExhausted.value = true
                 }
-                .onFailure { _toast.value = it.message ?: "加载更早消息失败" }
+                .onFailure { _toast.value = formatUserFacingError(it, "加载更早消息失败") }
             _loadingOlder.value = false
         }
     }
@@ -2938,10 +1434,10 @@ class SessionViewModel @Inject constructor(
             val payload = listOf(text.trim(), refs).filter { it.isNotBlank() }.joinToString("\n")
             if (payload.isNotBlank()) {
                 val optId = enqueueOptimisticTurnIfSubmitted(text.trim().ifBlank { payload }, submit)
-                runCatching { repo.sendInput(currentBridgeId, resolvedSid, payload, submit) }
+                runCatchingNonCancel { repo.sendInput(currentBridgeId, resolvedSid, payload, submit) }
                     .onFailure { err ->
                         rollbackOptimisticTurn(optId)
-                        _toast.value = "附件已上传，但发送指令失败（附件已保留，可重试）: ${err.message ?: err}"
+                        _toast.value = "附件已上传，但发送指令失败（附件已保留，可重试）: ${formatUserFacingError(err, "发送失败")}"
                         return@launch
                     }
             }
@@ -3008,6 +1504,14 @@ class SessionViewModel @Inject constructor(
         _optimisticUserMessages.value = remaining
         if (remaining.isEmpty() && _streamingDraft.value.text.isBlank()) {
             _streamingDraft.value = StreamingMessageState()
+        }
+    }
+
+    private fun reanchorOptimisticAfterReset() {
+        lastPromptMaxSeq = 0L
+        val cur = _optimisticUserMessages.value
+        if (cur.isNotEmpty()) {
+            _optimisticUserMessages.value = cur.map { it.copy(afterSeq = 0L) }
         }
     }
 
@@ -3239,7 +1743,12 @@ class SessionViewModel @Inject constructor(
             // bubble instantly while the real message was still in flight — leaving the agent's
             // tail rendering above an empty gap. Clearing every bubble on any newer commit did the
             // same to prompts queued behind the one that just committed.
-            val result = matchOptimisticPrompts(optimistic, committed)
+            val latestTranscriptSeq = msgs.maxOfOrNull { it.seq } ?: 0L
+            val result = matchOptimisticPrompts(
+                optimistic = optimistic,
+                committed = committed,
+                latestTranscriptSeq = latestTranscriptSeq,
+            )
             if (result.matched.isNotEmpty() || result.remaining.size != optimistic.size) {
                 ChatTrace.i(
                     "vm.optimistic",
@@ -3484,11 +1993,11 @@ class SessionViewModel @Inject constructor(
         nvimHandoverJob?.cancel()
         nvimHandoverJob = viewModelScope.launch {
             val existingSidsBefore = if (wasRpc && stopRemoteRpc) {
-                (runCatching { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty().map { it.id } + currentSid).toSet()
+                (runCatchingNonCancel { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty().map { it.id } + currentSid).toSet()
             } else {
                 setOf(currentSid)
             }
-            runCatching {
+            runCatchingNonCancel {
                 repo.openInNvim(
                     bridgeId = currentBridgeId,
                     sid = currentSid,
@@ -3506,10 +2015,11 @@ class SessionViewModel @Inject constructor(
                 }
                 _lastResumeCommand.value = null
                 if (!wasRpc || !stopRemoteRpc) {
-                    _toast.value = resp.message.ifBlank { "已在本地 Neovim Sidekick 面板打开" }
+                    _toast.value = resp.message.ifBlank { "已在本地 Neovim 打开，可双端同时控制" }
                     return@onSuccess
                 }
-                // Old headless RPC session was stopped by bridge; stop subscribing to dead sid immediately.
+                // Old headless RPC session was stopped by bridge; switch seamlessly to the
+                // shared mux session when available, or allow immediate send-to-resume otherwise.
                 activeJob?.cancel()
                 _streamingDraft.value = StreamingMessageState()
                 _interactiveDialog.value = null
@@ -3519,14 +2029,14 @@ class SessionViewModel @Inject constructor(
                 _nvimHandover.value = NvimHandoverState(
                     active = true,
                     switching = onOpenSession != null,
-                    message = "已在本地 Neovim 打开，正在检测 mux 同步会话…",
+                    message = "已在本地 Neovim 打开，正在同步双端控制…",
                     canTakeOverBack = currentConvId.isNotBlank(),
                 )
                 if (onOpenSession != null) {
                     var matched: Session? = null
                     for (attempt in 0 until 8) {
                         delay(if (attempt == 0) 350L else 450L)
-                        val latest = runCatching { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty()
+                        val latest = runCatchingNonCancel { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty()
                         matched = findNvimMuxSession(
                             sessions = latest,
                             previousSid = currentSid,
@@ -3540,7 +2050,7 @@ class SessionViewModel @Inject constructor(
                     if (matched != null) {
                         val backendLabel = if (matched.backend == Backend.BACKEND_ZELLIJ) "zellij" else "tmux"
                         _nvimHandover.value = NvimHandoverState()
-                        _toast.value = "已自动切换至 Neovim 同步会话"
+                        _toast.value = "已在本地 Neovim 打开，现可手机与电脑同时控制"
                         onOpenSession(
                             matched.id,
                             matched.tool,
@@ -3554,12 +2064,12 @@ class SessionViewModel @Inject constructor(
                 _nvimHandover.value = NvimHandoverState(
                     active = true,
                     switching = false,
-                    message = "会话已移交至本地 Neovim（开启 cli.mux 可双端实时同步）",
+                    message = "已在本地 Neovim 打开（直接发消息即可从手机继续控制；开启 cli.mux 可双端实时同步）",
                     canTakeOverBack = currentConvId.isNotBlank(),
                 )
-                _toast.value = resp.message.ifBlank { "会话已移交至本地 Neovim" }
+                _toast.value = resp.message.ifBlank { "已在本地 Neovim 打开" }
             }.onFailure { err ->
-                _toast.value = "在 Neovim 打开失败: ${err.message ?: err}"
+                _toast.value = "在 Neovim 打开失败: ${formatUserFacingError(err, "调用失败")}"
             }
         }
     }
@@ -4540,306 +3050,5 @@ class SessionViewModel @Inject constructor(
             }
         }
         super.onCleared()
-    }
-}
-
-internal fun reconcileDraftWithRunningConfig(
-    current: StreamingMessageState,
-    config: SessionConfigUi,
-    fallbackModel: String? = null,
-): StreamingMessageState {
-    if (!config.isRunning || current.active) return current
-    val speakerModel = config.model.ifBlank {
-        current.model ?: fallbackModel.orEmpty()
-    }.ifBlank { null }
-    return StreamingMessageState(
-        active = true,
-        text = "",
-        thinking = "",
-        status = "思考中…",
-        model = speakerModel,
-    )
-}
-
-private fun WorkspaceContext.toUi(): WorkspaceContextUi = WorkspaceContextUi(
-    cwd = cwd,
-    gitBranch = git_branch,
-    changedFiles = changed_files.map { f ->
-        ChangedFileUi(path = f.path, status = f.status, added = f.added, removed = f.removed)
-    },
-    gitDiff = git_diff,
-    nvimConnected = nvim_connected,
-    nvimServer = nvim_server,
-    nvimFile = nvim_file,
-    nvimLine = nvim_line,
-    diagnostics = diagnostics.map { d ->
-        DiagnosticItemUi(
-            file = d.file_,
-            line = d.line,
-            col = d.col,
-            severity = d.severity,
-            message = d.message,
-            source = d.source,
-        )
-    },
-    openBuffers = open_buffers,
-)
-
-@HiltViewModel
-class PairViewModel @Inject constructor(
-    private val api: RelayApi,
-    private val tokenManager: TokenManager,
-    private val secretStore: SecretStore,
-    private val socketManager: RelaySocketManager,
-) : ViewModel() {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    private val _status = MutableStateFlow<String?>(null)
-    val status: StateFlow<String?> = _status.asStateFlow()
-
-    private val _isError = MutableStateFlow(false)
-    val isError: StateFlow<Boolean> = _isError.asStateFlow()
-
-    private val _pairedSuccess = MutableStateFlow(false)
-    val pairedSuccess: StateFlow<Boolean> = _pairedSuccess.asStateFlow()
-
-    private val _busy = MutableStateFlow(false)
-    val busy: StateFlow<Boolean> = _busy.asStateFlow()
-
-    fun consumePairedSuccess() {
-        _pairedSuccess.value = false
-    }
-
-    fun pairWithQrJson(rawJson: String) {
-        val qr = runCatching { json.decodeFromString<QrPairingPayload>(rawJson) }.getOrNull()
-        if (qr == null || qr.v != 1 || qr.eid.isBlank()) {
-            _isError.value = true
-            _status.value = "无效的配对二维码"
-            return
-        }
-        if (qr.psk.isBlank()) {
-            _isError.value = true
-            _status.value = "二维码缺少 PSK，禁止降级为无 PSK 握手，请重新生成"
-            return
-        }
-        approveAndHandshake(enrollId = qr.eid, userCode = null, expectedPk = qr.pk, psk = qr.psk)
-    }
-
-    fun pairWithManualCode(userCode: String, psk: String) {
-        if (psk.isBlank()) {
-            _isError.value = true
-            _status.value = "缺少一次性 PSK，禁止降级为无 PSK 握手，请重新扫码或输入完整 PSK"
-            return
-        }
-        approveAndHandshake(enrollId = null, userCode = userCode.trim(), expectedPk = null, psk = psk.trim())
-    }
-
-    private fun approveAndHandshake(enrollId: String?, userCode: String?, expectedPk: String?, psk: String) {
-        viewModelScope.launch {
-            _busy.value = true
-            _isError.value = false
-            _status.value = "正在配对…"
-            runCatching {
-                var deviceId = secretStore.current().deviceId
-                if (deviceId.isBlank()) {
-                    val kp = secretStore.ensureNoiseKeyPair()
-                    val pubB64 = java.util.Base64.getEncoder().encodeToString(kp.publicKey)
-                    val reg = tokenManager.withValidToken { url, tok ->
-                        api.registerDevice(url, tok, "${Build.MANUFACTURER} ${Build.MODEL}".trim(), pubB64)
-                    }
-                    secretStore.updateTokens(reg.access_token, reg.expires_at_ms, reg.refresh_token, deviceId = reg.device_id)
-                    deviceId = reg.device_id
-                }
-                val approved = tokenManager.withValidToken { url, tok ->
-                    api.approveEnroll(url, tok, enrollId, userCode, deviceId)
-                }
-                socketManager.pairWithBridge(
-                    bridgeId = approved.bridge_device_id,
-                    pskB64 = psk,
-                    expectedBridgePubB64 = expectedPk ?: approved.bridge_pubkey,
-                )
-                if (approved.bridge_name.isNotBlank()) {
-                    secretStore.cacheBridgeNames(mapOf(approved.bridge_device_id to approved.bridge_name))
-                }
-                _isError.value = false
-                _status.value = "已成功配对 ${approved.bridge_name}"
-                _pairedSuccess.value = true
-            }.onFailure { e ->
-                _isError.value = true
-                _status.value = e.message ?: "配对失败"
-            }
-            _busy.value = false
-        }
-    }
-}
-
-@HiltViewModel
-class SettingsViewModel @Inject constructor(
-    private val api: RelayApi,
-    private val tokenManager: TokenManager,
-    private val secretStore: SecretStore,
-    private val socketManager: RelaySocketManager,
-    private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-    private val localAi: LocalAiCoordinator,
-) : ViewModel() {
-    val prefs = secretStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, dev.ddgrcf.sidekick.core.store.SecretPrefs())
-
-    val installedLocalModels: StateFlow<List<InstalledLocalModel>> = localAi.installedModels
-    val localModelTransfer: StateFlow<ModelTransferState> = localAi.transferState
-    val localLlmEngineStatus: StateFlow<LlmEngineStatus> = localAi.engineStatus
-    val localLlmBenchmark: StateFlow<LlmBenchmarkUiState> = localAi.benchmarkState
-    val modelsDirPath: String get() = localAi.modelsDirPath()
-
-    private val _devices = MutableStateFlow<List<RelayDevice>>(emptyList())
-    val devices: StateFlow<List<RelayDevice>> = _devices.asStateFlow()
-
-    private val _otpauthUri = MutableStateFlow<String?>(null)
-    val otpauthUri: StateFlow<String?> = _otpauthUri.asStateFlow()
-
-    private val _recoveryCodes = MutableStateFlow<List<String>>(emptyList())
-    val recoveryCodes: StateFlow<List<String>> = _recoveryCodes.asStateFlow()
-
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
-
-    init {
-        refreshDevices()
-    }
-
-    fun refreshDevices() {
-        viewModelScope.launch {
-            runCatching {
-                val devs = tokenManager.withValidToken { url, tok -> api.listDevices(url, tok) }
-                _devices.value = devs
-                secretStore.cacheBridgeNames(
-                    devs.filter { it.kind == "bridge" && it.name.isNotBlank() }.associate { it.id to it.name },
-                )
-            }
-        }
-    }
-
-    fun enrollTotp() {
-        viewModelScope.launch {
-            runCatching {
-                val res = tokenManager.withValidToken { url, tok -> api.enrollTotp(url, tok) }
-                _otpauthUri.value = res.otpauth_uri
-            }.onFailure { _message.value = it.message }
-        }
-    }
-
-    fun confirmTotp(code: String) {
-        viewModelScope.launch {
-            runCatching {
-                val res = tokenManager.withValidToken { url, tok -> api.confirmTotp(url, tok, code.trim()) }
-                _otpauthUri.value = null
-                _recoveryCodes.value = res.recovery_codes
-            }.onFailure { _message.value = it.message ?: "TOTP 验证失败" }
-        }
-    }
-
-    fun dismissRecoveryCodes() {
-        _recoveryCodes.value = emptyList()
-    }
-
-    fun setThemeMode(mode: String) {
-        viewModelScope.launch {
-            secretStore.updateThemeMode(mode)
-        }
-    }
-
-    fun updateNotificationPrefs(
-        notifyTurnCompleted: Boolean? = null,
-        notifyApprovals: Boolean? = null,
-        notifyErrors: Boolean? = null,
-        notifyLiveStatus: Boolean? = null,
-        notifyPreview: Boolean? = null,
-        notifyTurnSilent: Boolean? = null,
-        notifyMinTurnSeconds: Int? = null,
-    ) {
-        viewModelScope.launch {
-            secretStore.updateNotificationPrefs(
-                notifyTurnCompleted = notifyTurnCompleted,
-                notifyApprovals = notifyApprovals,
-                notifyErrors = notifyErrors,
-                notifyLiveStatus = notifyLiveStatus,
-                notifyPreview = notifyPreview,
-                notifyTurnSilent = notifyTurnSilent,
-                notifyMinTurnSeconds = notifyMinTurnSeconds,
-            )
-        }
-    }
-
-    fun updateLocalLlmPrefs(
-        enabled: Boolean? = null,
-        modelId: String? = null,
-        backend: String? = null,
-        idleUnloadSec: Int? = null,
-        autoTitle: Boolean? = null,
-        pauseLowBattery: Boolean? = null,
-        customUrlModelId: String? = null,
-        customUrlValue: String? = null,
-    ) {
-        if (backend != null) {
-            localAi.onBackendPreferenceChanged()
-        }
-        viewModelScope.launch {
-            secretStore.updateLocalLlmPrefs(
-                enabled = enabled,
-                modelId = modelId,
-                backend = backend,
-                idleUnloadSec = idleUnloadSec,
-                autoTitle = autoTitle,
-                pauseLowBattery = pauseLowBattery,
-                customUrlModelId = customUrlModelId,
-                customUrlValue = customUrlValue,
-            )
-        }
-    }
-
-    fun refreshLocalModels() {
-        localAi.refreshInstalledModels()
-    }
-
-    fun downloadLocalModel(modelId: String, customUrl: String = "") {
-        localAi.downloadModel(modelId, customUrl)
-    }
-
-    fun cancelLocalModelTransfer() {
-        localAi.cancelTransfer()
-    }
-
-    fun deleteLocalModel(modelId: String) {
-        localAi.deleteModel(modelId)
-    }
-
-    fun unloadLocalModel() {
-        localAi.unloadModelNow()
-    }
-
-    fun benchmarkLocalModel(modelId: String) {
-        localAi.runBenchmark(modelId)
-    }
-
-    fun revokeDevice(deviceId: String) {
-        viewModelScope.launch {
-            runCatching {
-                tokenManager.withValidToken { url, tok -> api.revokeDevice(url, tok, deviceId) }
-                secretStore.removePeerPin(deviceId)
-                socketManager.removeBridge(deviceId)
-                coordinator.clearBridge(deviceId)
-                refreshDevices()
-            }.onFailure { _message.value = it.message }
-        }
-    }
-
-    fun logout(onDone: () -> Unit) {
-        viewModelScope.launch {
-            val cur = secretStore.current()
-            api.logout(cur.relayUrl, cur.refreshToken)
-            coordinator.clearAll()
-            socketManager.stop()
-            secretStore.clearAuth()
-            onDone()
-        }
     }
 }

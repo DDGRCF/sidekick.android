@@ -56,6 +56,8 @@ fun matchOptimisticPrompts(
     committed: List<CommittedUserPrompt>,
     nowMs: Long = System.currentTimeMillis(),
     staleAfterMs: Long = 4_000L,
+    maxAgeMs: Long = 30_000L,
+    latestTranscriptSeq: Long? = null,
 ): OptimisticMatchResult {
     if (optimistic.isEmpty()) {
         return OptimisticMatchResult(emptyList(), emptyList(), committed)
@@ -65,14 +67,30 @@ fun matchOptimisticPrompts(
     val remaining = ArrayList<OptimisticUserMessage>()
     for (opt in optimistic) {
         val candidates = committed.indices.filter { it !in claimed && committed[it].seq > opt.afterSeq }
-        if (candidates.isEmpty()) {
-            remaining += opt
-            continue
+        var idx = if (candidates.isNotEmpty()) {
+            candidates.firstOrNull { normalize(committed[it].text) == normalize(opt.text) }
+                ?: candidates.firstOrNull { looseMatch(committed[it].text, opt.text) }
+                ?: candidates.firstOrNull { nowMs - opt.createdMs >= staleAfterMs }
+        } else {
+            null
         }
-        val idx = candidates.firstOrNull { normalize(committed[it].text) == normalize(opt.text) }
-            ?: candidates.firstOrNull { looseMatch(committed[it].text, opt.text) }
-            ?: candidates.firstOrNull { nowMs - opt.createdMs >= staleAfterMs }
+        // Sequence rollback / backend restart fallback: when the server restarted or switched
+        // from live memory seqs back to disk history, the entire transcript's max seq drops
+        // below opt.afterSeq. Check the newest few unclaimed user commits by text so the
+        // optimistic bubble does not stay stuck alongside the real committed message.
+        val seqRolledBack = latestTranscriptSeq != null && latestTranscriptSeq in 1 until opt.afterSeq
+        if (idx == null && committed.isNotEmpty() && seqRolledBack) {
+            val tailWindowStart = (committed.size - 3).coerceAtLeast(0)
+            val tailCandidates = (tailWindowStart until committed.size).filter { it !in claimed }
+            idx = tailCandidates.firstOrNull { normalize(committed[it].text) == normalize(opt.text) }
+                ?: tailCandidates.firstOrNull { looseMatch(committed[it].text, opt.text) }
+        }
         if (idx == null) {
+            // Drop orphaned bubbles older than maxAgeMs when a transcript already exists so a
+            // crashed send never leaves a permanent ghost duplicate at the bottom of the chat.
+            if (committed.isNotEmpty() && nowMs - opt.createdMs >= maxAgeMs) {
+                continue
+            }
             remaining += opt
         } else {
             claimed += idx

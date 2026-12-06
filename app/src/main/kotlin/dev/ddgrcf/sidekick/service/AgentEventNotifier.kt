@@ -1058,9 +1058,87 @@ class AgentEventNotifier @Inject constructor(
         nm.notify(NOTIF_ID_SUMMARY, summary)
     }
 
+    internal fun postOfflinePushWakeup(
+        kind: String,
+        bridgeId: String,
+        bridgeName: String,
+        sid: String,
+        tool: String,
+    ) {
+        if (!hasNotifyPermission()) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val toolLabel = NotificationVisuals.displayToolName(tool.ifBlank { "Agent" })
+        val prefix = if (bridgeName.isNotBlank()) "$bridgeName · $toolLabel" else toolLabel
+        val (channelId, title, body, accent) = when (kind.lowercase()) {
+            "approval" -> Quad(
+                SidekickApp.CHANNEL_AGENT_APPROVAL,
+                "$prefix · 等待审批",
+                "电脑端有操作等待你的审批，点击打开查看详情",
+                NotificationVisuals.COLOR_APPROVAL_AMBER,
+            )
+            "question" -> Quad(
+                SidekickApp.CHANNEL_AGENT_APPROVAL,
+                "$prefix · 等你回答",
+                "Agent 发起了提问，点击打开回复",
+                NotificationVisuals.COLOR_INPUT_INDIGO,
+            )
+            "error" -> Quad(
+                SidekickApp.CHANNEL_AGENT_APPROVAL,
+                "$prefix · 会话异常",
+                "Agent 会话出现错误，点击打开查看",
+                NotificationVisuals.COLOR_ERROR_CORAL,
+            )
+            "test" -> Quad(
+                SidekickApp.CHANNEL_AGENT_TURN,
+                "OMS · 离线推送测试成功",
+                "后台离线推送通道已打通，锁屏时也可及时收到审批与完成提醒",
+                NotificationVisuals.COLOR_TURN_EMERALD,
+            )
+            else -> Quad(
+                SidekickApp.CHANNEL_AGENT_TURN,
+                "$prefix · 回合已完成",
+                "Agent 已完成当前任务，点击打开查看结果",
+                NotificationVisuals.COLOR_TURN_EMERALD,
+            )
+        }
+        val contentIntent = if (bridgeId.isNotBlank() && sid.isNotBlank()) {
+            buildDeepLinkPendingIntent(bridgeId, sid)
+        } else {
+            PendingIntent.getActivity(
+                context,
+                NOTIF_ID_OFFLINE_BASE,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val notifId = if (bridgeId.isNotBlank() && sid.isNotBlank()) {
+            NOTIF_ID_OFFLINE_BASE + abs("$bridgeId:$sid:$kind".hashCode() % 50000)
+        } else {
+            NOTIF_ID_OFFLINE_BASE
+        }
+        val notification = Notification.Builder(context, channelId)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(R.drawable.ic_stat_sidekick)
+            .setLargeIcon(NotificationVisuals.agentIcon(tool))
+            .setColor(accent)
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setGroup(GROUP_SIDEKICK)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .build()
+        nm.notify(notifId, notification)
+        updateGroupSummary(nm)
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
     companion object {
         const val GROUP_SIDEKICK = "dev.ddgrcf.sidekick.GROUP_AGENTS"
         private const val NOTIF_ID_SUMMARY = 1000
         private const val FOREGROUND_NOTIF_ID = 101
+        private const val NOTIF_ID_OFFLINE_BASE = 900000
     }
 }

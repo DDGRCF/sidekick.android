@@ -1,0 +1,558 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.vm.SessionConfigUi
+
+@Composable
+internal fun SessionAdaptiveHeader(
+    tool: String,
+    sessionId: String,
+    structuredHistory: Boolean,
+    expanded: Boolean,
+    showOverflow: Boolean,
+    canHandover: Boolean = false,
+    onToggleExpanded: () -> Unit,
+    onBack: () -> Unit,
+    workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
+    workspaceContextLoading: Boolean = false,
+    turnStartedMs: Long? = null,
+    onOpenWorkspaceSheet: (() -> Unit)? = null,
+    onOpenOverflow: () -> Unit,
+    onDismissOverflow: () -> Unit,
+    attachmentCount: Int = 0,
+    onOpenAttachments: (() -> Unit)? = null,
+    onRefreshMessages: () -> Unit,
+    onOpenModelPicker: (() -> Unit)? = null,
+    modelPickerLabel: String = "切换模型 (/model)",
+    onOpenHandover: () -> Unit = {},
+    onOpenInNvim: (() -> Unit)? = null,
+    onTakeOverAsRpc: (() -> Unit)? = null,
+    onCopySessionId: () -> Unit,
+    onRequestStopSession: () -> Unit,
+    onOpenBtw: (() -> Unit)? = null,
+    smartTitle: String = "",
+    onOpenSummary: (() -> Unit)? = null,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            onClickLabel = if (expanded) "收起标题详情" else "展开完整标题",
+                            onClick = onToggleExpanded,
+                        )
+                        .semantics(mergeDescendants = true) {
+                            stateDescription = if (expanded) "已展开会话标题" else "已收起会话标题"
+                        }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = smartTitle.ifBlank { ToolVisuals.label(tool) },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (onOpenWorkspaceSheet != null) {
+                    HeaderWorkspacePill(
+                        workspaceContext = workspaceContext,
+                        turnStartedMs = turnStartedMs,
+                        loading = workspaceContextLoading,
+                        onClick = onOpenWorkspaceSheet,
+                    )
+                }
+
+                Box {
+                    IconButton(onClick = onOpenOverflow) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
+                    }
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = onDismissOverflow,
+                    ) {
+                        if (onOpenInNvim != null) {
+                            DropdownMenuItem(
+                                text = { Text("在 Neovim 打开") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onOpenInNvim()
+                                },
+                            )
+                        }
+                        if (onTakeOverAsRpc != null) {
+                            DropdownMenuItem(
+                                text = { Text("切换原生流式接管") },
+                                leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onTakeOverAsRpc()
+                                },
+                            )
+                        }
+                        if (canHandover) {
+                            DropdownMenuItem(
+                                text = { Text("移交给其他 Agent") },
+                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onOpenHandover()
+                                },
+                            )
+                        }
+                        if ((onOpenInNvim != null || onTakeOverAsRpc != null || canHandover) &&
+                            (onOpenModelPicker != null || structuredHistory || sessionId.isNotBlank())
+                        ) {
+                            HairlineDivider()
+                        }
+                        if (onOpenModelPicker != null) {
+                            DropdownMenuItem(
+                                text = { Text(modelPickerLabel) },
+                                leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onOpenModelPicker()
+                                },
+                            )
+                        }
+                        if (structuredHistory) {
+                            if (onOpenBtw != null) {
+                                DropdownMenuItem(
+                                    text = { Text("旁白追问 (/btw)") },
+                                    leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenBtw()
+                                    },
+                                )
+                            }
+                            if (onOpenSummary != null) {
+                                DropdownMenuItem(
+                                    text = { Text("查看对话概要") },
+                                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenSummary()
+                                    },
+                                )
+                            }
+                            if (onOpenAttachments != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (attachmentCount > 0) "查看会话附件 ($attachmentCount)" else "查看会话附件",
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                    onClick = {
+                                        onDismissOverflow()
+                                        onOpenAttachments()
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("同步消息历史") },
+                                leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onRefreshMessages()
+                                },
+                            )
+                        }
+                        if (sessionId.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("复制会话 ID") },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onCopySessionId()
+                                },
+                            )
+                        }
+                        if (structuredHistory || sessionId.isNotBlank()) {
+                            HairlineDivider()
+                        }
+                        DropdownMenuItem(
+                            text = { Text("停止会话", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.StopCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                onDismissOverflow()
+                                onRequestStopSession()
+                            },
+                        )
+                    }
+                }
+            }
+
+            HairlineDivider()
+        }
+    }
+}
+
+internal fun compactSessionIdBadge(sessionId: String): String {
+    val trimmed = sessionId.trim()
+    if (trimmed.isEmpty()) return ""
+    val parts = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+    val tail = if (parts.size > 1) parts.last() else trimmed
+    return "#${tail.take(6)}"
+}
+
+@Composable
+internal fun SessionTitleDetailsOverlay(
+    visible: Boolean,
+    title: String,
+    smartTitle: String = "",
+    tool: String,
+    sessionId: String,
+    connectionState: ConnectionState,
+    isDemo: Boolean,
+    sessionConfig: SessionConfigUi? = null,
+    onOpenSummary: (() -> Unit)? = null,
+    onRegenerateSmartTitle: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val primaryHeading = smartTitle.ifBlank { title }.ifBlank { ToolVisuals.label(tool) }
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+        exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+        modifier = modifier,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = primaryHeading,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 4.dp),
+                        )
+                        if (onOpenSummary != null) {
+                            IconButton(
+                                onClick = onOpenSummary,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = "查看对话概要",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (onRegenerateSmartTitle != null) {
+                            IconButton(
+                                onClick = onRegenerateSmartTitle,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "重新提炼标题",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("session_details_meta_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ConnectionStatusPill(
+                            state = connectionState,
+                            compact = connectionState == ConnectionState.CONNECTED,
+                        )
+                        val ctxUsage = sessionConfig?.contextUsage
+                        if (ctxUsage != null && ctxUsage.percent in 0..100) {
+                            val ctxColor = usageSeverityColor(ctxUsage.percent)
+                            Text(
+                                text = "Ctx ${ctxUsage.percent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = if (ctxUsage.percent >= 60) ctxColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        val primaryQuota = sessionConfig?.quota?.windows?.firstOrNull()
+                        if (primaryQuota != null) {
+                            val qColor = usageSeverityColor(primaryQuota.usedPercent)
+                            Text(
+                                text = "${primaryQuota.label.ifBlank { "额度" }} 剩${primaryQuota.remainingPercent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = if (primaryQuota.usedPercent >= 60) qColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .basicMarquee(iterations = 2, initialDelayMillis = 900),
+                            )
+                        }
+                        val shortSid = remember(sessionId) { compactSessionIdBadge(sessionId) }
+                        if (shortSid.isNotEmpty()) {
+                            Text(
+                                text = shortSid,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        if (isDemo) {
+                            DemoTag()
+                        }
+                    }
+                }
+                HairlineDivider()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ScrollToBottomButton(
+    onClick: () -> Unit,
+    hasLiveActivity: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var hapticFiredOnPress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            hapticFiredOnPress = true
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "scroll_to_bottom_scale",
+    )
+    val arrowOffsetY by animateDpAsState(
+        targetValue = if (pressed) 2.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "scroll_to_bottom_arrow_offset",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (pressed) 0.dp else 2.dp,
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_elevation",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            pressed && hasLiveActivity -> MaterialTheme.colorScheme.primary
+            pressed || hasLiveActivity -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_container_color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            pressed && hasLiveActivity -> MaterialTheme.colorScheme.onPrimary
+            pressed || hasLiveActivity -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_content_color",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (pressed || hasLiveActivity) MaterialTheme.colorScheme.primary else extras.hairline,
+        animationSpec = tween(durationMillis = 90),
+        label = "scroll_to_bottom_border_color",
+    )
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .testTag("scroll_to_bottom_button")
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "回到底部",
+                onClick = {
+                    if (!hapticFiredOnPress) {
+                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    }
+                    hapticFiredOnPress = false
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            contentColor = contentColor,
+            shadowElevation = elevation,
+            border = BorderStroke(
+                width = if (pressed) 1.25.dp else if (hasLiveActivity) 0.75.dp else 0.5.dp,
+                color = borderColor,
+            ),
+            modifier = Modifier
+                .size(42.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .indication(interactionSource, ripple(bounded = true)),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDownward,
+                    contentDescription = "回到底部",
+                    modifier = Modifier
+                        .size(20.dp)
+                        .offset(y = arrowOffsetY),
+                )
+            }
+        }
+    }
+}
+
+/** One row of the chat list: a committed turn or a prompt that is still only local. */

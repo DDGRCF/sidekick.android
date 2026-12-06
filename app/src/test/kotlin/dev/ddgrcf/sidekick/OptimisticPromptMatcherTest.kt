@@ -2,8 +2,12 @@ package dev.ddgrcf.sidekick
 
 import dev.ddgrcf.sidekick.vm.CommittedUserPrompt
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
+import dev.ddgrcf.sidekick.vm.formatUserFacingError
 import dev.ddgrcf.sidekick.vm.matchOptimisticPrompts
+import dev.ddgrcf.sidekick.vm.runCatchingNonCancel
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OptimisticPromptMatcherTest {
@@ -79,5 +83,59 @@ class OptimisticPromptMatcherTest {
 
         assertEquals(listOf("o1"), result.matched.map { it.first.id })
         assertEquals(listOf(4L), result.unclaimed.map { it.seq })
+    }
+
+    @Test
+    fun sequenceRollbackAfterBackendRestartStillDeduplicatesOptimisticBubble() {
+        // Backend restarted with a lower seq space (latestTranscriptSeq=12 < afterSeq=20).
+        val pending = listOf(opt("o1", "重新运行测试", afterSeq = 20, createdMs = 1_000L))
+        val committed = listOf(
+            CommittedUserPrompt(10, "旧问题"),
+            CommittedUserPrompt(12, "重新运行测试"),
+        )
+
+        val result = matchOptimisticPrompts(
+            optimistic = pending,
+            committed = committed,
+            nowMs = 2_000L,
+            latestTranscriptSeq = 12L,
+        )
+
+        assertEquals(emptyList<String>(), ids(result.remaining))
+        assertEquals(listOf(12L), result.matched.map { it.second.seq })
+    }
+
+    @Test
+    fun orphanedOptimisticBubbleExpiresAfterMaxAge() {
+        val pending = listOf(opt("o1", "孤立气泡", afterSeq = 10, createdMs = 1_000L))
+        val committed = listOf(CommittedUserPrompt(8, "更早的消息"))
+
+        val result = matchOptimisticPrompts(
+            optimistic = pending,
+            committed = committed,
+            nowMs = 35_000L,
+            latestTranscriptSeq = 10L,
+        )
+
+        assertEquals(emptyList<String>(), ids(result.remaining))
+    }
+
+    @Test
+    fun runCatchingNonCancelRethrowsCancellationAndFormatsErrors() {
+        var rethrown = false
+        try {
+            runCatchingNonCancel<Unit> { throw CancellationException("Job was cancelled") }
+        } catch (_: CancellationException) {
+            rethrown = true
+        }
+        assertTrue(rethrown)
+        assertEquals(
+            "连接正在重连，请稍候",
+            formatUserFacingError(IllegalStateException("Job was cancelled"), "连接失败"),
+        )
+        assertEquals(
+            "连接暂时中断，正在自动重连…",
+            formatUserFacingError(IllegalStateException("relay websocket offline"), "连接失败"),
+        )
     }
 }

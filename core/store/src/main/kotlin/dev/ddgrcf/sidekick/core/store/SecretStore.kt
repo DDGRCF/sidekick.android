@@ -52,6 +52,11 @@ data class SecretPrefs(
     val localLlmAutoTitle: Boolean = true,
     val localLlmPauseLowBattery: Boolean = true,
     val localLlmCustomUrls: Map<String, String> = emptyMap(),
+    val pushEnabled: Boolean = false,
+    val pushMode: String = "unifiedpush",
+    val pushDistributor: String = "",
+    val pushEndpoint: String = "",
+    val pushToken: String = "",
 )
 
 object SecretPrefsSerializer : Serializer<SecretPrefs> {
@@ -138,6 +143,24 @@ class SecretStore(
                 notifyPreview = notifyPreview ?: cur.notifyPreview,
                 notifyTurnSilent = notifyTurnSilent ?: cur.notifyTurnSilent,
                 notifyMinTurnSeconds = clampedMin,
+            )
+        }
+    }
+
+    suspend fun updatePushPrefs(
+        pushEnabled: Boolean? = null,
+        pushMode: String? = null,
+        pushDistributor: String? = null,
+        pushEndpoint: String? = null,
+        pushToken: String? = null,
+    ) {
+        dataStore.updateData { cur ->
+            cur.copy(
+                pushEnabled = pushEnabled ?: cur.pushEnabled,
+                pushMode = pushMode ?: cur.pushMode,
+                pushDistributor = pushDistributor ?: cur.pushDistributor,
+                pushEndpoint = pushEndpoint ?: cur.pushEndpoint,
+                pushToken = pushToken ?: cur.pushToken,
             )
         }
     }
@@ -241,6 +264,7 @@ class SecretStore(
                 localLlmAutoTitle = cur.localLlmAutoTitle,
                 localLlmPauseLowBattery = cur.localLlmPauseLowBattery,
                 localLlmCustomUrls = cur.localLlmCustomUrls,
+                pushMode = cur.pushMode,
             )
         }
     }

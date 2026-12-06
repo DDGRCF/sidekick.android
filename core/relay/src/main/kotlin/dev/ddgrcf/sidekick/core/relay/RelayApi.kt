@@ -51,6 +51,8 @@ data class RelayDevice(
     val name: String,
     val pubkey: String,
     val enroll_state: String = "",
+    val push_endpoint: String = "",
+    val push_kind: String = "",
     val created_at: Long = 0L,
     val last_seen_at: Long = 0L,
     val online: Boolean = false,
@@ -71,6 +73,13 @@ data class ApproveEnrollResponse(
     val bridge_device_id: String = "",
     val bridge_name: String = "",
     val bridge_pubkey: String = "",
+)
+
+@Serializable
+data class PushConfigResponse(
+    val ok: Boolean = false,
+    val push_endpoint: String = "",
+    val push_kind: String = "",
 )
 
 @Serializable
@@ -157,6 +166,29 @@ class RelayApi(
         if (status != 200) throw parseError(status, body)
     }
 
+    suspend fun registerPush(
+        baseUrl: String,
+        accessToken: String,
+        deviceId: String,
+        endpoint: String,
+        kind: String,
+    ): PushConfigResponse {
+        val payload = json.encodeToString(PushRegisterReq(endpoint = endpoint, kind = kind))
+        val (status, body) = putJson(baseUrl, "/devices/$deviceId/push", accessToken, payload)
+        if (status != 200) throw parseError(status, body)
+        return json.decodeFromString(body)
+    }
+
+    suspend fun clearPush(baseUrl: String, accessToken: String, deviceId: String) {
+        val (status, body) = delete(baseUrl, "/devices/$deviceId/push", accessToken)
+        if (status != 200) throw parseError(status, body)
+    }
+
+    suspend fun sendTestPush(baseUrl: String, accessToken: String, deviceId: String) {
+        val (status, body) = postJson(baseUrl, "/devices/$deviceId/push/test", accessToken, "{}")
+        if (status != 200) throw parseError(status, body)
+    }
+
     suspend fun approveEnroll(
         baseUrl: String,
         accessToken: String,
@@ -189,6 +221,15 @@ class RelayApi(
                 .build(),
         )
 
+    private suspend fun putJson(baseUrl: String, path: String, bearer: String?, bodyJson: String): Pair<Int, String> =
+        exec(
+            Request.Builder()
+                .url(normalizeHttp(baseUrl) + path)
+                .put(bodyJson.toRequestBody(jsonMediaType))
+                .applyBearer(bearer)
+                .build(),
+        )
+
     private fun Request.Builder.applyBearer(bearer: String?): Request.Builder =
         if (!bearer.isNullOrBlank()) header("Authorization", "Bearer $bearer") else this
 
@@ -215,6 +256,9 @@ class RelayApi(
 
     @Serializable
     private data class ApproveEnrollReq(val enroll_id: String = "", val user_code: String = "", val device_id: String)
+
+    @Serializable
+    private data class PushRegisterReq(val endpoint: String, val kind: String)
 
     @Serializable
     private data class ErrorEnvelope(val error: ErrorBody)

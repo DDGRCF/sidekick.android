@@ -164,4 +164,25 @@ class AgentEventNotifierTest {
         assertEquals(setOf(2001, 2002), cancelled.toSet())
         assertEquals(SessionActivityState.WORKING, registry.liveActivities.value["b1:agy:2"]?.state)
     }
+
+    @Test
+    fun offlinePushPayloadParsingHandlesValidAndFallbackInputs() {
+        val parsed = UnifiedPushReceiver.parseOfflinePushPayload(
+            """{"v":1,"kind":"approval","bridge_id":"b-1","bridge_name":"linux-box","sid":"codex:9","tool":"codex","ts":1760000000,"extra":"ignored"}""",
+        )
+        assertEquals(1, parsed.v)
+        assertEquals("approval", parsed.kind)
+        assertEquals("b-1", parsed.bridge_id)
+        assertEquals("linux-box", parsed.bridge_name)
+        assertEquals("codex:9", parsed.sid)
+        assertEquals("codex", parsed.tool)
+        assertEquals(1760000000L, parsed.ts)
+
+        val plainText = UnifiedPushReceiver.parseOfflinePushPayload("plain wakeup")
+        assertEquals("turn_completed", plainText.kind)
+        assertEquals("", plainText.bridge_id)
+
+        val brokenJson = UnifiedPushReceiver.parseOfflinePushPayload("{not valid json")
+        assertEquals("turn_completed", brokenJson.kind)
+    }
 }

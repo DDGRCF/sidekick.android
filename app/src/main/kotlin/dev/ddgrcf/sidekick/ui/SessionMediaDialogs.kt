@@ -1,0 +1,1627 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.proto.v1.ToolInfo
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.util.Base64
+
+@Composable
+internal fun MediaPartCard(
+    media: UiPart.Media,
+    resolvedPath: String?,
+    downloadProgress: Pair<Long, Long>? = null,
+    onAutoFetch: () -> Unit,
+    onOpenImage: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onOpenFile: () -> Unit = {},
+    onCancelFileDownload: () -> Unit = {},
+) {
+    val extras = SidekickThemeExtras.colors
+
+    LaunchedEffect(media.mediaId) {
+        if (media.kind.equals("image", ignoreCase = true) &&
+            resolvedPath == null &&
+            media.localUri == null &&
+            media.mediaId.isNotBlank()
+        ) {
+            onAutoFetch()
+        }
+    }
+
+    when (media.kind.lowercase()) {
+        "image" -> {
+            val cachedBmp = remember(resolvedPath, media.localUri, media.thumbnailB64) {
+                peekMediaBitmapCache(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 1080)
+            }
+            val previewBmp by produceState<ImageBitmap?>(
+                initialValue = cachedBmp,
+                resolvedPath,
+                media.localUri,
+                media.thumbnailB64,
+            ) {
+                if (cachedBmp != null) {
+                    value = cachedBmp
+                } else {
+                    value = withContext(Dispatchers.IO) {
+                        decodeMediaBitmap(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 1080)
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (previewBmp != null) {
+                    Surface(
+                        onClick = onOpenImage,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Image(
+                            bitmap = previewBmp!!,
+                            contentDescription = media.name,
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable(onClick = onOpenImage)
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = media.name.ifBlank { "图片" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (media.sizeBytes > 0) {
+                            Text(
+                                text = formatByteSize(media.sizeBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = onOpenImage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = media.name.ifBlank { null },
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = media.name.ifBlank { "图片" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val meta = buildList {
+                                    if (media.width > 0 && media.height > 0) add("${media.width}×${media.height}")
+                                    if (media.sizeBytes > 0) add(formatByteSize(media.sizeBytes))
+                                }.joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "video" -> {
+            val context = LocalContext.current
+            val cachedPoster = remember(resolvedPath, media.localUri, media.thumbnailB64) {
+                peekVideoPosterBitmapCache(resolvedPath, media.localUri, media.thumbnailB64)
+            }
+            val videoThumb by produceState<ImageBitmap?>(
+                initialValue = cachedPoster,
+                resolvedPath,
+                media.localUri,
+                media.thumbnailB64,
+            ) {
+                if (cachedPoster != null) {
+                    value = cachedPoster
+                } else {
+                    value = withContext(Dispatchers.IO) {
+                        decodeVideoPosterBitmap(context, resolvedPath, media.localUri, media.thumbnailB64)
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(
+                    onClick = onOpenVideo,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = extras.terminalBg,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (videoThumb != null) {
+                            Image(
+                                bitmap = videoThumb!!,
+                                contentDescription = media.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "视频预览",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        if (media.durationMs > 0L) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp),
+                            ) {
+                                Text(
+                                    text = formatDuration(media.durationMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = media.name.ifBlank { "视频" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (media.sizeBytes > 0) {
+                        Text(
+                            text = formatByteSize(media.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        "audio" -> {
+            val context = LocalContext.current
+            val audioPath = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
+            val audioUri = media.localUri?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
+            val hasSource = !audioPath.isNullOrBlank() || audioUri != null
+            var isPlaying by remember(media.mediaId) { mutableStateOf(false) }
+            var pendingPlay by remember(media.mediaId) { mutableStateOf(false) }
+            var totalMs by remember(media.mediaId) { mutableStateOf(media.durationMs) }
+            var positionMs by remember(media.mediaId) { mutableStateOf(0L) }
+            var player by remember(media.mediaId) { mutableStateOf<MediaPlayer?>(null) }
+
+            DisposableEffect(audioPath, audioUri) {
+                var created: MediaPlayer? = null
+                if (hasSource) {
+                    runCatching {
+                        val mp = MediaPlayer().apply {
+                            when {
+                                !audioPath.isNullOrBlank() -> setDataSource(audioPath)
+                                audioUri != null -> setDataSource(context, audioUri)
+                            }
+                            setOnPreparedListener { ready ->
+                                val d = ready.duration.toLong()
+                                if (d > 0L) totalMs = d
+                                if (pendingPlay) {
+                                    pendingPlay = false
+                                    isPlaying = true
+                                    runCatching { ready.start() }
+                                }
+                            }
+                            setOnCompletionListener {
+                                isPlaying = false
+                                positionMs = 0L
+                            }
+                            setOnErrorListener { _, _, _ ->
+                                isPlaying = false
+                                pendingPlay = false
+                                true
+                            }
+                            prepareAsync()
+                        }
+                        created = mp
+                        player = mp
+                    }.onFailure {
+                        pendingPlay = false
+                        isPlaying = false
+                    }
+                }
+                onDispose {
+                    isPlaying = false
+                    player = null
+                    runCatching {
+                        created?.stop()
+                    }
+                    runCatching {
+                        created?.release()
+                    }
+                }
+            }
+
+            LaunchedEffect(isPlaying, player) {
+                while (isPlaying) {
+                    delay(150L)
+                    val mp = player ?: break
+                    val active = runCatching { mp.isPlaying }.getOrDefault(false)
+                    val cur = runCatching { mp.currentPosition.toLong() }.getOrDefault(positionMs)
+                    positionMs = cur
+                    if (!active && cur >= totalMs && totalMs > 0L) {
+                        isPlaying = false
+                    }
+                }
+            }
+
+            val progress = if (totalMs > 0L) (positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (!hasSource) {
+                                    pendingPlay = true
+                                    onAutoFetch()
+                                    return@clickable
+                                }
+                                val mp = player ?: return@clickable
+                                if (isPlaying) {
+                                    runCatching { mp.pause() }
+                                    isPlaying = false
+                                } else {
+                                    runCatching { mp.start() }
+                                    isPlaying = true
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (pendingPlay && !hasSource) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlaying) "暂停音频" else "播放音频",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = media.name.ifBlank { "语音" },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        AudioWaveformBars(
+                            accent = MaterialTheme.colorScheme.primary,
+                            track = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            active = isPlaying,
+                            progress = progress,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp),
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isPlaying && totalMs > 0L -> "${formatDuration(positionMs)} / ${formatDuration(totalMs)}"
+                            totalMs > 0L -> formatDuration(totalMs)
+                            else -> formatByteSize(media.sizeBytes)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        else -> {
+            val isApk = remember(media.mimeType, media.name) {
+                isApkMedia(media.mimeType, media.name)
+            }
+            val isDownloading = downloadProgress != null
+            val downloadedBytes = downloadProgress?.first ?: 0L
+            val totalBytes = (downloadProgress?.second ?: media.sizeBytes).coerceAtLeast(1L)
+            val progressFraction = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            val progressPct = (progressFraction * 100f).toInt().coerceIn(0, 100)
+            val isCached = !resolvedPath.isNullOrBlank()
+
+            Surface(
+                onClick = if (isDownloading) ({}) else onOpenFile,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, extras.hairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("media_file_card"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isApk) Icons.Rounded.ArrowDownward else Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = media.name.ifBlank { "文件附件" },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = when {
+                                isDownloading -> "${formatByteSize(downloadedBytes)} / ${formatByteSize(totalBytes)} · $progressPct%"
+                                isCached -> buildList {
+                                    if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                    add(if (isApk) "已缓存，点击安装" else "已缓存，点击打开")
+                                }.joinToString(" · ")
+                                else -> buildList {
+                                    if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                    add(if (isApk) "点击下载并安装" else "点击下载")
+                                }.joinToString(" · ")
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isDownloading) {
+                            TextButton(
+                                onClick = onCancelFileDownload,
+                                modifier = Modifier.testTag("media_file_cancel"),
+                            ) {
+                                Text("取消")
+                            }
+                        } else {
+                            val actionLabel = when {
+                                isCached && isApk -> "安装"
+                                isCached -> "打开"
+                                isApk -> "下载安装"
+                                else -> "下载"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = actionLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SessionAttachmentsSheet(
+    attachments: List<SessionAttachmentEntry>,
+    fetchedMediaPaths: Map<String, String>,
+    onLocate: (SessionAttachmentEntry) -> Unit,
+    onOpenMedia: (UiPart.Media) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var filterKind by remember { mutableStateOf("all") }
+    val reversed = remember(attachments) { attachments.asReversed() }
+    val filtered = remember(reversed, filterKind) {
+        when (filterKind) {
+            "all" -> reversed
+            "image" -> reversed.filter { it.media.kind.equals("image", ignoreCase = true) }
+            "video" -> reversed.filter { it.media.kind.equals("video", ignoreCase = true) }
+            "audio" -> reversed.filter { it.media.kind.equals("audio", ignoreCase = true) }
+            else -> reversed.filter {
+                val k = it.media.kind.lowercase()
+                k != "image" && k != "video" && k != "audio"
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "会话附件 (${attachments.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                }
+            }
+
+            if (attachments.isNotEmpty()) {
+                val filterOptions = listOf(
+                    "all" to "全部",
+                    "image" to "图片",
+                    "video" to "视频",
+                    "audio" to "音频",
+                    "file" to "文件",
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(filterOptions, key = { it.first }) { (key, label) ->
+                        FilterChip(
+                            selected = filterKind == key,
+                            onClick = { filterKind = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (attachments.isEmpty()) "当前已加载的对话中暂无附件" else "该分类下暂无附件",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(
+                        filtered,
+                        key = { idx, e -> "${e.turnKey}-${e.media.mediaId}-$idx" },
+                    ) { _, entry ->
+                        val media = entry.media
+                        val isImage = media.kind.equals("image", ignoreCase = true)
+                        val isVideo = media.kind.equals("video", ignoreCase = true)
+                        val isAudio = media.kind.equals("audio", ignoreCase = true)
+                        val icon = when {
+                            isImage -> Icons.Rounded.Image
+                            isVideo -> Icons.Rounded.Videocam
+                            isAudio -> Icons.Rounded.AudioFile
+                            isApkMedia(media.mimeType, media.name) -> Icons.Rounded.ArrowDownward
+                            else -> Icons.Rounded.Description
+                        }
+                        val thumbPath = fetchedMediaPaths[media.mediaId]
+                        val thumbBmp by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            thumbPath,
+                            media.localUri,
+                            media.thumbnailB64,
+                            isImage,
+                        ) {
+                            value = if (isImage) {
+                                withContext(Dispatchers.IO) {
+                                    decodeMediaBitmap(thumbPath, media.localUri, media.thumbnailB64, maxDim = 256)
+                                }
+                            } else {
+                                null
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onLocate(entry) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (thumbBmp != null) {
+                                            Image(
+                                                bitmap = thumbBmp!!,
+                                                contentDescription = media.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = media.name.ifBlank {
+                                            when {
+                                                isImage -> "图片"
+                                                isVideo -> "视频"
+                                                isAudio -> "语音"
+                                                else -> "文件"
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta = buildList {
+                                        add(entry.senderLabel)
+                                        if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                        if (media.durationMs > 0L) add(formatDuration(media.durationMs))
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (entry.contextExcerpt.isNotBlank()) {
+                                        Text(
+                                            text = entry.contextExcerpt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { onOpenMedia(media) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "打开附件",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioWaveformBars(
+    accent: Color,
+    track: Color,
+    active: Boolean,
+    progress: Float = 0.5f,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val heights = floatArrayOf(0.35f, 0.7f, 0.5f, 0.95f, 0.6f, 0.8f, 0.4f, 0.9f, 0.55f, 0.75f, 0.45f, 0.65f, 0.35f)
+        val count = heights.size
+        val gap = 3.dp.toPx()
+        val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2.dp.toPx())
+        heights.forEachIndexed { idx, ratio ->
+            val h = size.height * ratio
+            val x = idx * (barWidth + gap)
+            val y = (size.height - h) / 2f
+            val threshold = (idx + 1).toFloat() / count
+            val barColor = if (active) {
+                if (threshold <= progress + 0.04f) accent else track
+            } else {
+                if (progress > 0.01f && threshold <= progress + 0.04f) accent else track
+            }
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun VideoPlayerDialog(
+    media: UiPart.Media,
+    resolvedPath: String?,
+    isLoading: Boolean,
+    isDemo: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val localPath = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
+    val contentUri = media.localUri?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
+    val hasPlayableSource = !localPath.isNullOrBlank() || contentUri != null
+    var isPrepared by remember(localPath, contentUri) { mutableStateOf(false) }
+    var playbackError by remember(localPath, contentUri) { mutableStateOf(false) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    val posterBmp by produceState<ImageBitmap?>(
+        initialValue = null,
+        localPath,
+        media.localUri,
+        media.thumbnailB64,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            decodeVideoPosterBitmap(context, localPath, media.localUri, media.thumbnailB64)
+        }
+    }
+
+    DisposableEffect(videoViewRef) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 72.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (hasPlayableSource && !playbackError) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setOnPreparedListener { mp ->
+                                    isPrepared = true
+                                    mp.isLooping = false
+                                    runCatching { start() }
+                                }
+                                setOnErrorListener { _, _, _ ->
+                                    playbackError = true
+                                    true
+                                }
+                                runCatching {
+                                    when {
+                                        !localPath.isNullOrBlank() -> setVideoPath(localPath)
+                                        contentUri != null -> setVideoURI(contentUri)
+                                    }
+                                }
+                                videoViewRef = this
+                            }
+                        },
+                        update = { view ->
+                            videoViewRef = view
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+
+                if (!hasPlayableSource || !isPrepared || playbackError) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (posterBmp != null) {
+                            Image(
+                                bitmap = posterBmp!!,
+                                contentDescription = media.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = media.name,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp),
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    playbackError -> "暂无法解码该视频格式"
+                                    isLoading -> "正在加密拉取视频…"
+                                    hasPlayableSource -> "正在缓冲视频…"
+                                    isDemo -> "演示视频预览（真机连接或本地选取视频可直接播放）"
+                                    else -> "等待从主机加密拉取视频…"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = media.name.ifBlank { "视频播放" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = listOfNotNull(
+                        media.mimeType.ifBlank { null },
+                        if (media.durationMs > 0) formatDuration(media.durationMs) else null,
+                        if (media.sizeBytes > 0) formatByteSize(media.sizeBytes) else null,
+                        if (hasPlayableSource && !playbackError) "已解密播放" else null,
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.8f),
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭视频", tint = Color.White)
+            }
+        }
+    }
+}
+
+/** Collapse a cached summary into a one-paragraph snippet for the handover sheet. */
+internal fun handoverSummarySnippet(markdown: String): String =
+    markdown.lineSequence()
+        .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .joinToString(" ")
+        .take(240)
+
+/** The same summary, trimmed for prefilling the handover note. */
+internal fun handoverSummaryNote(markdown: String): String =
+    markdown.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
+        .take(1200)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun HandoverBottomSheet(
+    sourceTool: String,
+    sourceSessionId: String,
+    sourceTitle: String,
+    sourceSummary: String,
+    sourceCwd: String,
+    availableTools: List<ToolInfo>,
+    otherSessions: List<SessionEntity>,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit,
+) {
+    val view = LocalView.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val selectableTools = remember(availableTools, otherSessions) {
+        if (availableTools.isNotEmpty()) availableTools
+        else otherSessions.map { it.tool }.distinct().map { ToolInfo(name = it, structured_history = true) }
+    }
+    var selectedTool by remember(sourceTool, selectableTools) {
+        mutableStateOf(
+            selectableTools.firstOrNull { !it.name.equals(sourceTool, ignoreCase = true) }?.name
+                ?: selectableTools.firstOrNull()?.name.orEmpty(),
+        )
+    }
+    var selectedTargetSid by remember { mutableStateOf<String?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var includeContext by rememberSaveable { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("移交给同机其他 Agent", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "选好目标后，下面会写明「交给谁」；确认后手机直接切进目标会话。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // 来源卡片：把「正在移交什么」写清楚 —— 标题、简介、工作区、Session ID。
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "来源会话",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToolIcon(tool = sourceTool, size = 22.dp, contentDescription = null)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sourceTitle.ifBlank { ToolVisuals.label(sourceTool) },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    ToolVisuals.label(sourceTool),
+                                    sourceSessionId.takeIf { it.isNotBlank() }?.take(8),
+                                    sourceCwd.takeIf { it.isNotBlank() },
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val snippet = handoverSummarySnippet(sourceSummary)
+                    Text(
+                        text = if (snippet.isNotBlank()) "简介：$snippet" else "暂无会话简介（可在会话菜单里生成）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (selectableTools.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "目标 Agent（新建同目录会话）",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(selectableTools, key = { it.name }) { t ->
+                            val isSelected = selectedTargetSid == null && selectedTool.equals(t.name, ignoreCase = true)
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedTargetSid = null
+                                    selectedTool = t.name
+                                },
+                                label = { Text("＋ 新建 ${ToolVisuals.label(t.name)}") },
+                                leadingIcon = { ToolIcon(tool = t.name, size = 18.dp, contentDescription = null) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (otherSessions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "或注入到同机运行中会话",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(otherSessions, key = { it.sid }) { sess ->
+                            val isSelected = selectedTargetSid == sess.sid
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    if (isSelected) {
+                                        selectedTargetSid = null
+                                    } else {
+                                        selectedTargetSid = sess.sid
+                                        selectedTool = sess.tool
+                                    }
+                                },
+                                label = {
+                                    val title = sess.title?.takeIf { it.isNotBlank() }?.take(24) ?: "未命名会话"
+                                    Column {
+                                        Text(
+                                            text = "${ToolVisuals.label(sess.tool)} · $title",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                sess.cwd.takeIf { it.isNotBlank() }?.substringAfterLast('/'),
+                                                sess.sid.take(6),
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall
+                                                .copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                },
+                                leadingIcon = { ToolIcon(tool = sess.tool, size = 18.dp, contentDescription = null) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 目标卡片：实时写明「交给谁」—— 新建同目录会话，还是注入某个运行中会话。
+            val targetSession = otherSessions.firstOrNull { it.sid == selectedTargetSid }
+            if (selectedTool.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "将移交给",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ToolIcon(tool = selectedTool, size = 22.dp, contentDescription = null)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (targetSession != null) {
+                                        val targetDesc = targetSession.title?.takeIf { it.isNotBlank() }
+                                            ?: targetSession.sid.take(8)
+                                        "${ToolVisuals.label(selectedTool)} · $targetDesc"
+                                    } else {
+                                        "${ToolVisuals.label(selectedTool)} · 新建会话"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (targetSession != null) {
+                                        listOfNotNull(
+                                            "注入到运行中会话",
+                                            targetSession.sid.take(8),
+                                            targetSession.cwd.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                    } else {
+                                        listOfNotNull(
+                                            "在来源会话同一工作区新建",
+                                            sourceCwd.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "自动附带：来源 Agent、Session ID、工作区" +
+                                if (includeContext) "、最近对话 / 终端上下文" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (sourceSummary.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = {
+                            val insert = handoverSummaryNote(sourceSummary)
+                            note = if (note.isBlank()) insert else "$note\n\n$insert"
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text("插入会话简介")
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("移交内容与指令") },
+                placeholder = { Text("说明当前已完成工作、关键约束、待办事项或需要继续处理的文件…") },
+                minLines = 2,
+                maxLines = 5,
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable {
+                        SidekickHaptics.tick(view)
+                        includeContext = !includeContext
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("附带最近对话 / 终端上下文（可选）", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "默认关闭；开启后会额外提取最近对话或终端输出一并发送",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = includeContext,
+                    onCheckedChange = {
+                        SidekickHaptics.tick(view)
+                        includeContext = it
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("取消")
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { onSubmit(selectedTool, selectedTargetSid, note.trim(), includeContext) },
+                    enabled = !busy && selectedTool.isNotBlank() && (note.isNotBlank() || includeContext),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(
+                        if (selectedTool.isNotBlank()) "移交给 ${ToolVisuals.label(selectedTool)}" else "确认移交",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MediaLightboxDialog(
+    media: UiPart.Media,
+    resolvedPath: String?,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        scale = (scale * zoomChange).coerceIn(1f, 4f)
+        offset = if (scale > 1f) offset + panChange else Offset.Zero
+    }
+    val fullBmp by produceState<ImageBitmap?>(
+        initialValue = null,
+        resolvedPath,
+        media.localUri,
+        media.thumbnailB64,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            decodeMediaBitmap(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 2048)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.95f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 72.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+                    .transformable(state = transformState),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (fullBmp != null) {
+                    Image(
+                        bitmap = fullBmp!!,
+                        contentDescription = media.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = media.name,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(72.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = media.name.ifBlank { "图片预览" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = listOfNotNull(
+                        media.mimeType.ifBlank { null },
+                        if (media.width > 0 && media.height > 0) "${media.width}×${media.height}" else null,
+                        if (media.sizeBytes > 0) formatByteSize(media.sizeBytes) else null,
+                        if (resolvedPath != null) "原图已解密" else if (isLoading) "正在拉取原图…" else "双指缩放",
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFCBD5E1),
+                )
+            }
+
+            if (isLoading) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(20.dp)
+                        .size(22.dp),
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭预览", tint = Color.White)
+            }
+        }
+    }
+}
+
+internal fun mediaBitmapCacheKey(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+    maxDim: Int,
+): String? {
+    val filePath = localPath ?: localUri?.takeIf { it.startsWith("/") }
+    if (!filePath.isNullOrBlank()) return "img:f:$filePath:$maxDim"
+    if (!thumbnailB64.isNullOrBlank()) return "img:b:${thumbnailB64.hashCode()}:${thumbnailB64.length}:$maxDim"
+    return null
+}
+
+internal fun peekMediaBitmapCache(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+    maxDim: Int,
+): ImageBitmap? = mediaBitmapCacheKey(localPath, localUri, thumbnailB64, maxDim)?.let(RenderCaches::getBitmap)
+
+internal fun decodeMediaBitmap(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+    maxDim: Int,
+): ImageBitmap? {
+    val cacheKey = mediaBitmapCacheKey(localPath, localUri, thumbnailB64, maxDim)
+    if (cacheKey != null) {
+        RenderCaches.getBitmap(cacheKey)?.let { return it }
+    }
+    val filePath = localPath ?: localUri?.takeIf { it.startsWith("/") }
+    if (!filePath.isNullOrBlank()) {
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(filePath, opts)
+            var sample = 1
+            while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(filePath, decodeOpts)?.asImageBitmap()
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
+    }
+    if (!thumbnailB64.isNullOrBlank()) {
+        return runCatching {
+            val raw = Base64.getDecoder().decode(thumbnailB64)
+            BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+        }.getOrNull()?.also { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+        }
+    }
+    return null
+}
+
+internal fun videoPosterCacheKey(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+): String? {
+    val id = localPath ?: localUri ?: thumbnailB64?.let { "${it.hashCode()}:${it.length}" }
+    return id?.let { "vid:$it" }
+}
+
+internal fun peekVideoPosterBitmapCache(
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+): ImageBitmap? = videoPosterCacheKey(localPath, localUri, thumbnailB64)?.let(RenderCaches::getBitmap)
+
+internal fun decodeVideoPosterBitmap(
+    context: Context,
+    localPath: String?,
+    localUri: String?,
+    thumbnailB64: String?,
+): ImageBitmap? {
+    val cacheKey = videoPosterCacheKey(localPath, localUri, thumbnailB64)
+    if (cacheKey != null) {
+        RenderCaches.getBitmap(cacheKey)?.let { return it }
+    }
+    decodeMediaBitmap(localPath = null, localUri = null, thumbnailB64 = thumbnailB64, maxDim = 960)?.let { bmp ->
+        cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+        return bmp
+    }
+    val path = localPath ?: localUri?.takeIf { it.startsWith("/") }
+    if (!path.isNullOrBlank()) {
+        runCatching {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(path)
+                r.getFrameAtTime(0)?.asImageBitmap()
+            } finally {
+                r.release()
+            }
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
+    }
+    if (!localUri.isNullOrBlank() && localUri.startsWith("content://")) {
+        runCatching {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, Uri.parse(localUri))
+                r.getFrameAtTime(0)?.asImageBitmap()
+            } finally {
+                r.release()
+            }
+        }.getOrNull()?.let { bmp ->
+            cacheKey?.let { RenderCaches.putBitmap(it, bmp) }
+            return bmp
+        }
+    }
+    return null
+}

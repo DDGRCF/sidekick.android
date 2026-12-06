@@ -120,6 +120,9 @@ interface MessageDao {
     @Query("DELETE FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun resetMessages(bridgeId: String, convId: String)
 
+    @Query("DELETE FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND seq > :maxSeq")
+    suspend fun deleteMessagesAfterSeq(bridgeId: String, convId: String, maxSeq: Long)
+
     @androidx.room3.Transaction
     suspend fun replaceMessages(bridgeId: String, convId: String, items: List<MessageEntity>) {
         resetMessages(bridgeId, convId)

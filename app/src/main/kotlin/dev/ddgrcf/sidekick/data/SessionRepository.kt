@@ -419,6 +419,19 @@ class SessionRepository @Inject constructor(
             wasReset = true
         } else if (body.messages.isNotEmpty()) {
             db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
+            val serverMax = body.messages.maxOf { it.seq }
+            if (!tailPage && !body.has_more && serverMax < cachedMax) {
+                // When the backend process restarted or fell back to disk history with a
+                // shorter sequence range while `after` was pulled back (e.g. for running
+                // tool calls or forceTailRefresh), prune orphaned trailing rows so old and
+                // new user messages never coexist at different seqs.
+                db.messageDao().deleteMessagesAfterSeq(bridgeId, convId, serverMax)
+                ChatTrace.i(
+                    "repo.fetch",
+                    "conv=$convId pruned trailing rows seq>$serverMax (cachedMax=$cachedMax)",
+                )
+                wasReset = true
+            }
             if (!tailPage && body.has_more) {
                 // Skip multi-page incremental catch-up: jump directly to the newest tail window so
                 // reconnecting or resuming after long gaps renders in one round trip.
