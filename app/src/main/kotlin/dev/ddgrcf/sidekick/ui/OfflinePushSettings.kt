@@ -23,13 +23,13 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
@@ -339,7 +339,7 @@ internal fun OfflinePushSettingsItem(
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 FilledTonalButton(
@@ -359,12 +359,18 @@ internal fun OfflinePushSettingsItem(
                     Text("发送测试推送")
                 }
 
-                OutlinedButton(
+                // Deliberately a low-weight TextButton in the error colour: disabling
+                // clears the endpoint, unregisters the distributor and wipes the ntfy
+                // cursor, so it must not read as a peer of the harmless test push.
+                TextButton(
                     onClick = {
                         SidekickHaptics.tick(view)
                         onDisablePush()
                     },
                     enabled = !pushBusy,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Icon(
@@ -377,12 +383,15 @@ internal fun OfflinePushSettingsItem(
                 }
             }
         } else if (pushEnabled) {
-            OutlinedButton(
+            TextButton(
                 onClick = {
                     SidekickHaptics.tick(view)
                     onDisablePush()
                 },
                 enabled = !pushBusy,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Icon(
