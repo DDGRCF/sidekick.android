@@ -254,7 +254,7 @@ internal fun OfflinePushSettingsItem(
                     label = { Text("ntfy HTTPS 主题地址") },
                     placeholder = { Text("https://ntfy.sh/你的私密随机主题名") },
                     supportingText = {
-                        Text("建议使用高熵随机主题名或自建 ntfy 实例，地址需为 https:// 公网可达端点。")
+                        Text("本应用自己订阅该主题并渲染通知，请勿在 ntfy 客户端里重复订阅，否则会收到两条。主题名即密码，务必用高熵随机串。")
                     },
                     singleLine = true,
                     enabled = !pushBusy,

@@ -61,6 +61,9 @@ class RelayForegroundService : Service() {
     lateinit var notifier: AgentEventNotifier
 
     @Inject
+    lateinit var ntfySubscriber: NtfySubscriber
+
+    @Inject
     lateinit var secretStore: SecretStore
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -96,6 +99,7 @@ class RelayForegroundService : Service() {
 
         registerNetworkObserver()
         socketManager.start(scope)
+        ntfySubscriber.start(scope)
         return START_STICKY
     }
 
@@ -465,6 +469,7 @@ class RelayForegroundService : Service() {
         networkCallback = null
         activeDefaultNetwork = null
         callbackRegistered.set(false)
+        ntfySubscriber.stop()
         socketManager.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null

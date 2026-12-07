@@ -7,6 +7,8 @@ import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.SessionActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -184,5 +186,25 @@ class AgentEventNotifierTest {
 
         val brokenJson = UnifiedPushReceiver.parseOfflinePushPayload("{not valid json")
         assertEquals("turn_completed", brokenJson.kind)
+    }
+
+    @Test
+    fun ntfyStreamLineYieldsEnvelopeAndSkipsNonMessages() {
+        val message = NtfySubscriber.parseNtfyLine(
+            """{"id":"ABC123","time":1760000000,"event":"message","topic":"t","message":"{\"v\":1,\"kind\":\"approval\",\"bridge_id\":\"b-1\",\"bridge_name\":\"linux-box\",\"sid\":\"codex:9\",\"tool\":\"codex\",\"ts\":1760000000}"}""",
+        )
+        assertNotNull(message)
+        assertEquals("ABC123", message!!.id)
+        assertEquals("approval", message.payload.kind)
+        assertEquals("b-1", message.payload.bridge_id)
+        assertEquals("codex:9", message.payload.sid)
+
+        // Control events must not raise an alert nor advance the cursor.
+        assertNull(NtfySubscriber.parseNtfyLine("""{"id":"K1","event":"keepalive","topic":"t"}"""))
+        assertNull(NtfySubscriber.parseNtfyLine("""{"id":"O1","event":"open","topic":"t"}"""))
+        assertNull(NtfySubscriber.parseNtfyLine("""{"id":"C1","event":"message_clear","topic":"t","sequence_id":"x"}"""))
+        // A hand-published human message on the same topic is not our envelope.
+        assertNull(NtfySubscriber.parseNtfyLine("""{"id":"M1","event":"message","topic":"t","message":"hello"}"""))
+        assertNull(NtfySubscriber.parseNtfyLine("not json"))
     }
 }

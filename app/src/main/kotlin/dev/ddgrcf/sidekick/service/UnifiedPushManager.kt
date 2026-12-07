@@ -89,6 +89,9 @@ class UnifiedPushManager @Inject constructor(
             pushMode = MODE_NTFY,
             pushDistributor = "",
             pushEndpoint = saved.push_endpoint.ifBlank { trimmed },
+            // A new topic has its own message history; resuming from the old
+            // topic's cursor would replay unrelated ids or skip the fresh ones.
+            pushNtfyLastId = "",
         )
         return saved.push_endpoint.ifBlank { trimmed }
     }
@@ -131,6 +134,7 @@ class UnifiedPushManager @Inject constructor(
             pushDistributor = "",
             pushEndpoint = "",
             pushToken = "",
+            pushNtfyLastId = "",
         )
     }
 

@@ -57,6 +57,10 @@ data class SecretPrefs(
     val pushDistributor: String = "",
     val pushEndpoint: String = "",
     val pushToken: String = "",
+    // Last ntfy message id the phone's own topic subscriber has consumed. ntfy keeps a
+    // 12h server-side cache, so reconnecting with `since=<id>` replays only what this
+    // device missed instead of the whole topic.
+    val pushNtfyLastId: String = "",
 )
 
 object SecretPrefsSerializer : Serializer<SecretPrefs> {
@@ -153,6 +157,7 @@ class SecretStore(
         pushDistributor: String? = null,
         pushEndpoint: String? = null,
         pushToken: String? = null,
+        pushNtfyLastId: String? = null,
     ) {
         dataStore.updateData { cur ->
             cur.copy(
@@ -161,6 +166,7 @@ class SecretStore(
                 pushDistributor = pushDistributor ?: cur.pushDistributor,
                 pushEndpoint = pushEndpoint ?: cur.pushEndpoint,
                 pushToken = pushToken ?: cur.pushToken,
+                pushNtfyLastId = pushNtfyLastId ?: cur.pushNtfyLastId,
             )
         }
     }
