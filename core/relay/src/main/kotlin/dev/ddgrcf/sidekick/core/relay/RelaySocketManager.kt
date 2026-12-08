@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -112,6 +111,7 @@ class RelaySocketManager(
     // Per-bridge monitor serializing Noise encryption + ws.send so nonce allocation
     // matches wire order without blocking sends to other bridges.
     private val noiseWriteLocks = ConcurrentHashMap<String, Any>()
+    private val sendOrder = SendOrderLocks()
     // Per-bridge sequential frame decode queues so expensive gzip/protobuf decoding
     // runs off the single OkHttp WebSocket reader thread while preserving frame order.
     private val decodeQueues = ConcurrentHashMap<String, Channel<ByteArray>>()
@@ -566,8 +566,15 @@ class RelaySocketManager(
         return rpc.request(timeoutMs, build)
     }
 
-    suspend fun sendFrame(bridgeId: String, frame: Frame) = withContext(Dispatchers.IO) {
+    suspend fun sendFrame(bridgeId: String, frame: Frame) {
         ensureSession(bridgeId)
+        // Take the per-peer send order on the caller's dispatcher, before hopping to IO.
+        // Entering the hop first lets equal-cost callers swap places (measured: ~75% of
+        // 24-frame bursts reordered), which corrupts PTY byte order on the wire.
+        sendOrder.withInOrder(bridgeId) { writeFrame(bridgeId, frame) }
+    }
+
+    private fun writeFrame(bridgeId: String, frame: Frame) {
         val sess = noiseSessions[bridgeId] ?: error("no active session for $bridgeId")
         // Fail before encrypting when the socket is already gone: encryption advances
         // the sender-side Noise nonce, so encrypting chunks we never transmit would
