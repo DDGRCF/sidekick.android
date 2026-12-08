@@ -12,6 +12,7 @@ import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
 import dev.ddgrcf.sidekick.core.llm.LlmGenerationResult
 import dev.ddgrcf.sidekick.core.llm.LlmTaskPriority
 import dev.ddgrcf.sidekick.core.llm.LocalBackendPreference
+import dev.ddgrcf.sidekick.core.llm.LocalContextBudget
 import dev.ddgrcf.sidekick.core.llm.LocalLlmEngine
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.llm.LocalModelStorage
@@ -92,6 +93,7 @@ data class BriefingStreamState(
     val hasPendingUpdates: Boolean = false,
     val cachedUpdatedMs: Long = 0L,
     val markdown: String = "",
+    val progressNote: String = "",
     val sessionCount: Int = 0,
     val approvalCount: Int = 0,
     val inputCount: Int = 0,
@@ -100,6 +102,7 @@ data class BriefingStreamState(
     val sessions: List<SessionEntity> = emptyList(),
     val modelId: String = "",
     val backendUsed: String = "",
+    val contextMaxTokens: Int = 0,
     val speedCharsPerSec: Float = 0f,
     val gpuFallbackReason: String? = null,
     val missingModel: Boolean = false,
@@ -192,7 +195,13 @@ class LocalAiCoordinator @Inject constructor(
 
     companion object {
         private const val WORKSTATION_BRIEFING_KEY = "__workstation_briefing__"
-        private const val BRIEFING_MAX_SESSIONS = 12
+    }
+
+    private fun resolveBudgetForPrefs(prefs: SecretPrefs, installed: InstalledLocalModel?): LocalContextBudget {
+        val spec = installed?.spec ?: LocalModelCatalog.byId(prefs.localLlmModelId)
+        val fileName = installed?.file?.name ?: spec.filename
+        val effectiveTokens = LocalModelCatalog.resolveEffectiveMaxTokens(spec, prefs.localLlmMaxTokens, fileName)
+        return LocalContextBudget.forMaxTokens(effectiveTokens)
     }
 
     /** Briefing order: anything waiting on the user first, idle last. */
@@ -295,6 +304,10 @@ class LocalAiCoordinator @Inject constructor(
         scope.launch { engine.unload() }
     }
 
+    fun onContextLengthChanged() {
+        scope.launch { engine.unload() }
+    }
+
     fun downloadModel(modelId: String, customUrl: String = "") {
         if (_transferState.value.active) return
         transferJob = scope.launch {
@@ -339,6 +352,7 @@ class LocalAiCoordinator @Inject constructor(
                     modelId = modelId,
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
+                    requestedMaxTokens = prefs.localLlmMaxTokens,
                 )
             }.onSuccess { res ->
                 _benchmarkState.value = LlmBenchmarkUiState(
@@ -480,6 +494,7 @@ class LocalAiCoordinator @Inject constructor(
                     priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
                     temperature = 0.2,
                     maxOutputTokens = 64,
+                    requestedMaxTokens = prefs.localLlmMaxTokens,
                 )
                 var title = TranscriptCompactor.sanitizeSmartTitle(res.text)
                 if (!TranscriptCompactor.isUsableSmartTitle(title)) {
@@ -495,6 +510,7 @@ class LocalAiCoordinator @Inject constructor(
                             priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
                             temperature = 0.1,
                             maxOutputTokens = 32,
+                            requestedMaxTokens = prefs.localLlmMaxTokens,
                         )
                     }.getOrNull()
                     title = retry?.let { TranscriptCompactor.sanitizeSmartTitle(it.text) }.orEmpty()
@@ -584,11 +600,13 @@ class LocalAiCoordinator @Inject constructor(
                 }
 
                 val isIncremental = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
+                val budget = resolveBudgetForPrefs(prefs, installed)
                 val compact = toCompactMessages(rows)
                 val compacted = TranscriptCompactor.compactForSummary(
                     messages = compact,
                     existingSummary = if (mode == AiRefreshMode.FULL) "" else existing?.summaryMarkdown.orEmpty(),
                     coveredSeq = if (mode == AiRefreshMode.FULL) 0L else existing?.coveredMsgSeq ?: 0L,
+                    maxChars = budget.summaryInputMaxChars,
                 )
 
                 val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
@@ -612,7 +630,7 @@ class LocalAiCoordinator @Inject constructor(
                     systemPrompt = compacted.systemPrompt,
                     userPrompt = compacted.userPrompt,
                     temperature = 0.3,
-                    maxOutputTokens = 420,
+                    maxOutputTokens = budget.summaryOutputTokens,
                 ) { acc ->
                     trySend(
                         SummaryStreamState(
@@ -711,6 +729,7 @@ class LocalAiCoordinator @Inject constructor(
             priority = LlmTaskPriority.FOREGROUND,
             temperature = temperature,
             maxOutputTokens = maxOutputTokens,
+            requestedMaxTokens = prefs.localLlmMaxTokens,
             onDelta = { acc -> deltaThrottle.tryEmit(acc) { onDelta(acc) } },
         )
     }
@@ -728,8 +747,10 @@ class LocalAiCoordinator @Inject constructor(
             var idleCount = 0
             try {
                 val prefs = secretStore.current()
+                val installed = storage.resolveInstalled(prefs.localLlmModelId)
+                val budget = resolveBudgetForPrefs(prefs, installed)
                 val allSessions = db.sessionDao().listByBridge(bridgeId)
-                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.take(5) }
+                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.take(8) }
                 val nowMs = System.currentTimeMillis()
                 val liveMap = notifier.liveActivities.value
                 val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId)
@@ -767,14 +788,14 @@ class LocalAiCoordinator @Inject constructor(
                             if (!isRecentIdle) {
                                 ""
                             } else {
-                                meta?.shortDigest?.takeIf { it.isNotBlank() }?.take(70) ?: run {
-                                    val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 3)
+                                meta?.shortDigest?.takeIf { it.isNotBlank() }?.take(budget.idleDigestMaxChars) ?: run {
+                                    val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.idleRowLimit)
                                     if (rows.isEmpty()) ""
                                     else TranscriptCompactor.extractBriefingDigest(
                                         messages = toCompactMessages(rows),
                                         stateLabel = stateLabel,
                                         statusText = "",
-                                        maxChars = 70,
+                                        maxChars = budget.idleDigestMaxChars,
                                     )
                                 }
                             }
@@ -782,23 +803,23 @@ class LocalAiCoordinator @Inject constructor(
                         SessionActivityState.APPROVAL, SessionActivityState.INPUT, SessionActivityState.ERROR -> {
                             // Live blockers/errors must inspect fresh rows so stale cached summaries
                             // never mask the active tool error or pending approval command.
-                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 6)
+                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.urgentRowLimit)
                             val liveDigest = TranscriptCompactor.extractBriefingDigest(
                                 messages = toCompactMessages(rows),
                                 stateLabel = stateLabel,
                                 statusText = live.statusText,
-                                maxChars = 260,
+                                maxChars = budget.urgentDigestMaxChars,
                             )
                             liveDigest.ifBlank { meta?.shortDigest.orEmpty() }
                         }
                         SessionActivityState.WORKING -> {
-                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 6)
+                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.workingRowLimit)
                             val liveDigest = if (rows.isNotEmpty()) {
                                 TranscriptCompactor.extractBriefingDigest(
                                     messages = toCompactMessages(rows),
                                     stateLabel = stateLabel,
                                     statusText = live.statusText,
-                                    maxChars = 200,
+                                    maxChars = budget.workingDigestMaxChars,
                                 )
                             } else {
                                 ""
@@ -830,7 +851,7 @@ class LocalAiCoordinator @Inject constructor(
                             briefingStatePriority(it.third)
                         }.thenByDescending { it.first.lastActivityMs },
                     )
-                    .take(BRIEFING_MAX_SESSIONS)
+                    .take(budget.briefingMaxSessions)
                 val sessions = ordered.map { it.first }
                 val digests = ordered.map { it.second }
                 sessionsSnapshot = sessions
@@ -861,7 +882,6 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
-                val installed = storage.resolveInstalled(prefs.localLlmModelId)
                 if (installed == null) {
                     send(
                         BriefingStreamState(
@@ -892,8 +912,56 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
-                val isIncremental = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
+                val activeSids = digests.mapTo(HashSet()) { it.sid }
+                val allBySid = allSessions.associateBy { it.sid }
+                val endedTitlesBySid = storedFingerprints.keys
+                    .filter { it !in activeSids }
+                    .mapNotNull { sid ->
+                        val s = allBySid[sid]
+                        val metaTitle = s?.let { metaKeyFor(it.convId.orEmpty(), it.sid) }?.let { aiMetas[it]?.smartTitle }
+                            ?: aiMetas[sid]?.smartTitle
+                        val resolved = metaTitle?.takeIf { it.isNotBlank() } ?: s?.title?.takeIf { it.isNotBlank() }
+                        resolved?.let { sid to it }
+                    }
+                    .toMap()
+
+                val isIncrementalRequested = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
+                val changedEntries = if (isIncrementalRequested && storedFingerprints.isNotEmpty()) {
+                    digests.filter { storedFingerprints[it.sid] != entryFingerprints[it.sid] }
+                } else {
+                    emptyList()
+                }
+                val canIncremental = isIncrementalRequested && (
+                    if (storedFingerprints.isEmpty()) {
+                        digests.size <= budget.briefingBatchMaxSessions
+                    } else {
+                        changedEntries.size <= budget.briefingBatchMaxSessions &&
+                            TranscriptCompactor.partitionForWorkstationBriefing(
+                                entries = changedEntries,
+                                maxCharsPerBatch = (budget.briefingIncrementalMaxChars - budget.briefingExistingKeepChars - 420).coerceAtLeast(600),
+                                maxSessionsPerBatch = budget.briefingBatchMaxSessions,
+                                maxBatches = 2,
+                            ).size <= 1
+                    }
+                )
+                val batches = if (canIncremental) {
+                    emptyList()
+                } else {
+                    TranscriptCompactor.partitionForWorkstationBriefing(
+                        entries = digests,
+                        maxCharsPerBatch = budget.briefingInputMaxChars,
+                        maxSessionsPerBatch = budget.briefingBatchMaxSessions,
+                        maxBatches = budget.briefingMaxBatches,
+                    )
+                }
+
+                val isIncremental = canIncremental
                 val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
+                val initialProgressNote = if (!isIncremental && batches.size > 1) {
+                    "正在分批汇总（1/${batches.size} 批，共 ${digests.size} 个会话）…"
+                } else {
+                    ""
+                }
                 send(
                     BriefingStreamState(
                         loadingModel = engine.status.value.loadedModelId != installed.spec.id,
@@ -902,6 +970,7 @@ class LocalAiCoordinator @Inject constructor(
                         updatingIncremental = isIncremental,
                         cachedUpdatedMs = existing?.updatedMs ?: 0L,
                         markdown = keptMarkdown,
+                        progressNote = initialProgressNote,
                         sessionCount = sessions.size,
                         approvalCount = approvalCount,
                         inputCount = inputCount,
@@ -910,29 +979,11 @@ class LocalAiCoordinator @Inject constructor(
                         sessions = sessions,
                         modelId = installed.spec.id,
                         backendUsed = if (isIncremental) existing?.touchedFilesCsv?.substringBefore('\n').orEmpty() else "",
+                        contextMaxTokens = engine.status.value.activeMaxTokens,
                     ),
                 )
 
-                val promptInput = if (isIncremental) {
-                    TranscriptCompactor.compactForWorkstationBriefingIncremental(
-                        existingBriefing = existing!!.summaryMarkdown,
-                        entries = digests,
-                        previousFingerprints = storedFingerprints,
-                    )
-                } else {
-                    TranscriptCompactor.compactForWorkstationBriefing(digests)
-                }
-                val systemPrompt = if (isIncremental) {
-                    """你是一个手机端远程开发工作站简报助手。请结合历史简报与最新工作站状态，增量合并并输出更新后的简洁中文简报（无内容的小节可略过）：
-### 需优先处理
-（列出等待审批或异常中断的会话、具体卡点）
-### 进行中
-（列出正在工作的会话进度）
-### 近期已完成
-（简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。直接用会话标题自然表述，绝不输出 sid 或内部编号。"""
-                } else {
-                    """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
+                val fullSystemPrompt = """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
 ### 需优先处理
 （列出等待审批或异常中断的会话、具体卡点）
 ### 进行中
@@ -940,37 +991,181 @@ class LocalAiCoordinator @Inject constructor(
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
 禁止编造未提供的事实。直接用会话标题自然表述，绝不输出 sid 或内部编号。"""
-                }
-                val userPrompt = if (isIncremental) {
-                    "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
-                } else {
-                    "以下是当前工作站的 ${digests.size} 个会话快照，请生成全局简报：\n\n$promptInput"
-                }
 
-                val res = generateLocalAnswer(
-                    installed = installed,
-                    prefs = prefs,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    temperature = 0.25,
-                    maxOutputTokens = 420,
-                ) { acc ->
-                    trySend(
-                        BriefingStreamState(
-                            loadingModel = false,
-                            streaming = true,
-                            updatingIncremental = isIncremental,
-                            markdown = acc,
-                            sessionCount = sessions.size,
-                            approvalCount = approvalCount,
-                            inputCount = inputCount,
-                            workingCount = workingCount,
-                            idleCount = idleCount,
-                            sessions = sessions,
-                            modelId = installed.spec.id,
-                            backendUsed = engine.status.value.backendUsed,
-                        ),
-                    )
+                val incSystemPrompt = """你是一个手机端远程开发工作站简报助手。请结合历史简报与最新工作站状态，增量合并并输出更新后的简洁中文简报（无内容的小节可略过）：
+### 需优先处理
+（列出等待审批或异常中断的会话、具体卡点）
+### 进行中
+（列出正在工作的会话进度）
+### 近期已完成
+（简要列出空闲/已完成会话的关键成果）
+禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。直接用会话标题自然表述，绝不输出 sid 或内部编号。"""
+
+                val res = when {
+                    isIncremental -> {
+                        val promptInput = TranscriptCompactor.compactForWorkstationBriefingIncremental(
+                            existingBriefing = existing!!.summaryMarkdown,
+                            entries = digests,
+                            previousFingerprints = storedFingerprints,
+                            maxChars = budget.briefingIncrementalMaxChars,
+                            endedTitlesBySid = endedTitlesBySid,
+                            existingMaxChars = budget.briefingExistingKeepChars,
+                        )
+                        val userPrompt = "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
+                        generateLocalAnswer(
+                            installed = installed,
+                            prefs = prefs,
+                            systemPrompt = incSystemPrompt,
+                            userPrompt = userPrompt,
+                            temperature = 0.25,
+                            maxOutputTokens = budget.briefingOutputTokens,
+                        ) { acc ->
+                            trySend(
+                                BriefingStreamState(
+                                    loadingModel = false,
+                                    streaming = true,
+                                    updatingIncremental = true,
+                                    markdown = acc,
+                                    sessionCount = sessions.size,
+                                    approvalCount = approvalCount,
+                                    inputCount = inputCount,
+                                    workingCount = workingCount,
+                                    idleCount = idleCount,
+                                    sessions = sessions,
+                                    modelId = installed.spec.id,
+                                    backendUsed = engine.status.value.backendUsed,
+                                    contextMaxTokens = engine.status.value.activeMaxTokens,
+                                ),
+                            )
+                        }
+                    }
+
+                    batches.size <= 1 -> {
+                        val promptInput = TranscriptCompactor.compactForWorkstationBriefing(
+                            entries = digests,
+                            maxChars = budget.briefingInputMaxChars,
+                        )
+                        val userPrompt = "以下是当前工作站的 ${digests.size} 个会话快照，请生成全局简报：\n\n$promptInput"
+                        generateLocalAnswer(
+                            installed = installed,
+                            prefs = prefs,
+                            systemPrompt = fullSystemPrompt,
+                            userPrompt = userPrompt,
+                            temperature = 0.25,
+                            maxOutputTokens = budget.briefingOutputTokens,
+                        ) { acc ->
+                            trySend(
+                                BriefingStreamState(
+                                    loadingModel = false,
+                                    streaming = true,
+                                    updatingIncremental = false,
+                                    markdown = acc,
+                                    sessionCount = sessions.size,
+                                    approvalCount = approvalCount,
+                                    inputCount = inputCount,
+                                    workingCount = workingCount,
+                                    idleCount = idleCount,
+                                    sessions = sessions,
+                                    modelId = installed.spec.id,
+                                    backendUsed = engine.status.value.backendUsed,
+                                    contextMaxTokens = engine.status.value.activeMaxTokens,
+                                ),
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val mapSystemPrompt = """你是工作站分批简报提炼助手。请从当前批次会话快照中提炼高信号要点，分以下三类简明列出（无内容的小节略过）：
+### 需优先处理
+### 进行中
+### 近期已完成
+禁止编造未提供的事实。直接用会话标题表述，绝不输出 sid 或内部编号。"""
+                        val batchSummaries = ArrayList<String>(batches.size)
+                        batches.forEachIndexed { idx, batch ->
+                            send(
+                                BriefingStreamState(
+                                    loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                                    streaming = true,
+                                    markdown = "",
+                                    progressNote = "正在分批汇总（${idx + 1}/${batches.size} 批，共 ${digests.size} 个会话）…",
+                                    sessionCount = sessions.size,
+                                    approvalCount = approvalCount,
+                                    inputCount = inputCount,
+                                    workingCount = workingCount,
+                                    idleCount = idleCount,
+                                    sessions = sessions,
+                                    modelId = installed.spec.id,
+                                    backendUsed = engine.status.value.backendUsed,
+                                    contextMaxTokens = engine.status.value.activeMaxTokens,
+                                ),
+                            )
+                            val batchSnapshot = TranscriptCompactor.compactForWorkstationBriefing(
+                                entries = batch,
+                                maxChars = budget.briefingInputMaxChars,
+                            )
+                            val mapRes = generateLocalAnswer(
+                                installed = installed,
+                                prefs = prefs,
+                                systemPrompt = mapSystemPrompt,
+                                userPrompt = "以下是第 ${idx + 1}/${batches.size} 批工作站会话快照（${batch.size} 个会话），请提炼要点：\n\n$batchSnapshot",
+                                temperature = 0.2,
+                                maxOutputTokens = budget.briefingMapOutputTokens,
+                                onDelta = {},
+                            )
+                            if (mapRes.text.isNotBlank()) {
+                                batchSummaries += mapRes.text
+                            }
+                        }
+
+                        send(
+                            BriefingStreamState(
+                                loadingModel = false,
+                                streaming = true,
+                                markdown = "",
+                                progressNote = "正在合并 ${batches.size} 批要点生成最终简报…",
+                                sessionCount = sessions.size,
+                                approvalCount = approvalCount,
+                                inputCount = inputCount,
+                                workingCount = workingCount,
+                                idleCount = idleCount,
+                                sessions = sessions,
+                                modelId = installed.spec.id,
+                                backendUsed = engine.status.value.backendUsed,
+                                contextMaxTokens = engine.status.value.activeMaxTokens,
+                            ),
+                        )
+                        val reduceUserPrompt = TranscriptCompactor.compactForWorkstationBriefingReduce(
+                            batchSummaries = batchSummaries,
+                            totalSessions = digests.size,
+                            maxChars = budget.briefingInputMaxChars,
+                        )
+                        generateLocalAnswer(
+                            installed = installed,
+                            prefs = prefs,
+                            systemPrompt = fullSystemPrompt,
+                            userPrompt = reduceUserPrompt,
+                            temperature = 0.25,
+                            maxOutputTokens = budget.briefingOutputTokens,
+                        ) { acc ->
+                            trySend(
+                                BriefingStreamState(
+                                    loadingModel = false,
+                                    streaming = true,
+                                    markdown = acc,
+                                    progressNote = "",
+                                    sessionCount = sessions.size,
+                                    approvalCount = approvalCount,
+                                    inputCount = inputCount,
+                                    workingCount = workingCount,
+                                    idleCount = idleCount,
+                                    sessions = sessions,
+                                    modelId = installed.spec.id,
+                                    backendUsed = engine.status.value.backendUsed,
+                                    contextMaxTokens = engine.status.value.activeMaxTokens,
+                                ),
+                            )
+                        }
+                    }
                 }
 
                 val savedAtMs = System.currentTimeMillis()
@@ -996,6 +1191,7 @@ class LocalAiCoordinator @Inject constructor(
                         hasPendingUpdates = false,
                         cachedUpdatedMs = savedAtMs,
                         markdown = res.text,
+                        progressNote = "",
                         sessionCount = sessions.size,
                         approvalCount = approvalCount,
                         inputCount = inputCount,
@@ -1004,6 +1200,7 @@ class LocalAiCoordinator @Inject constructor(
                         sessions = sessions,
                         modelId = res.modelId,
                         backendUsed = res.backendUsed,
+                        contextMaxTokens = res.maxTokensUsed,
                         speedCharsPerSec = res.charsPerSec,
                         gpuFallbackReason = res.gpuFallbackReason,
                     ),
@@ -1071,6 +1268,7 @@ class LocalAiCoordinator @Inject constructor(
                     .mapNotNull { meta -> meta.smartTitle.trim().takeIf { it.isNotEmpty() }?.let { meta.sessionKey to it } }
                     .toMap()
 
+                val budget = resolveBudgetForPrefs(prefs, installed)
                 val tools = WorkstationBriefingTools(
                     bridgeId = bridgeId,
                     db = db,
@@ -1081,6 +1279,8 @@ class LocalAiCoordinator @Inject constructor(
                         synchronized(toolLogs) { toolLogs += step }
                     },
                     onRequestSend = { request -> queuePendingSend(request) },
+                    toolListMaxChars = budget.toolListMaxChars,
+                    toolDetailMaxChars = budget.toolDetailMaxChars,
                 )
 
                 send(FollowUpStreamState(running = true))
@@ -1091,6 +1291,10 @@ class LocalAiCoordinator @Inject constructor(
                     briefingMarkdown = briefingMarkdown,
                     priorTurns = priorTurns,
                     question = question,
+                    maxChars = budget.followUpContextMaxChars,
+                    questionMaxChars = budget.followUpQuestionMaxChars,
+                    maxPriorTurns = budget.followUpMaxPriorTurns,
+                    briefingMaxChars = budget.followUpBriefingMaxChars,
                 )
                 val contextPrompt = built.userPrompt
 
@@ -1110,7 +1314,8 @@ class LocalAiCoordinator @Inject constructor(
                     temperature = 0.25,
                     // Tool-call JSON plus the answer has to fit: 420 tokens truncated answers
                     // mid-sentence once the model had called two tools.
-                    maxOutputTokens = 900,
+                    maxOutputTokens = budget.followUpOutputTokens,
+                    requestedMaxTokens = prefs.localLlmMaxTokens,
                     onDelta = { acc ->
                         deltaThrottle.tryEmit(acc) {
                             val snapshot = synchronized(toolLogs) { toolLogs.toList() }
@@ -1180,6 +1385,8 @@ class LocalAiCoordinator @Inject constructor(
         private val aiTitles: Map<String, String>,
         private val onStep: (String) -> Unit,
         private val onRequestSend: (PendingSessionSend) -> Unit,
+        private val toolListMaxChars: Int = 1800,
+        private val toolDetailMaxChars: Int = 500,
     ) : ToolSet {
         private val ledger = ToolCallLedger(maxReads = MAX_READ_TOOL_CALLS, maxWrites = MAX_WRITE_TOOL_CALLS)
 
@@ -1286,7 +1493,7 @@ class LocalAiCoordinator @Inject constructor(
                     if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
                     }
                 }
-                TranscriptCompactor.compactToolOutputForChat(lines.joinToString("\n"), maxChars = 1800)
+                TranscriptCompactor.compactToolOutputForChat(lines.joinToString("\n"), maxChars = toolListMaxChars)
             }
         }
 
@@ -1341,7 +1548,7 @@ class LocalAiCoordinator @Inject constructor(
                     if (txt.isBlank()) null else "${row.role}: $txt"
                 }.joinToString("\n")
                 val header = "[${labelOf(sess)} · ${sess.cwd}] "
-                TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = 500)
+                TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = toolDetailMaxChars)
             }
         }
 
@@ -1362,7 +1569,7 @@ class LocalAiCoordinator @Inject constructor(
                     }
                 }
                 if (errs.isEmpty()) "会话 $q 近期没有工具报错记录。"
-                else TranscriptCompactor.compactToolOutputForChat(errs.takeLast(3).joinToString("\n---\n"), maxChars = 500)
+                else TranscriptCompactor.compactToolOutputForChat(errs.takeLast(3).joinToString("\n---\n"), maxChars = toolDetailMaxChars)
             }
         }
 

@@ -20,6 +20,9 @@ data class LocalModelSpec(
     val defaultDownloadUrl: String,
     val summary: String,
     val defaultMaxTokens: Int = 4096,
+    val maxSupportedTokens: Int = defaultMaxTokens,
+    val preferCpuInAuto: Boolean = false,
+    val resetEnginePerConversation: Boolean = false,
     val aliases: List<String> = emptyList(),
     val quantization: String = "int4",
     val architecture: String = "",
@@ -31,8 +34,35 @@ data class LocalModelSpec(
 
 object LocalModelCatalog {
     const val ID_MINICPM5_2B = "minicpm5-2b"
+    const val ID_QWEN3_5_2B = "qwen3.5-2b"
     const val ID_LFM3_1_7B = "lfm3-1.7b"
     const val ID_QWEN3_1_7B = "qwen3-1.7b"
+
+    val CONTEXT_LENGTH_OPTIONS: List<Pair<Int, String>> = listOf(
+        0 to "自动",
+        2048 to "2K",
+        4096 to "4K",
+        8192 to "8K",
+    )
+
+    private val ekvTagRe = Regex("ekv(\\d+)", RegexOption.IGNORE_CASE)
+
+    fun normalizeRequestedMaxTokens(tokens: Int): Int =
+        if (tokens in setOf(0, 2048, 4096, 8192)) tokens else 0
+
+    fun resolveEffectiveMaxTokens(
+        spec: LocalModelSpec,
+        requestedMaxTokens: Int,
+        modelFileName: String = spec.filename,
+    ): Int {
+        val base = if (requestedMaxTokens <= 0) {
+            spec.defaultMaxTokens
+        } else {
+            requestedMaxTokens.coerceIn(1024, 8192)
+        }
+        val ekvCap = ekvTagRe.find(modelFileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return if (ekvCap != null && ekvCap > 0) minOf(base, ekvCap) else base
+    }
 
     val specs: List<LocalModelSpec> = listOf(
         LocalModelSpec(
@@ -47,6 +77,28 @@ object LocalModelCatalog {
             quantization = "int4",
             architecture = "面壁 2B 端侧语言模型",
             repoSlug = "litert-community/MiniCPM5-2B",
+        ),
+        LocalModelSpec(
+            id = ID_QWEN3_5_2B,
+            displayName = "Qwen3.5-2B (int8)",
+            filename = "Qwen3.5-2B_int8.litertlm",
+            approxSizeBytes = 2_119_843_840L,
+            defaultDownloadUrl = "https://huggingface.co/litert-community/Qwen3.5-2B/resolve/main/Qwen3.5-2B_int8.litertlm?download=true",
+            summary = "阿里 Qwen3.5 2.3B 混合线性注意力，int8 精度更高，中文归纳与多步理解更强（约 1.97 GB，自动模式优先 CPU）",
+            defaultMaxTokens = 4096,
+            maxSupportedTokens = 4096,
+            preferCpuInAuto = true,
+            resetEnginePerConversation = true,
+            aliases = listOf(
+                "qwen3.5-2b",
+                "qwen35-2b",
+                "qwen3.5",
+                "qwen35",
+                "Qwen3.5-2B_int8.litertlm",
+            ),
+            quantization = "int8 dynamic (GatedDeltaNet gates fp32)",
+            architecture = "Qwen3.5 2.3B 混合线性注意力",
+            repoSlug = "litert-community/Qwen3.5-2B",
         ),
         LocalModelSpec(
             id = ID_LFM3_1_7B,
@@ -90,7 +142,7 @@ object LocalModelCatalog {
 
     fun byId(id: String?): LocalModelSpec {
         val norm = id?.trim()?.lowercase().orEmpty()
-        if (norm == "flm3" || norm == "flm3-1.7b") return specs[1]
+        if (norm == "flm3" || norm == "flm3-1.7b") return specs.first { it.id == ID_LFM3_1_7B }
         return specs.firstOrNull { spec ->
             spec.id == norm || spec.aliases.any { it.equals(norm, ignoreCase = true) }
         } ?: specs.first()
@@ -100,8 +152,12 @@ object LocalModelCatalog {
         val low = name.trim().lowercase()
         if (!low.endsWith(".litertlm")) return null
         return when {
-            low.contains("minicpm5") || low.contains("minicpm") -> specs[0]
-            low.contains("lfm3") || low.contains("flm3") -> specs[1]
+            !low.contains("-vl") &&
+                !low.contains("_vl") &&
+                (low.contains("qwen3.5-2b") || low.contains("qwen35-2b") || low.contains("qwen35_2b")) ->
+                byId(ID_QWEN3_5_2B)
+            low.contains("minicpm5") || low.contains("minicpm") -> byId(ID_MINICPM5_2B)
+            low.contains("lfm3") || low.contains("flm3") -> byId(ID_LFM3_1_7B)
             // Only the int4 `Qwen3-1.7B_*` artifact: the int8 `Qwen3_1.7B.litertlm`
             // file must not be picked up under an int4 spec.
             low.contains("qwen3-1.7b") -> byId(ID_QWEN3_1_7B)

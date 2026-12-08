@@ -3645,7 +3645,7 @@ class AppUiTest {
                         ),
                     ),
                     modelsDirPath = "/sdcard/Android/data/dev.ddgrcf.sidekick/files/models",
-                    onUpdateLocalLlmPrefs = { en, mId, _, _, _, _, _, _ ->
+                    onUpdateLocalLlmPrefs = { en, mId, _, _, _, _, _, _, _ ->
                         if (en != null) enabledState.value = en
                         if (mId != null) selectedModelState.value = mId
                     },
@@ -3663,9 +3663,11 @@ class AppUiTest {
         composeRule.onNodeWithText("启用端侧摘要与智能标题").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("下载模型"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("选择端侧模型"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("选择端侧模型").assertIsDisplayed()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("下载模型"))
+        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("LFM3-1.7B (mixed int4)", substring = true).onFirst().performClick()
         composeRule.waitForIdle()
         assertEquals(LocalModelCatalog.ID_LFM3_1_7B, selectedModelState.value)
@@ -3775,7 +3777,7 @@ class AppUiTest {
                     localLlmEnabled = true,
                     localLlmModelId = LocalModelCatalog.ID_MINICPM5_2B,
                     localLlmBackend = backendState.value,
-                    onUpdateLocalLlmPrefs = { _, _, backend, _, _, _, _, _ ->
+                    onUpdateLocalLlmPrefs = { _, _, backend, _, _, _, _, _, _ ->
                         if (backend != null) backendState.value = backend
                     },
                 )
@@ -3792,10 +3794,88 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("用完即卸"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("自动").assertIsDisplayed()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("推理后端偏好"))
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("自动").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("CPU").assertIsDisplayed()
         composeRule.onNodeWithText("GPU").performClick()
         assertEquals("gpu", backendState.value)
+    }
+
+    @Test
+    fun settingsLocalModelListsQwen35AndAllowsSelectingContextLength() {
+        val selectedModel = androidx.compose.runtime.mutableStateOf(LocalModelCatalog.ID_MINICPM5_2B)
+        val maxTokensState = androidx.compose.runtime.mutableIntStateOf(0)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SettingsContent(
+                    themeModeKey = "dark",
+                    relayUrl = "https://relay.example.com",
+                    deviceId = "dev-1",
+                    devices = emptyList(),
+                    otpauthUri = null,
+                    recoveryCodes = emptyList(),
+                    message = null,
+                    onBack = {},
+                    onSetThemeMode = {},
+                    onEnrollTotp = {},
+                    onConfirmTotp = {},
+                    onDismissRecoveryCodes = {},
+                    onRevokeDevice = {},
+                    onLogout = {},
+                    localLlmEnabled = true,
+                    localLlmModelId = selectedModel.value,
+                    localLlmMaxTokens = maxTokensState.intValue,
+                    onUpdateLocalLlmPrefs = { _, mId, _, _, _, _, _, _, maxTok ->
+                        if (mId != null) selectedModel.value = mId
+                        if (maxTok != null) maxTokensState.intValue = maxTok
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("端侧小模型").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Qwen3.5-2B (int8)").assertIsDisplayed()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("高级与功耗设置"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("高级与功耗设置").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("8K"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("8K").performClick()
+        assertEquals(8192, maxTokensState.intValue)
+    }
+
+    @Test
+    fun workstationBriefingSheetDisplaysBatchProgressNoteAndContextBadge() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true,
+                    bridgeName = "workstation-1",
+                    state = BriefingStreamState(
+                        streaming = true,
+                        progressNote = "正在分批汇总（2/3 批，共 18 个会话）…",
+                        sessionCount = 18,
+                        workingCount = 3,
+                        backendUsed = "cpu",
+                        contextMaxTokens = 8192,
+                    ),
+                    followUpTurns = emptyList(),
+                    onDismiss = {},
+                    onRegenerate = {},
+                    onAskFollowUp = {},
+                    onOpenSession = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("正在分批汇总（2/3 批，共 18 个会话）…").assertIsDisplayed()
+        composeRule.onNodeWithText("3 工作中 · CPU · 8K").assertIsDisplayed()
     }
 
     @Test

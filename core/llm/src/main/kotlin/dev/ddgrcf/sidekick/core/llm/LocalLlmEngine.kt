@@ -46,6 +46,7 @@ enum class LlmTaskPriority {
 data class LlmEngineStatus(
     val loadedModelId: String = "",
     val backendUsed: String = "",
+    val activeMaxTokens: Int = 0,
     val loading: Boolean = false,
     val lastLoadMs: Long = 0L,
     val lastSpeedCharsPerSec: Float = 0f,
@@ -58,6 +59,7 @@ data class LlmGenerationResult(
     val text: String,
     val modelId: String,
     val backendUsed: String,
+    val maxTokensUsed: Int = 0,
     val loadMs: Long,
     val ttftMs: Long,
     val durationMs: Long,
@@ -84,6 +86,12 @@ class LocalLlmEngine(
     private var loadedBackend: String = ""
     @Volatile
     private var loadedBackendPref: LocalBackendPreference? = null
+    @Volatile
+    private var loadedRequestedMaxTokens: Int = 0
+    @Volatile
+    private var loadedActiveMaxTokens: Int = 0
+    @Volatile
+    private var loadedEngineConversations: Int = 0
     @Volatile
     private var lastGpuErrorMessage: String? = null
     @Volatile
@@ -164,9 +172,13 @@ class LocalLlmEngine(
         loadedPath = ""
         loadedBackend = ""
         loadedBackendPref = null
+        loadedRequestedMaxTokens = 0
+        loadedActiveMaxTokens = 0
+        loadedEngineConversations = 0
         _status.value = _status.value.copy(
             loadedModelId = "",
             backendUsed = "",
+            activeMaxTokens = 0,
             loading = false,
         )
     }
@@ -210,6 +222,7 @@ class LocalLlmEngine(
         modelFile: File,
         spec: LocalModelSpec,
         backendPref: LocalBackendPreference,
+        requestedMaxTokens: Int = 0,
     ): Pair<Engine, Long> {
         val streak = crashStreak
         val forceCpu = streak >= 2
@@ -227,7 +240,12 @@ class LocalLlmEngine(
             if (forceCpu) lastGpuErrorMessage = reason
             android.util.Log.w("SidekickLlm", reason)
         }
-        val effectivePref = if (forceCpu) LocalBackendPreference.CPU else backendPref
+        val effectivePref = when {
+            forceCpu -> LocalBackendPreference.CPU
+            backendPref == LocalBackendPreference.AUTO && spec.preferCpuInAuto -> LocalBackendPreference.CPU
+            else -> backendPref
+        }
+        val targetMaxTokens = LocalModelCatalog.resolveEffectiveMaxTokens(spec, requestedMaxTokens, modelFile.name)
 
         engine?.let { cur ->
             val backendMatches = when (effectivePref) {
@@ -236,9 +254,12 @@ class LocalLlmEngine(
                 LocalBackendPreference.AUTO ->
                     loadedBackend == "gpu" || (loadedBackend == "cpu" && loadedBackendPref == LocalBackendPreference.AUTO)
             }
-            if (loadedModelId == modelId &&
+            val needsFreshEngine = spec.resetEnginePerConversation && loadedEngineConversations > 0
+            if (!needsFreshEngine &&
+                loadedModelId == modelId &&
                 loadedPath == modelFile.absolutePath &&
-                backendMatches
+                backendMatches &&
+                loadedRequestedMaxTokens == targetMaxTokens
             ) {
                 return cur to 0L
             }
@@ -252,15 +273,36 @@ class LocalLlmEngine(
         val gpuProbeFile = File(cacheDir, "gpu_init_probe")
 
         fun tryInit(backend: Backend, backendName: String): Engine {
-            val cfg = EngineConfig(
-                modelPath = modelFile.absolutePath,
-                backend = backend,
-                maxNumTokens = spec.defaultMaxTokens,
-                cacheDir = cachePath,
-            )
-            val created = Engine(cfg)
-            created.initialize()
+            var maxTokensToUse = targetMaxTokens
+            val created = try {
+                val cfg = EngineConfig(
+                    modelPath = modelFile.absolutePath,
+                    backend = backend,
+                    maxNumTokens = maxTokensToUse,
+                    cacheDir = cachePath,
+                )
+                Engine(cfg).also { it.initialize() }
+            } catch (t: Throwable) {
+                if (maxTokensToUse > spec.defaultMaxTokens) {
+                    android.util.Log.w(
+                        "SidekickLlm",
+                        "Engine init failed with maxNumTokens=$maxTokensToUse for ${spec.id}, falling back to ${spec.defaultMaxTokens}",
+                        t,
+                    )
+                    maxTokensToUse = spec.defaultMaxTokens
+                    val fallbackCfg = EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend = backend,
+                        maxNumTokens = maxTokensToUse,
+                        cacheDir = cachePath,
+                    )
+                    Engine(fallbackCfg).also { it.initialize() }
+                } else {
+                    throw t
+                }
+            }
             loadedBackend = backendName
+            loadedActiveMaxTokens = maxTokensToUse
             return created
         }
 
@@ -337,10 +379,13 @@ class LocalLlmEngine(
         runCatching { runMarker.writeText(System.currentTimeMillis().toString()) }
         loadedModelId = spec.id
         loadedPath = modelFile.absolutePath
-        loadedBackendPref = effectivePref
+        loadedBackendPref = if (forceCpu) LocalBackendPreference.CPU else backendPref
+        loadedRequestedMaxTokens = targetMaxTokens
+        loadedEngineConversations = 0
         _status.value = _status.value.copy(
             loadedModelId = spec.id,
             backendUsed = loadedBackend,
+            activeMaxTokens = loadedActiveMaxTokens,
             loading = false,
             lastLoadMs = loadMs,
             lastError = null,
@@ -376,6 +421,7 @@ class LocalLlmEngine(
             thinkingConfig = ThinkingConfig(enableThinking = false),
         )
         val conv = eng.createConversation(convConfig)
+        loadedEngineConversations++
         val sb = StringBuilder()
         val startInferMs = System.currentTimeMillis()
         var firstChunkMs = 0L
@@ -475,6 +521,7 @@ class LocalLlmEngine(
             text = text,
             modelId = modelId,
             backendUsed = loadedBackend,
+            maxTokensUsed = loadedActiveMaxTokens,
             loadMs = loadMs,
             ttftMs = ttftMs,
             durationMs = totalInferMs,
@@ -493,6 +540,7 @@ class LocalLlmEngine(
         toolSets: List<ToolSet> = emptyList(),
         temperature: Double = 0.35,
         maxOutputTokens: Int? = null,
+        requestedMaxTokens: Int = 0,
         onDelta: suspend (accumulatedText: String) -> Unit = {},
     ): LlmGenerationResult = withContext(Dispatchers.IO) {
         val installed = storage.resolveInstalled(modelId)
@@ -514,6 +562,7 @@ class LocalLlmEngine(
                     modelFile = installed.file,
                     spec = installed.spec,
                     backendPref = backendPref,
+                    requestedMaxTokens = requestedMaxTokens,
                 )
                 try {
                     executeGenerationLocked(
@@ -547,6 +596,7 @@ class LocalLlmEngine(
                             modelFile = installed.file,
                             spec = installed.spec,
                             backendPref = LocalBackendPreference.CPU,
+                            requestedMaxTokens = requestedMaxTokens,
                         )
                         loadedBackendPref = LocalBackendPreference.AUTO
                         _status.value = _status.value.copy(lastGpuError = lastGpuErrorMessage)
@@ -595,6 +645,7 @@ class LocalLlmEngine(
         modelId: String,
         backendPref: LocalBackendPreference,
         idleUnloadSec: Int,
+        requestedMaxTokens: Int = 0,
     ): LlmGenerationResult = generateStreaming(
         modelId = modelId,
         backendPref = backendPref,
@@ -603,5 +654,6 @@ class LocalLlmEngine(
         userPrompt = "用一句话概括什么是端侧大语言模型。",
         priority = LlmTaskPriority.FOREGROUND,
         maxOutputTokens = 96,
+        requestedMaxTokens = requestedMaxTokens,
     )
 }

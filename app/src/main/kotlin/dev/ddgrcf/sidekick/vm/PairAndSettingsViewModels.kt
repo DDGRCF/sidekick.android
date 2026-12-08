@@ -275,9 +275,12 @@ class SettingsViewModel @Inject constructor(
         pauseLowBattery: Boolean? = null,
         customUrlModelId: String? = null,
         customUrlValue: String? = null,
+        maxTokens: Int? = null,
     ) {
         if (backend != null) {
             localAi.onBackendPreferenceChanged()
+        } else if (maxTokens != null) {
+            localAi.onContextLengthChanged()
         }
         viewModelScope.launch {
             secretStore.updateLocalLlmPrefs(
@@ -289,6 +292,7 @@ class SettingsViewModel @Inject constructor(
                 pauseLowBattery = pauseLowBattery,
                 customUrlModelId = customUrlModelId,
                 customUrlValue = customUrlValue,
+                maxTokens = maxTokens,
             )
         }
     }

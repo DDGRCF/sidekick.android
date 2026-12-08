@@ -39,6 +39,118 @@ data class BriefingSessionDigest(
     val sinceLabel: String = "",
 )
 
+data class LocalContextBudget(
+    val effectiveMaxTokens: Int,
+    val briefingMaxSessions: Int,
+    val briefingBatchMaxSessions: Int,
+    val briefingMaxBatches: Int,
+    val briefingInputMaxChars: Int,
+    val briefingIncrementalMaxChars: Int,
+    val briefingExistingKeepChars: Int,
+    val briefingMapOutputTokens: Int,
+    val briefingOutputTokens: Int,
+    val urgentRowLimit: Int,
+    val workingRowLimit: Int,
+    val idleRowLimit: Int,
+    val urgentDigestMaxChars: Int,
+    val workingDigestMaxChars: Int,
+    val idleDigestMaxChars: Int,
+    val summaryInputMaxChars: Int,
+    val summaryOutputTokens: Int,
+    val followUpContextMaxChars: Int,
+    val followUpBriefingMaxChars: Int,
+    val followUpQuestionMaxChars: Int,
+    val followUpMaxPriorTurns: Int,
+    val followUpOutputTokens: Int,
+    val toolListMaxChars: Int,
+    val toolDetailMaxChars: Int,
+) {
+    companion object {
+        fun forMaxTokens(maxTokens: Int): LocalContextBudget = when {
+            maxTokens in 1..2048 -> LocalContextBudget(
+                effectiveMaxTokens = 2048,
+                briefingMaxSessions = 16,
+                briefingBatchMaxSessions = 6,
+                briefingMaxBatches = 4,
+                briefingInputMaxChars = 1400,
+                briefingIncrementalMaxChars = 1300,
+                briefingExistingKeepChars = 600,
+                briefingMapOutputTokens = 240,
+                briefingOutputTokens = 320,
+                urgentRowLimit = 6,
+                workingRowLimit = 5,
+                idleRowLimit = 3,
+                urgentDigestMaxChars = 220,
+                workingDigestMaxChars = 160,
+                idleDigestMaxChars = 60,
+                summaryInputMaxChars = 1500,
+                summaryOutputTokens = 300,
+                followUpContextMaxChars = 1400,
+                followUpBriefingMaxChars = 900,
+                followUpQuestionMaxChars = 400,
+                followUpMaxPriorTurns = 4,
+                followUpOutputTokens = 512,
+                toolListMaxChars = 1200,
+                toolDetailMaxChars = 380,
+            )
+
+            maxTokens >= 6144 -> LocalContextBudget(
+                effectiveMaxTokens = 8192,
+                briefingMaxSessions = 48,
+                briefingBatchMaxSessions = 18,
+                briefingMaxBatches = 4,
+                briefingInputMaxChars = 6800,
+                briefingIncrementalMaxChars = 6000,
+                briefingExistingKeepChars = 2600,
+                briefingMapOutputTokens = 560,
+                briefingOutputTokens = 1024,
+                urgentRowLimit = 14,
+                workingRowLimit = 12,
+                idleRowLimit = 6,
+                urgentDigestMaxChars = 520,
+                workingDigestMaxChars = 400,
+                idleDigestMaxChars = 160,
+                summaryInputMaxChars = 6800,
+                summaryOutputTokens = 800,
+                followUpContextMaxChars = 6400,
+                followUpBriefingMaxChars = 3800,
+                followUpQuestionMaxChars = 1200,
+                followUpMaxPriorTurns = 10,
+                followUpOutputTokens = 1400,
+                toolListMaxChars = 4000,
+                toolDetailMaxChars = 1200,
+            )
+
+            else -> LocalContextBudget(
+                effectiveMaxTokens = 4096,
+                briefingMaxSessions = 36,
+                briefingBatchMaxSessions = 10,
+                briefingMaxBatches = 4,
+                briefingInputMaxChars = 3400,
+                briefingIncrementalMaxChars = 3200,
+                briefingExistingKeepChars = 1400,
+                briefingMapOutputTokens = 360,
+                briefingOutputTokens = 680,
+                urgentRowLimit = 10,
+                workingRowLimit = 8,
+                idleRowLimit = 4,
+                urgentDigestMaxChars = 360,
+                workingDigestMaxChars = 280,
+                idleDigestMaxChars = 110,
+                summaryInputMaxChars = 3600,
+                summaryOutputTokens = 560,
+                followUpContextMaxChars = 3400,
+                followUpBriefingMaxChars = 2200,
+                followUpQuestionMaxChars = 800,
+                followUpMaxPriorTurns = 8,
+                followUpOutputTokens = 1024,
+                toolListMaxChars = 2400,
+                toolDetailMaxChars = 700,
+            )
+        }
+    }
+}
+
 /**
  * Deterministic 3-layer context compactor (L0 rule cleaning -> L1 task-budget slicing ->
  * L2 incremental rolling summary) designed to keep 1.7B~2B on-device LLM prompts fast and focused.
@@ -419,10 +531,22 @@ object TranscriptCompactor {
         else -> 1
     }
 
-    private fun briefingDigestCap(stateLabel: String): Int = when (stateLabel) {
-        "等待审批", "异常中断", "等待回答" -> 320
-        "工作中" -> 220
-        else -> 70
+    private fun briefingDigestCap(stateLabel: String, maxChars: Int = 2400): Int = when {
+        maxChars >= 6000 -> when (stateLabel) {
+            "等待审批", "异常中断", "等待回答" -> 540
+            "工作中" -> 420
+            else -> 160
+        }
+        maxChars >= 3000 -> when (stateLabel) {
+            "等待审批", "异常中断", "等待回答" -> 420
+            "工作中" -> 300
+            else -> 110
+        }
+        else -> when (stateLabel) {
+            "等待审批", "异常中断", "等待回答" -> 320
+            "工作中" -> 220
+            else -> 70
+        }
     }
 
     private fun briefingGroupTitle(stateLabel: String): String = when (stateLabel) {
@@ -482,7 +606,7 @@ object TranscriptCompactor {
             }
             val cleanedDigest = if (withDigest && e.digest.isNotBlank() && totalWeight > 0) {
                 val share = (digestPool * briefingDigestWeight(e.stateLabel) / totalWeight)
-                    .coerceIn(48, briefingDigestCap(e.stateLabel))
+                    .coerceIn(48, briefingDigestCap(e.stateLabel, maxChars))
                 val flat = e.digest
                     .replace(Regex("###+\\s*"), "")
                     .replace(Regex("\\s+"), " ")
@@ -507,6 +631,79 @@ object TranscriptCompactor {
     fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 2400): String =
         renderBriefingLines(entries.mapIndexed { i, e -> (i + 1) to e }, maxChars, withDigest = true, grouped = true)
 
+    fun partitionForWorkstationBriefing(
+        entries: List<BriefingSessionDigest>,
+        maxCharsPerBatch: Int,
+        maxSessionsPerBatch: Int,
+        maxBatches: Int = 4,
+    ): List<List<BriefingSessionDigest>> {
+        if (entries.isEmpty()) return emptyList()
+        val sessionLimit = maxSessionsPerBatch.coerceAtLeast(1)
+        val charLimit = maxCharsPerBatch.coerceAtLeast(400)
+        val batchLimit = maxBatches.coerceAtLeast(1)
+
+        fun estimateEntryChars(e: BriefingSessionDigest): Int {
+            val headerLen = e.title.ifBlank { "未命名会话 99" }.take(40).length +
+                e.tool.length + e.stateLabel.length + e.sinceLabel.length + repoNameOf(e.cwd).length + 28
+            val digestLen = if (e.digest.isNotBlank()) {
+                10 + minOf(e.digest.length, briefingDigestCap(e.stateLabel, charLimit))
+            } else {
+                0
+            }
+            return headerLen + digestLen + 24
+        }
+
+        val costs = entries.map(::estimateEntryChars)
+        if (entries.size <= sessionLimit && costs.sum() + 80 <= charLimit) {
+            return listOf(entries)
+        }
+
+        val batches = ArrayList<List<BriefingSessionDigest>>(batchLimit)
+        val cur = ArrayList<BriefingSessionDigest>(sessionLimit)
+        var curChars = 0
+        for (i in entries.indices) {
+            val cost = costs[i]
+            if (cur.isNotEmpty() && (cur.size >= sessionLimit || curChars + cost + 80 > charLimit)) {
+                batches += cur.toList()
+                cur.clear()
+                curChars = 0
+                if (batches.size >= batchLimit) break
+            }
+            cur += entries[i]
+            curChars += cost
+        }
+        if (cur.isNotEmpty() && batches.size < batchLimit) {
+            batches += cur.toList()
+        }
+        return batches
+    }
+
+    fun compactForWorkstationBriefingReduce(
+        batchSummaries: List<String>,
+        totalSessions: Int,
+        maxChars: Int,
+    ): String {
+        val clean = batchSummaries.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return ""
+        val charLimit = maxChars.coerceAtLeast(600)
+        val headerReserve = clean.size * 36 + 48
+        val perBatchBudget = ((charLimit - headerReserve) / clean.size).coerceAtLeast(180)
+        val sb = StringBuilder()
+        sb.append("以下共分 ").append(clean.size).append(" 批汇总了 ").append(totalSessions).append(" 个工作站会话，请去重合并成一份全局简报：\n\n")
+        clean.forEachIndexed { idx, summary ->
+            val blockHeader = "## 第 ${idx + 1}/${clean.size} 批工作站要点\n"
+            val clipped = if (summary.length > perBatchBudget) {
+                summary.take(perBatchBudget - 1).trimEnd() + "…"
+            } else {
+                summary
+            }
+            val block = "$blockHeader$clipped\n\n"
+            if (sb.length + block.length > charLimit && idx > 0) return@forEachIndexed
+            sb.append(block)
+        }
+        return sb.toString().take(charLimit).trim()
+    }
+
     /**
      * Incremental briefing input. When [previousFingerprints] is available only the sessions that
      * actually changed carry a digest, unchanged sessions are listed as "keep the previous wording"
@@ -519,11 +716,12 @@ object TranscriptCompactor {
         previousFingerprints: Map<String, String> = emptyMap(),
         maxChars: Int = 2200,
         endedTitlesBySid: Map<String, String> = emptyMap(),
+        existingMaxChars: Int = 1000,
     ): String {
         val indexed = entries.mapIndexed { i, e -> (i + 1) to e }
-        val existingBlock = existingBriefing.trim().take(1000)
+        val existingBlock = existingBriefing.trim().take(existingMaxChars.coerceAtLeast(300))
         if (previousFingerprints.isEmpty()) {
-            val snapshotBudget = (maxChars - 1050).coerceAtLeast(800)
+            val snapshotBudget = (maxChars - existingBlock.length - 60).coerceAtLeast(800)
             return buildString {
                 append("## 上次工作站简报\n")
                 append(existingBlock)
@@ -582,10 +780,12 @@ object TranscriptCompactor {
         maxChars: Int = FOLLOW_UP_CONTEXT_MAX_CHARS,
         questionMaxChars: Int = FOLLOW_UP_QUESTION_MAX_CHARS,
         maxPriorTurns: Int = 6,
+        briefingMaxChars: Int = 1800,
     ): FollowUpPromptInput {
         val rawQuestion = question.trim()
         val q = sanitizeFollowUpQuestion(rawQuestion, questionMaxChars)
-        val briefBudget = (maxChars - q.length - FOLLOW_UP_TURN_RESERVE_CHARS).coerceIn(600, 1800)
+        val briefBudget = (maxChars - q.length - FOLLOW_UP_TURN_RESERVE_CHARS)
+            .coerceIn(600, briefingMaxChars.coerceAtLeast(600))
         val brief = briefingMarkdown.trim().take(briefBudget)
 
         val usable = priorTurns

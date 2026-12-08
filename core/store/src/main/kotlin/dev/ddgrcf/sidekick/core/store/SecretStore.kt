@@ -52,6 +52,7 @@ data class SecretPrefs(
     val localLlmAutoTitle: Boolean = true,
     val localLlmPauseLowBattery: Boolean = true,
     val localLlmCustomUrls: Map<String, String> = emptyMap(),
+    val localLlmMaxTokens: Int = 0,
     val pushEnabled: Boolean = false,
     val pushMode: String = "unifiedpush",
     val pushDistributor: String = "",
@@ -190,6 +191,7 @@ class SecretStore(
         pauseLowBattery: Boolean? = null,
         customUrlModelId: String? = null,
         customUrlValue: String? = null,
+        maxTokens: Int? = null,
     ) {
         dataStore.updateData { cur ->
             val nextUrls = if (!customUrlModelId.isNullOrBlank() && customUrlValue != null) {
@@ -198,6 +200,9 @@ class SecretStore(
             } else {
                 cur.localLlmCustomUrls
             }
+            val nextMaxTokens = maxTokens?.let { v ->
+                if (v in setOf(0, 2048, 4096, 8192)) v else 0
+            } ?: cur.localLlmMaxTokens
             cur.copy(
                 localLlmEnabled = enabled ?: cur.localLlmEnabled,
                 localLlmModelId = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: cur.localLlmModelId,
@@ -206,6 +211,7 @@ class SecretStore(
                 localLlmAutoTitle = autoTitle ?: cur.localLlmAutoTitle,
                 localLlmPauseLowBattery = pauseLowBattery ?: cur.localLlmPauseLowBattery,
                 localLlmCustomUrls = nextUrls,
+                localLlmMaxTokens = nextMaxTokens,
             )
         }
     }
@@ -270,6 +276,7 @@ class SecretStore(
                 localLlmAutoTitle = cur.localLlmAutoTitle,
                 localLlmPauseLowBattery = cur.localLlmPauseLowBattery,
                 localLlmCustomUrls = cur.localLlmCustomUrls,
+                localLlmMaxTokens = cur.localLlmMaxTokens,
                 pushMode = cur.pushMode,
             )
         }

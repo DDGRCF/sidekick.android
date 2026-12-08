@@ -625,6 +625,7 @@ fun WorkstationBriefingSheet(
                         if (state.workingCount > 0) add("${state.workingCount} 工作中")
                         if (state.idleCount > 0) add("${state.idleCount} 空闲")
                         if (state.backendUsed.isNotBlank()) add(state.backendUsed.uppercase())
+                        if (state.contextMaxTokens > 0) add("${state.contextMaxTokens / 1024}K")
                         if (state.speedCharsPerSec > 0f) add("${state.speedCharsPerSec.toInt()} 字/s")
                     }.joinToString(" · ")
                     if (counts.isNotBlank()) {
@@ -661,7 +662,7 @@ fun WorkstationBriefingSheet(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (state.loadingModel || state.updatingIncremental || (state.streaming && state.markdown.isBlank())) {
+                if (state.loadingModel || state.updatingIncremental || state.progressNote.isNotBlank() || (state.streaming && state.markdown.isBlank())) {
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -670,6 +671,7 @@ fun WorkstationBriefingSheet(
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                             Text(
                                 text = when {
+                                    state.progressNote.isNotBlank() -> state.progressNote
                                     state.loadingModel -> "正在加载端侧模型并汇总 ${state.sessionCount} 个会话…"
                                     state.updatingIncremental -> "正在基于历史简报增量更新…"
                                     else -> "模型已就绪，正在读取工作站上下文等待首字…"

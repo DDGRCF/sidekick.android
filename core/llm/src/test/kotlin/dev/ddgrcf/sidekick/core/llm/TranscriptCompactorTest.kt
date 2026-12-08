@@ -397,4 +397,66 @@ class TranscriptCompactorTest {
         assertTrue(out.contains("当前最新会话快照"))
         assertTrue(out.contains("s-pi-1"))
     }
+
+    @Test
+    fun localContextBudgetScalesAcross2k4k8k() {
+        val b2k = LocalContextBudget.forMaxTokens(2048)
+        val b4k = LocalContextBudget.forMaxTokens(4096)
+        val b8k = LocalContextBudget.forMaxTokens(8192)
+
+        assertEquals(2048, b2k.effectiveMaxTokens)
+        assertEquals(4096, b4k.effectiveMaxTokens)
+        assertEquals(8192, b8k.effectiveMaxTokens)
+        assertTrue(b4k.briefingMaxSessions >= 30)
+        assertTrue(b4k.briefingInputMaxChars >= 3000)
+        assertTrue(b2k.briefingInputMaxChars < b4k.briefingInputMaxChars)
+        assertTrue(b4k.briefingInputMaxChars < b8k.briefingInputMaxChars)
+        assertTrue(b2k.briefingOutputTokens < b4k.briefingOutputTokens)
+        assertTrue(b4k.briefingOutputTokens < b8k.briefingOutputTokens)
+        assertTrue(b2k.followUpContextMaxChars < b4k.followUpContextMaxChars)
+        assertTrue(b4k.followUpContextMaxChars < b8k.followUpContextMaxChars)
+    }
+
+    @Test
+    fun partitionForWorkstationBriefingKeepsSmallSetsSingleBatchAndSplitsLargeSets() {
+        val small = (1..3).map { i ->
+            BriefingSessionDigest("b1", "s-$i", "codex", "会话$i", "工作中", "/home/r/repo", "进度说明$i")
+        }
+        val smallBatches = TranscriptCompactor.partitionForWorkstationBriefing(
+            entries = small,
+            maxCharsPerBatch = 3400,
+            maxSessionsPerBatch = 10,
+            maxBatches = 4,
+        )
+        assertEquals(1, smallBatches.size)
+        assertEquals(3, smallBatches.first().size)
+
+        val large = (1..15).map { i ->
+            BriefingSessionDigest("b1", "s-$i", "pi", "重构模块$i", "工作中", "/home/r/repo$i", "第 $i 项详细进度".repeat(4))
+        }
+        val largeBatches = TranscriptCompactor.partitionForWorkstationBriefing(
+            entries = large,
+            maxCharsPerBatch = 1200,
+            maxSessionsPerBatch = 4,
+            maxBatches = 3,
+        )
+        assertEquals(3, largeBatches.size)
+        assertTrue(largeBatches.all { it.size in 1..4 })
+    }
+
+    @Test
+    fun compactForWorkstationBriefingReduceFitsWithinBudget() {
+        val out = TranscriptCompactor.compactForWorkstationBriefingReduce(
+            batchSummaries = listOf(
+                "### 需优先处理\n- 发布审批等待确认" + "详情".repeat(300),
+                "### 进行中\n- 终端适配持续推进" + "细节".repeat(300),
+            ),
+            totalSessions = 14,
+            maxChars = 700,
+        )
+        assertTrue(out.length <= 700)
+        assertTrue(out.contains("## 第 1/2 批工作站要点"))
+        assertTrue(out.contains("## 第 2/2 批工作站要点"))
+        assertTrue(out.contains("发布审批等待确认"))
+    }
 }

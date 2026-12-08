@@ -192,6 +192,7 @@ fun SettingsScreen(
         localLlmAutoTitle = prefs.localLlmAutoTitle,
         localLlmPauseLowBattery = prefs.localLlmPauseLowBattery,
         localLlmCustomUrls = prefs.localLlmCustomUrls,
+        localLlmMaxTokens = prefs.localLlmMaxTokens,
         installedLocalModels = installedLocalModels,
         localModelTransfer = localModelTransfer,
         localLlmEngineStatus = localLlmEngineStatus,
@@ -257,6 +258,7 @@ fun SettingsContent(
     localLlmAutoTitle: Boolean = true,
     localLlmPauseLowBattery: Boolean = true,
     localLlmCustomUrls: Map<String, String> = emptyMap(),
+    localLlmMaxTokens: Int = 0,
     installedLocalModels: List<InstalledLocalModel> = emptyList(),
     localModelTransfer: ModelTransferState = ModelTransferState(),
     localLlmEngineStatus: LlmEngineStatus = LlmEngineStatus(),
@@ -271,7 +273,8 @@ fun SettingsContent(
         pauseLowBattery: Boolean?,
         customUrlModelId: String?,
         customUrlValue: String?,
-    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+        maxTokens: Int?,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onDownloadLocalModel: (String, String) -> Unit = { _, _ -> },
     onCancelLocalModelTransfer: () -> Unit = {},
     onDeleteLocalModel: (String) -> Unit = {},
@@ -428,6 +431,7 @@ fun SettingsContent(
                     localLlmAutoTitle = localLlmAutoTitle,
                     localLlmPauseLowBattery = localLlmPauseLowBattery,
                     localLlmCustomUrls = localLlmCustomUrls,
+                    localLlmMaxTokens = localLlmMaxTokens,
                     installedLocalModels = installedLocalModels,
                     localModelTransfer = localModelTransfer,
                     localLlmEngineStatus = localLlmEngineStatus,
@@ -903,6 +907,7 @@ private fun LocalModelSettingsPage(
     localLlmAutoTitle: Boolean,
     localLlmPauseLowBattery: Boolean,
     localLlmCustomUrls: Map<String, String>,
+    localLlmMaxTokens: Int,
     installedLocalModels: List<InstalledLocalModel>,
     localModelTransfer: ModelTransferState,
     localLlmEngineStatus: LlmEngineStatus,
@@ -917,6 +922,7 @@ private fun LocalModelSettingsPage(
         pauseLowBattery: Boolean?,
         customUrlModelId: String?,
         customUrlValue: String?,
+        maxTokens: Int?,
     ) -> Unit,
     onDownloadLocalModel: (String, String) -> Unit,
     onCancelLocalModelTransfer: () -> Unit,
@@ -951,7 +957,7 @@ private fun LocalModelSettingsPage(
                     subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
                     checked = localLlmEnabled,
                     onCheckedChange = { enabled ->
-                        onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null)
+                        onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
                     },
                 )
             }
@@ -1020,7 +1026,7 @@ private fun LocalModelSettingsPage(
                                 .fillMaxWidth()
                                 .clickable(enabled = !localModelTransfer.active) {
                                     SidekickHaptics.tick(view)
-                                    onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
+                                    onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null, null)
                                 }
                                 .defaultMinSize(minHeight = 60.dp)
                                 .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -1033,7 +1039,7 @@ private fun LocalModelSettingsPage(
                                 } else {
                                     {
                                         SidekickHaptics.tick(view)
-                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
+                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null, null)
                                     }
                                 },
                             )
@@ -1181,15 +1187,20 @@ private fun LocalModelSettingsPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = if (localLlmEngineStatus.loading) {
-                                            "正在加载端侧模型…"
-                                        } else {
-                                            "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()})"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                        Text(
+                                            text = if (localLlmEngineStatus.loading) {
+                                                "正在加载端侧模型…"
+                                            } else {
+                                                val ctxBadge = if (localLlmEngineStatus.activeMaxTokens > 0) {
+                                                    " · ${localLlmEngineStatus.activeMaxTokens / 1024}K"
+                                                } else {
+                                                    ""
+                                                }
+                                                "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()}$ctxBadge)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     if (!localLlmEngineStatus.loading) {
                                         TextButton(
                                             onClick = onUnloadLocalModel,
@@ -1246,6 +1257,9 @@ private fun LocalModelSettingsPage(
 
             item {
                 val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
+                val normalizedCtx = LocalModelCatalog.normalizeRequestedMaxTokens(localLlmMaxTokens)
+                val contextSummary = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
+                    .firstOrNull { it.first == normalizedCtx }?.second ?: "自动"
                 val idleSummary = when (localLlmIdleUnloadSec) {
                     0 -> "用完即卸"
                     60 -> "闲置 1 分钟释放"
@@ -1272,7 +1286,7 @@ private fun LocalModelSettingsPage(
                         ) {
                             Text("高级与功耗设置", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "$backendSummary · $idleSummary",
+                                text = "$backendSummary · 上下文 $contextSummary · $idleSummary",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1292,7 +1306,7 @@ private fun LocalModelSettingsPage(
                                 subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
                                 checked = localLlmAutoTitle,
                                 onCheckedChange = { auto ->
-                                    onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null)
+                                    onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null, null)
                                 },
                             )
                             SettingsRowDivider()
@@ -1301,7 +1315,7 @@ private fun LocalModelSettingsPage(
                                 subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
                                 checked = localLlmPauseLowBattery,
                                 onCheckedChange = { pause ->
-                                    onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null)
+                                    onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null, null)
                                 },
                             )
                             SettingsRowDivider()
@@ -1319,7 +1333,7 @@ private fun LocalModelSettingsPage(
                                             selected = localLlmBackend.equals(pref.key, ignoreCase = true),
                                             onClick = {
                                                 SidekickHaptics.tick(view)
-                                                onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
+                                                onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null, null)
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
                                             icon = {},
@@ -1346,6 +1360,42 @@ private fun LocalModelSettingsPage(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                Text("上下文长度", style = MaterialTheme.typography.bodyLarge)
+                                val ctxOptions = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    ctxOptions.forEachIndexed { idx, (tokens, label) ->
+                                        SegmentedButton(
+                                            selected = normalizedCtx == tokens,
+                                            onClick = {
+                                                SidekickHaptics.tick(view)
+                                                onUpdateLocalLlmPrefs(null, null, null, null, null, null, null, null, tokens)
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = ctxOptions.size),
+                                            icon = {},
+                                        ) {
+                                            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                val ctxExplain = when (normalizedCtx) {
+                                    2048 -> "2K：降低内存占用与首字延迟，适合轻量摘要"
+                                    4096 -> "4K：均衡推荐，适配全部内置模型"
+                                    8192 -> "8K：扩展简报与追问预算（若模型包或设备内存不支持，自动回退 4K）"
+                                    else -> "自动：按当前模型标称上下文运行（当前 ${selectedSpec.defaultMaxTokens} tokens）"
+                                }
+                                Text(
+                                    text = ctxExplain,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            SettingsRowDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyLarge)
                                 val idleOptions = remember {
                                     listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
@@ -1356,7 +1406,7 @@ private fun LocalModelSettingsPage(
                                             selected = localLlmIdleUnloadSec == sec,
                                             onClick = {
                                                 SidekickHaptics.tick(view)
-                                                onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
+                                                onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null, null)
                                             },
                                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
                                             icon = {},
@@ -1437,7 +1487,20 @@ private fun LocalModelSettingsPage(
                                 ModelDetailRow("模型架构", spec.architecture)
                             }
                             ModelDetailRow("量化精度", spec.quantization, mono = true)
-                            ModelDetailRow("最大上下文", "${spec.defaultMaxTokens} tokens", mono = true)
+                            val effectiveCtx = LocalModelCatalog.resolveEffectiveMaxTokens(
+                                spec = spec,
+                                requestedMaxTokens = localLlmMaxTokens,
+                                modelFileName = installed?.file?.name ?: spec.filename,
+                            )
+                            val ctxValue = if (localLlmMaxTokens > 0 && effectiveCtx != spec.defaultMaxTokens) {
+                                "${spec.defaultMaxTokens} tokens（当前上限 $effectiveCtx）"
+                            } else {
+                                "${spec.defaultMaxTokens} tokens"
+                            }
+                            ModelDetailRow("最大上下文", ctxValue, mono = true)
+                            if (spec.preferCpuInAuto) {
+                                ModelDetailRow("自动后端策略", "优先 CPU（避免 8GB 设备显存溢出）")
+                            }
                             if (spec.repoSlug.isNotBlank()) {
                                 ModelDetailRow(
                                     label = "来源仓库",
@@ -1619,7 +1682,7 @@ private fun LocalModelSettingsPage(
                     onClick = {
                         val url = downloadDialogUrl.trim()
                         downloadDialogModelId = null
-                        onUpdateLocalLlmPrefs(null, targetModelId, null, null, null, null, targetModelId, url)
+                        onUpdateLocalLlmPrefs(null, targetModelId, null, null, null, null, targetModelId, url, null)
                         onDownloadLocalModel(targetModelId, url)
                     },
                     enabled = downloadDialogUrl.isNotBlank(),

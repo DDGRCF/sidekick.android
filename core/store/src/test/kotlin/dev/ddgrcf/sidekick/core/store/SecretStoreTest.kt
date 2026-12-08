@@ -72,6 +72,7 @@ class SecretStoreTest {
             pauseLowBattery = false,
             customUrlModelId = "lfm3-1.7b",
             customUrlValue = "https://mirror.example.com/lfm3.litertlm",
+            maxTokens = 8192,
         )
         store.cacheBridgeNames(mapOf("bridge-2" to "fedora"))
         val notifPrefs = store.current()
@@ -86,6 +87,7 @@ class SecretStoreTest {
         assertFalse(notifPrefs.localLlmAutoTitle)
         assertFalse(notifPrefs.localLlmPauseLowBattery)
         assertEquals("https://mirror.example.com/lfm3.litertlm", notifPrefs.localLlmCustomUrls["lfm3-1.7b"])
+        assertEquals(8192, notifPrefs.localLlmMaxTokens)
 
         store.clearAuth()
         val afterClear = store.current()
@@ -97,5 +99,6 @@ class SecretStoreTest {
         assertEquals(emptyMap<String, String>(), afterClear.bridgeNames)
         assertEquals(true, afterClear.localLlmEnabled)
         assertEquals("lfm3-1.7b", afterClear.localLlmModelId)
+        assertEquals(8192, afterClear.localLlmMaxTokens)
     }
 }
