@@ -1,5 +1,9 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -77,6 +81,7 @@ import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
+import dev.ddgrcf.sidekick.vm.AgentDefaultUi
 import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.BtwTurnUi
 import dev.ddgrcf.sidekick.vm.ContextUsageUi
@@ -1774,6 +1779,93 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("模型选择 (3)").assertIsDisplayed()
         composeRule.onAllNodesWithTag("settings_sheet_model_item")[0].assertTextContains("Claude Opus 4")
+    }
+
+    @Test
+    fun sessionSettingsAgentDefaultButtonTransitionsAcrossAllThreeStates() {
+        var cfg by mutableStateOf(
+            SessionConfigUi(
+                sessionId = "pi 1",
+                model = "gpt-5",
+                thinkingLevel = "high",
+                availableModels = listOf(ModelOptionUi(id = "gpt-5", name = "GPT-5")),
+                availableThinkingLevels = listOf("low", "medium", "high"),
+            ),
+        )
+        var pick by mutableStateOf<AgentDefaultUi?>(null)
+        var busy by mutableStateOf(false)
+        var saves = 0
+        var clears = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(
+                    config = cfg,
+                    defaultPick = pick,
+                    defaultBusy = busy,
+                    onSaveAgentDefault = {
+                        saves++
+                        pick = AgentDefaultUi("pi", cfg.model, cfg.thinkingLevel)
+                    },
+                    onClearAgentDefault = {
+                        clears++
+                        pick = null
+                    },
+                    onSelectModel = {},
+                    onSelectThinking = {},
+                    onSelectRuntimeMode = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No saved pair: the action creates one from the visible model + effort.
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, saves)
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("已默认")
+
+        // Changing only the current session makes the saved pair stale, but does not auto-save.
+        composeRule.runOnIdle { cfg = cfg.copy(thinkingLevel = "low") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("更新默认")
+        assertEquals(1, saves)
+
+        // Busy blocks a second write and is visible without explanatory copy.
+        composeRule.runOnIdle { busy = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertIsNotEnabled()
+        composeRule.runOnIdle { busy = false }
+        composeRule.waitForIdle()
+
+        // Updating replaces the pair; tapping the matching state asks before clearing it.
+        composeRule.onNodeWithTag("settings_sheet_agent_default").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("更新默认？").assertIsDisplayed()
+        composeRule.onNodeWithText("更新为当前").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, saves)
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("已默认").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("取消默认？").assertIsDisplayed()
+        composeRule.onNodeWithText("取消默认").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clears)
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认")
+
+        // A stale default can also be cleared from the update dialog, without first restoring it.
+        composeRule.onNodeWithTag("settings_sheet_agent_default").performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, saves)
+        composeRule.runOnIdle { cfg = cfg.copy(thinkingLevel = "high") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_sheet_agent_default").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("更新默认？").assertIsDisplayed()
+        composeRule.onNodeWithText("取消默认").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, clears)
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认")
     }
 
     @Test

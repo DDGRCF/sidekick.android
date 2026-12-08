@@ -1,8 +1,13 @@
 package dev.ddgrcf.sidekick.core.protocol
 
 import dev.ddgrcf.sidekick.proto.v1.Ack
+import dev.ddgrcf.sidekick.proto.v1.AgentDefault
+import dev.ddgrcf.sidekick.proto.v1.AgentDefaultResponse
+import dev.ddgrcf.sidekick.proto.v1.ClearAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.Frame
 import dev.ddgrcf.sidekick.proto.v1.GetMessagesResponse
+import dev.ddgrcf.sidekick.proto.v1.GetAgentDefaultRequest
+import dev.ddgrcf.sidekick.proto.v1.SetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.Message
 import dev.ddgrcf.sidekick.proto.v1.Part
 import dev.ddgrcf.sidekick.proto.v1.ProtocolVersion
@@ -20,6 +25,22 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 
 class FrameCodecTest {
+    @Test
+    fun agentDefaultFramesRoundTrip() {
+        val default = AgentDefault(tool = "pi", model = "openai/gpt-5", thinking_level = "xhigh")
+        val frames = listOf(
+            Frame(id = 1L, get_agent_default = GetAgentDefaultRequest(tool = "pi")),
+            Frame(id = 2L, set_agent_default = SetAgentDefaultRequest(tool = "pi", model = default.model, thinking_level = default.thinking_level)),
+            Frame(id = 3L, agent_default_resp = AgentDefaultResponse(default = default)),
+            Frame(id = 4L, clear_agent_default = ClearAgentDefaultRequest(tool = "pi")),
+        )
+        for (frame in frames) {
+            val normalized = frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_2)
+            val decoded = FrameCodec.decode(FrameCodec.encode(normalized))
+            assertEquals(normalized, decoded)
+        }
+    }
+
     @Test
     fun smallFrameStaysUncompressedAndLargeFrameCompresses() {
         val small = Frame(id = 1L, ack = Ack())

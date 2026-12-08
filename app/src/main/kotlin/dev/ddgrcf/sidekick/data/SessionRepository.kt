@@ -10,6 +10,10 @@ import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
+import dev.ddgrcf.sidekick.proto.v1.AgentDefault
+import dev.ddgrcf.sidekick.proto.v1.ClearAgentDefaultRequest
+import dev.ddgrcf.sidekick.proto.v1.GetAgentDefaultRequest
+import dev.ddgrcf.sidekick.proto.v1.SetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceResponse
 import dev.ddgrcf.sidekick.proto.v1.Backend
@@ -611,6 +615,39 @@ class SessionRepository @Inject constructor(
             )
         }
         return resp.session_config
+    }
+
+    suspend fun getAgentDefault(bridgeId: String, tool: String): AgentDefault? {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(id = id, get_agent_default = GetAgentDefaultRequest(tool = tool))
+        }
+        return resp.agent_default_resp?.default
+    }
+
+    suspend fun setAgentDefault(
+        bridgeId: String,
+        tool: String,
+        model: String,
+        thinkingLevel: String,
+    ): AgentDefault? {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                set_agent_default = SetAgentDefaultRequest(
+                    tool = tool,
+                    model = model,
+                    thinking_level = thinkingLevel,
+                ),
+            )
+        }
+        return resp.agent_default_resp?.default
+    }
+
+    suspend fun clearAgentDefault(bridgeId: String, tool: String): AgentDefault? {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(id = id, clear_agent_default = ClearAgentDefaultRequest(tool = tool))
+        }
+        return resp.agent_default_resp?.default
     }
 
     suspend fun respondRuntimeRequest(

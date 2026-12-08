@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -148,6 +149,7 @@ import dev.ddgrcf.sidekick.vm.ModelOptionUi
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.QuotaWindowUi
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
+import dev.ddgrcf.sidekick.vm.AgentDefaultUi
 import dev.ddgrcf.sidekick.vm.RuntimeModeUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
@@ -924,10 +926,100 @@ fun ThinkingEffortSlider(
     }
 }
 
+@Composable
+private fun AgentDefaultButton(
+    config: SessionConfigUi,
+    defaultPick: AgentDefaultUi?,
+    busy: Boolean,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var confirmClear by remember { mutableStateOf(false) }
+    var confirmUpdate by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val pick = defaultPick
+    val hasDefault = pick != null && pick.model.isNotBlank()
+    val matches = pick != null && pick.model.isNotBlank() &&
+        config.model.equals(pick.model, ignoreCase = true) &&
+        config.thinkingLevel.equals(pick.thinkingLevel, ignoreCase = true)
+    val label = when {
+        !hasDefault -> "设为默认"
+        matches -> "已默认"
+        else -> "更新默认"
+    }
+    TextButton(
+        onClick = {
+            SidekickHaptics.click(view)
+            if (!hasDefault) onSave() else if (matches) confirmClear = true else confirmUpdate = true
+        },
+        enabled = !busy && config.model.isNotBlank(),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("settings_sheet_agent_default"),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+    }
+    if (confirmUpdate) {
+        AlertDialog(
+            onDismissRequest = { confirmUpdate = false },
+            title = { Text("更新默认？") },
+            text = {
+                Text(
+                    "当前：${config.model} · ${config.thinkingLevel.ifBlank { "关闭" }}\n" +
+                        "默认：${pick?.model.orEmpty()} · ${pick?.thinkingLevel.orEmpty().ifBlank { "关闭" }}",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUpdate = false
+                    onSave()
+                }) { Text("更新为当前") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        confirmUpdate = false
+                        onClear()
+                    }) { Text("取消默认") }
+                    TextButton(onClick = { confirmUpdate = false }) { Text("返回") }
+                }
+            },
+        )
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("取消默认？") },
+            text = { Text("新会话将恢复使用 Agent 自己的模型与思考强度。当前会话不受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClear()
+                }) { Text("取消默认") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("返回") }
+            },
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SessionSettingsBottomSheet(
     config: SessionConfigUi,
+    defaultPick: AgentDefaultUi? = null,
+    defaultBusy: Boolean = false,
+    onSaveAgentDefault: () -> Unit = {},
+    onClearAgentDefault: () -> Unit = {},
     onSelectModel: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit,
@@ -1023,6 +1115,15 @@ fun SessionSettingsBottomSheet(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                }
+                if (config.availableModels.isNotEmpty() || thinkingLevels.isNotEmpty()) {
+                    AgentDefaultButton(
+                        config = config,
+                        defaultPick = defaultPick,
+                        busy = defaultBusy,
+                        onSave = onSaveAgentDefault,
+                        onClear = onClearAgentDefault,
+                    )
                 }
                 if (!showUsageCard && onRefreshUsage != null) {
                     SettingsRefreshButton(

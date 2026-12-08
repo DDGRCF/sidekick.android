@@ -121,6 +121,12 @@ data class QuotaInfoUi(
     val updatedUnixMs: Long = 0L,
 )
 
+data class AgentDefaultUi(
+    val tool: String = "",
+    val model: String = "",
+    val thinkingLevel: String = "",
+)
+
 data class SessionConfigUi(
     val sessionId: String = "",
     val model: String = "",

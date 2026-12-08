@@ -85,6 +85,7 @@ import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
+import dev.ddgrcf.sidekick.vm.AgentDefaultUi
 import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
 import dev.ddgrcf.sidekick.vm.NativeTerminalState
@@ -211,6 +212,8 @@ fun SessionScreen(
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
     val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
+    val agentDefault by vm.agentDefault.collectAsStateWithLifecycle()
+    val agentDefaultBusy by vm.agentDefaultBusy.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
@@ -261,6 +264,8 @@ fun SessionScreen(
             lastEventMsFlow = vm.lastEventMs,
             interactiveDialog = interactiveDialog,
             sessionConfig = sessionConfig,
+            agentDefault = agentDefault,
+            agentDefaultBusy = agentDefaultBusy,
             pendingRuntimeRequests = pendingRuntimeRequests,
             answeredRuntimeRequestIds = answeredRuntimeRequestIds,
             optimisticUserMessages = optimisticUserMessages,
@@ -312,6 +317,9 @@ fun SessionScreen(
             onDismissDialog = vm::dismissDialog,
             onSelectModel = vm::updateModel,
             onSelectThinkingLevel = vm::updateThinkingLevel,
+            onSaveAgentDefault = vm::saveAgentDefault,
+            onClearAgentDefault = vm::clearAgentDefault,
+            onRefreshAgentDefault = { vm.refreshAgentDefault() },
             onSelectRuntimeMode = vm::updateRuntimeMode,
             onRefreshSessionConfig = vm::refreshSessionConfig,
             onRespondApproval = vm::respondApproval,
@@ -437,6 +445,8 @@ fun SessionContent(
     streamingDraft: StreamingMessageState = StreamingMessageState(),
     interactiveDialog: InteractiveDialogState? = null,
     sessionConfig: SessionConfigUi? = null,
+    agentDefault: AgentDefaultUi? = null,
+    agentDefaultBusy: Boolean = false,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
     answeredRuntimeRequestIds: Set<String> = emptySet(),
     optimisticUserMessages: List<OptimisticUserMessage> = emptyList(),
@@ -482,6 +492,9 @@ fun SessionContent(
     onDismissDialog: () -> Unit = { onSendKey(Key.KEY_ESCAPE) },
     onSelectModel: (String) -> Unit = {},
     onSelectThinkingLevel: (String) -> Unit = {},
+    onSaveAgentDefault: () -> Unit = {},
+    onClearAgentDefault: () -> Unit = {},
+    onRefreshAgentDefault: () -> Unit = {},
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit = {},
     onRefreshSessionConfig: (userInitiated: Boolean) -> Unit = {},
     onRespondApproval: (requestId: String, decision: String, feedback: String) -> Unit = { _, _, _ -> },
@@ -853,6 +866,7 @@ fun SessionContent(
                 onToggleLivePtyStream = onToggleLivePtyStream,
                 onOpenSettingsSheet = {
                     showSettingsSheet = true
+                    onRefreshAgentDefault()
                     if (live) {
                         onRefreshSessionConfig(false)
                     }
@@ -1302,6 +1316,10 @@ fun SessionContent(
     if (showSettingsSheet && activeConfig != null) {
         SessionSettingsBottomSheet(
             config = activeConfig,
+            defaultPick = agentDefault,
+            defaultBusy = agentDefaultBusy,
+            onSaveAgentDefault = onSaveAgentDefault,
+            onClearAgentDefault = onClearAgentDefault,
             onSelectModel = onSelectModel,
             onSelectThinking = onSelectThinkingLevel,
             onSelectRuntimeMode = onSelectRuntimeMode,
