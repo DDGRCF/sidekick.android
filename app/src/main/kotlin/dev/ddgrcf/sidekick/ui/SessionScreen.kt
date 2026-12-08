@@ -1133,9 +1133,6 @@ fun SessionContent(
 
                 SessionTitleDetailsOverlay(
                     visible = showExpandedHeader,
-                    title = title,
-                    smartTitle = smartTitle,
-                    tool = tool,
                     sessionId = sessionId,
                     connectionState = connectionState,
                     isDemo = isDemo,
@@ -1190,9 +1187,6 @@ fun SessionContent(
                 if (viewMode == SessionViewMode.TERMINAL) {
                     SessionTitleDetailsOverlay(
                         visible = showExpandedHeader,
-                        title = title,
-                        smartTitle = smartTitle,
-                        tool = tool,
                         sessionId = sessionId,
                         connectionState = connectionState,
                         isDemo = isDemo,

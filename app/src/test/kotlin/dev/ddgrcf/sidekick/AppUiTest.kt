@@ -659,34 +659,36 @@ class AppUiTest {
             }
         }
 
-        // Initial peek shows full title strip cleanly without squeezing the chat canvas.
+        // Initial peek shows only the one-line metadata strip; the title stays in the top bar.
         val expandedCanvasBounds = composeRule.onNodeWithTag("session_canvas").fetchSemanticsNode().boundsInRoot
-        composeRule.onNode(hasStateDescription("已展开会话标题")).assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
+        composeRule.onNode(hasStateDescription("已展开会话信息")).assertIsDisplayed()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
 
         // Tapping the compact tool anchor collapses the overlay without shifting the canvas bounds.
-        composeRule.onNode(hasStateDescription("已展开会话标题")).performClick()
+        composeRule.onNode(hasStateDescription("已展开会话信息")).performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasStateDescription("已收起会话标题")).assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
+        composeRule.onNode(hasStateDescription("已收起会话信息")).assertIsDisplayed()
+        composeRule.onNodeWithTag("session_details_meta_row").assertDoesNotExist()
         val collapsedCanvasBounds = composeRule.onNodeWithTag("session_canvas").fetchSemanticsNode().boundsInRoot
         assertEquals(expandedCanvasBounds.top, collapsedCanvasBounds.top)
         assertEquals(expandedCanvasBounds.bottom, collapsedCanvasBounds.bottom)
 
-        // Tapping again re-summons and pins the full title strip.
-        composeRule.onNode(hasStateDescription("已收起会话标题")).performClick()
+        // Tapping again re-summons and pins the one-line metadata strip.
+        composeRule.onNode(hasStateDescription("已收起会话信息")).performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasStateDescription("已展开会话标题")).assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
+        composeRule.onNode(hasStateDescription("已展开会话信息")).assertIsDisplayed()
+        composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
 
-        // Offline status keeps the full strip visible even after clicking to collapse.
+        // Offline status keeps the metadata strip visible even after clicking to collapse.
         connState.value = ConnectionState.OFFLINE
         composeRule.waitForIdle()
-        composeRule.onNode(hasStateDescription("已展开会话标题")).performClick()
+        composeRule.onNode(hasStateDescription("已展开会话信息")).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("离线").assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
     }
 
     @Config(qualifiers = "w390dp-h844dp")
@@ -732,7 +734,8 @@ class AppUiTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
-        composeRule.onNodeWithText("Tap dismiss session").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap dismiss session").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
 
         // Tap blank area inside the conversation canvas -> dismisses popup, header strip, and focus while preserving draft "/".
         val canvasBounds = composeRule.onNodeWithTag("session_canvas").fetchSemanticsNode().boundsInRoot
@@ -740,7 +743,7 @@ class AppUiTest {
         composeRule.onNodeWithTag("session_canvas").performTouchInput { click(center) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("/compact").assertDoesNotExist()
-        composeRule.onNode(hasStateDescription("已收起会话标题")).assertIsDisplayed()
+        composeRule.onNode(hasStateDescription("已收起会话信息")).assertIsDisplayed()
         composeRule.onNode(hasSetTextAction() and hasText("/")).assertIsDisplayed()
         assertTrue(focusChanges.lastOrNull() == false)
     }
@@ -4464,6 +4467,7 @@ class AppUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
+        composeRule.onNodeWithText("agy 标题单行验证").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
         composeRule.onNodeWithText("Ctx 42%").assertIsDisplayed()
         composeRule.onNodeWithText("#d556c5").assertIsDisplayed()

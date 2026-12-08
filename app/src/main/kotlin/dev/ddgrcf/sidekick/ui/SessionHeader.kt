@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -159,14 +160,14 @@ internal fun SessionAdaptiveHeader(
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
-                            onClickLabel = if (expanded) "收起标题详情" else "展开完整标题",
+                            onClickLabel = if (expanded) "收起会话信息" else "展开会话信息",
                             onClick = {
                                 SidekickHaptics.tick(view)
                                 onToggleExpanded()
                             },
                         )
                         .semantics(mergeDescendants = true) {
-                            stateDescription = if (expanded) "已展开会话标题" else "已收起会话标题"
+                            stateDescription = if (expanded) "已展开会话信息" else "已收起会话信息"
                         }
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart,
@@ -382,9 +383,6 @@ internal fun compactSessionIdBadge(sessionId: String): String {
 @Composable
 internal fun SessionTitleDetailsOverlay(
     visible: Boolean,
-    title: String,
-    smartTitle: String = "",
-    tool: String,
     sessionId: String,
     connectionState: ConnectionState,
     isDemo: Boolean,
@@ -394,7 +392,6 @@ internal fun SessionTitleDetailsOverlay(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val primaryHeading = smartTitle.ifBlank { title }.ifBlank { ToolVisuals.label(tool) }
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(200)) + fadeIn(tween(160)),
@@ -407,67 +404,14 @@ internal fun SessionTitleDetailsOverlay(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
+                        .testTag("session_details_meta_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = primaryHeading,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 4.dp),
-                        )
-                        if (onOpenSummary != null) {
-                            IconButton(
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onOpenSummary()
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = "查看对话概要",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        if (onRegenerateSmartTitle != null) {
-                            IconButton(
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onRegenerateSmartTitle()
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "重新提炼标题",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("session_details_meta_row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
                         ConnectionStatusPill(
                             state = connectionState,
                             compact = connectionState == ConnectionState.CONNECTED,
@@ -517,8 +461,40 @@ internal fun SessionTitleDetailsOverlay(
                         if (isDemo) {
                             DemoTag()
                         }
+                        Spacer(Modifier.weight(1f))
+                        if (onOpenSummary != null) {
+                            IconButton(
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onOpenSummary()
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = "查看对话概要",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (onRegenerateSmartTitle != null) {
+                            IconButton(
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onRegenerateSmartTitle()
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "重新提炼标题",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
-                }
                 HairlineDivider()
             }
         }
