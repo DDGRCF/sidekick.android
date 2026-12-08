@@ -4696,6 +4696,7 @@ class AppUiTest {
 
         // Mux session enters Native Terminal with status strip, anti-conflict toggle, and extra keys bar.
         composeRule.onNodeWithTag("session_terminal_host").assertIsDisplayed()
+        composeRule.onNodeWithTag("session_canvas").assertDoesNotExist()
         composeRule.onNodeWithTag("terminal_status_strip").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_extra_keys_bar").assertIsDisplayed()
         composeRule.onNodeWithText("桌面宽").assertIsDisplayed()
@@ -4721,7 +4722,7 @@ class AppUiTest {
         composeRule.waitForIdle()
         assertEquals(1, takeOverClicks)
 
-        // Return to Chat and enter streaming (RPC) mode: "切换流式" stays absent and "切换终端" hot-switches directly.
+        // Returning to Chat recreates the canvas that Terminal mode unloaded.
         viewModeState.value = dev.ddgrcf.sidekick.vm.SessionViewMode.CHAT
         isRpcState.value = true
         composeRule.waitForIdle()

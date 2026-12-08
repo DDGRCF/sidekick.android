@@ -52,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -985,15 +984,13 @@ fun SessionContent(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                if (!isShellOnly) {
+                if (!isShellOnly && viewMode != SessionViewMode.TERMINAL) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = if (viewMode == SessionViewMode.TERMINAL) 0f else 1f }
                             .testTag("session_canvas")
                             .nestedScroll(headerNestedScroll)
                             .pointerInput(viewMode) {
-                                if (viewMode == SessionViewMode.TERMINAL) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                     val slop = viewConfiguration.touchSlop

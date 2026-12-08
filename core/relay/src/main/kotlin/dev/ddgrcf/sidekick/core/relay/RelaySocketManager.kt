@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -565,7 +566,7 @@ class RelaySocketManager(
         return rpc.request(timeoutMs, build)
     }
 
-    suspend fun sendFrame(bridgeId: String, frame: Frame) {
+    suspend fun sendFrame(bridgeId: String, frame: Frame) = withContext(Dispatchers.IO) {
         ensureSession(bridgeId)
         val sess = noiseSessions[bridgeId] ?: error("no active session for $bridgeId")
         // Fail before encrypting when the socket is already gone: encryption advances

@@ -1512,6 +1512,7 @@ class SessionViewModel @Inject constructor(
 
             if (!pendingResume) {
                 dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sid)
+                launch { refreshSessionConfig(false) }
             }
             launch {
                 var hadConnectedOnce = false
