@@ -634,6 +634,50 @@ class PulseAndCurrentActionTest {
     }
 
     @Test
+    fun settlesStaleCompactStartedBeforeLaterDialogueAndDropsSupersededDuplicates() {
+        val partsByKey = mapOf(
+            "c_start_dup" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+            "c_done" to listOf(
+                UiPart.SystemEvent(kind = "compact_completed", title = "上下文已压缩", detail = "60k → 12k"),
+            ),
+            "c_start_stale" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+            "u1" to listOf(UiPart.Text("继续修复 bug")),
+            "c_start_tail" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+        )
+        val rawWithLaterDialogue = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "c_start_dup", 10L, "antigravity"),
+            MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "c_done", 20L, "antigravity"),
+            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "c_start_stale", 30L, "antigravity"),
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", 40L, null),
+        )
+        val turns = groupMessagesIntoChatTurns(rawWithLaterDialogue) { partsByKey[it].orEmpty() }
+        // c_start_dup is dropped because c_done follows; c_start_stale is settled because u1 follows.
+        assertEquals(3, turns.size)
+        val first = turns[0] as ChatTurn.SystemEvent
+        assertEquals("compact_completed", first.kind)
+        assertEquals("60k → 12k", first.detail)
+        val settled = turns[1] as ChatTurn.SystemEvent
+        assertEquals("compact_completed", settled.kind)
+        assertEquals("上下文已压缩", settled.title)
+        assertEquals(listOf("继续修复 bug"), (turns[2] as ChatTurn.User).textParts.map { it.text })
+
+        // A compact_started at the very tail still renders as pending while compaction is live.
+        val rawWithActiveTail = listOf(
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", 40L, null),
+            MessageEntity("b1", "c1", 5, "ROLE_SYSTEM", "c_start_tail", 50L, "antigravity"),
+        )
+        val activeTurns = groupMessagesIntoChatTurns(rawWithActiveTail) { partsByKey[it].orEmpty() }
+        assertEquals(2, activeTurns.size)
+        assertEquals("compact_started", (activeTurns[1] as ChatTurn.SystemEvent).kind)
+    }
+
+    @Test
     fun foldsAdjacentDuplicateUserMessagesFromCrashRestartButKeepsIntentionalRepeats() {
         val partsByKey = mapOf(
             "u" to listOf(UiPart.Text("帮我修一下这个 bug")),

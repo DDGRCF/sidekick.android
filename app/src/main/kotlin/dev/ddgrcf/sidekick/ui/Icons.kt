@@ -23,6 +23,7 @@ object ToolVisuals {
         "devin" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
         "antigravity", "agy" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
         "grok" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
+        "shell" -> if (isDark) Color(0xFF3FB950) else Color(0xFF15803D)
         else -> if (isDark) Color(0xFF8B949E) else Color(0xFF475569)
     }
 
@@ -39,6 +40,7 @@ object ToolVisuals {
 
     fun label(tool: String): String = when (tool.lowercase()) {
         "antigravity" -> "agy"
+        "shell" -> "终端"
         else -> tool
     }
 }

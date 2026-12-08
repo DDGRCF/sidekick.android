@@ -500,9 +500,13 @@ internal fun SheetActionRow(
     destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val view = LocalView.current
     val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (destructive) SidekickHaptics.heavy(view) else SidekickHaptics.tick(view)
+            onClick()
+        },
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier

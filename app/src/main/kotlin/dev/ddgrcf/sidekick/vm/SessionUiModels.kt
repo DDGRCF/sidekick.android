@@ -516,6 +516,28 @@ data class PendingAttachment(
 ) {
     val usesBlobTier: Boolean get() = sizeBytes > 2L * 1024 * 1024
 }
+enum class SessionViewMode {
+    CHAT,
+    TERMINAL,
+}
+
+data class NativeTerminalState(
+    val remoteCols: Int = 0,
+    val remoteRows: Int = 0,
+    val attachedLocally: Boolean = false,
+    val forceFitPhone: Boolean = false,
+    val switchingToTerminal: Boolean = false,
+    val streamConnected: Boolean = false,
+    val error: String? = null,
+)
+
+data class PtyOutputChunk(
+    val data: ByteArray,
+    val reset: Boolean = false,
+    val cols: Int = 0,
+    val rows: Int = 0,
+)
+
 data class SummarySheetHostState(
     val visible: Boolean = false,
     val bridgeId: String = "",

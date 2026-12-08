@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import java.util.concurrent.ConcurrentHashMap
+
 /**
  * A user message that the bridge already committed, reduced to what prompt matching needs.
  */
@@ -37,6 +39,21 @@ private fun looseMatch(committed: String, optimistic: String): Boolean {
     // Containment in the middle is also produced by harness envelopes, but short prompts ("ok",
     // "继续") repeat constantly and a substring test on them pairs unrelated messages.
     return shorter.length >= 6 && longer.contains(shorter)
+}
+
+/**
+ * True when a larger committed user turn subsumes an additional queued prompt — for instance,
+ * when a CLI running in tmux buffers multiple user turns while busy and writes them into one
+ * combined ROLE_USER transcript entry when the active turn finishes.
+ */
+private fun mergedMatch(committed: String, optimistic: String): Boolean {
+    val normCommitted = normalize(committed)
+    val normOpt = normalize(optimistic)
+    if (normCommitted.isEmpty() || normOpt.isEmpty() || normCommitted.length <= normOpt.length) {
+        return false
+    }
+    if (looseMatch(committed, optimistic)) return true
+    return committed.lineSequence().any { normalize(it) == normOpt }
 }
 
 /**
@@ -85,6 +102,17 @@ fun matchOptimisticPrompts(
             idx = tailCandidates.firstOrNull { normalize(committed[it].text) == normalize(opt.text) }
                 ?: tailCandidates.firstOrNull { looseMatch(committed[it].text, opt.text) }
         }
+        // Fallback for CLIs that merge several queued prompts into one larger committed entry:
+        // allow subsequent bubbles to claim the same larger commit instead of staying orphaned.
+        if (idx == null && claimed.isNotEmpty()) {
+            val tailWindowStart = (committed.size - 3).coerceAtLeast(0)
+            val mergedCandidates = claimed
+                .filter { cIdx ->
+                    committed[cIdx].seq > opt.afterSeq || (seqRolledBack && cIdx >= tailWindowStart)
+                }
+                .sorted()
+            idx = mergedCandidates.firstOrNull { cIdx -> mergedMatch(committed[cIdx].text, opt.text) }
+        }
         if (idx == null) {
             // Drop orphaned bubbles older than maxAgeMs when a transcript already exists so a
             // crashed send never leaves a permanent ghost duplicate at the bottom of the chat.
@@ -99,4 +127,103 @@ fun matchOptimisticPrompts(
     }
     val unclaimed = committed.indices.filter { it !in claimed }.map { committed[it] }
     return OptimisticMatchResult(remaining, matched, unclaimed)
+}
+
+/**
+ * Process-scoped cache preserving pending optimistic user prompts across SessionScreen leaves/re-entries
+ * (for example while a tmux agent queues follow-ups in memory before writing transcript.jsonl).
+ */
+internal object OptimisticPromptCache {
+    private const val MAX_CACHE_RETENTION_MS = 15 * 60_000L
+    private val entries = ConcurrentHashMap<String, List<OptimisticUserMessage>>()
+
+    private fun convKey(bridgeId: String, convId: String): String? {
+        if (bridgeId.isBlank() || convId.isBlank() || convId.startsWith("_pending_")) return null
+        return "c::$bridgeId::$convId"
+    }
+
+    private fun sidKey(bridgeId: String, sid: String): String? {
+        if (bridgeId.isBlank() || sid.isBlank()) return null
+        return "s::$bridgeId::$sid"
+    }
+
+    private fun pruneAndMerge(
+        vararg lists: List<OptimisticUserMessage>,
+        nowMs: Long,
+    ): List<OptimisticUserMessage> {
+        val byId = LinkedHashMap<String, OptimisticUserMessage>()
+        for (list in lists) {
+            for (item in list) {
+                if (nowMs - item.createdMs <= MAX_CACHE_RETENTION_MS) {
+                    byId[item.id] = item
+                }
+            }
+        }
+        return byId.values.sortedBy { it.createdMs }
+    }
+
+    fun get(
+        bridgeId: String,
+        convId: String,
+        sid: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<OptimisticUserMessage> {
+        val cKey = convKey(bridgeId, convId)
+        val sKey = sidKey(bridgeId, sid)
+        val fromConv = cKey?.let { entries[it] }.orEmpty()
+        val fromSid = sKey?.let { entries[it] }.orEmpty()
+        val merged = pruneAndMerge(fromConv, fromSid, nowMs = nowMs)
+        if (cKey != null && merged.isEmpty()) entries.remove(cKey)
+        if (sKey != null && merged.isEmpty()) entries.remove(sKey)
+        return merged
+    }
+
+    fun put(
+        bridgeId: String,
+        convId: String,
+        sid: String,
+        list: List<OptimisticUserMessage>,
+    ) {
+        val cKey = convKey(bridgeId, convId)
+        val sKey = sidKey(bridgeId, sid)
+        if (list.isEmpty()) {
+            cKey?.let { entries.remove(it) }
+            sKey?.let { entries.remove(it) }
+            return
+        }
+        if (cKey != null) {
+            entries[cKey] = list
+            sKey?.let { entries.remove(it) }
+        } else if (sKey != null) {
+            entries[sKey] = list
+        }
+    }
+
+    fun migrate(
+        bridgeId: String,
+        sid: String,
+        newConvId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val cKey = convKey(bridgeId, newConvId) ?: return
+        val sKey = sidKey(bridgeId, sid) ?: return
+        val fromSid = entries.remove(sKey).orEmpty()
+        if (fromSid.isEmpty()) return
+        val existing = entries[cKey].orEmpty()
+        val merged = pruneAndMerge(existing, fromSid, nowMs = nowMs)
+        if (merged.isEmpty()) {
+            entries.remove(cKey)
+        } else {
+            entries[cKey] = merged
+        }
+    }
+
+    fun clear(bridgeId: String, convId: String, sid: String) {
+        convKey(bridgeId, convId)?.let { entries.remove(it) }
+        sidKey(bridgeId, sid)?.let { entries.remove(it) }
+    }
+
+    fun clearAll() {
+        entries.clear()
+    }
 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -250,6 +251,7 @@ private fun CollapsedWorkChainSummaryRow(
     onExpand: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val view = LocalView.current
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -258,8 +260,14 @@ private fun CollapsedWorkChainSummaryRow(
             .fillMaxWidth()
             .testTag("timeline_collapsed_summary")
             .combinedClickable(
-                onClick = onExpand,
-                onLongClick = onLongPress,
+                onClick = {
+                    SidekickHaptics.tick(view)
+                    onExpand()
+                },
+                onLongClick = {
+                    SidekickHaptics.heavy(view)
+                    onLongPress()
+                },
             ),
     ) {
         Row(
@@ -326,6 +334,7 @@ private fun ToolActivityRow(
     onLongPress: (expanded: Boolean) -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
     // Collapsed by default (B): one line per step until the reader opens it. A running step keeps
     // its command line visible so the live command is legible without an extra tap.
     val rowExpanded = expandedOverride ?: activity.isRunning
@@ -360,8 +369,16 @@ private fun ToolActivityRow(
                 .clip(RoundedCornerShape(6.dp))
                 .testTag("timeline_tool_row")
                 .combinedClickable(
-                    onClick = { if (canDisclose) onToggleExpanded(!rowExpanded) },
-                    onLongClick = { onLongPress(rowExpanded) },
+                    onClick = {
+                        if (canDisclose) {
+                            SidekickHaptics.tick(view)
+                            onToggleExpanded(!rowExpanded)
+                        }
+                    },
+                    onLongClick = {
+                        SidekickHaptics.heavy(view)
+                        onLongPress(rowExpanded)
+                    },
                 )
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -533,6 +550,7 @@ private fun GutteredOutput(
                 )
             }
             if (collapsible || expanded) {
+                val view = LocalView.current
                 Text(
                     text = if (expanded) "收起输出" else "… 还有 $hiddenCount 行",
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -542,7 +560,10 @@ private fun GutteredOutput(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(top = 2.dp)
-                        .clickable(onClick = onToggleExpanded),
+                        .clickable {
+                            SidekickHaptics.tick(view)
+                            onToggleExpanded()
+                        },
                 )
             }
         }
@@ -557,13 +578,17 @@ private fun DiffDisclosure(
     onCopyText: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     Column(modifier = modifier) {
         Text(
             text = if (expanded) "收起 diff" else "查看 diff",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
-                .clickable(onClick = onToggleExpanded)
+                .clickable {
+                    SidekickHaptics.tick(view)
+                    onToggleExpanded()
+                }
                 .padding(vertical = 2.dp),
         )
         if (expanded) {
@@ -588,6 +613,7 @@ private fun ThinkingRow(
     onToggleExpanded: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val view = LocalView.current
     val clean = remember(text) { text.trim() }
     if (clean.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -597,8 +623,14 @@ private fun ThinkingRow(
                 .clip(RoundedCornerShape(6.dp))
                 .testTag("timeline_thinking_row")
                 .combinedClickable(
-                    onClick = onToggleExpanded,
-                    onLongClick = onLongPress,
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        onToggleExpanded()
+                    },
+                    onLongClick = {
+                        SidekickHaptics.heavy(view)
+                        onLongPress()
+                    },
                 )
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -675,6 +707,7 @@ private fun AnsweredQuestionRow(
     onToggleExpanded: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
     val topic = prompt.header.ifBlank { prompt.question }
     val compactSummary = remember(prompt.answerSummary) {
         prompt.answerSummary
@@ -695,7 +728,10 @@ private fun AnsweredQuestionRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggleExpanded)
+                    .clickable {
+                        SidekickHaptics.tick(view)
+                        onToggleExpanded()
+                    }
                     .padding(horizontal = 11.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

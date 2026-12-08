@@ -139,6 +139,7 @@ internal fun SessionComposer(
     tool: String,
     draftKey: String = "",
     isRunning: Boolean = false,
+    isCompacting: Boolean = false,
     interruptingTurn: Boolean = false,
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
@@ -480,7 +481,7 @@ internal fun SessionComposer(
 
         var highContextNudgeDismissed by rememberSaveable(draftKey) { mutableStateOf(false) }
         val highCtxPercent = sessionConfig?.contextUsage?.percent ?: -1
-        AnimatedVisibility(visible = highCtxPercent >= 85 && !highContextNudgeDismissed && !isRunning) {
+        AnimatedVisibility(visible = highCtxPercent >= 85 && !highContextNudgeDismissed && !isRunning && !isCompacting) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
@@ -646,7 +647,10 @@ internal fun SessionComposer(
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { showMediaSheet = true }) {
+                        IconButton(onClick = {
+                            SidekickHaptics.click(view)
+                            showMediaSheet = true
+                        }) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "添加附件",
@@ -695,6 +699,7 @@ internal fun SessionComposer(
                     title = "聊天软件文件（微信 / QQ / 飞书）",
                     subtitle = "探查近期接收的文档、压缩包与媒体文件（≤ 16 MiB）",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         showChatFileExplorer = true
                     },
@@ -705,6 +710,7 @@ internal fun SessionComposer(
                     title = "常规文件（PDF / 文档 / 代码 / 压缩包）",
                     subtitle = "从系统文件管理器选择任意本地文件（≤ 16 MiB）",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         filePicker.launch(arrayOf("*/*"))
                     },
@@ -715,6 +721,7 @@ internal fun SessionComposer(
                     title = "图片",
                     subtitle = "选择本地图片并端到端加密发送（≤ 16 MiB）",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -725,6 +732,7 @@ internal fun SessionComposer(
                     title = "视频",
                     subtitle = "选择本地视频并端到端加密发送（≤ 16 MiB）",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
@@ -735,6 +743,7 @@ internal fun SessionComposer(
                     title = "音频",
                     subtitle = "选择本地音频并端到端加密发送（≤ 16 MiB）",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         audioPicker.launch("audio/*")
                     },
@@ -745,6 +754,7 @@ internal fun SessionComposer(
                     title = "粘贴剪贴板",
                     subtitle = "插入当前系统剪贴板文本",
                     onClick = {
+                        SidekickHaptics.tick(view)
                         showMediaSheet = false
                         val clip = clipboard.getText()?.text
                         if (!clip.isNullOrEmpty()) updateText(text + clip)

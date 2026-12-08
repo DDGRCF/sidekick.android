@@ -5,15 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,14 +39,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
@@ -52,7 +54,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PermDeviceInformation
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
@@ -62,8 +64,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -73,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -80,13 +81,13 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -98,7 +99,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -130,6 +130,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private enum class SettingsPage(val title: String) {
+    HOME("设置"),
+    NOTIFICATIONS("通知与实况提醒"),
+    OFFLINE_PUSH("后台离线推送"),
+    LOCAL_MODEL("端侧小模型"),
+    DEVICES("已注册设备"),
+}
+
 @Composable
 fun SettingsScreen(
     vm: SettingsViewModel,
@@ -148,7 +156,7 @@ fun SettingsScreen(
     val pushDistributors by vm.pushDistributors.collectAsStateWithLifecycle()
     val pushBusy by vm.pushBusy.collectAsStateWithLifecycle()
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         vm.refreshDevices()
         vm.refreshLocalModels()
         vm.refreshPushDistributors()
@@ -209,772 +217,7 @@ fun SettingsScreen(
     )
 }
 
-/**
- * 端侧小模型设置卡片：开关、模型选择、下载/删除、运行状态、基准测试与高级设置。
- *
- * 这段原本内联在 1300 行的 `SettingsContent` 里，和整页状态、LazyColumn 条目混在
- * 同一个作用域，任何端侧模型调整都要在整页里翻。抽成独立 composable 后，它的
- * 重组范围也不再牵动整页。
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun LocalModelSettingsItem(
-    localLlmEnabled: Boolean,
-    localLlmModelId: String,
-    localLlmBackend: String,
-    localLlmIdleUnloadSec: Int,
-    localLlmAutoTitle: Boolean,
-    localLlmPauseLowBattery: Boolean,
-    localLlmCustomUrls: Map<String, String>,
-    installedLocalModels: List<InstalledLocalModel>,
-    localModelTransfer: ModelTransferState,
-    localLlmEngineStatus: LlmEngineStatus,
-    localLlmBenchmark: LlmBenchmarkUiState,
-    modelsDirPath: String,
-    onUpdateLocalLlmPrefs: (
-        enabled: Boolean?,
-        modelId: String?,
-        backend: String?,
-        idleUnloadSec: Int?,
-        autoTitle: Boolean?,
-        pauseLowBattery: Boolean?,
-        customUrlModelId: String?,
-        customUrlValue: String?,
-    ) -> Unit,
-    onDownloadLocalModel: (String, String) -> Unit,
-    onCancelLocalModelTransfer: () -> Unit,
-    onDeleteLocalModel: (String) -> Unit,
-    onUnloadLocalModel: () -> Unit,
-    onBenchmarkLocalModel: (String) -> Unit,
-    onCopyValue: (label: String, value: String) -> Unit,
-) {
-    val view = LocalView.current
-    // Page-local UI state: keeping it here means toggling the advanced section
-    // re-renders only this card, not the whole settings list.
-    var advancedLlmExpanded by rememberSaveable { mutableStateOf(false) }
-    // The model menu and the three model dialogs are all owned by this card, so
-    // their state lives here too instead of on the settings page.
-    var modelMenuExpanded by remember { mutableStateOf(false) }
-    var detailModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirmDeleteModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var downloadDialogModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var downloadDialogUrl by rememberSaveable { mutableStateOf("") }
-
-    val installedById = remember(installedLocalModels) {
-        installedLocalModels.associateBy { it.spec.id }
-    }
-    val selectedSpec = LocalModelCatalog.byId(localLlmModelId)
-    val selectedInstalled = installedById[selectedSpec.id]
-    SectionHeader(
-        title = "端侧小模型",
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-    )
-    Column(modifier = Modifier.fillMaxWidth()) {
-        NotificationSwitchRow(
-            title = "启用端侧摘要与智能标题",
-            subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
-            checked = localLlmEnabled,
-            onCheckedChange = { enabled ->
-                onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null)
-            },
-        )
-
-        AnimatedVisibility(visible = localLlmEnabled || localModelTransfer.active) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (localModelTransfer.active) {
-                    val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = localModelTransfer.sourceLabel.ifBlank { "正在下载模型" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = onCancelLocalModelTransfer) {
-                                    Text("取消")
-                                }
-                            }
-                            if (localModelTransfer.totalBytes > 0L) {
-                                LinearProgressIndicator(
-                                    progress = { localModelTransfer.progress },
-                                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                                )
-                                Text(
-                                    text = "$pct% · ${formatModelBytes(localModelTransfer.transferredBytes)} / ${formatModelBytes(localModelTransfer.totalBytes)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
-                            }
-                        }
-                    }
-                } else if (!localModelTransfer.error.isNullOrBlank()) {
-                    ErrorBanner(localModelTransfer.error)
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "选择端侧模型",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !localModelTransfer.active) {
-                                    modelMenuExpanded = true
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 56.dp)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedInstalled != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
-                                    contentDescription = null,
-                                    tint = if (selectedInstalled != null) {
-                                        SidekickThemeExtras.colors.success
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = selectedSpec.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (selectedInstalled != null) {
-                                            "已下载 · ${formatModelBytes(selectedInstalled.sizeBytes)}"
-                                        } else {
-                                            "未下载 · 约 ${formatModelBytes(selectedSpec.approxSizeBytes)}"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowDropDown,
-                                    contentDescription = "展开模型列表",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = modelMenuExpanded,
-                            onDismissRequest = { modelMenuExpanded = false },
-                        ) {
-                            LocalModelCatalog.specs.forEach { spec ->
-                                val itemInstalled = installedById[spec.id]
-                                val isCurrent = spec.id == selectedSpec.id
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isCurrent) Icons.Rounded.Check else Icons.Rounded.Memory,
-                                            contentDescription = null,
-                                            tint = if (isCurrent) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
-                                    },
-                                    text = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = spec.displayName,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                                ),
-                                            )
-                                            Text(
-                                                text = buildString {
-                                                    append(
-                                                        if (itemInstalled != null) {
-                                                            "已下载 ${formatModelBytes(itemInstalled.sizeBytes)}"
-                                                        } else {
-                                                            "未下载 · 约 ${formatModelBytes(spec.approxSizeBytes)}"
-                                                        },
-                                                    )
-                                                    if (spec.architecture.isNotBlank()) {
-                                                        append(" · ").append(spec.architecture)
-                                                    }
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        modelMenuExpanded = false
-                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (selectedInstalled == null) {
-                            FilledTonalButton(
-                                onClick = {
-                                    downloadDialogModelId = selectedSpec.id
-                                    downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
-                                        .ifBlank { selectedSpec.defaultDownloadUrl }
-                                },
-                                enabled = !localModelTransfer.active,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                            ) {
-                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("从 HuggingFace 下载")
-                            }
-                            OutlinedButton(
-                                onClick = { detailModelId = selectedSpec.id },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                            ) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("详情")
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { detailModelId = selectedSpec.id },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp),
-                            ) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("模型详情与管理")
-                            }
-                            OutlinedButton(
-                                onClick = { onBenchmarkLocalModel(selectedSpec.id) },
-                                enabled = !localLlmBenchmark.running,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                            ) {
-                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("测速")
-                            }
-                        }
-                    }
-                }
-
-                if (localLlmEngineStatus.loadedModelId.isNotBlank() ||
-                    localLlmEngineStatus.loading ||
-                    !localLlmEngineStatus.lastGpuError.isNullOrBlank()
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (localLlmEngineStatus.loadedModelId.isNotBlank() || localLlmEngineStatus.loading) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = if (localLlmEngineStatus.loading) {
-                                            "正在加载端侧模型…"
-                                        } else {
-                                            "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()})"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (!localLlmEngineStatus.loading) {
-                                        TextButton(onClick = onUnloadLocalModel) {
-                                            Text("立即释放")
-                                        }
-                                    }
-                                }
-                            }
-                            if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
-                                Text(
-                                    text = "GPU 说明：${localLlmEngineStatus.lastGpuError}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (localLlmBenchmark.running || localLlmBenchmark.charsPerSec > 0f || !localLlmBenchmark.error.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (localLlmBenchmark.running) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                    Text("正在运行本地测速…", style = MaterialTheme.typography.labelSmall)
-                                } else if (!localLlmBenchmark.error.isNullOrBlank()) {
-                                    Text(
-                                        text = "测速失败：${localLlmBenchmark.error}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else {
-                                    Text(
-                                        text = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    )
-                                }
-                            }
-                            if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
-                                Text(
-                                    text = "自动模式已回退 CPU：${localLlmBenchmark.gpuFallbackReason}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HairlineDivider()
-
-                val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
-                val idleSummary = when (localLlmIdleUnloadSec) {
-                    0 -> "用完即卸"
-                    60 -> "闲置 1 分钟释放"
-                    300 -> "闲置 5 分钟释放"
-                    else -> "闲置 ${localLlmIdleUnloadSec / 60} 分钟释放"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { advancedLlmExpanded = !advancedLlmExpanded }
-                        .defaultMinSize(minHeight = 48.dp)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("高级与功耗设置", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "$backendSummary · $idleSummary",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (advancedLlmExpanded) "收起高级设置" else "展开高级设置",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                AnimatedVisibility(visible = advancedLlmExpanded) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        NotificationSwitchRow(
-                            title = "打开会话自动提炼标题",
-                            subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
-                            checked = localLlmAutoTitle,
-                            onCheckedChange = { auto ->
-                                onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null)
-                            },
-                        )
-                        NotificationSwitchRow(
-                            title = "低电量暂停后台自动推理",
-                            subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
-                            checked = localLlmPauseLowBattery,
-                            onCheckedChange = { pause ->
-                                onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null)
-                            },
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("推理后端偏好", style = MaterialTheme.typography.bodyMedium)
-                            val backendOpts = LocalBackendPreference.entries
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                backendOpts.forEachIndexed { idx, pref ->
-                                    SegmentedButton(
-                                        selected = localLlmBackend.equals(pref.key, ignoreCase = true),
-                                        onClick = {
-                                            SidekickHaptics.tick(view)
-                                            onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
-                                    ) {
-                                        Text(pref.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                            val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
-                                LocalBackendPreference.AUTO -> "自动：优先尝试 GPU，初始化或推理异常时自动回退 CPU 兜底"
-                                LocalBackendPreference.GPU -> "GPU：强制使用 GPU；初始化或推理失败时直接报错，不回退 CPU"
-                                LocalBackendPreference.CPU -> "CPU：强制仅使用 CPU 多线程推理，稳定性高但速度较 GPU 慢"
-                            }
-                            Text(
-                                text = backendExplain,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyMedium)
-                            val idleOptions = remember {
-                                listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
-                            }
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                idleOptions.forEachIndexed { idx, (sec, label) ->
-                                    SegmentedButton(
-                                        selected = localLlmIdleUnloadSec == sec,
-                                        onClick = {
-                                            SidekickHaptics.tick(view)
-                                            onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
-                                    ) {
-                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    HairlineDivider()
-
-    detailModelId?.let { targetId ->
-        val spec = LocalModelCatalog.byId(targetId)
-        val installed = installedLocalModels.firstOrNull { it.spec.id == spec.id }
-        val isLoaded = localLlmEngineStatus.loadedModelId == spec.id
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { detailModelId = null },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = if (installed != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
-                        contentDescription = null,
-                        tint = if (installed != null) {
-                            SidekickThemeExtras.colors.success
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = spec.displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        Text(
-                            text = spec.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                HairlineDivider()
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (spec.architecture.isNotBlank()) {
-                                ModelDetailRow("模型架构", spec.architecture)
-                            }
-                            ModelDetailRow("量化精度", spec.quantization, mono = true)
-                            ModelDetailRow("最大上下文", "${spec.defaultMaxTokens} tokens", mono = true)
-                            if (spec.repoSlug.isNotBlank()) {
-                                ModelDetailRow(
-                                    label = "HuggingFace 仓库",
-                                    value = spec.repoSlug,
-                                    mono = true,
-                                    onCopy = { onCopyValue("仓库名", spec.repoSlug) },
-                                )
-                            }
-                            ModelDetailRow("模型文件名", spec.filename, mono = true)
-                            ModelDetailRow(
-                                label = "本地状态",
-                                value = if (installed != null) {
-                                    "已安装 · ${formatModelBytes(installed.sizeBytes)}"
-                                } else {
-                                    "未下载 · 预计 ${formatModelBytes(spec.approxSizeBytes)}"
-                                },
-                                mono = true,
-                            )
-                            val storeLocation = installed?.file?.absolutePath ?: modelsDirPath
-                            if (storeLocation.isNotBlank()) {
-                                ModelDetailRow(
-                                    label = "本地存储路径",
-                                    value = storeLocation,
-                                    mono = true,
-                                    onCopy = { onCopyValue("存储路径", storeLocation) },
-                                )
-                            }
-                            if (isLoaded) {
-                                ModelDetailRow(
-                                    label = "内存状态",
-                                    value = "常驻内存中 (${localLlmEngineStatus.backendUsed.uppercase()})",
-                                    mono = true,
-                                )
-                            }
-                            if (localLlmBenchmark.modelId == spec.id && localLlmBenchmark.charsPerSec > 0f) {
-                                ModelDetailRow(
-                                    label = "最近测速",
-                                    value = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
-                                    mono = true,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (installed == null) {
-                    Button(
-                        onClick = {
-                            detailModelId = null
-                            downloadDialogModelId = spec.id
-                            downloadDialogUrl = localLlmCustomUrls[spec.id].orEmpty()
-                                .ifBlank { spec.defaultDownloadUrl }
-                        },
-                        enabled = !localModelTransfer.active,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("从 HuggingFace 下载")
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { onBenchmarkLocalModel(spec.id) },
-                            enabled = !localLlmBenchmark.running,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (localLlmBenchmark.running) "测速中…" else "本地测速")
-                        }
-                        if (isLoaded) {
-                            OutlinedButton(
-                                onClick = onUnloadLocalModel,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp),
-                            ) {
-                                Text("释放内存")
-                            }
-                        }
-                    }
-                    TextButton(
-                        onClick = { confirmDeleteModelId = spec.id },
-                        enabled = !localModelTransfer.active,
-                        modifier = Modifier.align(Alignment.End),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("删除模型文件", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-    }
-
-    confirmDeleteModelId?.let { targetId ->
-        val spec = LocalModelCatalog.byId(targetId)
-        AlertDialog(
-            onDismissRequest = { confirmDeleteModelId = null },
-            title = { Text("删除 ${spec.displayName}？") },
-            text = { Text("将删除本地 ${spec.filename} 文件以释放存储空间，后续使用需重新从 HuggingFace 下载。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDeleteModelId = null
-                        onDeleteLocalModel(targetId)
-                    },
-                ) {
-                    Text("确认删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteModelId = null }) { Text("取消") }
-            },
-        )
-    }
-
-    downloadDialogModelId?.let { targetModelId ->
-        val spec = LocalModelCatalog.byId(targetModelId)
-        AlertDialog(
-            onDismissRequest = { downloadDialogModelId = null },
-            title = { Text("从 HuggingFace 下载 ${spec.displayName}") },
-            text = {
-                val usingMirror = downloadDialogUrl.contains("hf-mirror.com", ignoreCase = true)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "直接从 HuggingFace 下载 .litertlm 模型到本地存储（支持断点续传），网络受限时可一键切换 HF-Mirror 镜像：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = !usingMirror,
-                            onClick = {
-                                SidekickHaptics.tick(view)
-                                downloadDialogUrl = spec.defaultDownloadUrl
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        ) {
-                            Text("HuggingFace 官方", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        SegmentedButton(
-                            selected = usingMirror,
-                            onClick = {
-                                SidekickHaptics.tick(view)
-                                downloadDialogUrl = spec.mirrorDownloadUrl()
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        ) {
-                            Text("HF-Mirror 镜像", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = downloadDialogUrl,
-                        onValueChange = { downloadDialogUrl = it },
-                        label = { Text("模型 .litertlm 下载地址") },
-                        singleLine = false,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val url = downloadDialogUrl.trim()
-                        downloadDialogModelId = null
-                        onUpdateLocalLlmPrefs(null, targetModelId, null, null, null, null, targetModelId, url)
-                        onDownloadLocalModel(targetModelId, url)
-                    },
-                    enabled = downloadDialogUrl.isNotBlank(),
-                ) {
-                    Text("开始下载")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { downloadDialogModelId = null }) { Text("取消") }
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsContent(
     themeModeKey: String,
@@ -1046,16 +289,37 @@ fun SettingsContent(
     onDisableOfflinePush: () -> Unit = {},
     onSendTestPush: () -> Unit = {},
 ) {
-    var totpCode by rememberSaveable { mutableStateOf("") }
+    var currentPage by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
+    var showTotpSheet by rememberSaveable { mutableStateOf(false) }
+    var showCrashLogSheet by rememberSaveable { mutableStateOf(false) }
     var deviceToRevoke by remember { mutableStateOf<RelayDevice?>(null) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
-    
+
+    val context = LocalContext.current
+    var crashLog by remember { mutableStateOf(SidekickApp.readLastCrashLog(context)) }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val currentTheme = ThemeMode.fromKey(themeModeKey)
+
+    LaunchedEffect(message) {
+        val text = message?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            snackbarHostState.showSnackbar(text)
+        }
+    }
+
+    LaunchedEffect(otpauthUri) {
+        if (!otpauthUri.isNullOrBlank()) {
+            showTotpSheet = true
+        }
+    }
+
+    BackHandler(enabled = currentPage != SettingsPage.HOME) {
+        currentPage = SettingsPage.HOME
+    }
 
     fun copyWithToast(label: String, value: String) {
         if (value.isBlank()) return
@@ -1071,178 +335,77 @@ fun SettingsContent(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
-                title = { Text("设置") },
+                title = { Text(currentPage.title) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    IconButton(
+                        onClick = {
+                            if (currentPage == SettingsPage.HOME) onBack() else currentPage = SettingsPage.HOME
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (currentPage == SettingsPage.HOME) "返回" else "返回设置",
+                        )
                     }
                 },
             )
         },
     ) { padding ->
-        LazyColumn(
+        AnimatedContent(
+            targetState = currentPage,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "settings_page",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        ) {
-            item {
-                SectionHeader(
-                    title = "外观与主题",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) { page ->
+            when (page) {
+                SettingsPage.HOME -> SettingsHomePage(
+                    currentTheme = currentTheme,
+                    onSetThemeMode = onSetThemeMode,
+                    notificationSummary = buildNotificationSummary(
+                        notifyTurnCompleted = notifyTurnCompleted,
+                        notifyApprovals = notifyApprovals,
+                        notifyErrors = notifyErrors,
+                        notifyLiveStatus = notifyLiveStatus,
+                        notifyMinTurnSeconds = notifyMinTurnSeconds,
+                    ),
+                    offlinePushSummary = offlinePushStatusLabel(pushEnabled, pushMode, pushEndpoint),
+                    offlinePushActive = pushEnabled && pushEndpoint.isNotBlank(),
+                    localModelSummary = buildLocalModelSummary(
+                        enabled = localLlmEnabled,
+                        modelId = localLlmModelId,
+                        backendKey = localLlmBackend,
+                        installedModels = installedLocalModels,
+                        transfer = localModelTransfer,
+                    ),
+                    localModelProgress = if (localModelTransfer.active) localModelTransfer.progress else null,
+                    relayUrl = relayUrl,
+                    deviceId = deviceId,
+                    devices = devices,
+                    hasCrashLog = crashLog.isNotBlank(),
+                    onOpenNotifications = { currentPage = SettingsPage.NOTIFICATIONS },
+                    onOpenOfflinePush = { currentPage = SettingsPage.OFFLINE_PUSH },
+                    onOpenLocalModel = { currentPage = SettingsPage.LOCAL_MODEL },
+                    onOpenTotp = { showTotpSheet = true },
+                    onOpenDevices = { currentPage = SettingsPage.DEVICES },
+                    onOpenCrashLog = { showCrashLogSheet = true },
+                    onCopyValue = ::copyWithToast,
+                    onRequestLogout = { confirmLogout = true },
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text("主题模式", style = MaterialTheme.typography.titleMedium)
-                    }
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        ThemeMode.entries.forEachIndexed { idx, mode ->
-                            val icon = when (mode) {
-                                ThemeMode.SYSTEM -> Icons.Rounded.SettingsBrightness
-                                ThemeMode.DARK -> Icons.Rounded.DarkMode
-                                ThemeMode.LIGHT -> Icons.Rounded.LightMode
-                            }
-                            SegmentedButton(
-                                selected = currentTheme == mode,
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onSetThemeMode(mode.key)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = ThemeMode.entries.size),
-                                icon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                            ) {
-                                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                HairlineDivider()
-            }
 
-            item {
-                val context = LocalContext.current
-                SectionHeader(
-                    title = "后台通知与实况状态",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                SettingsPage.NOTIFICATIONS -> NotificationSettingsPage(
+                    notifyTurnCompleted = notifyTurnCompleted,
+                    notifyApprovals = notifyApprovals,
+                    notifyErrors = notifyErrors,
+                    notifyLiveStatus = notifyLiveStatus,
+                    notifyPreview = notifyPreview,
+                    notifyTurnSilent = notifyTurnSilent,
+                    notifyMinTurnSeconds = notifyMinTurnSeconds,
+                    onUpdateNotificationPrefs = onUpdateNotificationPrefs,
                 )
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    NotificationSwitchRow(
-                        title = "回合完成提醒",
-                        subtitle = "Agent 完成一轮回复后推送摘要，支持直接回复",
-                        checked = notifyTurnCompleted,
-                        onCheckedChange = { onUpdateNotificationPrefs(it, null, null, null, null, null, null) },
-                    )
-                    NotificationSwitchRow(
-                        title = "审批与提问强提醒",
-                        subtitle = "请求权限或选择题时弹出，支持通知栏一键审批",
-                        checked = notifyApprovals,
-                        onCheckedChange = { onUpdateNotificationPrefs(null, it, null, null, null, null, null) },
-                    )
-                    NotificationSwitchRow(
-                        title = "异常中断警示",
-                        subtitle = "后台会话报错或意外退出时立即通知",
-                        checked = notifyErrors,
-                        onCheckedChange = { onUpdateNotificationPrefs(null, null, it, null, null, null, null) },
-                    )
-                    NotificationSwitchRow(
-                        title = "常驻实时工作台",
-                        subtitle = "状态栏/实况条实时显示运行阶段与耗时计时器",
-                        checked = notifyLiveStatus,
-                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
-                    )
-                    NotificationSwitchRow(
-                        title = "通知内显示回复摘要",
-                        subtitle = "隐藏时仅提示“已完成本轮任务”，保护隐私",
-                        checked = notifyPreview,
-                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
-                    )
-                    NotificationSwitchRow(
-                        title = "完成提醒静默",
-                        subtitle = "回合完成不响铃不震动，仅审批和异常保持提醒",
-                        checked = notifyTurnSilent,
-                        onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, null, it, null) },
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Notifications,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text("仅耗时达到以下时长才提醒完成", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        val thresholds = remember {
-                            listOf(0 to "全部", 10 to "10s+", 30 to "30s+", 60 to "1m+")
-                        }
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            thresholds.forEachIndexed { idx, (sec, label) ->
-                                SegmentedButton(
-                                    selected = notifyMinTurnSeconds == sec,
-                                    onClick = {
-                                        SidekickHaptics.tick(view)
-                                        onUpdateNotificationPrefs(null, null, null, null, null, null, sec)
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = thresholds.size),
-                                ) {
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                runCatching { context.startActivity(fallback) }
-                                    .onFailure { runCatching { context.startActivity(intent) } }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("打开系统通知与实况权限设置")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                HairlineDivider()
-            }
 
-            item {
-                OfflinePushSettingsItem(
+                SettingsPage.OFFLINE_PUSH -> OfflinePushSettingsPage(
                     pushEnabled = pushEnabled,
                     pushMode = pushMode,
                     pushDistributor = pushDistributor,
@@ -1254,12 +417,10 @@ fun SettingsContent(
                     onSaveDirectNtfyUrl = onSaveDirectNtfyUrl,
                     onDisablePush = onDisableOfflinePush,
                     onSendTestPush = onSendTestPush,
-                    onCopyValue = { label, value -> copyWithToast(label, value) },
+                    onCopyValue = ::copyWithToast,
                 )
-            }
 
-            item {
-                LocalModelSettingsItem(
+                SettingsPage.LOCAL_MODEL -> LocalModelSettingsPage(
                     localLlmEnabled = localLlmEnabled,
                     localLlmModelId = localLlmModelId,
                     localLlmBackend = localLlmBackend,
@@ -1278,284 +439,41 @@ fun SettingsContent(
                     onDeleteLocalModel = onDeleteLocalModel,
                     onUnloadLocalModel = onUnloadLocalModel,
                     onBenchmarkLocalModel = onBenchmarkLocalModel,
-                    onCopyValue = { label, value -> copyWithToast(label, value) },
+                    onCopyValue = ::copyWithToast,
                 )
-            }
 
-            item {
-                SectionHeader(
-                    title = "账号与中继",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                SettingsPage.DEVICES -> DevicesSettingsPage(
+                    devices = devices,
+                    selfDeviceId = deviceId,
+                    onRevokeRequest = { deviceToRevoke = it },
                 )
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    InfoCopyRow(
-                        icon = Icons.Rounded.Language,
-                        label = "Relay URL",
-                        value = relayUrl.ifBlank { "未设置" },
-                        canCopy = relayUrl.isNotBlank(),
-                        onCopy = { copyWithToast("Relay URL", relayUrl) },
-                    )
-                    HairlineDivider(Modifier.padding(start = 46.dp))
-                    InfoCopyRow(
-                        icon = Icons.Rounded.PermDeviceInformation,
-                        label = "Device ID",
-                        value = deviceId.ifBlank { "未注册" },
-                        canCopy = deviceId.isNotBlank(),
-                        onCopy = { copyWithToast("Device ID", deviceId) },
-                    )
-                    HairlineDivider()
-                }
-            }
-
-            item {
-                SectionHeader(
-                    title = "安全验证",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text("两步验证 (TOTP)", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        "保护账号免受未授权 OAuth 登录，重新绑定会生成新密钥与恢复码。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (otpauthUri == null) {
-                        FilledTonalButton(
-                            onClick = onEnrollTotp,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text("绑定 / 重置 TOTP")
-                        }
-                    } else {
-                        val bmp by produceState<Bitmap?>(initialValue = null, otpauthUri) {
-                            value = withContext(Dispatchers.IO) { renderQrBitmap(otpauthUri) }
-                        }
-                        if (bmp != null) {
-                            Surface(
-                                color = Color.White,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.align(Alignment.CenterHorizontally),
-                            ) {
-                                Image(
-                                    bitmap = bmp!!.asImageBitmap(),
-                                    contentDescription = "TOTP QR",
-                                    modifier = Modifier
-                                        .padding(12.dp)
-                                        .size(188.dp),
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = totpCode,
-                            onValueChange = { raw -> totpCode = raw.filter { it.isDigit() }.take(6) },
-                            label = { Text("输入验证器 6 位验证码确认") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(
-                            onClick = {
-                                val submitted = totpCode
-                                totpCode = ""
-                                onConfirmTotp(submitted)
-                            },
-                            enabled = totpCode.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text("激活 TOTP")
-                        }
-                    }
-                }
-                HairlineDivider()
-            }
-
-            item {
-                SectionHeader(
-                    title = "已注册设备",
-                    trailing = "${devices.size}",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
-                )
-                if (devices.isNotEmpty()) {
-                    HairlineDivider()
-                } else {
-                    Text(
-                        text = "暂无已注册设备",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                    HairlineDivider()
-                }
-            }
-
-            itemsIndexed(devices, key = { _, it -> it.id }) { idx, dev ->
-                val isBridge = dev.kind.equals("bridge", ignoreCase = true)
-                val isSelf = deviceId.isNotBlank() && dev.id == deviceId
-                val extras = SidekickThemeExtras.colors
-                val mutedVariant = MaterialTheme.colorScheme.onSurfaceVariant
-                val rowBg = if (dev.online) {
-                    MaterialTheme.colorScheme.background
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                }
-                Surface(
-                    color = rowBg,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 60.dp)
-                            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = if (isBridge) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
-                            contentDescription = null,
-                            tint = if (dev.online) MaterialTheme.colorScheme.primary else mutedVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = dev.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (dev.online) MaterialTheme.colorScheme.onSurface else mutedVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(dev.kind)
-                                        if (isSelf) append(" · 本机")
-                                        if (!dev.online) append(" · 离线")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (dev.online) extras.success else mutedVariant.copy(alpha = 0.78f),
-                                )
-                            }
-                            Text(
-                                text = "指纹 ${SecretStore.fingerprintFromBase64(dev.pubkey)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (dev.online) mutedVariant else mutedVariant.copy(alpha = 0.72f),
-                            )
-                        }
-                        IconButton(onClick = { deviceToRevoke = dev }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "吊销", tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-                val nextOnline = devices.getOrNull(idx + 1)?.online
-                if (idx < devices.lastIndex && dev.online && nextOnline == true) {
-                    HairlineDivider(Modifier.padding(start = 48.dp))
-                } else {
-                    HairlineDivider()
-                }
-            }
-
-            if (!message.isNullOrBlank()) {
-                item {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        ErrorBanner(message)
-                    }
-                }
-            }
-
-            item {
-                val crashContext = LocalContext.current
-                var crashLog by remember { mutableStateOf(SidekickApp.readLastCrashLog(crashContext)) }
-                if (crashLog.isNotBlank()) {
-                    Spacer(Modifier.height(16.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "最近一次崩溃日志",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { copyWithToast("崩溃日志", crashLog) }) {
-                                    Text("复制")
-                                }
-                                TextButton(
-                                    onClick = {
-                                        SidekickApp.clearLastCrashLog(crashContext)
-                                        crashLog = ""
-                                    },
-                                ) {
-                                    Text("清除")
-                                }
-                            }
-                            Text(
-                                text = crashLog.lines().take(12).joinToString("\n"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 12,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Button(
-                    onClick = { confirmLogout = true },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .defaultMinSize(minHeight = 50.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("退出登录")
-                }
             }
         }
+    }
+
+    if (showTotpSheet) {
+        TotpSetupSheet(
+            otpauthUri = otpauthUri,
+            onDismiss = { showTotpSheet = false },
+            onEnrollTotp = onEnrollTotp,
+            onConfirmTotp = { code ->
+                onConfirmTotp(code)
+                showTotpSheet = false
+            },
+        )
+    }
+
+    if (showCrashLogSheet && crashLog.isNotBlank()) {
+        CrashLogSheet(
+            crashLog = crashLog,
+            onDismiss = { showCrashLogSheet = false },
+            onCopy = { copyWithToast("崩溃日志", crashLog) },
+            onClear = {
+                SidekickApp.clearLastCrashLog(context)
+                crashLog = ""
+                showCrashLogSheet = false
+            },
+        )
     }
 
     deviceToRevoke?.let { target ->
@@ -1600,7 +518,6 @@ fun SettingsContent(
         )
     }
 
-
     if (recoveryCodes.isNotEmpty()) {
         val extras = SidekickThemeExtras.colors
         AlertDialog(
@@ -1610,7 +527,7 @@ fun SettingsContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("仅显示这一次，请离线妥善保存：", color = MaterialTheme.colorScheme.error)
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = SettingsTokens.ControlShape,
                         color = extras.codeBg,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1647,85 +564,1411 @@ fun SettingsContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InfoCopyRow(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    canCopy: Boolean,
-    onCopy: () -> Unit,
+private fun SettingsHomePage(
+    currentTheme: ThemeMode,
+    onSetThemeMode: (String) -> Unit,
+    notificationSummary: String,
+    offlinePushSummary: String,
+    offlinePushActive: Boolean,
+    localModelSummary: String,
+    localModelProgress: Float?,
+    relayUrl: String,
+    deviceId: String,
+    devices: List<RelayDevice>,
+    hasCrashLog: Boolean,
+    onOpenNotifications: () -> Unit,
+    onOpenOfflinePush: () -> Unit,
+    onOpenLocalModel: () -> Unit,
+    onOpenTotp: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenCrashLog: () -> Unit,
+    onCopyValue: (String, String) -> Unit,
+    onRequestLogout: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val view = LocalView.current
+    val extras = SidekickThemeExtras.colors
+    val onlineCount = devices.count { it.online }
+    val devicesSummary = if (devices.isEmpty()) {
+        "暂无已注册设备"
+    } else {
+        "共 ${devices.size} 台 · $onlineCount 台在线"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        item {
+            SettingsSectionTitle(title = "外观", isFirst = true)
+            SettingsGroupCard {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(SettingsTokens.CardContentPadding),
+                ) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ThemeMode.entries.forEachIndexed { idx, mode ->
+                            val icon = when (mode) {
+                                ThemeMode.SYSTEM -> Icons.Rounded.SettingsBrightness
+                                ThemeMode.DARK -> Icons.Rounded.DarkMode
+                                ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                            }
+                            SegmentedButton(
+                                selected = currentTheme == mode,
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onSetThemeMode(mode.key)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = ThemeMode.entries.size),
+                                icon = {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                            ) {
+                                Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
         }
-        if (canCopy) {
-            IconButton(onClick = onCopy) {
+
+        item {
+            SettingsSectionTitle(title = "通知与推送")
+            SettingsGroupCard {
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "通知与实况提醒",
+                    subtitle = notificationSummary,
+                    onClick = onOpenNotifications,
+                )
+                SettingsRowDivider(insetWithIcon = true)
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "后台离线推送",
+                    subtitle = offlinePushSummary,
+                    trailingBadge = if (offlinePushActive) "已开启" else null,
+                    trailingBadgeColor = extras.success,
+                    onClick = onOpenOfflinePush,
+                )
+            }
+        }
+
+        item {
+            SettingsSectionTitle(title = "端侧 AI")
+            SettingsGroupCard {
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Memory,
+                    title = "端侧小模型",
+                    subtitle = localModelSummary,
+                    onClick = onOpenLocalModel,
+                )
+                if (localModelProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { localModelProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 50.dp, end = 16.dp, bottom = 12.dp)
+                            .height(3.dp),
+                    )
+                }
+            }
+        }
+
+        item {
+            SettingsSectionTitle(title = "账号与安全")
+            SettingsGroupCard {
+                SettingsCopyRow(
+                    icon = Icons.Rounded.Language,
+                    label = "Relay URL",
+                    value = relayUrl.ifBlank { "未设置" },
+                    canCopy = relayUrl.isNotBlank(),
+                    onCopy = { onCopyValue("Relay URL", relayUrl) },
+                )
+                SettingsRowDivider(insetWithIcon = true)
+                SettingsCopyRow(
+                    icon = Icons.Rounded.PermDeviceInformation,
+                    label = "Device ID",
+                    value = deviceId.ifBlank { "未注册" },
+                    canCopy = deviceId.isNotBlank(),
+                    onCopy = { onCopyValue("Device ID", deviceId) },
+                )
+                SettingsRowDivider(insetWithIcon = true)
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Shield,
+                    title = "两步验证 (TOTP)",
+                    subtitle = "绑定或重置验证器密钥与恢复码",
+                    onClick = onOpenTotp,
+                )
+                SettingsRowDivider(insetWithIcon = true)
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Devices,
+                    title = "已注册设备",
+                    subtitle = devicesSummary,
+                    trailingBadge = if (devices.isNotEmpty()) "${devices.size}" else null,
+                    onClick = onOpenDevices,
+                )
+            }
+        }
+
+        if (hasCrashLog) {
+            item {
+                SettingsSectionTitle(title = "诊断")
+                SettingsGroupCard {
+                    SettingsNavigationRow(
+                        icon = Icons.Rounded.BugReport,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        title = "最近一次崩溃日志",
+                        subtitle = "点击查看、复制或清除日志",
+                        onClick = onOpenCrashLog,
+                    )
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(24.dp))
+            OutlinedButton(
+                onClick = {
+                    SidekickHaptics.heavy(view)
+                    onRequestLogout()
+                },
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                shape = SettingsTokens.ControlShape,
+                contentPadding = SettingsTokens.ButtonContentPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SettingsTokens.HorizontalMargin)
+                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "复制 $label",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(SettingsTokens.ButtonIconSize),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("退出登录", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationSettingsPage(
+    notifyTurnCompleted: Boolean,
+    notifyApprovals: Boolean,
+    notifyErrors: Boolean,
+    notifyLiveStatus: Boolean,
+    notifyPreview: Boolean,
+    notifyTurnSilent: Boolean,
+    notifyMinTurnSeconds: Int,
+    onUpdateNotificationPrefs: (
+        notifyTurnCompleted: Boolean?,
+        notifyApprovals: Boolean?,
+        notifyErrors: Boolean?,
+        notifyLiveStatus: Boolean?,
+        notifyPreview: Boolean?,
+        notifyTurnSilent: Boolean?,
+        notifyMinTurnSeconds: Int?,
+    ) -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
+    ) {
+        item {
+            SettingsSectionTitle(title = "提醒类型", isFirst = true)
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    title = "回合完成提醒",
+                    subtitle = "Agent 完成一轮回复后推送摘要，支持直接回复",
+                    checked = notifyTurnCompleted,
+                    onCheckedChange = { onUpdateNotificationPrefs(it, null, null, null, null, null, null) },
+                )
+                SettingsRowDivider()
+                SettingsSwitchRow(
+                    title = "审批与提问强提醒",
+                    subtitle = "请求权限或选择题时弹出，支持通知栏一键审批",
+                    checked = notifyApprovals,
+                    onCheckedChange = { onUpdateNotificationPrefs(null, it, null, null, null, null, null) },
+                )
+                SettingsRowDivider()
+                SettingsSwitchRow(
+                    title = "异常中断警示",
+                    subtitle = "后台会话报错或意外退出时立即通知",
+                    checked = notifyErrors,
+                    onCheckedChange = { onUpdateNotificationPrefs(null, null, it, null, null, null, null) },
+                )
+                SettingsRowDivider()
+                SettingsSwitchRow(
+                    title = "常驻实时工作台",
+                    subtitle = "状态栏/实况条实时显示运行阶段与耗时计时器",
+                    checked = notifyLiveStatus,
+                    onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
+                )
+            }
+        }
+
+        item {
+            SettingsSectionTitle(title = "隐私与免打扰")
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    title = "通知内显示回复摘要",
+                    subtitle = "隐藏时仅提示“已完成本轮任务”，保护隐私",
+                    checked = notifyPreview,
+                    onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
+                )
+                SettingsRowDivider()
+                SettingsSwitchRow(
+                    title = "完成提醒静默",
+                    subtitle = "回合完成不响铃不震动，仅审批和异常保持提醒",
+                    checked = notifyTurnSilent,
+                    onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, null, it, null) },
+                )
+                SettingsRowDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "仅耗时达到以下时长才提醒完成",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    val thresholds = remember {
+                        listOf(0 to "全部", 10 to "10s+", 30 to "30s+", 60 to "1m+")
+                    }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        thresholds.forEachIndexed { idx, (sec, label) ->
+                            SegmentedButton(
+                                selected = notifyMinTurnSeconds == sec,
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onUpdateNotificationPrefs(null, null, null, null, null, null, sec)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = thresholds.size),
+                                icon = {},
+                            ) {
+                                Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsSectionTitle(title = "系统权限")
+            SettingsGroupCard {
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "系统通知与实况权限设置",
+                    subtitle = "管理通知渠道铃声、锁屏显示与实况权限",
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            data = Uri.fromParts("package", context.packageName, null)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(fallback) }
+                            .onFailure { runCatching { context.startActivity(intent) } }
+                    },
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun LocalModelSettingsPage(
+    localLlmEnabled: Boolean,
+    localLlmModelId: String,
+    localLlmBackend: String,
+    localLlmIdleUnloadSec: Int,
+    localLlmAutoTitle: Boolean,
+    localLlmPauseLowBattery: Boolean,
+    localLlmCustomUrls: Map<String, String>,
+    installedLocalModels: List<InstalledLocalModel>,
+    localModelTransfer: ModelTransferState,
+    localLlmEngineStatus: LlmEngineStatus,
+    localLlmBenchmark: LlmBenchmarkUiState,
+    modelsDirPath: String,
+    onUpdateLocalLlmPrefs: (
+        enabled: Boolean?,
+        modelId: String?,
+        backend: String?,
+        idleUnloadSec: Int?,
+        autoTitle: Boolean?,
+        pauseLowBattery: Boolean?,
+        customUrlModelId: String?,
+        customUrlValue: String?,
+    ) -> Unit,
+    onDownloadLocalModel: (String, String) -> Unit,
+    onCancelLocalModelTransfer: () -> Unit,
+    onDeleteLocalModel: (String) -> Unit,
+    onUnloadLocalModel: () -> Unit,
+    onBenchmarkLocalModel: (String) -> Unit,
+    onCopyValue: (label: String, value: String) -> Unit,
 ) {
     val view = LocalView.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
-                SidekickHaptics.tick(view)
-                onCheckedChange(!checked)
-            }
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val extras = SidekickThemeExtras.colors
+    var advancedLlmExpanded by rememberSaveable { mutableStateOf(false) }
+    var detailModelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteModelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var downloadDialogModelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var downloadDialogUrl by rememberSaveable { mutableStateOf("") }
+
+    val installedById = remember(installedLocalModels) {
+        installedLocalModels.associateBy { it.spec.id }
+    }
+    val selectedSpec = LocalModelCatalog.byId(localLlmModelId)
+    val selectedInstalled = installedById[selectedSpec.id]
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+        item {
+            SettingsSectionTitle(title = "总开关", isFirst = true)
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    title = "启用端侧摘要与智能标题",
+                    subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
+                    checked = localLlmEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null)
+                    },
+                )
+            }
+        }
+
+        if (localLlmEnabled || localModelTransfer.active) {
+            if (localModelTransfer.active) {
+                item {
+                    val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)
+                    SettingsSectionTitle(title = "下载进度")
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = localModelTransfer.sourceLabel.ifBlank { "正在下载模型" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = onCancelLocalModelTransfer,
+                                    shape = SettingsTokens.ControlShape,
+                                ) {
+                                    Text("取消")
+                                }
+                            }
+                            if (localModelTransfer.totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { localModelTransfer.progress },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                )
+                                Text(
+                                    text = "$pct% · ${formatModelBytes(localModelTransfer.transferredBytes)} / ${formatModelBytes(localModelTransfer.totalBytes)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
+                            }
+                        }
+                    }
+                }
+            } else if (!localModelTransfer.error.isNullOrBlank()) {
+                item {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        ErrorBanner(localModelTransfer.error)
+                    }
+                }
+            }
+
+            item {
+                SettingsSectionTitle(title = "选择端侧模型")
+                SettingsGroupCard {
+                    LocalModelCatalog.specs.forEachIndexed { idx, spec ->
+                        val itemInstalled = installedById[spec.id]
+                        val isCurrent = spec.id == selectedSpec.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !localModelTransfer.active) {
+                                    SidekickHaptics.tick(view)
+                                    onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
+                                }
+                                .defaultMinSize(minHeight = 60.dp)
+                                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = isCurrent,
+                                onClick = if (localModelTransfer.active) {
+                                    null
+                                } else {
+                                    {
+                                        SidekickHaptics.tick(view)
+                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null)
+                                    }
+                                },
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = spec.displayName,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (itemInstalled != null) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "已下载",
+                                            tint = extras.success,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        append(
+                                            if (itemInstalled != null) {
+                                                "已下载 · ${formatModelBytes(itemInstalled.sizeBytes)}"
+                                            } else {
+                                                "未下载 · 约 ${formatModelBytes(spec.approxSizeBytes)}"
+                                            },
+                                        )
+                                        if (spec.architecture.isNotBlank()) {
+                                            append(" · ").append(spec.architecture)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = { detailModelId = spec.id }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = "查看 ${spec.displayName} 详情",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (idx < LocalModelCatalog.specs.lastIndex) {
+                            SettingsRowDivider(insetWithIcon = true)
+                        }
+                    }
+
+                    SettingsRowDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(SettingsTokens.CardContentPadding),
+                        horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selectedInstalled == null) {
+                            Button(
+                                onClick = {
+                                    downloadDialogModelId = selectedSpec.id
+                                    downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
+                                        .ifBlank { selectedSpec.defaultDownloadUrl }
+                                },
+                                enabled = !localModelTransfer.active,
+                                shape = SettingsTokens.ControlShape,
+                                contentPadding = SettingsTokens.ButtonContentPadding,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("下载模型", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onBenchmarkLocalModel(selectedSpec.id) },
+                                enabled = !localLlmBenchmark.running,
+                                shape = SettingsTokens.ControlShape,
+                                contentPadding = SettingsTokens.ButtonContentPadding,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (localLlmBenchmark.running) "测速中…" else "本地测速",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { detailModelId = selectedSpec.id },
+                                shape = SettingsTokens.ControlShape,
+                                contentPadding = SettingsTokens.ButtonContentPadding,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("详情管理", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val showRuntimeCard = localLlmEngineStatus.loadedModelId.isNotBlank() ||
+                localLlmEngineStatus.loading ||
+                !localLlmEngineStatus.lastGpuError.isNullOrBlank() ||
+                localLlmBenchmark.running ||
+                localLlmBenchmark.charsPerSec > 0f ||
+                !localLlmBenchmark.error.isNullOrBlank()
+
+            if (showRuntimeCard) {
+                item {
+                    SettingsSectionTitle(title = "运行状态")
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (localLlmEngineStatus.loadedModelId.isNotBlank() || localLlmEngineStatus.loading) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = if (localLlmEngineStatus.loading) {
+                                            "正在加载端侧模型…"
+                                        } else {
+                                            "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()})"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!localLlmEngineStatus.loading) {
+                                        TextButton(
+                                            onClick = onUnloadLocalModel,
+                                            shape = SettingsTokens.ControlShape,
+                                            contentPadding = SettingsTokens.TextButtonContentPadding,
+                                        ) {
+                                            Text("释放", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                            if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
+                                Text(
+                                    text = "GPU 说明：${localLlmEngineStatus.lastGpuError}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            if (localLlmBenchmark.running || localLlmBenchmark.charsPerSec > 0f || !localLlmBenchmark.error.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (localLlmBenchmark.running) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                        Text("正在运行本地测速…", style = MaterialTheme.typography.bodySmall)
+                                    } else if (!localLlmBenchmark.error.isNullOrBlank()) {
+                                        Text(
+                                            text = "测速失败：${localLlmBenchmark.error}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
+                                    Text(
+                                        text = "自动模式已回退 CPU：${localLlmBenchmark.gpuFallbackReason}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
+                val idleSummary = when (localLlmIdleUnloadSec) {
+                    0 -> "用完即卸"
+                    60 -> "闲置 1 分钟释放"
+                    300 -> "闲置 5 分钟释放"
+                    else -> "闲置 ${localLlmIdleUnloadSec / 60} 分钟释放"
+                }
+                SettingsSectionTitle(title = "高级与功耗")
+                SettingsGroupCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                SidekickHaptics.tick(view)
+                                advancedLlmExpanded = !advancedLlmExpanded
+                            }
+                            .defaultMinSize(minHeight = 60.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("高级与功耗设置", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "$backendSummary · $idleSummary",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (advancedLlmExpanded) "收起高级设置" else "展开高级设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    AnimatedVisibility(visible = advancedLlmExpanded) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsRowDivider()
+                            SettingsSwitchRow(
+                                title = "打开会话自动提炼标题",
+                                subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
+                                checked = localLlmAutoTitle,
+                                onCheckedChange = { auto ->
+                                    onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null)
+                                },
+                            )
+                            SettingsRowDivider()
+                            SettingsSwitchRow(
+                                title = "低电量暂停后台自动推理",
+                                subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
+                                checked = localLlmPauseLowBattery,
+                                onCheckedChange = { pause ->
+                                    onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null)
+                                },
+                            )
+                            SettingsRowDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("推理后端偏好", style = MaterialTheme.typography.bodyLarge)
+                                val backendOpts = LocalBackendPreference.entries
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    backendOpts.forEachIndexed { idx, pref ->
+                                        SegmentedButton(
+                                            selected = localLlmBackend.equals(pref.key, ignoreCase = true),
+                                            onClick = {
+                                                SidekickHaptics.tick(view)
+                                                onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null)
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
+                                            icon = {},
+                                        ) {
+                                            Text(pref.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
+                                    LocalBackendPreference.AUTO -> "自动：优先尝试 GPU，初始化或推理异常时自动回退 CPU 兜底"
+                                    LocalBackendPreference.GPU -> "GPU：强制使用 GPU；初始化或推理失败时直接报错，不回退 CPU"
+                                    LocalBackendPreference.CPU -> "CPU：强制仅使用 CPU 多线程推理，稳定性高但速度较 GPU 慢"
+                                }
+                                Text(
+                                    text = backendExplain,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            SettingsRowDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyLarge)
+                                val idleOptions = remember {
+                                    listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
+                                }
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    idleOptions.forEachIndexed { idx, (sec, label) ->
+                                        SegmentedButton(
+                                            selected = localLlmIdleUnloadSec == sec,
+                                            onClick = {
+                                                SidekickHaptics.tick(view)
+                                                onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null)
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
+                                            icon = {},
+                                        ) {
+                                            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    detailModelId?.let { targetId ->
+        val spec = LocalModelCatalog.byId(targetId)
+        val installed = installedLocalModels.firstOrNull { it.spec.id == spec.id }
+        val isLoaded = localLlmEngineStatus.loadedModelId == spec.id
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { detailModelId = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (installed != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
+                        contentDescription = null,
+                        tint = if (installed != null) extras.success else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = spec.displayName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        Text(
+                            text = spec.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                HairlineDivider()
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = SettingsTokens.ControlShape,
+                        border = BorderStroke(0.5.dp, extras.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (spec.architecture.isNotBlank()) {
+                                ModelDetailRow("模型架构", spec.architecture)
+                            }
+                            ModelDetailRow("量化精度", spec.quantization, mono = true)
+                            ModelDetailRow("最大上下文", "${spec.defaultMaxTokens} tokens", mono = true)
+                            if (spec.repoSlug.isNotBlank()) {
+                                ModelDetailRow(
+                                    label = "来源仓库",
+                                    value = spec.repoSlug,
+                                    mono = true,
+                                    onCopy = { onCopyValue("模型仓库", spec.repoSlug) },
+                                )
+                            }
+                            ModelDetailRow(
+                                label = "模型文件",
+                                value = if (installed != null) {
+                                    "${installed.file.name} (${formatModelBytes(installed.sizeBytes)})"
+                                } else {
+                                    "${spec.filename} (约 ${formatModelBytes(spec.approxSizeBytes)})"
+                                },
+                                mono = true,
+                            )
+                            val storeLocation = installed?.file?.absolutePath
+                                ?: modelsDirPath.takeIf { it.isNotBlank() }?.let { "$it/${spec.filename}" }.orEmpty()
+                            if (storeLocation.isNotBlank()) {
+                                ModelDetailRow(
+                                    label = "本地路径",
+                                    value = storeLocation,
+                                    mono = true,
+                                    onCopy = { onCopyValue("存储路径", storeLocation) },
+                                )
+                            }
+                            if (isLoaded) {
+                                ModelDetailRow(
+                                    label = "内存状态",
+                                    value = "常驻内存中 (${localLlmEngineStatus.backendUsed.uppercase()})",
+                                    mono = true,
+                                )
+                            }
+                            if (localLlmBenchmark.modelId == spec.id && localLlmBenchmark.charsPerSec > 0f) {
+                                ModelDetailRow(
+                                    label = "最近测速",
+                                    value = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
+                                    mono = true,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (installed == null) {
+                    Button(
+                        onClick = {
+                            detailModelId = null
+                            downloadDialogModelId = spec.id
+                            downloadDialogUrl = localLlmCustomUrls[spec.id].orEmpty()
+                                .ifBlank { spec.defaultDownloadUrl }
+                        },
+                        enabled = !localModelTransfer.active,
+                        shape = SettingsTokens.ControlShape,
+                        contentPadding = SettingsTokens.ButtonContentPadding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("下载模型", maxLines = 1, softWrap = false)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isLoaded) {
+                            OutlinedButton(
+                                onClick = onUnloadLocalModel,
+                                shape = SettingsTokens.ControlShape,
+                                contentPadding = SettingsTokens.ButtonContentPadding,
+                                modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                            ) {
+                                Text("释放内存", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { confirmDeleteModelId = spec.id },
+                            enabled = !localModelTransfer.active,
+                            shape = SettingsTokens.ControlShape,
+                            contentPadding = SettingsTokens.TextButtonContentPadding,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除模型", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirmDeleteModelId?.let { targetId ->
+        val spec = LocalModelCatalog.byId(targetId)
+        AlertDialog(
+            onDismissRequest = { confirmDeleteModelId = null },
+            title = { Text("删除 ${spec.displayName}？") },
+            text = { Text("将删除本地 ${spec.filename} 文件以释放存储空间，后续使用需重新从 HuggingFace 下载。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteModelId = null
+                        detailModelId = null
+                        onDeleteLocalModel(targetId)
+                    },
+                ) {
+                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteModelId = null }) { Text("取消") }
+            },
+        )
+    }
+
+    downloadDialogModelId?.let { targetModelId ->
+        val spec = LocalModelCatalog.byId(targetModelId)
+        AlertDialog(
+            onDismissRequest = { downloadDialogModelId = null },
+            title = { Text("从 HuggingFace 下载 ${spec.displayName}") },
+            text = {
+                val usingMirror = downloadDialogUrl.contains("hf-mirror.com", ignoreCase = true)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "直接从 HuggingFace 下载 .litertlm 模型到本地存储（支持断点续传），网络受限时可一键切换 HF-Mirror 镜像：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = !usingMirror,
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                downloadDialogUrl = spec.defaultDownloadUrl
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            icon = {},
+                        ) {
+                            Text("官方源", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        SegmentedButton(
+                            selected = usingMirror,
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                downloadDialogUrl = spec.mirrorDownloadUrl()
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            icon = {},
+                        ) {
+                            Text("HF-Mirror", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = downloadDialogUrl,
+                        onValueChange = { downloadDialogUrl = it },
+                        label = { Text("模型 .litertlm 下载地址") },
+                        singleLine = false,
+                        maxLines = 3,
+                        shape = SettingsTokens.ControlShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val url = downloadDialogUrl.trim()
+                        downloadDialogModelId = null
+                        onUpdateLocalLlmPrefs(null, targetModelId, null, null, null, null, targetModelId, url)
+                        onDownloadLocalModel(targetModelId, url)
+                    },
+                    enabled = downloadDialogUrl.isNotBlank(),
+                ) {
+                    Text("开始下载")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { downloadDialogModelId = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DevicesSettingsPage(
+    devices: List<RelayDevice>,
+    selfDeviceId: String,
+    onRevokeRequest: (RelayDevice) -> Unit,
+) {
+    val extras = SidekickThemeExtras.colors
+    val sorted = remember(devices) {
+        devices.sortedWith(compareByDescending<RelayDevice> { it.online }.thenBy { it.name.lowercase() })
+    }
+
+    if (sorted.isEmpty()) {
+        EmptyStateView(
+            icon = Icons.Rounded.Devices,
+            title = "暂无已注册设备",
+            subtitle = "配对工作站或登录新手机后，设备指纹会显示在这里。",
+        )
+        return
+    }
+
+    val onlineCount = sorted.count { it.online }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
+    ) {
+        item {
+            SettingsSectionTitle(
+                title = "设备列表",
+                trailing = "$onlineCount/${sorted.size} 在线",
+                isFirst = true,
+            )
+            SettingsGroupCard {
+                sorted.forEachIndexed { idx, dev ->
+                    val isBridge = dev.kind.equals("bridge", ignoreCase = true)
+                    val isSelf = selfDeviceId.isNotBlank() && dev.id == selfDeviceId
+                    val mutedVariant = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp)
+                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (isBridge) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
+                            contentDescription = null,
+                            tint = if (dev.online) MaterialTheme.colorScheme.primary else mutedVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.size(SettingsTokens.LeadingIconSize),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = dev.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (dev.online) MaterialTheme.colorScheme.onSurface else mutedVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (dev.online) {
+                                        extras.successContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                ) {
+                                    Text(
+                                        text = buildString {
+                                            append(dev.kind)
+                                            if (isSelf) append(" · 本机")
+                                            if (!dev.online) append(" · 离线")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (dev.online) extras.onSuccessContainer else mutedVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "指纹 ${SecretStore.fingerprintFromBase64(dev.pubkey)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = mutedVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { onRevokeRequest(dev) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "吊销 ${dev.name}",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (idx < sorted.lastIndex) {
+                        SettingsRowDivider(insetWithIcon = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TotpSetupSheet(
+    otpauthUri: String?,
+    onDismiss: () -> Unit,
+    onEnrollTotp: () -> Unit,
+    onConfirmTotp: (String) -> Unit,
+) {
+    var totpCode by rememberSaveable { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = "两步验证 (TOTP)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                )
+            }
             Text(
-                text = subtitle,
+                text = "保护账号免受未授权 OAuth 登录，重新绑定会生成新密钥与一次性恢复码。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (otpauthUri == null) {
+                FilledTonalButton(
+                    onClick = onEnrollTotp,
+                    shape = SettingsTokens.ControlShape,
+                    contentPadding = SettingsTokens.ButtonContentPadding,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                ) {
+                    Text("绑定 / 重置", maxLines = 1, softWrap = false)
+                }
+            } else {
+                val bmp by produceState<Bitmap?>(initialValue = null, otpauthUri) {
+                    value = withContext(Dispatchers.IO) { renderQrBitmap(otpauthUri) }
+                }
+                if (bmp != null) {
+                    Surface(
+                        color = Color.White,
+                        shape = SettingsTokens.ControlShape,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Image(
+                            bitmap = bmp!!.asImageBitmap(),
+                            contentDescription = "TOTP QR",
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .size(188.dp),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = totpCode,
+                    onValueChange = { raw -> totpCode = raw.filter { it.isDigit() }.take(6) },
+                    label = { Text("输入验证器 6 位验证码确认") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = SettingsTokens.ControlShape,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val submitted = totpCode
+                        totpCode = ""
+                        onConfirmTotp(submitted)
+                    },
+                    enabled = totpCode.isNotBlank(),
+                    shape = SettingsTokens.ControlShape,
+                    contentPadding = SettingsTokens.ButtonContentPadding,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                ) {
+                    Text("确认激活", maxLines = 1, softWrap = false)
+                }
+            }
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = { next ->
-                SidekickHaptics.tick(view)
-                onCheckedChange(next)
-            },
-        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CrashLogSheet(
+    crashLog: String,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val extras = SidekickThemeExtras.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "最近一次崩溃日志",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.error,
+            )
+            Surface(
+                color = extras.codeBg,
+                shape = SettingsTokens.ControlShape,
+                border = BorderStroke(0.5.dp, extras.codeBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+            ) {
+                Text(
+                    text = crashLog.lines().take(40).joinToString("\n"),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = extras.codeText,
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = onCopy,
+                    shape = SettingsTokens.ControlShape,
+                    contentPadding = SettingsTokens.ButtonContentPadding,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("复制", maxLines = 1, softWrap = false)
+                }
+                TextButton(
+                    onClick = onClear,
+                    shape = SettingsTokens.ControlShape,
+                    contentPadding = SettingsTokens.TextButtonContentPadding,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                ) {
+                    Text("清除", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+private fun buildNotificationSummary(
+    notifyTurnCompleted: Boolean,
+    notifyApprovals: Boolean,
+    notifyErrors: Boolean,
+    notifyLiveStatus: Boolean,
+    notifyMinTurnSeconds: Int,
+): String {
+    val active = buildList {
+        if (notifyApprovals) add("审批强提醒")
+        if (notifyTurnCompleted) add("回合提醒")
+        if (notifyErrors) add("异常警示")
+        if (notifyLiveStatus) add("实况条")
+    }
+    if (active.isEmpty()) return "已全部关闭"
+    val threshold = when (notifyMinTurnSeconds) {
+        10 -> "10s+"
+        30 -> "30s+"
+        60 -> "1m+"
+        else -> null
+    }
+    return buildList {
+        addAll(active.take(3))
+        if (threshold != null && notifyTurnCompleted) add(threshold)
+    }.joinToString(" · ")
+}
+
+private fun buildLocalModelSummary(
+    enabled: Boolean,
+    modelId: String,
+    backendKey: String,
+    installedModels: List<InstalledLocalModel>,
+    transfer: ModelTransferState,
+): String {
+    if (transfer.active) {
+        val pct = (transfer.progress * 100f).toInt().coerceIn(0, 100)
+        return "正在下载模型 · $pct%"
+    }
+    if (!enabled) return "未启用 · 完全离线运行"
+    val spec = LocalModelCatalog.byId(modelId)
+    val installed = installedModels.any { it.spec.id == spec.id }
+    val backend = LocalBackendPreference.fromKey(backendKey).label
+    return if (installed) {
+        "${spec.displayName} · $backend"
+    } else {
+        "${spec.displayName} · 未下载"
     }
 }
 

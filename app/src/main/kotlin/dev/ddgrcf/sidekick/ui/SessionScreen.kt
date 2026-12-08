@@ -52,12 +52,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -85,15 +88,18 @@ import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
+import dev.ddgrcf.sidekick.vm.NativeTerminalState
 import dev.ddgrcf.sidekick.vm.NvimHandoverState
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.PendingAttachment
+import dev.ddgrcf.sidekick.vm.PtyOutputChunk
 import dev.ddgrcf.sidekick.vm.QuotedMessage
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
 import dev.ddgrcf.sidekick.vm.RuntimeModeUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestKindUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
+import dev.ddgrcf.sidekick.vm.SessionViewMode
 import dev.ddgrcf.sidekick.vm.SessionViewModel
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
@@ -103,6 +109,7 @@ import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -157,12 +164,23 @@ fun SessionScreen(
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
     pendingResume: Boolean = false,
     resumeCwd: String = "",
+    initialTerminalMode: Boolean = false,
+    onOpenSessionWithMode: ((sid: String, tool: String, title: String, convId: String, structured: Boolean, initialTerminalMode: Boolean) -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     LaunchedEffect(bridgeId, sid) {
-        vm.attach(bridgeId, sid, tool, convId, structuredHistory, pendingResume = pendingResume, resumeCwd = resumeCwd)
+        vm.attach(
+            bridgeId = bridgeId,
+            sid = sid,
+            tool = tool,
+            convId = convId,
+            structuredHistory = structuredHistory,
+            pendingResume = pendingResume,
+            resumeCwd = resumeCwd,
+            initialTerminalMode = initialTerminalMode,
+        )
     }
     DisposableEffect(bridgeId, sid) {
         onDispose {
@@ -197,11 +215,15 @@ fun SessionScreen(
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
+    val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
     val workspaceContextLoading by vm.workspaceContextLoading.collectAsStateWithLifecycle()
     val sessionConfigRefreshing by vm.sessionConfigRefreshing.collectAsStateWithLifecycle()
     val interruptingTurn by vm.interruptingTurn.collectAsStateWithLifecycle()
+    val isCompacting by vm.isCompacting.collectAsStateWithLifecycle()
+    val viewMode by vm.viewMode.collectAsStateWithLifecycle()
+    val nativeTerminal by vm.nativeTerminal.collectAsStateWithLifecycle()
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
@@ -226,6 +248,7 @@ fun SessionScreen(
             convId = convId,
             structuredHistory = structuredHistory,
             isRpcSession = isRpcSession,
+            switchingMode = switchingMode,
             connectionState = connState,
             messages = messages,
             precomputedTurns = precomputedTurns,
@@ -246,6 +269,23 @@ fun SessionScreen(
             workspaceContextLoading = workspaceContextLoading,
             sessionConfigRefreshing = sessionConfigRefreshing,
             interruptingTurn = interruptingTurn,
+            isCompacting = isCompacting,
+            viewMode = viewMode,
+            nativeTerminal = nativeTerminal,
+            ptyOutputEvents = vm.ptyOutputEvents,
+            onSetViewMode = vm::setViewMode,
+            onSendPtyBytes = vm::sendPtyBytes,
+            onResizePty = vm::resizePty,
+            onToggleTerminalForceFit = vm::toggleTerminalForceFit,
+            onSwitchToNativeTerminal = { cols, rows ->
+                vm.switchToNativeTerminal(cols, rows) { newSid, newTool, newTitle, newConv, newStructured, openTerm ->
+                    if (onOpenSessionWithMode != null) {
+                        onOpenSessionWithMode(newSid, newTool, newTitle, newConv, newStructured, openTerm)
+                    } else {
+                        onOpenSession(newSid, newTool, newTitle, newConv, newStructured)
+                    }
+                }
+            },
             turnStartedMs = turnStartedMs,
             lastEventMs = 0L,
             lastResumeCommand = lastResumeCommand,
@@ -296,7 +336,7 @@ fun SessionScreen(
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
-            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
+            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && !tool.equals("shell", ignoreCase = true) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
                 { vm.takeOverAsRpc(onOpenSession) }
             } else {
                 null
@@ -386,6 +426,7 @@ fun SessionContent(
     convId: String = "",
     live: Boolean = true,
     isRpcSession: Boolean = false,
+    switchingMode: String? = null,
     isDemo: Boolean = false,
     syncingHistory: Boolean = false,
     transcriptLoadState: TranscriptLoadState = when {
@@ -404,6 +445,15 @@ fun SessionContent(
     workspaceContextLoading: Boolean = false,
     sessionConfigRefreshing: Boolean = false,
     interruptingTurn: Boolean = false,
+    isCompacting: Boolean = false,
+    viewMode: SessionViewMode = if (tool.equals("shell", ignoreCase = true)) SessionViewMode.TERMINAL else SessionViewMode.CHAT,
+    nativeTerminal: NativeTerminalState = NativeTerminalState(),
+    ptyOutputEvents: SharedFlow<PtyOutputChunk>? = null,
+    onSetViewMode: (SessionViewMode) -> Unit = {},
+    onSendPtyBytes: (ByteArray) -> Unit = {},
+    onResizePty: (cols: Int, rows: Int, force: Boolean) -> Unit = { _, _, _ -> },
+    onToggleTerminalForceFit: (phoneCols: Int, phoneRows: Int) -> Unit = { _, _ -> },
+    onSwitchToNativeTerminal: (cols: Int, rows: Int) -> Unit = { _, _ -> },
     turnStartedMs: Long? = null,
     lastEventMs: Long = 0L,
     lastResumeCommand: String? = null,
@@ -500,6 +550,8 @@ fun SessionContent(
     },
 ) {
     val context = LocalContext.current
+    val screenConfig = LocalConfiguration.current
+    val isShellOnly = tool.equals("shell", ignoreCase = true)
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
     var headerPinned by rememberSaveable(sessionId) { mutableStateOf(false) }
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -557,7 +609,11 @@ fun SessionContent(
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
     val imeVisible = WindowInsets.isImeVisible
     val connectionAttention = connectionState != ConnectionState.CONNECTED
-    val showExpandedHeader = headerExpanded || headerPinned || connectionAttention
+    val showExpandedHeader = if (viewMode == SessionViewMode.TERMINAL) {
+        headerPinned
+    } else {
+        headerExpanded || headerPinned || connectionAttention
+    }
 
     val view = LocalView.current
     DisposableEffect(view, isRunning) {
@@ -675,8 +731,9 @@ fun SessionContent(
         }
     }
 
+    val useImmersiveTerminal = viewMode == SessionViewMode.TERMINAL && !isRpcSession
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = if (useImmersiveTerminal) TerminalCanvasBg else MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SessionAdaptiveHeader(
@@ -715,23 +772,28 @@ fun SessionContent(
                     null
                 },
                 onRefreshMessages = onRefreshMessages,
-                onOpenModelPicker = if (sessionConfig == null && live && structuredHistory) {
-                    if (!isRpcSession && onTakeOverAsRpc != null) {
-                        onTakeOverAsRpc
+                onOpenModelPicker = if (live && structuredHistory && !isShellOnly && (sessionConfig == null || sessionConfig.availableModels.isEmpty())) {
+                    if (!isRpcSession) {
+                        {
+                            headerPinned = false
+                            headerExpanded = false
+                            onSetViewMode(SessionViewMode.TERMINAL)
+                            onSendInput("/model", true)
+                        }
                     } else {
                         { onSendInput("/model", true) }
                     }
                 } else {
                     null
                 },
-                modelPickerLabel = if (sessionConfig == null && !isRpcSession && onTakeOverAsRpc != null) {
-                    "切换模型（先原生接管）"
-                } else {
-                    "切换模型 (/model)"
-                },
+                modelPickerLabel = "切换模型",
                 onOpenHandover = { showHandoverSheet = true },
                 onOpenInNvim = onOpenInNvim,
-                onTakeOverAsRpc = onTakeOverAsRpc,
+                onTakeOverAsRpc = if (viewMode == SessionViewMode.TERMINAL && !isShellOnly) {
+                    onTakeOverAsRpc ?: { onSetViewMode(SessionViewMode.CHAT) }
+                } else {
+                    null
+                },
                 onCopySessionId = {
                     clipboard.setText(AnnotatedString(sessionId))
                     notify("已复制会话 ID")
@@ -740,13 +802,34 @@ fun SessionContent(
                 onOpenBtw = { onOpenBtw(null, null) },
                 smartTitle = smartTitle,
                 onOpenSummary = onOpenSummary,
+                viewMode = viewMode,
+                isRpcSession = isRpcSession,
+                switchingMode = switchingMode,
+                darkTerminalStyle = useImmersiveTerminal,
+                onToggleViewMode = if (viewMode != SessionViewMode.TERMINAL && live && !isDemo && !isShellOnly) {
+                    {
+                        if (isRpcSession) {
+                            val estCols = ((screenConfig.screenWidthDp - 16) / 7.2f).toInt().coerceIn(40, 120)
+                            val estRows = ((screenConfig.screenHeightDp * 0.58f) / 15.5f).toInt().coerceIn(20, 60)
+                            onSwitchToNativeTerminal(estCols, estRows)
+                        } else {
+                            headerPinned = false
+                            headerExpanded = false
+                            onSetViewMode(SessionViewMode.TERMINAL)
+                        }
+                    }
+                } else {
+                    null
+                },
             )
         },
         bottomBar = {
+            if (viewMode != SessionViewMode.TERMINAL) {
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
                 isRunning = isRunning,
+                isCompacting = isCompacting,
                 interruptingTurn = interruptingTurn,
                 sessionConfig = sessionConfig,
                 pendingRuntimeRequests = pendingRuntimeRequests,
@@ -784,6 +867,7 @@ fun SessionContent(
                     onFocusChanged(focused)
                 },
             )
+            }
         },
     ) { padding ->
         Column(
@@ -840,7 +924,7 @@ fun SessionContent(
                                         onClick = onTakeOverAsRpc,
                                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                     ) {
-                                        Text("切回手机接管")
+                                        Text("切换流式")
                                     }
                                 }
                                 TextButton(
@@ -899,35 +983,42 @@ fun SessionContent(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("session_canvas")
-                    .nestedScroll(headerNestedScroll)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            val slop = viewConfiguration.touchSlop
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Final)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    val dist = (change.position - down.position).getDistance()
-                                    val elapsed = change.uptimeMillis - down.uptimeMillis
-                                    if (!change.isConsumed &&
-                                        dist <= slop &&
-                                        elapsed < viewConfiguration.longPressTimeoutMillis
-                                    ) {
-                                        dismissConversationChrome()
-                                    }
-                                    break
-                                }
-                                if ((change.position - down.position).getDistance() > slop) {
-                                    break
-                                }
-                            }
-                        }
-                    },
+                    .fillMaxWidth(),
             ) {
-                ChatView(
+                if (!isShellOnly) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (viewMode == SessionViewMode.TERMINAL) 0f else 1f }
+                            .testTag("session_canvas")
+                            .nestedScroll(headerNestedScroll)
+                            .pointerInput(viewMode) {
+                                if (viewMode == SessionViewMode.TERMINAL) return@pointerInput
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    val slop = viewConfiguration.touchSlop
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Final)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            val dist = (change.position - down.position).getDistance()
+                                            val elapsed = change.uptimeMillis - down.uptimeMillis
+                                            if (!change.isConsumed &&
+                                                dist <= slop &&
+                                                elapsed < viewConfiguration.longPressTimeoutMillis
+                                            ) {
+                                                dismissConversationChrome()
+                                            }
+                                            break
+                                        }
+                                        if ((change.position - down.position).getDistance() > slop) {
+                                            break
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        ChatView(
                     tool = tool,
                     isRpcSession = isRpcSession,
                     messages = messages,
@@ -1044,7 +1135,7 @@ fun SessionContent(
                 )
 
                 val activeDialog = interactiveDialog
-                if (!isRpcSession && activeDialog != null && activeDialog.open) {
+                if (!isRpcSession && activeDialog != null && activeDialog.open && viewMode != SessionViewMode.TERMINAL) {
                     InteractiveDialogOverlay(
                         dialog = activeDialog,
                         onSelectOption = onSelectDialogOption,
@@ -1054,6 +1145,52 @@ fun SessionContent(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+                    }
+                }
+                if (viewMode == SessionViewMode.TERMINAL) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(1f)
+                            .testTag("session_terminal_host"),
+                    ) {
+                        NativeTerminalPane(
+                            sessionId = sessionId,
+                            tool = tool,
+                            isRpcSession = isRpcSession,
+                            terminalState = nativeTerminal,
+                            ptyOutputEvents = ptyOutputEvents,
+                            onSendPtyBytes = onSendPtyBytes,
+                            onResizePty = onResizePty,
+                            onToggleForceFit = onToggleTerminalForceFit,
+                            onSwitchToTerminal = onSwitchToNativeTerminal,
+                            onReturnToChat = if (structuredHistory && !isShellOnly) {
+                                { onSetViewMode(SessionViewMode.CHAT) }
+                            } else {
+                                null
+                            },
+                            onCopyToast = { notify(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                if (viewMode == SessionViewMode.TERMINAL) {
+                    SessionTitleDetailsOverlay(
+                        visible = showExpandedHeader,
+                        title = title,
+                        smartTitle = smartTitle,
+                        tool = tool,
+                        sessionId = sessionId,
+                        connectionState = connectionState,
+                        isDemo = isDemo,
+                        sessionConfig = sessionConfig,
+                        onOpenSummary = onOpenSummary,
+                        onRegenerateSmartTitle = onRegenerateSmartTitle,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(2f),
                     )
                 }
             }
@@ -1179,12 +1316,32 @@ fun SessionContent(
             } else {
                 null
             },
+            isCompacting = isCompacting,
             onRefreshUsage = if (live) {
                 { onRefreshSessionConfig(true) }
             } else {
                 null
             },
             refreshingUsage = sessionConfigRefreshing,
+            onTakeOverAsRpc = if (onTakeOverAsRpc != null && (!isRpcSession || nvimHandover.active) && !isShellOnly) {
+                {
+                    showSettingsSheet = false
+                    onTakeOverAsRpc()
+                }
+            } else {
+                null
+            },
+            onOpenTerminalModelPicker = if (!isRpcSession && live && !isShellOnly) {
+                {
+                    showSettingsSheet = false
+                    headerPinned = false
+                    headerExpanded = false
+                    onSetViewMode(SessionViewMode.TERMINAL)
+                    onSendInput("/model", true)
+                }
+            } else {
+                null
+            },
             onDismiss = { showSettingsSheet = false },
         )
     }

@@ -291,16 +291,53 @@ class TranscriptCompactorTest {
                 BriefingSessionDigest("b1", "s-2", "codex", "空闲会话", "空闲", "/home/r/other", "", "2 天前"),
             ),
         )
-        // The model cited sids verbatim into the briefing, where the user cannot tell which
-        // conversation they mean, so the snapshot names sessions by title only.
-        assertTrue(out.contains("- [修复分页] pi"))
-        assertTrue(out.contains("- [空闲会话] codex"))
+        // Snapshot names sessions cleanly by title and tool while keeping raw sids out.
+        assertTrue(out.contains("- 修复分页 (pi)"))
+        assertTrue(out.contains("- 空闲会话 (codex)"))
         assertFalse(out.contains("s-1"))
         assertFalse(out.contains("s-2"))
         assertTrue(out.contains("(3 分钟前)"))
         assertTrue(out.contains("卡在权限确认"))
-        // Only the non-idle entry carries a digest line.
+        // Only the non-idle entry carries a digest line, and entries are pre-grouped by urgency.
         assertEquals(1, out.lines().count { it.trim().startsWith("摘要:") })
+        assertTrue(out.contains("[待优先处理]"))
+        assertTrue(out.contains("[近期空闲]"))
+    }
+
+    @Test
+    fun compactForWorkstationBriefingWeightsUrgentDigestsAndDeduplicatesSharedRepo() {
+        val urgentLongDigest = "卡在审批命令 git push --force，需要确认是否覆盖远端历史提交并同步更新子模块指针。".repeat(3)
+        val entries = listOf(
+            BriefingSessionDigest("b1", "s-1", "claude", "发布审批", "等待审批", "/home/r/sidekick.nvim", urgentLongDigest, "刚刚"),
+            BriefingSessionDigest("b1", "s-2", "pi", "空闲一", "空闲", "/home/r/sidekick.nvim", "", "2 天前"),
+            BriefingSessionDigest("b1", "s-3", "pi", "空闲二", "空闲", "/home/r/sidekick.nvim", "", "3 天前"),
+            BriefingSessionDigest("b1", "s-4", "pi", "空闲三", "空闲", "/home/r/sidekick.nvim", "", "4 天前"),
+        )
+        val out = TranscriptCompactor.compactForWorkstationBriefing(entries, maxChars = 1200)
+        // Shared workspace directory is factored out once instead of repeated on every line.
+        assertTrue(out.contains("共享工作目录: sidekick.nvim"))
+        assertFalse(out.contains("目录=sidekick.nvim"))
+        // Idle rows with empty digests do not starve the urgent session's digest budget.
+        val digestLine = out.lines().first { it.trim().startsWith("摘要:") }
+        assertTrue("Expected >120 chars for urgent digest, got ${digestLine.length}", digestLine.length > 120)
+    }
+
+    @Test
+    fun extractBriefingDigestSurfacesToolErrorsAndFreshUserIntent() {
+        val errorMsgs = listOf(
+            CompactMessage(seq = 1, role = "ROLE_ASSISTANT", textParts = listOf("准备执行构建")),
+            CompactMessage(seq = 2, role = "ROLE_TOOL", toolErrors = listOf("exit status 1: undefined reference to foo")),
+        )
+        val errDigest = TranscriptCompactor.extractBriefingDigest(errorMsgs, "异常中断")
+        assertTrue(errDigest.contains("undefined reference to foo"))
+
+        val workingMsgs = listOf(
+            CompactMessage(seq = 1, role = "ROLE_ASSISTANT", textParts = listOf("上轮旧回复已完成")),
+            CompactMessage(seq = 2, role = "ROLE_USER", textParts = listOf("现在帮我优化思考强度拉杆视觉")),
+        )
+        val workDigest = TranscriptCompactor.extractBriefingDigest(workingMsgs, "工作中")
+        assertTrue(workDigest.contains("优化思考强度拉杆视觉"))
+        assertFalse(workDigest.contains("上轮旧回复"))
     }
 
     @Test
@@ -313,17 +350,19 @@ class TranscriptCompactorTest {
             "s-3" to "cafebabe",
         )
         val out = TranscriptCompactor.compactForWorkstationBriefingIncremental(
-            existingBriefing = "### 进行中\n- [1] 修复分页",
+            existingBriefing = "### 进行中\n- [S1] 修复分页",
             entries = listOf(unchanged, changed),
             previousFingerprints = previous,
             maxChars = 2000,
+            endedTitlesBySid = mapOf("s-3" to "旧重构任务"),
         )
         assertTrue(out.contains("## 未变化的会话"))
         assertTrue(out.contains("## 变化或新增的会话"))
         assertTrue(out.contains("等用户确认"))
         assertTrue(out.contains("## 已结束的会话"))
-        assertTrue(out.contains("sid=s-3"))
-        // The unchanged row keeps its number but carries no digest to re-merge.
+        assertTrue(out.contains("标题=旧重构任务"))
+        assertFalse(out.contains("sid=s-3"))
+        // The unchanged row keeps its slot but carries no digest to re-merge.
         assertFalse(out.contains("已定位分页 bug"))
     }
 

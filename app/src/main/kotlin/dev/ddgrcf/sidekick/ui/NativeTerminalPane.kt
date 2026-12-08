@@ -1,0 +1,768 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Typeface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.ddgrcf.sidekick.vm.NativeTerminalState
+import dev.ddgrcf.sidekick.vm.PtyOutputChunk
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import org.connectbot.terminal.ModifierManager
+import org.connectbot.terminal.Terminal
+import org.connectbot.terminal.TerminalEmulator
+import org.connectbot.terminal.TerminalEmulatorFactory
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal val TerminalCanvasBg = Color(0xFF0D1117)
+internal val TerminalCanvasFg = Color(0xFFE6EDF3)
+internal val TerminalChromeBg = Color(0xFF141920)
+internal val TerminalChromeBorder = Color(0xFF232B36)
+private val TerminalSurfaceElevated = Color(0xFF1B222C)
+private val TerminalKeyBg = Color(0xFF1D2430)
+private val TerminalKeyActiveBg = Color(0xFF2563EB)
+internal val TerminalKeyFg = Color(0xFFE6EDF3)
+private val TerminalMutedFg = Color(0xFF8B949E)
+private val TerminalConnectedGreen = Color(0xFF3FB950)
+private val TerminalConnectingAmber = Color(0xFFD29922)
+
+// Crisp Catppuccin-Mocha-aligned 16-color ANSI palette for maximum legibility on dark canvas.
+private val TerminalAnsiPalette = intArrayOf(
+    0xFF45475A.toInt(), // 0 black
+    0xFFF38BA8.toInt(), // 1 red
+    0xFFA6E3A1.toInt(), // 2 green
+    0xFFF9E2AF.toInt(), // 3 yellow
+    0xFF89B4FA.toInt(), // 4 blue
+    0xFFF5C2E7.toInt(), // 5 magenta
+    0xFF94E2D5.toInt(), // 6 cyan
+    0xFFBAC2DE.toInt(), // 7 white
+    0xFF585B70.toInt(), // 8 bright black
+    0xFFF38BA8.toInt(), // 9 bright red
+    0xFFA6E3A1.toInt(), // 10 bright green
+    0xFFF9E2AF.toInt(), // 11 bright yellow
+    0xFF89B4FA.toInt(), // 12 bright blue
+    0xFFF5C2E7.toInt(), // 13 bright magenta
+    0xFF94E2D5.toInt(), // 14 bright cyan
+    0xFFE6EDF3.toInt(), // 15 bright white
+)
+
+private class TerminalStickyModifiers : ModifierManager {
+    var ctrlState by mutableStateOf(false)
+    var altState by mutableStateOf(false)
+    var shiftState by mutableStateOf(false)
+
+    override fun isCtrlActive(): Boolean = ctrlState
+    override fun isAltActive(): Boolean = altState
+    override fun isShiftActive(): Boolean = shiftState
+
+    override fun clearTransients() {
+        ctrlState = false
+        altState = false
+        shiftState = false
+    }
+}
+
+@Composable
+internal fun NativeTerminalPane(
+    sessionId: String,
+    tool: String,
+    isRpcSession: Boolean,
+    terminalState: NativeTerminalState,
+    ptyOutputEvents: SharedFlow<PtyOutputChunk>?,
+    onSendPtyBytes: (ByteArray) -> Unit,
+    onResizePty: (cols: Int, rows: Int, force: Boolean) -> Unit,
+    onToggleForceFit: (phoneCols: Int, phoneRows: Int) -> Unit,
+    onSwitchToTerminal: (cols: Int, rows: Int) -> Unit,
+    onReturnToChat: (() -> Unit)? = null,
+    onCopyToast: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val uriHandler = LocalUriHandler.current
+
+    if (isRpcSession) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(TerminalCanvasBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "正在切换终端…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TerminalKeyFg,
+                )
+            }
+        }
+        return
+    }
+
+    val modifiers = remember(sessionId) { TerminalStickyModifiers() }
+    val focusRequester = remember(sessionId) { FocusRequester() }
+    var showSoftKeyboard by remember(sessionId) { mutableStateOf(false) }
+    var measuredPhoneCols by remember(sessionId) { mutableIntStateOf(60) }
+    var measuredPhoneRows by remember(sessionId) { mutableIntStateOf(28) }
+    var hasMeasuredPhoneSize by remember(sessionId) { mutableStateOf(false) }
+    val suppressEmulatorResize = remember(sessionId) { AtomicBoolean(false) }
+    var fontSizeSp by remember(sessionId) { mutableFloatStateOf(11.5f) }
+    var fontSizeApplyGen by remember(sessionId) { mutableIntStateOf(0) }
+
+    val useDesktopFixedSize = terminalState.attachedLocally &&
+        !terminalState.forceFitPhone &&
+        terminalState.remoteCols >= 20 &&
+        terminalState.remoteRows >= 8
+    val forcedSize: Pair<Int, Int>? = if (useDesktopFixedSize) {
+        terminalState.remoteRows to terminalState.remoteCols
+    } else {
+        null
+    }
+
+    val latestSendPtyBytes by rememberUpdatedState(onSendPtyBytes)
+    val latestCopyToast by rememberUpdatedState(onCopyToast)
+
+    // Create libvterm emulator safely; falls back gracefully on host JVM (Robolectric) without ARM64 JNI.
+    val emulator: TerminalEmulator? = remember(sessionId) {
+        runCatching {
+            TerminalEmulatorFactory.create(
+                initialRows = 28,
+                initialCols = 60,
+                defaultForeground = TerminalCanvasFg,
+                defaultBackground = TerminalCanvasBg,
+                onKeyboardInput = { bytes ->
+                    if (bytes.isNotEmpty()) {
+                        latestSendPtyBytes(bytes)
+                    }
+                },
+                onBell = {
+                    SidekickHaptics.tick(view)
+                },
+                onResize = { dims ->
+                    if (suppressEmulatorResize.get()) {
+                        return@create
+                    }
+                    if (dims.columns >= 20 && dims.rows >= 8) {
+                        measuredPhoneCols = dims.columns
+                        measuredPhoneRows = dims.rows
+                        hasMeasuredPhoneSize = true
+                    }
+                },
+                onClipboardCopy = { copied ->
+                    if (copied.isNotEmpty()) {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", copied))
+                        latestCopyToast("已复制终端选中内容")
+                    }
+                },
+                autoDetectUrls = true,
+                boldAsBright = true,
+            ).apply {
+                applyColorScheme(
+                    TerminalAnsiPalette,
+                    0xFFE6EDF3.toInt(),
+                    0xFF0D1117.toInt(),
+                )
+            }
+        }.getOrNull()
+    }
+
+    DisposableEffect(emulator) {
+        onDispose {
+            runCatching { emulator?.close() }
+        }
+    }
+
+    // Feed live VT100 byte stream from Go Bridge into libvterm.
+    LaunchedEffect(emulator, ptyOutputEvents) {
+        val emu = emulator ?: return@LaunchedEffect
+        val flow = ptyOutputEvents ?: return@LaunchedEffect
+        flow.collect { chunk ->
+            if (chunk.data.isEmpty()) return@collect
+            if (chunk.reset) {
+                suppressEmulatorResize.set(true)
+                try {
+                    if (chunk.cols >= 20 && chunk.rows >= 8) {
+                        val curDims = emu.dimensions
+                        if (curDims.rows != chunk.rows || curDims.columns != chunk.cols) {
+                            runCatching { emu.resize(chunk.rows, chunk.cols) }
+                        }
+                    }
+                    emu.clearScreen()
+                    emu.writeInput(chunk.data, 0, chunk.data.size)
+                } finally {
+                    suppressEmulatorResize.set(false)
+                }
+            } else {
+                emu.writeInput(chunk.data, 0, chunk.data.size)
+            }
+        }
+    }
+
+    // Debounce measured dimension updates so IME animations & candidate-bar toggles settle cleanly
+    // into a single PtyResizeRequest without triggering mid-typing screen repaints.
+    LaunchedEffect(
+        terminalState.streamConnected,
+        terminalState.forceFitPhone,
+        useDesktopFixedSize,
+        hasMeasuredPhoneSize,
+        measuredPhoneCols,
+        measuredPhoneRows,
+    ) {
+        if (!terminalState.streamConnected || !hasMeasuredPhoneSize) return@LaunchedEffect
+        if (useDesktopFixedSize && !terminalState.forceFitPhone) return@LaunchedEffect
+        if (measuredPhoneCols >= 20 && measuredPhoneRows >= 8) {
+            delay(220L)
+            onResizePty(measuredPhoneCols, measuredPhoneRows, terminalState.forceFitPhone)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TerminalCanvasBg)
+            .imePadding()
+            .navigationBarsPadding()
+            .testTag("native_terminal_pane"),
+    ) {
+        TerminalStatusStrip(
+            terminalState = terminalState,
+            displayCols = if (useDesktopFixedSize) terminalState.remoteCols else measuredPhoneCols,
+            displayRows = if (useDesktopFixedSize) terminalState.remoteRows else measuredPhoneRows,
+            useDesktopFixedSize = useDesktopFixedSize,
+            onToggleForceFit = {
+                SidekickHaptics.click(view)
+                onToggleForceFit(measuredPhoneCols, measuredPhoneRows)
+            },
+            onZoomOut = {
+                SidekickHaptics.tick(view)
+                val next = (fontSizeSp - 1.0f).coerceIn(7.5f, 22f)
+                if (next != fontSizeSp) {
+                    fontSizeSp = next
+                    fontSizeApplyGen++
+                }
+            },
+            onZoomIn = {
+                SidekickHaptics.tick(view)
+                val next = (fontSizeSp + 1.0f).coerceIn(7.5f, 22f)
+                if (next != fontSizeSp) {
+                    fontSizeSp = next
+                    fontSizeApplyGen++
+                }
+            },
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(TerminalCanvasBg)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            if (emulator != null) {
+                key(fontSizeApplyGen) {
+                    Terminal(
+                        terminalEmulator = emulator,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("native_terminal_canvas"),
+                        typeface = Typeface.MONOSPACE,
+                        initialFontSize = fontSizeSp.sp,
+                        minFontSize = 7.5.sp,
+                        maxFontSize = 22.sp,
+                        backgroundColor = TerminalCanvasBg,
+                        foregroundColor = TerminalCanvasFg,
+                        keyboardEnabled = true,
+                        showSoftKeyboard = showSoftKeyboard,
+                        focusRequester = focusRequester,
+                        forcedSize = forcedSize,
+                        modifierManager = modifiers,
+                        onTerminalTap = {
+                            if (!showSoftKeyboard) {
+                                showSoftKeyboard = true
+                            }
+                        },
+                        onImeVisibilityChanged = { visible ->
+                            showSoftKeyboard = visible
+                        },
+                        onHyperlinkClick = { url ->
+                            runCatching { uriHandler.openUri(url) }
+                        },
+                        onPasteRequest = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            if (clip.isNotEmpty()) {
+                                emulator.pasteText(clip)
+                            }
+                        },
+                    )
+                }
+            } else {
+                // Fallback for host-JVM Robolectric tests where native libjni_cb_term.so is unavailable.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                        .testTag("native_terminal_fallback"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (terminalState.streamConnected) "已连接" else "连接中…",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = TerminalMutedFg,
+                    )
+                }
+            }
+
+            if (!terminalState.streamConnected && emulator != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = TerminalChromeBg.copy(alpha = 0.94f),
+                    border = BorderStroke(0.5.dp, TerminalChromeBorder),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "连接终端中…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TerminalKeyFg,
+                        )
+                    }
+                }
+            }
+        }
+
+        TerminalExtraKeysBar(
+            ctrlActive = modifiers.ctrlState,
+            altActive = modifiers.altState,
+            showSoftKeyboard = showSoftKeyboard,
+            onToggleCtrl = {
+                SidekickHaptics.tick(view)
+                modifiers.ctrlState = !modifiers.ctrlState
+            },
+            onToggleAlt = {
+                SidekickHaptics.tick(view)
+                modifiers.altState = !modifiers.altState
+            },
+            onSendBytes = { bytes ->
+                SidekickHaptics.tick(view)
+                onSendPtyBytes(bytes)
+                modifiers.clearTransients()
+            },
+            onPaste = {
+                SidekickHaptics.click(view)
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                if (clip.isEmpty()) {
+                    onCopyToast("剪贴板为空")
+                } else if (emulator != null) {
+                    emulator.pasteText(clip)
+                } else {
+                    onSendPtyBytes(clip.toByteArray(Charsets.UTF_8))
+                }
+            },
+            onToggleKeyboard = {
+                SidekickHaptics.tick(view)
+                showSoftKeyboard = !showSoftKeyboard
+            },
+        )
+    }
+}
+
+@Composable
+private fun TerminalStatusStrip(
+    terminalState: NativeTerminalState,
+    displayCols: Int,
+    displayRows: Int,
+    useDesktopFixedSize: Boolean,
+    onToggleForceFit: () -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+) {
+    Surface(
+        color = TerminalChromeBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("terminal_status_strip"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = TerminalSurfaceElevated,
+                    border = BorderStroke(0.5.dp, TerminalChromeBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = if (terminalState.streamConnected) "终端已连接" else "终端连接中",
+                            tint = if (terminalState.streamConnected) TerminalConnectedGreen else TerminalConnectingAmber,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (useDesktopFixedSize) {
+                                "桌面 ${displayCols}×${displayRows}"
+                            } else {
+                                "tmux ${displayCols}×${displayRows}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = TerminalKeyFg,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                if (terminalState.attachedLocally) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (terminalState.forceFitPhone) {
+                            TerminalKeyActiveBg.copy(alpha = 0.24f)
+                        } else {
+                            TerminalSurfaceElevated
+                        },
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (terminalState.forceFitPhone) TerminalKeyActiveBg else TerminalChromeBorder,
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onToggleForceFit)
+                            .testTag("terminal_fit_toggle"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (terminalState.forceFitPhone) Icons.Rounded.FitScreen else Icons.Rounded.Monitor,
+                                contentDescription = null,
+                                tint = TerminalKeyFg,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = if (terminalState.forceFitPhone) "手机宽" else "桌面宽",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TerminalKeyFg,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (!useDesktopFixedSize) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = TerminalSurfaceElevated,
+                        border = BorderStroke(0.5.dp, TerminalChromeBorder),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clickable(onClick = onZoomOut)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "A-",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = TerminalKeyFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .height(14.dp)
+                                    .background(TerminalChromeBorder),
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clickable(onClick = onZoomIn)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "A+",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = TerminalKeyFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(TerminalChromeBorder),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TerminalExtraKeysBar(
+    ctrlActive: Boolean,
+    altActive: Boolean,
+    showSoftKeyboard: Boolean,
+    onToggleCtrl: () -> Unit,
+    onToggleAlt: () -> Unit,
+    onSendBytes: (ByteArray) -> Unit,
+    onPaste: () -> Unit,
+    onToggleKeyboard: () -> Unit,
+) {
+    Surface(
+        color = TerminalChromeBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("terminal_extra_keys_bar"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(TerminalChromeBorder),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TerminalKeyCap(label = "ESC", onClick = { onSendBytes(byteArrayOf(0x1B)) })
+                    TerminalKeyCap(label = "TAB", onClick = { onSendBytes(byteArrayOf(0x09)) })
+                    TerminalKeyCap(label = "CTRL", active = ctrlActive, onClick = onToggleCtrl)
+                    TerminalKeyCap(label = "ALT", active = altActive, onClick = onToggleAlt)
+                    TerminalKeyCap(label = "^C", onClick = { onSendBytes(byteArrayOf(0x03)) })
+                    TerminalKeyIconCap(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "左方向键",
+                        onClick = { onSendBytes("\u001B[D".toByteArray()) },
+                    )
+                    TerminalKeyIconCap(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "下方向键",
+                        onClick = { onSendBytes("\u001B[B".toByteArray()) },
+                    )
+                    TerminalKeyIconCap(
+                        icon = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "上方向键",
+                        onClick = { onSendBytes("\u001B[A".toByteArray()) },
+                    )
+                    TerminalKeyIconCap(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "右方向键",
+                        onClick = { onSendBytes("\u001B[C".toByteArray()) },
+                    )
+                    TerminalKeyCap(label = "/", onClick = { onSendBytes("/".toByteArray()) })
+                    TerminalKeyCap(label = "-", onClick = { onSendBytes("-".toByteArray()) })
+                    TerminalKeyCap(label = "|", onClick = { onSendBytes("|".toByteArray()) })
+                    TerminalKeyCap(label = "HOME", onClick = { onSendBytes("\u001B[H".toByteArray()) })
+                    TerminalKeyCap(label = "END", onClick = { onSendBytes("\u001B[F".toByteArray()) })
+                    TerminalKeyCap(label = "PGUP", onClick = { onSendBytes("\u001B[5~".toByteArray()) })
+                    TerminalKeyCap(label = "PGDN", onClick = { onSendBytes("\u001B[6~".toByteArray()) })
+                    TerminalKeyCap(label = "^D", onClick = { onSendBytes(byteArrayOf(0x04)) })
+                    TerminalKeyCap(label = "^L", onClick = { onSendBytes(byteArrayOf(0x0C)) })
+                }
+
+                // Pinned right-side actions stay reachable regardless of horizontal key scroll.
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(22.dp)
+                        .background(TerminalChromeBorder),
+                )
+                TerminalKeyIconCap(
+                    icon = Icons.Rounded.ContentPaste,
+                    contentDescription = "粘贴",
+                    onClick = onPaste,
+                )
+                TerminalKeyIconCap(
+                    icon = if (showSoftKeyboard) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+                    contentDescription = if (showSoftKeyboard) "隐藏键盘" else "显示键盘",
+                    active = showSoftKeyboard,
+                    onClick = onToggleKeyboard,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalKeyCap(
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) TerminalKeyActiveBg else TerminalKeyBg,
+        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveBg else TerminalChromeBorder),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = TerminalKeyFg,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TerminalKeyIconCap(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) TerminalKeyActiveBg.copy(alpha = 0.28f) else TerminalKeyBg,
+        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveBg else TerminalChromeBorder),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = TerminalKeyFg,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}

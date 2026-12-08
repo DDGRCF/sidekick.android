@@ -448,7 +448,44 @@ fun groupMessagesIntoChatTurns(
         }
     }
     flushAssistant()
-    return stitchToolResultsAcrossTurns(turns)
+    return settleStaleCompactionEvents(stitchToolResultsAcrossTurns(turns))
+}
+
+/**
+ * A `compact_started` system event is rewritten in place by the bridge to `compact_completed` or
+ * `compact_failed` on the same seq. If an older cache still contains a `compact_started` row that
+ * is already followed by newer turns (new dialogue or a later compaction result), it can no longer
+ * be actively running: drop duplicates superseded by a later compaction event, and settle any
+ * superseded spinner before later dialogue so stale spinners never persist mid-transcript.
+ */
+private fun settleStaleCompactionEvents(turns: List<ChatTurn>): List<ChatTurn> {
+    if (turns.size < 2) return turns
+    val out = ArrayList<ChatTurn>(turns.size)
+    for (i in turns.indices) {
+        val turn = turns[i]
+        if (turn is ChatTurn.SystemEvent && turn.kind == "compact_started" && i < turns.lastIndex) {
+            val following = turns.subList(i + 1, turns.size)
+            val supersededByCompactOutcome = following.any { next ->
+                next is ChatTurn.SystemEvent &&
+                    (next.kind == "compact_completed" || next.kind == "compact_failed" || next.kind == "compact_started")
+            }
+            if (supersededByCompactOutcome) {
+                continue
+            }
+            val followedByDialogue = following.any { it is ChatTurn.User || it is ChatTurn.Assistant }
+            if (followedByDialogue) {
+                out += turn.copy(
+                    kind = "compact_completed",
+                    title = "上下文已压缩",
+                    detail = turn.detail.ifBlank { "关键状态已保留" },
+                    isError = false,
+                )
+                continue
+            }
+        }
+        out += turn
+    }
+    return out
 }
 
 private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> {

@@ -46,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -68,6 +69,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,8 +181,14 @@ fun BridgeScreen(
             }
         },
         onStartNew = { tool, cwd ->
-            vm.startOrResume(tool, cwd) { sid, convId, structured ->
-                onOpenSession(sid, tool, sid, convId, structured)
+            if (tool.equals("shell", ignoreCase = true)) {
+                vm.startShellTerminal(cwd) { sid, title ->
+                    onOpenSession(sid, "shell", title, "", false)
+                }
+            } else {
+                vm.startOrResume(tool, cwd) { sid, convId, structured ->
+                    onOpenSession(sid, tool, sid, convId, structured)
+                }
             }
         },
         handoverBusy = handoverBusy,
@@ -326,6 +335,7 @@ fun BridgeContent(
     var sheetHistory by remember { mutableStateOf<HistoryEntity?>(null) }
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
+    val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
@@ -354,14 +364,20 @@ fun BridgeContent(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        SidekickHaptics.tick(view)
+                        onBack()
+                    }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
                     if (onOpenBriefing != null && sessions.isNotEmpty()) {
                         TextButton(
-                            onClick = onOpenBriefing,
+                            onClick = {
+                                SidekickHaptics.click(view)
+                                onOpenBriefing()
+                            },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Icon(
@@ -373,7 +389,10 @@ fun BridgeContent(
                             Text("简报")
                         }
                     }
-                    IconButton(onClick = onRefresh) {
+                    IconButton(onClick = {
+                        SidekickHaptics.tick(view)
+                        onRefresh()
+                    }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
                     }
                 },
@@ -382,7 +401,10 @@ fun BridgeContent(
         floatingActionButton = {
             if (tools.isNotEmpty()) {
                 FloatingActionButton(
-                    onClick = { showStartSheet = true },
+                    onClick = {
+                        SidekickHaptics.click(view)
+                        showStartSheet = true
+                    },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     elevation = FloatingActionButtonDefaults.elevation(
@@ -405,12 +427,18 @@ fun BridgeContent(
             ) {
                 Tab(
                     selected = tabIdx == 0,
-                    onClick = { tabIdx = 0 },
+                    onClick = {
+                        if (tabIdx != 0) SidekickHaptics.tick(view)
+                        tabIdx = 0
+                    },
                     text = { Text("会话 (${sessions.size})") },
                 )
                 Tab(
                     selected = tabIdx == 1,
-                    onClick = { tabIdx = 1 },
+                    onClick = {
+                        if (tabIdx != 1) SidekickHaptics.tick(view)
+                        tabIdx = 1
+                    },
                     text = {
                         Text(
                             if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${history.size})",
@@ -512,9 +540,16 @@ fun BridgeContent(
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
-                                        onClick = { onClickSession(s) },
-                                        onLongClick = { sheetSession = s },
+                                        onClick = {
+                                            SidekickHaptics.click(view)
+                                            onClickSession(s)
+                                        },
+                                        onLongClick = {
+                                            SidekickHaptics.heavy(view)
+                                            sheetSession = s
+                                        },
                                         onAction = {
+                                            SidekickHaptics.heavy(view)
                                             revealedKey = null
                                             if (s.live) {
                                                 pendingStopSession = s
@@ -529,7 +564,12 @@ fun BridgeContent(
                                             displayTitle = s.convId?.let { aiTitlesByKey[it] }
                                                 ?: aiTitlesByKey[s.sid]
                                                 ?: (s.title ?: s.sid),
-                                            onOpenSummary = onOpenSessionSummary?.let { cb -> { cb(s) } },
+                                            onOpenSummary = onOpenSessionSummary?.let { cb ->
+                                                {
+                                                    SidekickHaptics.tick(view)
+                                                    cb(s)
+                                                }
+                                            },
                                         )
                                     }
                                     if (idx < sessions.lastIndex) {
@@ -573,7 +613,10 @@ fun BridgeContent(
                                             modifier = Modifier.weight(1f),
                                         )
                                         TextButton(
-                                            onClick = onRestoreHiddenHistory,
+                                            onClick = {
+                                                SidekickHaptics.tick(view)
+                                                onRestoreHiddenHistory()
+                                            },
                                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                         ) {
                                             Text("恢复全部")
@@ -623,9 +666,16 @@ fun BridgeContent(
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
-                                        onClick = { onClickHistory(h) },
-                                        onLongClick = { sheetHistory = h },
+                                        onClick = {
+                                            SidekickHaptics.click(view)
+                                            onClickHistory(h)
+                                        },
+                                        onLongClick = {
+                                            SidekickHaptics.heavy(view)
+                                            sheetHistory = h
+                                        },
                                         onAction = {
+                                            SidekickHaptics.heavy(view)
                                             revealedKey = null
                                             onDeleteHistory(h)
                                         },
@@ -640,7 +690,12 @@ fun BridgeContent(
                                             displayTitle = aiTitlesByKey[h.convId]
                                                 ?: h.liveSid?.let { aiTitlesByKey[it] }
                                                 ?: (h.title ?: h.convId),
-                                            onOpenSummary = onOpenHistorySummary?.let { cb -> { cb(h) } },
+                                            onOpenSummary = onOpenHistorySummary?.let { cb ->
+                                                {
+                                                    SidekickHaptics.tick(view)
+                                                    cb(h)
+                                                }
+                                            },
                                         )
                                     }
                                     if (idx < history.lastIndex) {
@@ -665,6 +720,7 @@ fun BridgeContent(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        SidekickHaptics.heavy(view)
                         pendingStopSession = null
                         onDeleteSession(target)
                     },
@@ -1079,6 +1135,7 @@ private fun StartSessionSheet(
     var selectedTool by remember { mutableStateOf(tools.firstOrNull()?.name ?: "") }
     var selectedCwd by remember { mutableStateOf(workspaces.firstOrNull()?.cwd ?: "") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val view = LocalView.current
 
     LaunchedEffect(pickedWorkspaceSeq, pickedWorkspaceCwd) {
         val picked = pickedWorkspaceCwd
@@ -1120,26 +1177,26 @@ private fun StartSessionSheet(
             itemsIndexed(tools, key = { _, t -> t.name }) { idx, t ->
                 val selected = selectedTool == t.name
                 Surface(
-                    onClick = { selectedTool = t.name },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        selectedTool = t.name
+                    },
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .padding(horizontal = 4.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ToolIcon(tool = t.name, size = 22.dp)
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(ToolVisuals.label(t.name), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                if (t.structured_history) "Chat + Terminal 双视图" else "Terminal 实时交互",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = ToolVisuals.label(t.name),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
                         val normTool = t.name.trim().lowercase().let { if (it == "agy") "antigravity" else it }
                         val primaryQuota = toolQuotas[normTool]?.windows?.firstOrNull()
                         if (primaryQuota != null) {
@@ -1198,7 +1255,10 @@ private fun StartSessionSheet(
                 val selected = selectedCwd == ws.cwd
                 val folderName = ws.cwd.trimEnd('/').substringAfterLast('/').ifBlank { ws.cwd }
                 Surface(
-                    onClick = { selectedCwd = ws.cwd },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        selectedCwd = ws.cwd
+                    },
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
                 ) {
                     Row(
@@ -1297,16 +1357,42 @@ private fun StartSessionSheet(
             }
             }
             HairlineDivider()
-            Button(
-                onClick = { onStart(selectedTool, selectedCwd) },
-                enabled = selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-                    .defaultMinSize(minHeight = 52.dp),
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("启动会话")
+                OutlinedButton(
+                    onClick = {
+                        SidekickHaptics.confirm(view)
+                        onStart("shell", selectedCwd)
+                    },
+                    enabled = selectedCwd.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("start_shell_terminal_button"),
+                ) {
+                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("终端", maxLines = 1, softWrap = false)
+                }
+                Button(
+                    onClick = {
+                        SidekickHaptics.confirm(view)
+                        onStart(selectedTool, selectedCwd)
+                    },
+                    enabled = selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("启动会话", maxLines = 1, softWrap = false)
+                }
             }
         }
     }

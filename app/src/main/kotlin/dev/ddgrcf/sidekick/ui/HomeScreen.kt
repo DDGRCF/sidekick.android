@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -158,6 +159,7 @@ fun HomeContent(
     var pendingUnpairTarget by remember { mutableStateOf<RelayDevice?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
@@ -186,10 +188,16 @@ fun HomeContent(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh) {
+                    IconButton(onClick = {
+                        SidekickHaptics.tick(view)
+                        onRefresh()
+                    }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
                     }
-                    IconButton(onClick = onOpenSettings) {
+                    IconButton(onClick = {
+                        SidekickHaptics.tick(view)
+                        onOpenSettings()
+                    }) {
                         Icon(Icons.Rounded.Settings, contentDescription = "设置")
                     }
                 },
@@ -197,7 +205,10 @@ fun HomeContent(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onOpenPair,
+                onClick = {
+                    SidekickHaptics.click(view)
+                    onOpenPair()
+                },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 elevation = FloatingActionButtonDefaults.elevation(
@@ -307,9 +318,16 @@ fun HomeContent(
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
-                                        onClick = { onOpenBridge(dev) },
-                                        onLongClick = { sheetTarget = dev to true },
+                                        onClick = {
+                                            SidekickHaptics.click(view)
+                                            onOpenBridge(dev)
+                                        },
+                                        onLongClick = {
+                                            SidekickHaptics.heavy(view)
+                                            sheetTarget = dev to true
+                                        },
                                         onAction = {
+                                            SidekickHaptics.heavy(view)
                                             revealedKey = null
                                             pendingDeleteTarget = dev to true
                                         },
@@ -361,9 +379,16 @@ fun HomeContent(
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
-                                        onClick = onOpenPair,
-                                        onLongClick = { sheetTarget = dev to false },
+                                        onClick = {
+                                            SidekickHaptics.click(view)
+                                            onOpenPair()
+                                        },
+                                        onLongClick = {
+                                            SidekickHaptics.heavy(view)
+                                            sheetTarget = dev to false
+                                        },
                                         onAction = {
+                                            SidekickHaptics.heavy(view)
                                             revealedKey = null
                                             pendingDeleteTarget = dev to false
                                         },

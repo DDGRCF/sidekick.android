@@ -8,17 +8,24 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.ToolProvider
 import com.google.ai.edge.litertlm.ToolSet
 import com.google.ai.edge.litertlm.tool
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 
 enum class LlmTaskPriority {
@@ -121,6 +129,26 @@ class LocalLlmEngine(
         withContext(Dispatchers.IO) {
             inferMutex.withLock {
                 unloadLocked()
+            }
+        }
+    }
+
+    /**
+     * Releases a resident model immediately when Android signals memory pressure, without
+     * interrupting or blocking an in-flight inference turn.
+     */
+    fun unloadIfIdleAsync() {
+        if (engine == null) return
+        lifecycleScope.launch {
+            if (inferMutex.tryLock()) {
+                try {
+                    if (engine != null) {
+                        android.util.Log.i("SidekickLlm", "Unloading idle on-device model under memory pressure")
+                        unloadLocked()
+                    }
+                } finally {
+                    inferMutex.unlock()
+                }
             }
         }
     }
@@ -351,11 +379,36 @@ class LocalLlmEngine(
         val sb = StringBuilder()
         val startInferMs = System.currentTimeMillis()
         var firstChunkMs = 0L
+        val chunks = Channel<Message>(Channel.UNLIMITED)
+        val callbackFinished = CompletableDeferred<Unit>()
+        val callbackError = AtomicReference<Throwable?>(null)
+        val cancelled = AtomicBoolean(false)
+
         try {
             conv.sendMessageAsync(
                 userPrompt,
+                object : MessageCallback {
+                    override fun onMessage(message: Message) {
+                        if (!cancelled.get()) {
+                            chunks.trySend(message)
+                        }
+                    }
+
+                    override fun onDone() {
+                        chunks.close()
+                        callbackFinished.complete(Unit)
+                    }
+
+                    override fun onError(throwable: Throwable) {
+                        callbackError.compareAndSet(null, throwable)
+                        chunks.close()
+                        callbackFinished.complete(Unit)
+                    }
+                },
                 thinkingConfig = ThinkingConfig(enableThinking = false),
-            ).collect { chunk ->
+            )
+
+            for (chunk in chunks) {
                 coroutineContext.ensureActive()
                 // Tool traffic is invisible in the streamed text, so a model that answers without
                 // calling anything looks exactly like one whose call the runtime dropped. Log both
@@ -380,10 +433,23 @@ class LocalLlmEngine(
                     onDelta(sb.toString())
                 }
             }
+            callbackError.get()?.let { throw it }
         } catch (c: CancellationException) {
+            cancelled.set(true)
+            runCatching { conv.cancelProcess() }
             throw c
         } finally {
-            runCatching { conv.close() }
+            chunks.close()
+            withContext(NonCancellable) {
+                if (!callbackFinished.isCompleted) {
+                    cancelled.set(true)
+                    runCatching { conv.cancelProcess() }
+                    // Wait for LiteRT-LM's native callback_thread to settle before destroying the
+                    // C++ Conversation handle; calling close() mid-callback causes SIGSEGV UAF.
+                    withTimeoutOrNull(2500L) { callbackFinished.await() }
+                }
+                runCatching { conv.close() }
+            }
         }
 
         val endMs = System.currentTimeMillis()

@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -85,6 +84,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -96,9 +96,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import android.widget.Toast
-import java.net.URLDecoder
-import java.net.URLEncoder
 import kotlin.math.roundToInt
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.store.SessionEntity
@@ -371,136 +368,29 @@ fun ConversationSummarySheet(
     }
 }
 
-private const val SESSION_REF_SCHEME = "sidekick://session/"
-private const val SESSION_REF_LABEL_QUERY = "?label="
+private val legacySessionLinkRe = Regex("\\[((?:\\\\.|[^\\]\\n])+)\\]\\(sidekick://session/[^)\\s\\n]+\\)")
 
-/** The title the briefing text, the citations and the jump buttons show for a session. */
-private fun sessionLabel(s: SessionEntity, aiTitlesByKey: Map<String, String>): String =
-    s.convId?.let { aiTitlesByKey[it] }
-        ?: aiTitlesByKey[s.sid]
+/** The title shown on the deterministic "快速直达会话" jump buttons. */
+private fun sessionLabel(s: SessionEntity, aiTitlesByKey: Map<String, String>): String {
+    val conv = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
+    return conv?.let { aiTitlesByKey[it] }?.takeIf { it.isNotBlank() }
+        ?: aiTitlesByKey[s.sid]?.takeIf { it.isNotBlank() }
         ?: s.title?.takeIf { it.isNotBlank() }
         ?: s.sid
-
-/** What a `sidekick://session/…` citation asks for: a session id, a title, or both. */
-private data class SessionRef(val sid: String, val label: String)
-
-private fun parseSessionRef(url: String): SessionRef? {
-    if (!url.startsWith(SESSION_REF_SCHEME)) return null
-    val rest = url.removePrefix(SESSION_REF_SCHEME)
-    val q = rest.indexOf(SESSION_REF_LABEL_QUERY)
-    if (q < 0) return SessionRef(rest, "")
-    return SessionRef(
-        sid = rest.substring(0, q),
-        label = runCatching {
-            URLDecoder.decode(rest.substring(q + SESSION_REF_LABEL_QUERY.length), "UTF-8")
-        }.getOrDefault(""),
-    )
 }
 
-/**
- * Resolves a citation against the session list as it is *now*, not as it was when the text was
- * rendered: a sid that no longer exists falls back to the title, and a title that fits several
- * sessions returns all of them so the caller can ask instead of guessing.
- */
-private fun resolveSessionRef(
-    ref: SessionRef,
-    sessions: List<SessionEntity>,
-    aiTitlesByKey: Map<String, String>,
-): List<SessionEntity> {
-    if (ref.sid.isNotBlank()) {
-        sessions.firstOrNull { it.sid == ref.sid || it.convId == ref.sid }?.let { return listOf(it) }
-    }
-    if (ref.label.isBlank()) return emptyList()
-    val want = ref.label.trim().lowercase()
-    val exact = sessions.filter { sessionLabel(it, aiTitlesByKey).lowercase() == want }
-    if (exact.isNotEmpty()) return exact
-    return sessions.filter {
-        val label = sessionLabel(it, aiTitlesByKey).lowercase()
-        label.contains(want) || want.contains(label)
-    }
-}
-
-/**
- * Turns every citation the model can plausibly write into a link that opens the session.
- *
- * The model writes the title with or without brackets, in half-width or full-width brackets,
- * copies a sid, or cites the `[n]` row number of the briefing snapshot, so all of those are
- * recognised here instead of trusting the prompt. A title shared by two sessions becomes a
- * label-only link: the tap resolves against the live list and asks which one, because a jump to
- * the wrong session would land the user, and a queued message, in the wrong conversation.
- *
- * [ordered] is the briefing's own row order, which is what `[n]` refers to.
- */
-internal fun linkifySessionRefs(
-    md: String,
-    sessions: List<SessionEntity>,
-    aiTitlesByKey: Map<String, String>,
-    ordered: List<SessionEntity> = emptyList(),
-): String {
-    if (sessions.isEmpty()) return md
-    // A short sid would match ordinary words and numbers in the prose, and a one-character title
-    // would match half of it. Inside brackets either is unambiguous, so both are allowed there.
-    val linkable = sessions.filter { it.sid.length >= 6 }
-    val labels = sessions
-        .map { sessionLabel(it, aiTitlesByKey) }
-        .filter { it.length >= 4 }
-        .distinct()
-        .sortedByDescending { it.length }
-    val byLabel = sessions.groupBy { sessionLabel(it, aiTitlesByKey).lowercase() }
-    val bySid = linkable.associateBy { it.sid }
-    val byAnySid = sessions.associateBy { it.sid }
-    val byNumber = ordered.mapIndexed { i, s -> (i + 1).toString() to s }.toMap()
-
-    // Links are parked behind placeholders so a later pass cannot rewrite a link it just made.
-    val links = ArrayList<String>()
-    fun link(sess: SessionEntity?, label: String): String {
-        if (label.any { it == '[' || it == ']' || it == ')' || it == '(' }) return label
-        val url = if (sess != null) {
-            "$SESSION_REF_SCHEME${sess.sid}"
-        } else {
-            // java.net, not android.net.Uri: this runs in plain JVM unit tests too.
-            "$SESSION_REF_SCHEME$SESSION_REF_LABEL_QUERY${URLEncoder.encode(label, "UTF-8")}"
-        }
-        links += "[$label]($url)"
-        return "\u0000${links.size - 1}\u0000"
-    }
-
-    val sidAlternatives = linkable.joinToString("|") { Regex.escape(it.sid) }
-    val citation = if (sidAlternatives.isEmpty()) {
-        Regex("[\\[【「《]([^\\[\\]】」》\\n]{1,60})[\\]】」》]")
+/** Strips any legacy persisted `[title](sidekick://session/...)` links back to plain text. */
+private fun stripLegacySessionLinks(md: String): String =
+    if (!md.contains("sidekick://session/")) {
+        md
     } else {
-        Regex("[\\[【「《]([^\\[\\]】」》\\n]{1,60})[\\]】」》]|($sidAlternatives)")
-    }
-    var out = citation.replace(md) { m ->
-        val bracketed = m.groupValues[1].trim()
-        val sess = when {
-            m.groupValues.size > 2 && m.groupValues[2].isNotEmpty() -> bySid[m.groupValues[2]]
-            // A bracketed sid is the model quoting the session id instead of its title.
-            byAnySid[bracketed] != null -> byAnySid[bracketed]
-            // "[n]" is the row number of the briefing snapshot.
-            byNumber[bracketed] != null -> byNumber[bracketed]
-            else -> byLabel[bracketed.lowercase()]?.singleOrNull()
-        }
-        if (sess != null) {
-            link(sess, sessionLabel(sess, aiTitlesByKey))
-        } else {
-            // Ambiguous or unknown: keep the text, but make it tappable so the tap can ask.
-            val matches = byLabel[bracketed.lowercase()]
-            if (matches != null && matches.size > 1) link(null, bracketed) else m.value
+        legacySessionLinkRe.replace(md) { m ->
+            m.groupValues[1]
+                .replace("\\[", "[")
+                .replace("\\]", "]")
+                .replace("\\\\", "\\")
         }
     }
-    if (labels.isNotEmpty()) {
-        out = Regex("(" + labels.joinToString("|") { Regex.escape(it) } + ")").replace(out) { m ->
-            val matches = byLabel[m.groupValues[1].lowercase()].orEmpty()
-            when (matches.size) {
-                1 -> link(matches[0], m.groupValues[1])
-                0 -> m.value
-                else -> link(null, m.groupValues[1])
-            }
-        }
-    }
-    return Regex("\u0000(\\d+)\u0000").replace(out) { m -> links[m.groupValues[1].toInt()] }
-}
 
 /**
  * Bottom sheet that follows the finger and settles when it is released.
@@ -667,6 +557,7 @@ fun WorkstationBriefingSheet(
     if (!visible) return
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val view = LocalView.current
     val extras = SidekickThemeExtras.colors
     val anyBusy = state.loadingModel || state.streaming || followUpTurns.any { it.running }
     val incHandler = onIncrementalUpdate ?: onRegenerate
@@ -680,69 +571,8 @@ fun WorkstationBriefingSheet(
         LocalContext.current.resources.displayMetrics.heightPixels.toDp()
     } * 0.9f
 
-    // Citations resolve against the bridge's own session list, not the briefing state: the state
-    // carries a different list on every emission while a briefing streams, and a citation that
-    // flips between link and plain text on each repaint is worse than no link.
-    val refSessions = allSessions.ifEmpty { state.sessions }
-    val context = LocalContext.current
-    val linkHandler = LocalMarkdownLinkHandler.current ?: DefaultMarkdownLinkHandler
-    var pendingChoice by remember { mutableStateOf<List<SessionEntity>>(emptyList()) }
-
-    // A citation in the briefing text or in a follow-up answer opens the session it names. The
-    // lookup happens on the tap, against the list as it is now, and anything that is not a session
-    // citation is handed to the system: the link listener overrides the default for every link, so
-    // swallowing http(s) here would make ordinary links in the briefing dead.
-    val openSessionRef: (String) -> Unit = { url ->
-        val ref = parseSessionRef(url)
-        if (ref == null) {
-            // `file://` and other non-browsable schemes must not reach Compose's default handler:
-            // it builds a raw system Intent and a `file://` target throws FileUriExposedException.
-            linkHandler.open(context, url)
-        } else {
-            val matches = resolveSessionRef(ref, refSessions, aiTitlesByKey)
-            when {
-                matches.size == 1 -> {
-                    onDismiss()
-                    onOpenSession(matches[0])
-                }
-                matches.isEmpty() -> Toast.makeText(context, "未找到会话 ${ref.label.ifBlank { ref.sid }}", Toast.LENGTH_SHORT).show()
-                else -> pendingChoice = matches
-            }
-        }
-    }
-    val briefingMarkdown = remember(state.markdown, refSessions, aiTitlesByKey, state.sessions) {
-        linkifySessionRefs(state.markdown, refSessions, aiTitlesByKey, ordered = state.sessions)
-    }
-
-    if (pendingChoice.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { pendingChoice = emptyList() },
-            title = { Text("选择会话") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    pendingChoice.take(6).forEach { sess ->
-                        TextButton(
-                            onClick = {
-                                pendingChoice = emptyList()
-                                onDismiss()
-                                onOpenSession(sess)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = sessionLabel(sess, aiTitlesByKey),
-                                modifier = Modifier.fillMaxWidth(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { pendingChoice = emptyList() }) { Text("取消") }
-            },
-        )
+    val briefingMarkdown = remember(state.markdown) {
+        stripLegacySessionLinks(state.markdown)
     }
 
     // Follow the stream only while the user has not taken over. Any drag stops following, so a
@@ -914,7 +744,6 @@ fun WorkstationBriefingSheet(
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                             selectionEnabled = !state.streaming,
-                            onLinkClick = openSessionRef,
                         )
                     }
                 }
@@ -935,11 +764,12 @@ fun WorkstationBriefingSheet(
                                     val label = sessionLabel(sess, aiTitlesByKey)
                                     FilledTonalButton(
                                         onClick = {
+                                            SidekickHaptics.click(view)
                                             onDismiss()
                                             onOpenSession(sess)
                                         },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     ) {
                                         ToolIcon(tool = sess.tool, size = 14.dp)
                                         Spacer(Modifier.width(6.dp))
@@ -1017,13 +847,12 @@ fun WorkstationBriefingSheet(
                             ErrorBanner(turn.error)
                         } else if (turn.answerMarkdown.isNotBlank()) {
                             MarkdownContent(
-                                md = remember(turn.answerMarkdown, refSessions, aiTitlesByKey, state.sessions) {
-                                    linkifySessionRefs(turn.answerMarkdown, refSessions, aiTitlesByKey, ordered = state.sessions)
+                                md = remember(turn.answerMarkdown) {
+                                    stripLegacySessionLinks(turn.answerMarkdown)
                                 },
                                 textColor = MaterialTheme.colorScheme.onSurface,
                                 onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                                 selectionEnabled = !turn.running,
-                                onLinkClick = openSessionRef,
                             )
                         } else if (turn.running) {
                             Text(
@@ -1074,6 +903,7 @@ private fun FollowUpInputBar(
     onAskFollowUp: (String) -> Unit,
 ) {
     var queryText by remember { mutableStateOf("") }
+    val view = LocalView.current
     val quickQuestions = remember {
         listOf("哪个会话报错", "改了哪些文件", "最先处理哪个")
     }
@@ -1086,7 +916,10 @@ private fun FollowUpInputBar(
             FilterChip(
                 selected = false,
                 enabled = !anyBusy,
-                onClick = { onAskFollowUp(chipLabel) },
+                onClick = {
+                    SidekickHaptics.tick(view)
+                    onAskFollowUp(chipLabel)
+                },
                 label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
             )
         }
@@ -1120,6 +953,7 @@ private fun FollowUpInputBar(
             onClick = {
                 val q = queryText.trim()
                 if (q.isNotEmpty() && !anyBusy) {
+                    SidekickHaptics.click(view)
                     queryText = ""
                     onAskFollowUp(q)
                 }
@@ -1141,6 +975,7 @@ private fun PendingSendCard(
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
+    val view = LocalView.current
     Surface(
         color = extras.warningContainer,
         shape = RoundedCornerShape(10.dp),
@@ -1173,17 +1008,25 @@ private fun PendingSendCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = { onDismissSend(req.id) },
+                    onClick = {
+                        SidekickHaptics.tick(view)
+                        onDismissSend(req.id)
+                    },
                     enabled = sendingPendingId != req.id,
+                    shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("取消")
+                    Text("取消", maxLines = 1, softWrap = false)
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = { onConfirmSend(req.id) },
+                    onClick = {
+                        SidekickHaptics.confirm(view)
+                        onConfirmSend(req.id)
+                    },
                     enabled = sendingPendingId != req.id,
+                    shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text(if (sendingPendingId == req.id) "发送中…" else "发送")
+                    Text(if (sendingPendingId == req.id) "发送中…" else "发送", maxLines = 1, softWrap = false)
                 }
             }
         }

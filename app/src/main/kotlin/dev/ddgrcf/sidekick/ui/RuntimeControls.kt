@@ -84,6 +84,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -490,15 +491,23 @@ fun ThinkingEffortSlider(
     val liveLevel = levels[liveIdx]
     val liveIsOff = isOffThinkingLevel(liveLevel)
     val dragKnobScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.15f else 1f,
+        targetValue = if (isDragging) 1.12f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessHigh,
         ),
         label = "thinkingKnobScale",
     )
+    val animatedTrackHeightDp by animateDpAsState(
+        targetValue = if (isDragging) 12.dp else 10.dp,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "thinkingTrackHeight",
+    )
     val dragLiftDp by animateDpAsState(
-        targetValue = if (isDragging) 3.5.dp else 1.5.dp,
+        targetValue = if (isDragging) 3.dp else 1.5.dp,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
         label = "thinkingKnobLift",
     )
@@ -508,7 +517,7 @@ fun ThinkingEffortSlider(
         if (!badgeInitialized) {
             badgeInitialized = true
         } else {
-            badgeScale.snapTo(1.12f)
+            badgeScale.snapTo(1.08f)
             badgeScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
@@ -520,6 +529,7 @@ fun ThinkingEffortSlider(
     }
     val liveAccent by animateColorAsState(
         targetValue = thinkingEffortAccentColor(liveLevel, levels, isDark),
+        animationSpec = tween(durationMillis = 240),
         label = "thinkingLiveAccent",
     )
 
@@ -531,19 +541,19 @@ fun ThinkingEffortSlider(
     } else {
         val shimmerTransition = rememberInfiniteTransition(label = "aiPrismAurora")
         shimmerPhase = shimmerTransition.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
+            initialValue = -0.45f,
+            targetValue = 1.45f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                animation = tween(durationMillis = 4400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "shimmerPhase",
         ).value
         auraBreath = shimmerTransition.animateFloat(
-            initialValue = 0.88f,
-            targetValue = 1.08f,
+            initialValue = 0.92f,
+            targetValue = 1.06f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "auraBreath",
@@ -552,7 +562,7 @@ fun ThinkingEffortSlider(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -573,28 +583,39 @@ fun ThinkingEffortSlider(
                     .semantics(mergeDescendants = true) {}
                     .testTag("settings_sheet_thinking_badge"),
                 shape = RoundedCornerShape(999.dp),
-                color = liveAccent.copy(alpha = if (liveIsOff) 0.10f else 0.18f),
+                color = liveAccent.copy(alpha = if (liveIsOff) 0.08f else if (isDark) 0.14f else 0.11f),
                 border = BorderStroke(
-                    width = 0.85.dp,
-                    color = liveAccent.copy(alpha = if (liveIsOff) 0.28f else 0.65f),
+                    width = 0.75.dp,
+                    color = liveAccent.copy(alpha = if (liveIsOff) 0.24f else 0.42f),
                 ),
             ) {
-                Text(
-                    text = liveLevel,
+                Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = liveAccent,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Canvas(modifier = Modifier.size(6.dp)) {
+                        drawCircle(
+                            color = liveAccent.copy(alpha = if (liveIsOff) 0.55f else 0.95f),
+                            radius = size.minDimension / 2f,
+                        )
+                    }
+                    Text(
+                        text = liveLevel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = liveAccent,
+                    )
+                }
             }
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(48.dp)
                 .testTag("settings_sheet_thinking_slider")
                 .semantics {
                     if (maxIdx > 0) {
@@ -605,7 +626,7 @@ fun ThinkingEffortSlider(
                         )
                         setProgress { value ->
                             val idx = value.roundToInt().coerceIn(0, maxIdx)
-                            SidekickHaptics.click(view)
+                            SidekickHaptics.detent(view)
                             optimisticIdx = idx
                             onSelectLevel(levels[idx])
                             true
@@ -618,9 +639,10 @@ fun ThinkingEffortSlider(
                         val lvls = currentLevels
                         if (lvls.isEmpty()) return@awaitEachGesture
                         val localMaxIdx = (lvls.size - 1).coerceAtLeast(0)
-                        val thumbW = 30.dp.toPx()
-                        val trackLeft = thumbW / 2f
-                        val trackRight = (size.width.toFloat() - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
+                        val thumbW = 16.dp.toPx()
+                        val trackInset = 10.dp.toPx()
+                        val trackLeft = trackInset + thumbW / 2f
+                        val trackRight = (size.width.toFloat() - trackInset - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
                         val usableW = (trackRight - trackLeft).coerceAtLeast(1f)
                         fun xToF(x: Float): Float = ((x - trackLeft) / usableW).coerceIn(0f, 1f)
                         fun fToIdx(f: Float): Int =
@@ -632,7 +654,7 @@ fun ThinkingEffortSlider(
                         dragFraction = latestFraction
                         val startIdx = fToIdx(latestFraction)
                         if (startIdx != lastHapticIdx) {
-                            SidekickHaptics.click(view)
+                            SidekickHaptics.detent(view)
                             lastHapticIdx = startIdx
                         } else {
                             SidekickHaptics.tick(view)
@@ -652,7 +674,7 @@ fun ThinkingEffortSlider(
                             dragFraction = latestFraction
                             val nearest = fToIdx(latestFraction)
                             if (nearest != lastHapticIdx) {
-                                SidekickHaptics.click(view)
+                                SidekickHaptics.detent(view)
                                 lastHapticIdx = nearest
                             }
                         }
@@ -670,23 +692,23 @@ fun ThinkingEffortSlider(
                     }
                 },
         ) {
-            val grooveBg = if (isDark) Color(0xFF0A0D14) else Color(0xFFE2E8F0)
-            val thumbCore = if (isDark) Color(0xFF0F1522) else Color.White
+            val grooveBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+            val thumbCore = if (isDark) Color(0xFFF1F5F9) else Color.White
             val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val thumbW = 30.dp.toPx()
-                val thumbH = 28.dp.toPx()
-                val trackH = 16.dp.toPx()
-                val trackPad = 7.dp.toPx()
-                val trackLeft = thumbW / 2f
-                val trackRight = (size.width - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
+                val thumbW = 16.dp.toPx()
+                val thumbH = 18.dp.toPx()
+                val trackH = animatedTrackHeightDp.toPx()
+                val trackInset = 10.dp.toPx()
+                val trackLeft = trackInset + thumbW / 2f
+                val trackRight = (size.width - trackInset - thumbW / 2f).coerceAtLeast(trackLeft + 1f)
                 val usableW = (trackRight - trackLeft).coerceAtLeast(1f)
                 val centerY = size.height / 2f
                 val thumbCx = trackLeft + usableW * animatedFraction
 
-                val barLeft = trackLeft - trackPad
-                val barRight = trackRight + trackPad
+                val barLeft = trackLeft - thumbW / 2f
+                val barRight = trackRight + thumbW / 2f
                 val barW = (barRight - barLeft).coerceAtLeast(1f)
                 val barTop = centerY - trackH / 2f
                 val barRadius = CornerRadius(trackH / 2f, trackH / 2f)
@@ -697,7 +719,42 @@ fun ThinkingEffortSlider(
                     endX = barRight,
                 )
 
-                // Recessed obsidian groove + faint ambient prism underlay
+                // Soft organic ambient glow (smooth radial falloff instead of stepped rectangles).
+                if (!liveIsOff && thumbCx > barLeft + 2.dp.toPx()) {
+                    val intensity = (0.45f + 0.55f * animatedFraction) * auraBreath * (if (isDragging) 1.15f else 1f)
+                    val activeSpan = (thumbCx - barLeft).coerceAtLeast(1f)
+                    val trailCenterX = barLeft + activeSpan * 0.62f
+                    val trailRadius = (activeSpan * 0.55f + 16.dp.toPx()).coerceAtMost(size.width * 0.55f)
+                    val trailPeak = (if (isDark) 0.14f else 0.08f) * intensity
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to liveAccent.copy(alpha = trailPeak.coerceIn(0f, 0.22f)),
+                            0.55f to liveAccent.copy(alpha = (trailPeak * 0.35f).coerceIn(0f, 0.10f)),
+                            1f to Color.Transparent,
+                            center = Offset(trailCenterX, centerY),
+                            radius = trailRadius,
+                        ),
+                        radius = trailRadius,
+                        center = Offset(trailCenterX, centerY),
+                    )
+
+                    val knobHaloRadius = (20.dp.toPx() + 10.dp.toPx() * animatedFraction) * (if (isDragging) 1.18f else 1f)
+                    val haloPeak = (if (isDark) 0.26f else 0.15f) * intensity
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to liveAccent.copy(alpha = haloPeak.coerceIn(0f, 0.34f)),
+                            0.45f to liveAccent.copy(alpha = (haloPeak * 0.38f).coerceIn(0f, 0.14f)),
+                            0.80f to liveAccent.copy(alpha = (haloPeak * 0.10f).coerceIn(0f, 0.04f)),
+                            1f to Color.Transparent,
+                            center = Offset(thumbCx, centerY),
+                            radius = knobHaloRadius,
+                        ),
+                        radius = knobHaloRadius,
+                        center = Offset(thumbCx, centerY),
+                    )
+                }
+
+                // Minimal recessed groove with whisper-thin hairline edge.
                 drawRoundRect(
                     color = grooveBg,
                     topLeft = Offset(barLeft, barTop),
@@ -705,49 +762,15 @@ fun ThinkingEffortSlider(
                     cornerRadius = barRadius,
                 )
                 drawRoundRect(
-                    brush = fullSpectrumBrush,
+                    color = hairlineColor.copy(alpha = if (isDark) 0.55f else 0.7f),
                     topLeft = Offset(barLeft, barTop),
                     size = Size(barW, trackH),
                     cornerRadius = barRadius,
-                    alpha = 0.12f,
-                )
-                drawRoundRect(
-                    color = hairlineColor,
-                    topLeft = Offset(barLeft, barTop),
-                    size = Size(barW, trackH),
-                    cornerRadius = barRadius,
-                    style = Stroke(width = 1.dp.toPx()),
+                    style = Stroke(width = 0.5.dp.toPx()),
                 )
 
-                // 3-layer OLED luminous bloom + prism energy strip + gliding shimmer
+                // Sleek active prism fill + subtle silk shimmer clipped strictly inside the track.
                 if (!liveIsOff && thumbCx > barLeft + 2.dp.toPx()) {
-                    val effortIntensity = (0.55f + 0.45f * animatedFraction) * auraBreath
-                    val activeRight = (thumbCx + 2.dp.toPx()).coerceAtMost(barRight)
-                    val activeW = (activeRight - barLeft).coerceAtLeast(1f)
-
-                    val bloomSpecs = if (isDark) {
-                        listOf(
-                            3.dp.toPx() to (0.24f * effortIntensity),
-                            7.dp.toPx() to (0.12f * effortIntensity),
-                            12.dp.toPx() to (0.05f * effortIntensity),
-                        )
-                    } else {
-                        listOf(
-                            3.dp.toPx() to (0.14f * effortIntensity),
-                            6.dp.toPx() to (0.06f * effortIntensity),
-                        )
-                    }
-                    for ((pad, alpha) in bloomSpecs) {
-                        val glowH = trackH + pad * 2f
-                        drawRoundRect(
-                            brush = fullSpectrumBrush,
-                            topLeft = Offset((barLeft - pad * 0.4f).coerceAtLeast(0f), centerY - glowH / 2f),
-                            size = Size(activeW + pad * 0.8f, glowH),
-                            cornerRadius = CornerRadius(glowH / 2f, glowH / 2f),
-                            alpha = alpha.coerceIn(0f, 0.35f),
-                        )
-                    }
-
                     clipRect(left = barLeft, top = barTop, right = thumbCx, bottom = barTop + trackH) {
                         drawRoundRect(
                             brush = fullSpectrumBrush,
@@ -755,12 +778,13 @@ fun ThinkingEffortSlider(
                             size = Size(barW, trackH),
                             cornerRadius = barRadius,
                         )
-                        val shimmerW = (barW * 0.34f).coerceAtLeast(48.dp.toPx())
+                        val shimmerW = (barW * 0.52f).coerceAtLeast(64.dp.toPx())
                         val shimmerCenter = barLeft + barW * shimmerPhase
+                        val shimmerAlpha = if (isDark) 0.16f else 0.22f
                         val shimmerBrush = Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.38f),
+                                Color.White.copy(alpha = shimmerAlpha),
                                 Color.Transparent,
                             ),
                             startX = shimmerCenter - shimmerW / 2f,
@@ -773,62 +797,42 @@ fun ThinkingEffortSlider(
                             cornerRadius = barRadius,
                         )
                         drawLine(
-                            color = Color.White.copy(alpha = 0.45f),
-                            start = Offset(barLeft + trackH * 0.45f, barTop + 2.dp.toPx()),
-                            end = Offset((thumbCx - 2.dp.toPx()).coerceAtLeast(barLeft + trackH * 0.45f), barTop + 2.dp.toPx()),
-                            strokeWidth = 1.dp.toPx(),
+                            color = Color.White.copy(alpha = if (isDark) 0.20f else 0.28f),
+                            start = Offset(barLeft + trackH * 0.5f, barTop + 1.dp.toPx()),
+                            end = Offset((thumbCx - 2.dp.toPx()).coerceAtLeast(barLeft + trackH * 0.5f), barTop + 1.dp.toPx()),
+                            strokeWidth = 0.75.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                     }
                 }
 
-                // Luminous detent ticks along track
-                val tickH = 6.dp.toPx()
-                val tickW = 2.dp.toPx()
+                // Subtle circular detent dots along the track (fade out under the knob).
+                val dotRadius = 1.6.dp.toPx()
                 for (i in levels.indices) {
                     val f = if (maxIdx == 0) 0f else i.toFloat() / maxIdx.toFloat()
                     val tx = trackLeft + usableW * f
-                    val onActiveSide = !liveIsOff && tx <= thumbCx
-                    val isCurrentTick = i == liveIdx
-                    val curTickH = if (isCurrentTick) tickH * (if (isDragging) 1.45f else 1.2f) else tickH
-                    val curTickW = if (isCurrentTick) tickW * 1.25f else tickW
-                    drawRoundRect(
-                        color = when {
-                            isCurrentTick && !liveIsOff -> Color.White.copy(alpha = 0.96f)
-                            onActiveSide -> Color.White.copy(alpha = 0.82f)
-                            else -> onSurfaceVariant.copy(alpha = 0.45f)
-                        },
-                        topLeft = Offset(tx - curTickW / 2f, centerY - curTickH / 2f),
-                        size = Size(curTickW, curTickH),
-                        cornerRadius = CornerRadius(curTickW / 2f, curTickW / 2f),
-                    )
-                }
-
-                // Radial luminous halo behind knob when active
-                if (!liveIsOff) {
-                    val haloRadius = thumbW * (if (isDragging) 1.25f else 0.95f)
+                    val distToKnob = abs(tx - thumbCx)
+                    if (distToKnob < thumbW * 0.72f) continue
+                    val onActiveSide = !liveIsOff && tx < thumbCx
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                liveAccent.copy(alpha = if (isDark) 0.42f else 0.24f),
-                                liveAccent.copy(alpha = 0f),
-                            ),
-                            center = Offset(thumbCx, centerY),
-                            radius = haloRadius,
-                        ),
-                        radius = haloRadius,
-                        center = Offset(thumbCx, centerY),
+                        color = if (onActiveSide) {
+                            Color.White.copy(alpha = 0.55f)
+                        } else {
+                            onSurfaceVariant.copy(alpha = if (isDark) 0.35f else 0.30f)
+                        },
+                        radius = dotRadius,
+                        center = Offset(tx, centerY),
                     )
                 }
 
-                // Obsidian-crystal lever knob with luminous rim and white-hot light filament
+                // Slim integrated pill thumb closely matched to track thickness.
                 val drawW = thumbW * dragKnobScale
                 val drawH = thumbH * dragKnobScale
                 val knobLeft = thumbCx - drawW / 2f
                 val knobTop = centerY - drawH / 2f
-                val knobRadius = CornerRadius(drawH / 2f, drawH / 2f)
+                val knobRadius = CornerRadius(drawW / 2f, drawW / 2f)
                 drawRoundRect(
-                    color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
+                    color = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
                     topLeft = Offset(knobLeft, knobTop + dragLiftDp.toPx()),
                     size = Size(drawW, drawH),
                     cornerRadius = knobRadius,
@@ -840,27 +844,11 @@ fun ThinkingEffortSlider(
                     cornerRadius = knobRadius,
                 )
                 drawRoundRect(
-                    color = liveAccent,
+                    color = if (liveIsOff) onSurfaceVariant.copy(alpha = 0.45f) else liveAccent.copy(alpha = 0.90f),
                     topLeft = Offset(knobLeft, knobTop),
                     size = Size(drawW, drawH),
                     cornerRadius = knobRadius,
-                    style = Stroke(width = if (isDragging) 2.5.dp.toPx() else 2.dp.toPx()),
-                )
-
-                val filamentHalfH = 5.dp.toPx() * dragKnobScale
-                val filamentColor = if (liveIsOff) {
-                    Color(0xFF64748B)
-                } else if (isDark) {
-                    Color(0xFFF8FAFC)
-                } else {
-                    liveAccent
-                }
-                drawLine(
-                    color = filamentColor,
-                    start = Offset(thumbCx, centerY - filamentHalfH),
-                    end = Offset(thumbCx, centerY + filamentHalfH),
-                    strokeWidth = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round,
+                    style = Stroke(width = if (isDragging) 1.8.dp.toPx() else 1.4.dp.toPx()),
                 )
             }
         }
@@ -883,7 +871,7 @@ fun ThinkingEffortSlider(
                 var labelHapticFired by remember(level) { mutableStateOf(false) }
                 LaunchedEffect(labelPressed) {
                     if (labelPressed) {
-                        SidekickHaptics.click(view)
+                        SidekickHaptics.detent(view)
                         labelHapticFired = true
                     }
                 }
@@ -909,7 +897,7 @@ fun ThinkingEffortSlider(
                             indication = ripple(bounded = true),
                         ) {
                             if (!labelHapticFired) {
-                                SidekickHaptics.click(view)
+                                SidekickHaptics.detent(view)
                             }
                             labelHapticFired = false
                             optimisticIdx = idx
@@ -944,8 +932,11 @@ fun SessionSettingsBottomSheet(
     onSelectThinking: (String) -> Unit,
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit,
     onCompactContext: (() -> Unit)? = null,
+    isCompacting: Boolean = false,
     onRefreshUsage: (() -> Unit)? = null,
     refreshingUsage: Boolean = false,
+    onTakeOverAsRpc: (() -> Unit)? = null,
+    onOpenTerminalModelPicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val view = LocalView.current
@@ -995,16 +986,7 @@ fun SessionSettingsBottomSheet(
         resolveActiveThinkingLevels(config)
     }
     val runtimeModes = remember(config.supportedRuntimeModes) {
-        if (config.supportedRuntimeModes.isNotEmpty()) {
-            config.supportedRuntimeModes
-        } else {
-            listOf(
-                RuntimeModeUi.APPROVAL_REQUIRED,
-                RuntimeModeUi.AUTO_ACCEPT_EDITS,
-                RuntimeModeUi.AUTO,
-                RuntimeModeUi.FULL_ACCESS,
-            )
-        }
+        config.supportedRuntimeModes.filter { it != RuntimeModeUi.UNSPECIFIED }
     }
 
     ModalBottomSheet(
@@ -1070,6 +1052,7 @@ fun SessionSettingsBottomSheet(
                             usage = config.contextUsage,
                             quota = config.quota,
                             isRunning = config.isRunning,
+                            isCompacting = isCompacting,
                             refreshingUsage = refreshingUsage,
                             onCompactContext = onCompactContext,
                             onRefreshUsage = onRefreshUsage,
@@ -1209,8 +1192,85 @@ fun SessionSettingsBottomSheet(
                         }
                     }
                 }
+            } else {
+                item(key = "models-terminal-summary") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_sheet_terminal_model_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val modelTitle = when {
+                                config.model.isNotBlank() && config.thinkingLevel.isNotBlank() ->
+                                    "${config.model} · ${config.thinkingLevel}"
+                                config.model.isNotBlank() -> config.model
+                                else -> "当前为终端模式"
+                            }
+                            Text(
+                                text = modelTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "终端模式下切换流式或执行 /model 改模型",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (onTakeOverAsRpc != null || onOpenTerminalModelPicker != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (onTakeOverAsRpc != null) {
+                                        Button(
+                                            onClick = {
+                                                SidekickHaptics.confirm(view)
+                                                onTakeOverAsRpc()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("settings_sheet_switch_rpc_btn"),
+                                        ) {
+                                            Text("切换流式", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    if (onOpenTerminalModelPicker != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                SidekickHaptics.click(view)
+                                                onOpenTerminalModelPicker()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("settings_sheet_terminal_model_btn"),
+                                        ) {
+                                            Text("终端 /model", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
+            if (runtimeModes.isNotEmpty()) {
             item(key = "modes-header") {
                 Row(
                     modifier = Modifier.testTag("settings_sheet_modes"),
@@ -1231,8 +1291,7 @@ fun SessionSettingsBottomSheet(
                 }
             }
 
-            val visibleModes = runtimeModes.filter { it != RuntimeModeUi.UNSPECIFIED }
-            itemsIndexed(visibleModes, key = { _, m -> "mode-${m.name}" }) { idx, mode ->
+            itemsIndexed(runtimeModes, key = { _, m -> "mode-${m.name}" }) { idx, mode ->
                 val isSelected = config.runtimeMode == mode
                 val modeInteraction = remember(mode.name) { MutableInteractionSource() }
                 val modePressed by modeInteraction.collectIsPressedAsState()
@@ -1289,10 +1348,11 @@ fun SessionSettingsBottomSheet(
                             }
                         }
                     }
-                    if (idx < visibleModes.lastIndex) {
+                    if (idx < runtimeModes.lastIndex) {
                         HairlineDivider()
                     }
                 }
+            }
             }
             }
         }
@@ -3004,6 +3064,7 @@ internal fun SessionUsageSection(
     usage: ContextUsageUi?,
     quota: QuotaInfoUi?,
     isRunning: Boolean,
+    isCompacting: Boolean = false,
     refreshingUsage: Boolean = false,
     onCompactContext: (() -> Unit)?,
     onRefreshUsage: (() -> Unit)?,
@@ -3126,18 +3187,30 @@ internal fun SessionUsageSection(
                             if (onCompactContext != null) {
                                 SettingsTactileIconButton(
                                     onClick = onCompactContext,
-                                    enabled = !isRunning,
-                                    urgent = pct >= 85,
+                                    enabled = !isRunning && !isCompacting,
+                                    urgent = pct >= 85 && !isCompacting,
                                     dimWhenDisabled = true,
-                                    contentDescription = if (isRunning) "当前正在运行，暂不可压缩" else "压缩上下文",
+                                    contentDescription = when {
+                                        isCompacting -> "正在压缩上下文…"
+                                        isRunning -> "当前正在运行，暂不可压缩"
+                                        else -> "压缩上下文"
+                                    },
                                     modifier = Modifier.testTag("settings_compact_button"),
                                 ) { contentColor ->
-                                    Icon(
-                                        imageVector = Icons.Rounded.Compress,
-                                        contentDescription = null,
-                                        tint = contentColor,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    if (isCompacting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = contentColor,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Compress,
+                                            contentDescription = null,
+                                            tint = contentColor,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

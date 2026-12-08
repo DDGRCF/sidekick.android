@@ -345,35 +345,167 @@ object TranscriptCompactor {
             }
             .toMap()
 
+    /**
+     * Extracts a high-signal progress or blocker snippet for a workstation briefing row:
+     * - Error / approval / input rows surface the latest tool error or pending tool call first;
+     * - Working rows surface the newest user instruction if the assistant hasn't replied yet;
+     * - Idle rows keep a compact one-sentence outcome instead of verbose logs.
+     */
+    fun extractBriefingDigest(
+        messages: List<CompactMessage>,
+        stateLabel: String,
+        statusText: String = "",
+        maxChars: Int = 220,
+    ): String {
+        val cleanStatus = statusText.replace(Regex("\\s+"), " ").trim().take(90)
+        if (messages.isEmpty()) return cleanStatus
+
+        val parts = ArrayList<String>(3)
+        if (cleanStatus.isNotBlank()) parts += cleanStatus
+
+        val lastMsg = messages.last()
+        val lastAssistant = messages.lastOrNull { it.isAssistant }
+        val lastError = messages.asReversed().firstNotNullOfOrNull { m ->
+            m.toolErrors.lastOrNull()?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotBlank() }
+        }
+        val lastTool = messages.asReversed().firstNotNullOfOrNull { m ->
+            m.toolCalls.lastOrNull()?.let { (name, target) ->
+                if (target.isBlank()) name else "$name(${target.substringAfterLast('/')})"
+            }
+        }
+
+        when (stateLabel) {
+            "异常中断" -> {
+                if (lastError != null) parts += "报错: ${lastError.take(120)}"
+                val note = lastAssistant?.let { extractProgressLine(it, 100) }.orEmpty()
+                if (note.isNotBlank()) parts += note
+            }
+            "等待审批", "等待回答" -> {
+                if (lastTool != null && cleanStatus.none { it == '(' }) {
+                    parts += "待确认: ${lastTool.take(80)}"
+                }
+                val prompt = lastAssistant?.let { extractProgressLine(it, 130) }.orEmpty()
+                if (prompt.isNotBlank()) parts += prompt
+            }
+            "空闲" -> {
+                val outcome = lastAssistant?.let { extractProgressLine(it, minOf(maxChars, 70)) }.orEmpty()
+                if (outcome.isNotBlank()) return outcome
+                return cleanStatus
+            }
+            else -> {
+                // Working: if the latest turn is a fresh user instruction, surface that instead of
+                // the previous assistant turn's stale reply.
+                if (lastMsg.isUser) {
+                    val intent = extractUserIntent(lastMsg.textParts.joinToString("\n"), 140)
+                    if (intent.isNotBlank()) parts += "当前任务: $intent"
+                } else {
+                    val progress = lastAssistant?.let { extractProgressLine(it, 140) }.orEmpty()
+                    if (progress.isNotBlank()) parts += progress
+                }
+            }
+        }
+
+        val merged = parts
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString("；")
+        return if (merged.length > maxChars) merged.take(maxChars - 1).trimEnd() + "…" else merged
+    }
+
+    private fun briefingDigestWeight(stateLabel: String): Int = when (stateLabel) {
+        "等待审批", "异常中断", "等待回答" -> 3
+        "工作中" -> 2
+        else -> 1
+    }
+
+    private fun briefingDigestCap(stateLabel: String): Int = when (stateLabel) {
+        "等待审批", "异常中断", "等待回答" -> 320
+        "工作中" -> 220
+        else -> 70
+    }
+
+    private fun briefingGroupTitle(stateLabel: String): String = when (stateLabel) {
+        "等待审批", "异常中断", "等待回答" -> "待优先处理"
+        "工作中" -> "进行中"
+        else -> "近期空闲"
+    }
+
+    private fun repoNameOf(cwd: String): String =
+        cwd.trim().trimEnd('/', '\\').substringAfterLast('/').ifBlank { cwd.trim() }
+
     private fun renderBriefingLines(
         indexed: List<Pair<Int, BriefingSessionDigest>>,
         maxChars: Int,
         withDigest: Boolean,
+        grouped: Boolean = false,
     ): String {
         if (indexed.isEmpty()) return ""
-        val sb = StringBuilder()
-        val perItemBudget = ((maxChars - 160) / indexed.size.coerceAtLeast(1)).coerceIn(140, 360)
-        for ((number, e) in indexed) {
-            val repo = e.cwd.trimEnd('/', '\\').substringAfterLast('/').ifBlank { e.cwd }
-            val line = buildString {
-                // The model cites a session by its title in brackets: a sid is long, unreadable,
-                // and it used to end up copied into the briefing instead of the title.
-                append("- [").append(e.title.ifBlank { "未命名会话 $number" }.take(40)).append("] ").append(e.tool)
+        val repos = indexed.map { repoNameOf(it.second.cwd) }.filter { it.isNotBlank() }.distinct()
+        val sharedRepo = if (indexed.size >= 2 && repos.size == 1) repos.first() else null
+
+        // Pre-compute fixed metadata lines so remaining character budget goes entirely to entries
+        // that actually carry a digest, weighted by urgency (approval/error > working > idle).
+        val headers = indexed.map { (number, e) ->
+            val repo = repoNameOf(e.cwd)
+            buildString {
+                append("- ").append(e.title.ifBlank { "未命名会话 $number" }.take(40))
+                append(" (").append(e.tool).append(")")
                 append(" 状态=").append(e.stateLabel)
                 if (e.sinceLabel.isNotBlank()) append(" (").append(e.sinceLabel).append(")")
-                if (repo.isNotBlank()) append(" 目录=").append(repo)
-                if (withDigest && e.digest.isNotBlank()) {
-                    append("\n  摘要: ").append(e.digest.replace(Regex("\\s+"), " ").take((perItemBudget - 70).coerceAtLeast(48)))
+                if (repo.isNotBlank() && sharedRepo == null) append(" 目录=").append(repo)
+            }
+        }
+        val fixedOverhead = headers.sumOf { it.length + 1 } +
+            (if (sharedRepo != null) sharedRepo.length + 12 else 0) +
+            (if (grouped) 48 else 0)
+        val digestPool = (maxChars - fixedOverhead).coerceAtLeast(0)
+        val totalWeight = if (withDigest) {
+            indexed.sumOf { (_, e) -> if (e.digest.isNotBlank()) briefingDigestWeight(e.stateLabel) else 0 }
+        } else {
+            0
+        }
+
+        val sb = StringBuilder()
+        if (sharedRepo != null) {
+            sb.append("共享工作目录: ").append(sharedRepo).append('\n')
+        }
+        var currentGroup: String? = null
+        for (i in indexed.indices) {
+            val (_, e) = indexed[i]
+            val group = if (grouped) briefingGroupTitle(e.stateLabel) else null
+            val groupPrefix = if (group != null && group != currentGroup) {
+                currentGroup = group
+                (if (sb.isNotEmpty()) "\n" else "") + "[$group]\n"
+            } else {
+                ""
+            }
+            val cleanedDigest = if (withDigest && e.digest.isNotBlank() && totalWeight > 0) {
+                val share = (digestPool * briefingDigestWeight(e.stateLabel) / totalWeight)
+                    .coerceIn(48, briefingDigestCap(e.stateLabel))
+                val flat = e.digest
+                    .replace(Regex("###+\\s*"), "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (flat.length > share) flat.take(share - 1).trimEnd() + "…" else flat
+            } else {
+                ""
+            }
+            val entryText = buildString {
+                append(groupPrefix)
+                append(headers[i])
+                if (cleanedDigest.isNotBlank()) {
+                    append("\n  摘要: ").append(cleanedDigest)
                 }
             }
-            if (sb.length + line.length + 1 > maxChars && sb.isNotEmpty()) break
-            sb.append(line).append('\n')
+            if (sb.length + entryText.length + 1 > maxChars && sb.isNotEmpty()) break
+            sb.append(entryText).append('\n')
         }
         return sb.toString().trim()
     }
 
     fun compactForWorkstationBriefing(entries: List<BriefingSessionDigest>, maxChars: Int = 2400): String =
-        renderBriefingLines(entries.mapIndexed { i, e -> (i + 1) to e }, maxChars, withDigest = true)
+        renderBriefingLines(entries.mapIndexed { i, e -> (i + 1) to e }, maxChars, withDigest = true, grouped = true)
 
     /**
      * Incremental briefing input. When [previousFingerprints] is available only the sessions that
@@ -386,6 +518,7 @@ object TranscriptCompactor {
         entries: List<BriefingSessionDigest>,
         previousFingerprints: Map<String, String> = emptyMap(),
         maxChars: Int = 2200,
+        endedTitlesBySid: Map<String, String> = emptyMap(),
     ): String {
         val indexed = entries.mapIndexed { i, e -> (i + 1) to e }
         val existingBlock = existingBriefing.trim().take(1000)
@@ -415,7 +548,14 @@ object TranscriptCompactor {
             append(renderBriefingLines(changed, changedBudget, withDigest = true).ifBlank { "（无）" })
             if (ended.isNotEmpty()) {
                 append("\n\n## 已结束的会话（从简报中移除）\n")
-                ended.forEach { append("- sid=").append(it).append('\n') }
+                ended.forEach { sid ->
+                    val endedTitle = endedTitlesBySid[sid]?.takeIf { it.isNotBlank() }
+                    if (endedTitle != null) {
+                        append("- 标题=").append(endedTitle).append('\n')
+                    } else {
+                        append("- sid=").append(sid).append('\n')
+                    }
+                }
             }
         }.take(maxChars).trim()
     }

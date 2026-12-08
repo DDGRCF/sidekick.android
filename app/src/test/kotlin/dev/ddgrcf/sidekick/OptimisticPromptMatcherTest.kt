@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick
 
 import dev.ddgrcf.sidekick.vm.CommittedUserPrompt
+import dev.ddgrcf.sidekick.vm.OptimisticPromptCache
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.formatUserFacingError
 import dev.ddgrcf.sidekick.vm.matchOptimisticPrompts
@@ -137,5 +138,91 @@ class OptimisticPromptMatcherTest {
             "连接暂时中断，正在自动重连…",
             formatUserFacingError(IllegalStateException("relay websocket offline"), "连接失败"),
         )
+    }
+
+    @Test
+    fun mergedMultiPromptCommitClearsAllIncludedOptimisticBubbles() {
+        val pending = listOf(
+            opt("o1", "检查 APK 为什么切换这么慢", afterSeq = 10, createdMs = 1_000L),
+            opt("o2", "ok", afterSeq = 10, createdMs = 2_000L),
+            opt("o3", "顺便修一下界面优化", afterSeq = 10, createdMs = 3_000L),
+        )
+        val committed = listOf(
+            CommittedUserPrompt(
+                11,
+                "检查 APK 为什么切换这么慢\nok\n顺便修一下界面优化",
+            ),
+        )
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 5_000L)
+
+        assertEquals(emptyList<String>(), ids(result.remaining))
+        assertEquals(listOf("o1", "o2", "o3"), result.matched.map { it.first.id })
+        assertEquals(listOf(11L, 11L, 11L), result.matched.map { it.second.seq })
+    }
+
+    @Test
+    fun identicalPromptsDoNotOverClaimSingleUnmergedCommit() {
+        val pending = listOf(
+            opt("o1", "A", afterSeq = 0, createdMs = 1_000L),
+            opt("o2", "A", afterSeq = 0, createdMs = 2_000L),
+        )
+        val committed = listOf(CommittedUserPrompt(1, "A"))
+
+        val result = matchOptimisticPrompts(pending, committed, nowMs = 3_000L)
+
+        assertEquals(listOf("o1"), result.matched.map { it.first.id })
+        assertEquals(listOf("o2"), ids(result.remaining))
+    }
+
+    @Test
+    fun longRunningTurnKeepsOptimisticBubbleWithinCustomMaxAge() {
+        val pending = listOf(opt("o1", "继续编译发布包", afterSeq = 10, createdMs = 1_000L))
+        val committed = listOf(CommittedUserPrompt(8, "更早的消息"))
+
+        val stillActive = matchOptimisticPrompts(
+            optimistic = pending,
+            committed = committed,
+            nowMs = 120_000L,
+            maxAgeMs = 10 * 60_000L,
+            latestTranscriptSeq = 10L,
+        )
+        assertEquals(listOf("o1"), ids(stillActive.remaining))
+
+        val expired = matchOptimisticPrompts(
+            optimistic = pending,
+            committed = committed,
+            nowMs = 11 * 60_000L,
+            maxAgeMs = 10 * 60_000L,
+            latestTranscriptSeq = 10L,
+        )
+        assertEquals(emptyList<String>(), ids(expired.remaining))
+    }
+
+    @Test
+    fun optimisticPromptCachePersistsMigratesAndClears() {
+        OptimisticPromptCache.clearAll()
+        try {
+            val now = 100_000L
+            val msg1 = opt("o1", "排队消息一", afterSeq = 5, createdMs = now - 5_000L)
+            val msg2 = opt("o2", "排队消息二", afterSeq = 5, createdMs = now - 2_000L)
+
+            OptimisticPromptCache.put("b1", "", "sid-1", listOf(msg1))
+            assertEquals(listOf("o1"), ids(OptimisticPromptCache.get("b1", "", "sid-1", nowMs = now)))
+
+            OptimisticPromptCache.migrate("b1", "sid-1", "conv-1", nowMs = now)
+            assertEquals(listOf("o1"), ids(OptimisticPromptCache.get("b1", "conv-1", "sid-new", nowMs = now)))
+
+            OptimisticPromptCache.put("b1", "conv-1", "sid-new", listOf(msg1, msg2))
+            assertEquals(
+                listOf("o1", "o2"),
+                ids(OptimisticPromptCache.get("b1", "conv-1", "sid-another", nowMs = now)),
+            )
+
+            OptimisticPromptCache.clear("b1", "conv-1", "sid-another")
+            assertEquals(emptyList<String>(), ids(OptimisticPromptCache.get("b1", "conv-1", "sid-another", nowMs = now)))
+        } finally {
+            OptimisticPromptCache.clearAll()
+        }
     }
 }

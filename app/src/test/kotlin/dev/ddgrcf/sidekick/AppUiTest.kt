@@ -510,7 +510,7 @@ class AppUiTest {
         composeRule.onNodeWithText("mac-studio").performClick()
         composeRule.onNodeWithText("Refactor Noise chunking & E2E media").performClick()
         composeRule.onNodeWithContentDescription("更多操作").performClick()
-        composeRule.onNodeWithText("移交给其他 Agent").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("移交会话").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("移交给同机其他 Agent").assertIsDisplayed()
         composeRule.onNodeWithText("来源会话").assertIsDisplayed()
         composeRule.onNodeWithText("将移交给").performScrollTo().assertIsDisplayed()
@@ -946,7 +946,10 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("bridge · 离线"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("已注册设备"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已注册设备").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("bridge · 离线").assertIsDisplayed()
     }
 
@@ -1608,7 +1611,7 @@ class AppUiTest {
         assertEquals("@lua/sidekick/init.lua:18 ", sentPayload)
 
         composeRule.onNodeWithContentDescription("更多操作").performClick()
-        composeRule.onNodeWithText("在 Neovim 打开").performClick()
+        composeRule.onNodeWithText("Neovim 打开").performClick()
         assertTrue(openedInNvim)
     }
 
@@ -2121,7 +2124,7 @@ class AppUiTest {
         }
         composeRule.onNodeWithTag("nvim_handover_banner").assertIsDisplayed()
         composeRule.onNodeWithText("会话已移交至本地 Neovim（开启 cli.mux 可双端实时同步）").assertIsDisplayed()
-        composeRule.onNodeWithText("切回手机接管").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("切换流式").assertIsDisplayed().performClick()
         assertTrue(tookOver)
         composeRule.onNodeWithText("返回列表").assertIsDisplayed().performClick()
         assertTrue(wentBack)
@@ -3651,28 +3654,28 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("端侧小模型").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("选择端侧模型").assertDoesNotExist()
 
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("启用端侧摘要与智能标题"))
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("启用端侧摘要与智能标题").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("从 HuggingFace 下载"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("下载模型"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("选择端侧模型").assertIsDisplayed()
-        composeRule.onNodeWithText("MiniCPM5-2B (int4)").performClick()
-        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("LFM3-1.7B (mixed int4)", substring = true).onFirst().performClick()
         composeRule.waitForIdle()
         assertEquals(LocalModelCatalog.ID_LFM3_1_7B, selectedModelState.value)
 
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("模型详情与管理"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("详情管理"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("模型详情与管理").performClick()
+        composeRule.onNodeWithText("详情管理").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Liquid AI 1.7B 三混合架构").assertIsDisplayed()
-        composeRule.onNodeWithText("删除模型文件").performClick()
+        composeRule.onNodeWithText("删除模型").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("确认删除").performClick()
         assertEquals(LocalModelCatalog.ID_LFM3_1_7B, deletedId)
@@ -3779,6 +3782,10 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("端侧小模型").performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("高级与功耗设置"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("高级与功耗设置").performClick()
@@ -3874,7 +3881,7 @@ class AppUiTest {
         composeRule.onNodeWithText("claude-sonnet").performTouchInput { longClick() }
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("旁白追问 (/btw)").performClick()
+        composeRule.onNodeWithText("旁白追问").performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, btwCalls.size)
@@ -3962,9 +3969,9 @@ class AppUiTest {
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "s1", 10L, "gpt-5.4"),
-                        MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "s2", 20L, "gpt-5.4"),
-                        MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "s3", 30L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "s2", 10L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "s3", 20L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "s1", 30L, "gpt-5.4"),
                     ),
                     decodeParts = { parts[it].orEmpty() },
                     screenLines = emptyList(),
@@ -4062,6 +4069,7 @@ class AppUiTest {
             ),
         )
         val refreshingState = androidx.compose.runtime.mutableStateOf(false)
+        val compactingState = androidx.compose.runtime.mutableStateOf(false)
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 SessionSettingsBottomSheet(
@@ -4070,6 +4078,7 @@ class AppUiTest {
                     onSelectThinking = {},
                     onSelectRuntimeMode = {},
                     onCompactContext = { compactClicks++ },
+                    isCompacting = compactingState.value,
                     onRefreshUsage = { refreshClicks++ },
                     refreshingUsage = refreshingState.value,
                     onDismiss = {},
@@ -4108,6 +4117,15 @@ class AppUiTest {
             .assertIsNotEnabled()
             .assertContentDescriptionEquals("当前正在运行，暂不可压缩")
 
+        cfgState.value = cfgState.value.copy(isRunning = false)
+        compactingState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_compact_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("正在压缩上下文…")
+
+        compactingState.value = false
         refreshingState.value = false
         composeRule.waitForIdle()
 
@@ -4462,7 +4480,11 @@ class AppUiTest {
         }
         composeRule.waitForIdle()
 
-        // Scroll to Offline Push section and select installed UnifiedPush distributor.
+        // Navigate from the compact Settings home into the dedicated Offline Push sub-page.
+        composeRule.onNodeWithText("后台离线推送").performClick()
+        composeRule.waitForIdle()
+
+        // Select installed UnifiedPush distributor.
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("ntfy"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("ntfy").assertIsDisplayed().performClick()
@@ -4473,26 +4495,26 @@ class AppUiTest {
         composeRule.onNodeWithText("https://ntfy.sh/up-secret-token").assertIsDisplayed()
 
         // Test push and disable actions work when endpoint is active.
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("发送测试推送"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("测试推送"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("发送测试推送").performClick()
+        composeRule.onNodeWithText("测试推送").performClick()
         assertEquals(1, testPushCount)
 
-        composeRule.onNodeWithText("关闭离线推送").performClick()
+        composeRule.onNodeWithText("关闭推送").performClick()
         composeRule.waitForIdle()
         assertEquals(1, disableCount)
 
         // Switch to direct ntfy topic URL mode and validate https:// gating + save.
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("ntfy 主题 URL"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("ntfy 直连"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("ntfy 主题 URL").performClick()
+        composeRule.onNodeWithText("ntfy 直连").performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存并启用"))
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存启用"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("保存并启用").assertIsNotEnabled()
+        composeRule.onNodeWithText("保存启用").assertIsNotEnabled()
         composeRule.onNode(hasSetTextAction()).performTextInput("https://ntfy.sh/my-private-topic-99")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("保存并启用").assertIsEnabled().performClick()
+        composeRule.onNodeWithText("保存启用").assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertEquals("https://ntfy.sh/my-private-topic-99", savedNtfyUrl)
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("已启用 · ntfy 直连"))
@@ -4525,6 +4547,149 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("当前工作区未检测到运行中的 Neovim 实例").assertIsDisplayed()
         composeRule.onNodeWithText("在 Neovim 打开当前会话").assertDoesNotExist()
+    }
+
+    @Test
+    fun sessionDualViewDefaultsToChatAndTogglesNativeTerminalWithAntiConflictFit() {
+        val viewModeState = androidx.compose.runtime.mutableStateOf(dev.ddgrcf.sidekick.vm.SessionViewMode.CHAT)
+        val isRpcState = androidx.compose.runtime.mutableStateOf(false)
+        val terminalState = androidx.compose.runtime.mutableStateOf(
+            dev.ddgrcf.sidekick.vm.NativeTerminalState(
+                remoteCols = 140,
+                remoteRows = 42,
+                attachedLocally = true,
+                forceFitPhone = false,
+                streamConnected = true,
+            ),
+        )
+        var toggleFitClicks = 0
+        var switchToTerminalClicks = 0
+        var takeOverClicks = 0
+        val sentBytes = mutableListOf<ByteArray>()
+
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    sessionId = "codex-term-1",
+                    title = "codex session",
+                    tool = "codex",
+                    structuredHistory = true,
+                    isRpcSession = isRpcState.value,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(),
+                    decodeParts = { emptyList() },
+                    screenLines = emptyList(),
+                    screenRevision = 0L,
+                    toast = null,
+                    onClearToast = {},
+                    onBack = {},
+                    onSendInput = { _, _ -> },
+                    onSendKey = {},
+                    onFocusChanged = {},
+                    viewMode = viewModeState.value,
+                    nativeTerminal = terminalState.value,
+                    onSetViewMode = { viewModeState.value = it },
+                    onSendPtyBytes = { sentBytes += it },
+                    onToggleTerminalForceFit = { _, _ ->
+                        toggleFitClicks++
+                        terminalState.value = terminalState.value.copy(forceFitPhone = !terminalState.value.forceFitPhone)
+                    },
+                    onTakeOverAsRpc = { takeOverClicks++ },
+                    onSwitchToNativeTerminal = { _, _ -> switchToTerminalClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default is Chat view; overflow menu must strictly show "切换终端" and never "切换流式".
+        composeRule.onNodeWithTag("session_canvas").assertIsDisplayed()
+        composeRule.onNodeWithTag("session_terminal_host").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_view_mode_toggle").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_take_over_rpc").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_view_mode_toggle")
+            .assertTextContains("切换终端")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Mux session enters Native Terminal with status strip, anti-conflict toggle, and extra keys bar.
+        composeRule.onNodeWithTag("session_terminal_host").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_status_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_extra_keys_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("桌面宽").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_fit_toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, toggleFitClicks)
+        composeRule.onNodeWithText("手机宽").assertIsDisplayed()
+
+        // Tapping ESC in extra-keys bar emits raw 0x1B byte.
+        composeRule.onNodeWithText("ESC").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sentBytes.size)
+        assertEquals(0x1B.toByte(), sentBytes.first().first())
+
+        // In Terminal view, overflow menu must strictly show "切换流式" and never "切换终端".
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_view_mode_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_take_over_rpc")
+            .assertTextContains("切换流式")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, takeOverClicks)
+
+        // Return to Chat and enter streaming (RPC) mode: "切换流式" stays absent and "切换终端" hot-switches directly.
+        viewModeState.value = dev.ddgrcf.sidekick.vm.SessionViewMode.CHAT
+        isRpcState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_canvas").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_take_over_rpc").assertDoesNotExist()
+        composeRule.onNodeWithText("切换终端").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, switchToTerminalClicks)
+        composeRule.onNodeWithTag("rpc_to_terminal_prompt").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_terminal_host").assertDoesNotExist()
+    }
+
+    @Test
+    fun sessionSettingsTerminalModeShowsModelSummaryAndSwitchActionsWithoutFakeRuntimeModes() {
+        var switchedToRpc = 0
+        var openedTerminalModel = 0
+        val cfg = SessionConfigUi(
+            sessionId = "agy-tmux-1",
+            model = "gemini-4-neon",
+            thinkingLevel = "high",
+            availableModels = emptyList(),
+            availableThinkingLevels = emptyList(),
+            supportedRuntimeModes = emptyList(),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(
+                    config = cfg,
+                    onSelectModel = {},
+                    onSelectThinking = {},
+                    onSelectRuntimeMode = {},
+                    onTakeOverAsRpc = { switchedToRpc++ },
+                    onOpenTerminalModelPicker = { openedTerminalModel++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_sheet_modes").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_sheet_terminal_model_card").assertIsDisplayed()
+        composeRule.onNodeWithText("gemini-4-neon · high").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_sheet_switch_rpc_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_sheet_terminal_model_btn").assertIsDisplayed().performClick()
+        assertEquals(1, switchedToRpc)
+        assertEquals(1, openedTerminalModel)
     }
 
 }

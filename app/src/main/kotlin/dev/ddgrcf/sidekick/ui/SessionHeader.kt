@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -48,11 +50,13 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
+import dev.ddgrcf.sidekick.vm.SessionViewMode
 
 @Composable
 internal fun SessionAdaptiveHeader(
@@ -112,11 +117,21 @@ internal fun SessionAdaptiveHeader(
     onOpenBtw: (() -> Unit)? = null,
     smartTitle: String = "",
     onOpenSummary: (() -> Unit)? = null,
+    viewMode: SessionViewMode = SessionViewMode.CHAT,
+    isRpcSession: Boolean = false,
+    switchingMode: String? = null,
+    onToggleViewMode: (() -> Unit)? = null,
+    darkTerminalStyle: Boolean = false,
 ) {
+    val view = LocalView.current
+    val headerBg = if (darkTerminalStyle) TerminalChromeBg else MaterialTheme.colorScheme.background
+    val headerFg = if (darkTerminalStyle) TerminalKeyFg else MaterialTheme.colorScheme.onBackground
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = headerBg,
+        contentColor = headerFg,
         modifier = Modifier
             .fillMaxWidth()
+            .background(headerBg)
             .statusBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -127,8 +142,15 @@ internal fun SessionAdaptiveHeader(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                IconButton(onClick = {
+                    SidekickHaptics.tick(view)
+                    onBack()
+                }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = headerFg,
+                    )
                 }
 
                 Box(
@@ -138,7 +160,10 @@ internal fun SessionAdaptiveHeader(
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             onClickLabel = if (expanded) "收起标题详情" else "展开完整标题",
-                            onClick = onToggleExpanded,
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                onToggleExpanded()
+                            },
                         )
                         .semantics(mergeDescendants = true) {
                             stateDescription = if (expanded) "已展开会话标题" else "已收起会话标题"
@@ -149,54 +174,88 @@ internal fun SessionAdaptiveHeader(
                     Text(
                         text = smartTitle.ifBlank { ToolVisuals.label(tool) },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = headerFg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                if (onOpenWorkspaceSheet != null) {
+                if (onOpenWorkspaceSheet != null && !darkTerminalStyle) {
                     HeaderWorkspacePill(
                         workspaceContext = workspaceContext,
                         turnStartedMs = turnStartedMs,
                         loading = workspaceContextLoading,
-                        onClick = onOpenWorkspaceSheet,
+                        onClick = {
+                            SidekickHaptics.click(view)
+                            onOpenWorkspaceSheet()
+                        },
                     )
                 }
 
                 Box {
-                    IconButton(onClick = onOpenOverflow) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
+                    IconButton(onClick = {
+                        SidekickHaptics.tick(view)
+                        onOpenOverflow()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = headerFg,
+                        )
                     }
                     DropdownMenu(
                         expanded = showOverflow,
                         onDismissRequest = onDismissOverflow,
                     ) {
+                        val inTerminal = viewMode == SessionViewMode.TERMINAL
+                        if (inTerminal) {
+                            val switchToRpc = onTakeOverAsRpc ?: onToggleViewMode
+                            if (switchToRpc != null) {
+                                DropdownMenuItem(
+                                    text = { Text("切换流式") },
+                                    leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                                    modifier = Modifier.testTag("session_take_over_rpc"),
+                                    onClick = {
+                                        SidekickHaptics.click(view)
+                                        onDismissOverflow()
+                                        switchToRpc()
+                                    },
+                                )
+                            }
+                        } else if (onToggleViewMode != null) {
+                            DropdownMenuItem(
+                                text = { Text("切换终端") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Terminal,
+                                        contentDescription = null,
+                                    )
+                                },
+                                modifier = Modifier.testTag("session_view_mode_toggle"),
+                                onClick = {
+                                    SidekickHaptics.click(view)
+                                    onDismissOverflow()
+                                    onToggleViewMode()
+                                },
+                            )
+                        }
                         if (onOpenInNvim != null) {
                             DropdownMenuItem(
-                                text = { Text("在 Neovim 打开") },
+                                text = { Text("Neovim 打开") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                                 onClick = {
+                                    SidekickHaptics.click(view)
                                     onDismissOverflow()
                                     onOpenInNvim()
                                 },
                             )
                         }
-                        if (onTakeOverAsRpc != null) {
-                            DropdownMenuItem(
-                                text = { Text("切换原生流式接管") },
-                                leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                                onClick = {
-                                    onDismissOverflow()
-                                    onTakeOverAsRpc()
-                                },
-                            )
-                        }
                         if (canHandover) {
                             DropdownMenuItem(
-                                text = { Text("移交给其他 Agent") },
+                                text = { Text("移交会话") },
                                 leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
                                 onClick = {
+                                    SidekickHaptics.tick(view)
                                     onDismissOverflow()
                                     onOpenHandover()
                                 },
@@ -212,6 +271,7 @@ internal fun SessionAdaptiveHeader(
                                 text = { Text(modelPickerLabel) },
                                 leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
                                 onClick = {
+                                    SidekickHaptics.tick(view)
                                     onDismissOverflow()
                                     onOpenModelPicker()
                                 },
@@ -220,9 +280,10 @@ internal fun SessionAdaptiveHeader(
                         if (structuredHistory) {
                             if (onOpenBtw != null) {
                                 DropdownMenuItem(
-                                    text = { Text("旁白追问 (/btw)") },
+                                    text = { Text("旁白追问") },
                                     leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
                                     onClick = {
+                                        SidekickHaptics.tick(view)
                                         onDismissOverflow()
                                         onOpenBtw()
                                     },
@@ -230,9 +291,10 @@ internal fun SessionAdaptiveHeader(
                             }
                             if (onOpenSummary != null) {
                                 DropdownMenuItem(
-                                    text = { Text("查看对话概要") },
+                                    text = { Text("对话概要") },
                                     leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
                                     onClick = {
+                                        SidekickHaptics.tick(view)
                                         onDismissOverflow()
                                         onOpenSummary()
                                     },
@@ -242,20 +304,22 @@ internal fun SessionAdaptiveHeader(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (attachmentCount > 0) "查看会话附件 ($attachmentCount)" else "查看会话附件",
+                                            if (attachmentCount > 0) "附件 ($attachmentCount)" else "附件",
                                         )
                                     },
                                     leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
                                     onClick = {
+                                        SidekickHaptics.tick(view)
                                         onDismissOverflow()
                                         onOpenAttachments()
                                     },
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("同步消息历史") },
+                                text = { Text("同步历史") },
                                 leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
                                 onClick = {
+                                    SidekickHaptics.tick(view)
                                     onDismissOverflow()
                                     onRefreshMessages()
                                 },
@@ -263,9 +327,10 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (sessionId.isNotBlank()) {
                             DropdownMenuItem(
-                                text = { Text("复制会话 ID") },
+                                text = { Text("复制 ID") },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                                 onClick = {
+                                    SidekickHaptics.tick(view)
                                     onDismissOverflow()
                                     onCopySessionId()
                                 },
@@ -284,6 +349,7 @@ internal fun SessionAdaptiveHeader(
                                 )
                             },
                             onClick = {
+                                SidekickHaptics.heavy(view)
                                 onDismissOverflow()
                                 onRequestStopSession()
                             },
@@ -292,6 +358,14 @@ internal fun SessionAdaptiveHeader(
                 }
             }
 
+            if (switchingMode != null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .testTag("session_mode_switching_bar"),
+                )
+            }
             HairlineDivider()
         }
     }
@@ -319,6 +393,7 @@ internal fun SessionTitleDetailsOverlay(
     onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     val primaryHeading = smartTitle.ifBlank { title }.ifBlank { ToolVisuals.label(tool) }
     AnimatedVisibility(
         visible = visible,
@@ -355,7 +430,10 @@ internal fun SessionTitleDetailsOverlay(
                         )
                         if (onOpenSummary != null) {
                             IconButton(
-                                onClick = onOpenSummary,
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onOpenSummary()
+                                },
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
@@ -368,7 +446,10 @@ internal fun SessionTitleDetailsOverlay(
                         }
                         if (onRegenerateSmartTitle != null) {
                             IconButton(
-                                onClick = onRegenerateSmartTitle,
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onRegenerateSmartTitle()
+                                },
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(

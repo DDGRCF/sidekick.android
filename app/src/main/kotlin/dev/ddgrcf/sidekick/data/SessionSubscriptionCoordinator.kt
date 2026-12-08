@@ -98,10 +98,23 @@ class SessionSubscriptionCoordinator @Inject constructor(
         _established.asSharedFlow()
     private val offlineBridges = HashSet<String>()
     private val helloDone = HashSet<String>()
+    private val helloLocks = ConcurrentHashMap<String, Mutex>()
     private val sessionLocks = ConcurrentHashMap<String, Mutex>()
     private var wasConnected = false
 
     private fun lockFor(key: String): Mutex = sessionLocks.getOrPut(key) { Mutex() }
+
+    private fun helloLockFor(bridgeId: String): Mutex = helloLocks.getOrPut(bridgeId) { Mutex() }
+
+    /** Records that Hello was already exchanged on the current connection (e.g. via BridgeViewModel). */
+    fun markHelloDone(bridgeId: String) {
+        if (bridgeId.isBlank()) return
+        synchronized(mu) {
+            if (wasConnected || socketManager.connectionState.value == ConnectionState.CONNECTED) {
+                helloDone.add(bridgeId)
+            }
+        }
+    }
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
@@ -157,32 +170,35 @@ class SessionSubscriptionCoordinator @Inject constructor(
      */
     private suspend fun ensureHello(bridgeId: String): Boolean {
         if (synchronized(mu) { helloDone.contains(bridgeId) }) return true
-        val resp = runCatching {
-            socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
-                Frame(
-                    id = id,
-                    hello = dev.ddgrcf.sidekick.proto.v1.Hello(
-                        agent = "sidekick-android/0.1.0",
-                        capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP),
-                    ),
-                )
+        return helloLockFor(bridgeId).withLock {
+            if (synchronized(mu) { helloDone.contains(bridgeId) }) return@withLock true
+            val resp = runCatching {
+                socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
+                    Frame(
+                        id = id,
+                        hello = dev.ddgrcf.sidekick.proto.v1.Hello(
+                            agent = "sidekick-android/0.1.0",
+                            capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP, NATIVE_PTY_CAP),
+                        ),
+                    )
+                }
+            }.getOrElse {
+                ChatTrace.w("sub", "hello request failed bridge=${bridgeId.take(8)}: ${it.message}")
+                return@withLock false
             }
-        }.getOrElse {
-            ChatTrace.w("sub", "hello request failed bridge=${bridgeId.take(8)}: ${it.message}")
-            return false
+            val hello = resp.hello
+            if (hello == null || CHAT_IDENTITY_CAP !in hello.capabilities) {
+                ChatTrace.e(
+                    "sub",
+                    "bridge=${bridgeId.take(8)} does not announce $CHAT_IDENTITY_CAP " +
+                        "(agent='${hello?.agent}' caps=${hello?.capabilities}); refusing to subscribe",
+                )
+                return@withLock false
+            }
+            synchronized(mu) { helloDone.add(bridgeId) }
+            ChatTrace.i("sub", "hello ok bridge=${bridgeId.take(8)} agent='${hello.agent}'")
+            true
         }
-        val hello = resp.hello
-        if (hello == null || CHAT_IDENTITY_CAP !in hello.capabilities) {
-            ChatTrace.e(
-                "sub",
-                "bridge=${bridgeId.take(8)} does not announce $CHAT_IDENTITY_CAP " +
-                    "(agent='${hello?.agent}' caps=${hello?.capabilities}); refusing to subscribe",
-            )
-            return false
-        }
-        synchronized(mu) { helloDone.add(bridgeId) }
-        ChatTrace.i("sub", "hello ok bridge=${bridgeId.take(8)} agent='${hello.agent}'")
-        return true
     }
 
     /** Force a reconciliation pass even when no demand changed (retry after failures). */
@@ -326,7 +342,13 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 return
             }
             val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
-                runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
+                val maxSeq = runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
+                val pendingCompact = runCatching { db.messageDao().earliestPendingCompactSeq(bridgeId, convId) }.getOrNull()
+                if (pendingCompact != null && maxSeq > 0L && maxSeq - pendingCompact < 500L) {
+                    minOf(maxSeq, (pendingCompact - 1L).coerceAtLeast(0L))
+                } else {
+                    maxSeq
+                }
             } else {
                 0L
             }

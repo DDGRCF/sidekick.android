@@ -859,7 +859,7 @@ internal fun ChatView(
                 bubbleMenuText = null
                 onReeditMessage(targetText)
             },
-            Triple(Icons.Rounded.QuestionAnswer, "旁白追问 (/btw)") {
+            Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
                 bubbleMenuText = null
                 onBtwQuoteMessage("你", summarizeExcerpt(targetText))
             },
@@ -922,7 +922,7 @@ internal fun ChatView(
                     },
                 )
                 add(
-                    Triple(Icons.Rounded.QuestionAnswer, "旁白追问 (/btw)") {
+                    Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
                         assistantMenuTarget = null
                         onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText))
                     },

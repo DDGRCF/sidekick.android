@@ -271,6 +271,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         structuredHistory = route.structuredHistory,
                         pendingResume = route.pendingResume,
                         resumeCwd = route.resumeCwd,
+                        initialTerminalMode = route.initialTerminalMode || route.tool.equals("shell", ignoreCase = true),
                         vm = hiltViewModel(),
                         onBack = popBack,
                         onOpenSession = { targetSid, targetTool, targetTitle, targetConvId, targetStructured ->
@@ -285,6 +286,23 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                                     title = targetTitle,
                                     convId = targetConvId,
                                     structuredHistory = targetStructured,
+                                    initialTerminalMode = targetTool.equals("shell", ignoreCase = true),
+                                ),
+                            )
+                        },
+                        onOpenSessionWithMode = { targetSid, targetTool, targetTitle, targetConvId, targetStructured, openTerminal ->
+                            if (backStack.lastOrNull() is AppRoute.SessionRoute) {
+                                backStack.removeLastOrNull()
+                            }
+                            backStack.add(
+                                AppRoute.SessionRoute(
+                                    bridgeId = route.bridgeId,
+                                    sid = targetSid,
+                                    tool = targetTool,
+                                    title = targetTitle,
+                                    convId = targetConvId,
+                                    structuredHistory = targetStructured,
+                                    initialTerminalMode = openTerminal,
                                 ),
                             )
                         },

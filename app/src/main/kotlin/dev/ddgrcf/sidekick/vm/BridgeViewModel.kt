@@ -110,7 +110,7 @@ class BridgeViewModel @Inject constructor(
         // session has a conversation id its title must come from that id: the sid row still holds
         // the title of an earlier conversation of the same session.
         val boundSids = sessionList
-            .filter { !it.convId.isNullOrBlank() }
+            .filter { s -> s.convId?.let { c -> c.isNotBlank() && !c.startsWith("_pending_") } == true }
             .map { it.sid }
             .filter { it.isNotBlank() }
             .toSet()
@@ -235,6 +235,7 @@ class BridgeViewModel @Inject constructor(
                         val helloDeferred = async { repo.hello(bid) }
                         val sessionsDeferred = async { repo.refreshSessions(bid) }
                         val (toolsList, wsList) = helloDeferred.await()
+                        coordinator.markHelloDone(bid)
                         _tools.value = toolsList
                         _workspaces.value = wsList
                         val latest = sessionsDeferred.await()
@@ -270,8 +271,39 @@ class BridgeViewModel @Inject constructor(
     }
 
     fun isStructured(tool: String): Boolean {
+        if (tool.equals("shell", ignoreCase = true)) return false
         val info = _tools.value.firstOrNull { it.name == tool }
         return info?.structured_history ?: true
+    }
+
+    fun startShellTerminal(
+        cwd: String,
+        cols: Int = 60,
+        rows: Int = 28,
+        onStarted: (sid: String, title: String) -> Unit,
+    ) {
+        val bid = _bridgeId.value
+        if (bid.isBlank() || cwd.isBlank()) return
+        viewModelScope.launch {
+            _startingSession.value = true
+            _error.value = null
+            runCatchingNonCancel {
+                val sess = repo.startSession(
+                    bridgeId = bid,
+                    tool = "shell",
+                    cwd = cwd,
+                    preferMux = true,
+                    cols = cols,
+                    rows = rows,
+                )
+                if (sess != null) {
+                    onStarted(sess.id, sess.title.ifBlank { "终端 · ${cwd.trimEnd('/').substringAfterLast('/')}" })
+                }
+            }.onFailure { e ->
+                _error.value = formatUserFacingError(e, "启动原生终端失败")
+            }
+            _startingSession.value = false
+        }
     }
 
     /** Hand a session on to another agent / running session, then navigate into the target. */

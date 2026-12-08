@@ -45,6 +45,8 @@ import dev.ddgrcf.sidekick.proto.v1.OpenInNvimRequest
 import dev.ddgrcf.sidekick.proto.v1.OpenInNvimResponse
 import dev.ddgrcf.sidekick.proto.v1.Presence
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
+import dev.ddgrcf.sidekick.proto.v1.PtyResizeRequest
+import dev.ddgrcf.sidekick.proto.v1.PtyWriteRequest
 import dev.ddgrcf.sidekick.proto.v1.QuotaInfo
 import dev.ddgrcf.sidekick.proto.v1.ReadFileRequest
 import dev.ddgrcf.sidekick.proto.v1.ReadFileResponse
@@ -59,6 +61,7 @@ import dev.ddgrcf.sidekick.proto.v1.StartSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.StopSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.Stream
 import dev.ddgrcf.sidekick.proto.v1.SubscribeRequest
+import dev.ddgrcf.sidekick.proto.v1.SwitchToTerminalRequest
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
 import dev.ddgrcf.sidekick.proto.v1.UploadMediaRequest
@@ -85,6 +88,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okio.ByteString.Companion.toByteString
 import okio.ByteString.Companion.toByteString
 import java.io.File
 import java.io.FileInputStream
@@ -138,6 +142,9 @@ sealed interface UiPart {
 /** Capability both ends must announce for chat identity fields to be mandatory. */
 const val CHAT_IDENTITY_CAP = "chat_identity_v2"
 
+/** Capability announced by bridge/phone when native live VT100 PTY streaming is supported. */
+const val NATIVE_PTY_CAP = "native_pty_v1"
+
 @Singleton
 class SessionRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -146,8 +153,9 @@ class SessionRepository @Inject constructor(
     private val notifier: AgentEventNotifier,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val rpcSessionKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val sessionBackends = java.util.concurrent.ConcurrentHashMap<String, Backend>()
     private val helloCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<ToolInfo>, List<Workspace>>>()
+    private val bridgeCapsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
     private val _toolQuotasByBridge = MutableStateFlow<Map<String, Map<String, QuotaInfo>>>(emptyMap())
     private val uiPrefs by lazy { context.getSharedPreferences("sidekick_ui_prefs", Context.MODE_PRIVATE) }
     private val hiddenHistoryKeys by lazy {
@@ -161,11 +169,25 @@ class SessionRepository @Inject constructor(
         uiPrefs.edit().putStringSet("hidden_history_keys", next).apply()
     }
 
-    fun isRpcSession(bridgeId: String, sid: String): Boolean = rpcSessionKeys.contains("$bridgeId:$sid")
+    fun isRpcSession(bridgeId: String, sid: String): Boolean =
+        sessionBackends["$bridgeId:$sid"] == Backend.BACKEND_RPC
+
+    /**
+     * Returns true/false when this session's backend has been observed from the server, or null
+     * when unknown (e.g. cold cache) so an already-confirmed RPC state is not cleared by room ticks.
+     */
+    fun knownIsRpcSession(bridgeId: String, sid: String): Boolean? =
+        sessionBackends["$bridgeId:$sid"]?.let { it == Backend.BACKEND_RPC }
 
     fun markRpcSession(bridgeId: String, sid: String) {
         if (bridgeId.isNotBlank() && sid.isNotBlank()) {
-            rpcSessionKeys.add("$bridgeId:$sid")
+            sessionBackends["$bridgeId:$sid"] = Backend.BACKEND_RPC
+        }
+    }
+
+    fun unmarkRpcSession(bridgeId: String, sid: String) {
+        if (bridgeId.isNotBlank() && sid.isNotBlank()) {
+            sessionBackends["$bridgeId:$sid"] = Backend.BACKEND_TMUX
         }
     }
 
@@ -175,10 +197,8 @@ class SessionRepository @Inject constructor(
 
     private fun recordBackend(bridgeId: String, s: Session) {
         val k = "$bridgeId:${s.id}"
-        if (s.backend == Backend.BACKEND_RPC) {
-            rpcSessionKeys.add(k)
-        } else if (s.backend != Backend.BACKEND_UNSPECIFIED) {
-            rpcSessionKeys.remove(k)
+        if (s.backend != Backend.BACKEND_UNSPECIFIED) {
+            sessionBackends[k] = s.backend
         }
     }
 
@@ -240,7 +260,7 @@ class SessionRepository @Inject constructor(
                 id = id,
                 hello = Hello(
                     agent = "sidekick-android/0.1.0",
-                    capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP),
+                    capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP, NATIVE_PTY_CAP),
                 ),
             )
         }
@@ -259,6 +279,7 @@ class SessionRepository @Inject constructor(
         }
         val result = (h.tools ?: emptyList()) to (h.workspaces ?: emptyList())
         helloCache[bridgeId] = result
+        bridgeCapsCache[bridgeId] = h.capabilities.toSet()
         val helloQuotas = buildMap<String, QuotaInfo> {
             result.first.forEach { t ->
                 t.quota?.let { q -> put(t.name, q) }
@@ -363,19 +384,26 @@ class SessionRepository @Inject constructor(
         val cachedMax = db.messageDao().maxSeq(bridgeId, convId)
         val tailPage = cachedMax == 0L
         var after = if (tailPage) 0L else cachedMax
+        var pendingCompactSeq: Long? = null
         if (!tailPage) {
             if (forceTailRefresh) {
                 after = minOf(after, (cachedMax - 10L).coerceAtLeast(0L))
             }
-            // Re-fetch any trailing messages still marked RUNNING/PENDING locally so
-            // backend updates (e.g. a background command or completed tool) overwrite stale status.
+            // Re-fetch any trailing messages still marked RUNNING/PENDING locally, or any
+            // unsettled compact_started system event (rewritten in place at the same seq by
+            // the bridge on completion/failure), so stale spinners overwrite on re-entry.
             val recentTail = db.messageDao().latestMessages(bridgeId, convId, 40).asReversed()
             val earliestRunningSeq = recentTail.firstOrNull { entity ->
                 entity.partsJson.contains("TOOL_CALL_STATUS_RUNNING") ||
-                    entity.partsJson.contains("TOOL_CALL_STATUS_PENDING")
+                    entity.partsJson.contains("TOOL_CALL_STATUS_PENDING") ||
+                    entity.partsJson.contains("compact_started")
             }?.seq
             if (earliestRunningSeq != null) {
                 after = minOf(after, (earliestRunningSeq - 1L).coerceAtLeast(0L))
+            }
+            pendingCompactSeq = db.messageDao().earliestPendingCompactSeq(bridgeId, convId)
+            if (pendingCompactSeq != null && cachedMax - pendingCompactSeq < FULL_PAGE_LIMIT) {
+                after = minOf(after, (pendingCompactSeq - 1L).coerceAtLeast(0L))
             }
         }
         val resp = socketManager.request(bridgeId) { id ->
@@ -459,6 +487,16 @@ class SessionRepository @Inject constructor(
                     wasReset = true
                 }
             }
+        } else if (!tailPage && !body.has_more && pendingCompactSeq != null && after < cachedMax) {
+            // The bridge no longer has any row past `after` (e.g. restarted and fell back to disk
+            // history that omits transient in-memory compact_started events). Prune orphaned rows
+            // so the stale spinner does not remain pinned at the tail forever.
+            db.messageDao().deleteMessagesAfterSeq(bridgeId, convId, after)
+            ChatTrace.i(
+                "repo.fetch",
+                "conv=$convId pruned orphaned compact_started tail seq>$after (cachedMax=$cachedMax)",
+            )
+            wasReset = true
         }
         return wasReset
     }
@@ -674,12 +712,18 @@ class SessionRepository @Inject constructor(
         }
     }
 
+    fun supportsNativePty(bridgeId: String): Boolean =
+        bridgeCapsCache[bridgeId]?.contains(NATIVE_PTY_CAP) == true
+
     suspend fun startSession(
         bridgeId: String,
         tool: String,
         cwd: String,
         resumeConvId: String = "",
         attachExisting: Boolean = false,
+        preferMux: Boolean = false,
+        cols: Int = 0,
+        rows: Int = 0,
     ): Session? {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
@@ -689,10 +733,66 @@ class SessionRepository @Inject constructor(
                     cwd = cwd,
                     resume_conversation_id = resumeConvId,
                     attach_existing = attachExisting,
+                    prefer_mux = preferMux,
+                    cols = cols.coerceAtLeast(0),
+                    rows = rows.coerceAtLeast(0),
                 ),
             )
         }
         val sess = resp.session_started?.session
+        if (sess != null) {
+            updateSession(bridgeId, sess)
+        }
+        return sess
+    }
+
+    suspend fun ptyWrite(bridgeId: String, sid: String, data: ByteArray) {
+        if (bridgeId.isBlank() || sid.isBlank() || data.isEmpty()) return
+        socketManager.sendFrame(
+            bridgeId,
+            Frame(
+                id = 0L,
+                pty_write = PtyWriteRequest(
+                    session_id = sid,
+                    data_ = data.toByteString(),
+                ),
+            ),
+        )
+    }
+
+    suspend fun ptyResize(bridgeId: String, sid: String, cols: Int, rows: Int, force: Boolean = false) {
+        if (bridgeId.isBlank() || sid.isBlank() || cols <= 0 || rows <= 0) return
+        socketManager.sendFrame(
+            bridgeId,
+            Frame(
+                id = 0L,
+                pty_resize = PtyResizeRequest(
+                    session_id = sid,
+                    cols = cols,
+                    rows = rows,
+                    force = force,
+                ),
+            ),
+        )
+    }
+
+    suspend fun switchToTerminal(
+        bridgeId: String,
+        sid: String,
+        cols: Int = 0,
+        rows: Int = 0,
+    ): Session? {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(
+                id = id,
+                switch_to_terminal = SwitchToTerminalRequest(
+                    session_id = sid,
+                    cols = cols.coerceAtLeast(0),
+                    rows = rows.coerceAtLeast(0),
+                ),
+            )
+        }
+        val sess = resp.switch_to_terminal_resp?.session
         if (sess != null) {
             updateSession(bridgeId, sess)
         }
@@ -736,7 +836,7 @@ class SessionRepository @Inject constructor(
                 throw err
             }
         }
-        rpcSessionKeys.remove("$bridgeId:$sid")
+        sessionBackends.remove("$bridgeId:$sid")
         markSessionClosed(bridgeId, sid)
     }
 
@@ -752,7 +852,7 @@ class SessionRepository @Inject constructor(
                 }
             }
         }
-        rpcSessionKeys.remove("$bridgeId:$sid")
+        sessionBackends.remove("$bridgeId:$sid")
         db.sessionDao().deleteBySid(bridgeId, sid)
     }
 

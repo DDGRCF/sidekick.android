@@ -357,12 +357,12 @@ private fun collectInlineNode(node: ASTNode, text: CharSequence, style: MdStyle,
                 ?.getTextInNode(text)?.toString()?.trim()?.trim('<', '>')
             val label = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
             val linkStyle = style.copy(linkUrl = destination?.takeIf { it.isNotBlank() })
-            if (label != null) collectInline(label.children, text, linkStyle, out)
+            if (label != null) collectLinkLabel(label, text, linkStyle, out)
         }
         type == MarkdownElementTypes.FULL_REFERENCE_LINK || type == MarkdownElementTypes.SHORT_REFERENCE_LINK -> {
             val label = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_LABEL }
                 ?: node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
-            if (label != null) collectInline(label.children, text, style, out)
+            if (label != null) collectLinkLabel(label, text, style, out)
         }
         type == MarkdownElementTypes.IMAGE -> {
             val destination = node.children
@@ -394,6 +394,24 @@ private fun collectInlineNode(node: ASTNode, text: CharSequence, style: MdStyle,
     }
 }
 
+private fun collectLinkLabel(
+    label: ASTNode,
+    text: CharSequence,
+    style: MdStyle,
+    out: MutableList<MdSpan>,
+) {
+    val children = label.children
+    val start = if (children.firstOrNull()?.type == MarkdownTokenTypes.LBRACKET) 1 else 0
+    val end = if (children.size > start && children.lastOrNull()?.type == MarkdownTokenTypes.RBRACKET) {
+        children.size - 1
+    } else {
+        children.size
+    }
+    for (i in start until end) {
+        collectInlineNode(children[i], text, style, out)
+    }
+}
+
 private val markerTokenTypes: Set<org.intellij.markdown.IElementType> = setOf(
     MarkdownTokenTypes.EMPH,
     MarkdownTokenTypes.BACKTICK,
@@ -409,14 +427,6 @@ private val markerTokenTypes: Set<org.intellij.markdown.IElementType> = setOf(
     GFMTokenTypes.TABLE_SEPARATOR,
     MarkdownTokenTypes.BLOCK_QUOTE,
     MarkdownTokenTypes.LINK_ID,
-    MarkdownTokenTypes.LBRACKET,
-    MarkdownTokenTypes.RBRACKET,
-    MarkdownTokenTypes.LPAREN,
-    MarkdownTokenTypes.RPAREN,
-    MarkdownTokenTypes.LT,
-    MarkdownTokenTypes.GT,
-    MarkdownTokenTypes.EXCLAMATION_MARK,
-    MarkdownTokenTypes.COLON,
     GFMTokenTypes.CHECK_BOX,
     GFMTokenTypes.TILDE,
     GFMTokenTypes.DOLLAR,

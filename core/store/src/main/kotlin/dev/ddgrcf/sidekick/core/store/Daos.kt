@@ -114,6 +114,20 @@ interface MessageDao {
     @Query("SELECT MIN(seq) FROM messages WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun minSeq(bridgeId: String, convId: String): Long?
 
+    /**
+     * Earliest cached system row still in `compact_started` state within the recent tail.
+     * Scanning only the newest 80 rows via the `(bridgeId, convId, seq)` primary key keeps
+     * session switching sub-millisecond even on transcripts with thousands of large tool rows.
+     */
+    @Query(
+        "SELECT MIN(seq) FROM (" +
+            "SELECT seq, role, partsJson FROM messages " +
+            "WHERE bridgeId = :bridgeId AND convId = :convId " +
+            "ORDER BY seq DESC LIMIT 80" +
+            ") WHERE role LIKE '%SYSTEM%' AND partsJson LIKE '%compact_started%'",
+    )
+    suspend fun earliestPendingCompactSeq(bridgeId: String, convId: String): Long?
+
     @Upsert
     suspend fun upsertAll(items: List<MessageEntity>)
 

@@ -35,11 +35,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -143,8 +147,37 @@ class SessionViewModel @Inject constructor(
     private val _isRpcSession = MutableStateFlow(false)
     val isRpcSession: StateFlow<Boolean> = _isRpcSession.asStateFlow()
 
+    private val _switchingMode = MutableStateFlow<String?>(null)
+    val switchingMode: StateFlow<String?> = _switchingMode.asStateFlow()
+
+    private val OPTIMISTIC_MAX_AGE_MS = 10 * 60_000L
+
     private val _optimisticUserMessages = MutableStateFlow<List<OptimisticUserMessage>>(emptyList())
     val optimisticUserMessages: StateFlow<List<OptimisticUserMessage>> = _optimisticUserMessages.asStateFlow()
+
+    private fun setOptimisticUserMessages(list: List<OptimisticUserMessage>) {
+        _optimisticUserMessages.value = list
+        OptimisticPromptCache.put(bridgeId, convId, sid, list)
+    }
+
+    private fun restoreOptimisticUserMessages(targetConvId: String = convId) {
+        val cached = OptimisticPromptCache.get(bridgeId, targetConvId, sid)
+        val current = _optimisticUserMessages.value
+        if (current.isEmpty()) {
+            _optimisticUserMessages.value = cached
+            return
+        }
+        if (cached.isEmpty()) return
+        val merged = LinkedHashMap<String, OptimisticUserMessage>(cached.size + current.size)
+        for (item in cached) merged[item.id] = item
+        for (item in current) merged[item.id] = item
+        _optimisticUserMessages.value = merged.values.sortedBy { it.createdMs }
+    }
+
+    private fun clearOptimisticUserMessages() {
+        _optimisticUserMessages.value = emptyList()
+        OptimisticPromptCache.clear(bridgeId, convId, sid)
+    }
 
     private val _screenLines = MutableStateFlow<List<AnsiLine>>(emptyList())
     val screenLines: StateFlow<List<AnsiLine>> = _screenLines.asStateFlow()
@@ -218,6 +251,20 @@ class SessionViewModel @Inject constructor(
     private val _cacheLoaded = MutableStateFlow(false)
     private val _pendingConvAwaiting = MutableStateFlow(false)
     private val _livePtyStreamEnabled = MutableStateFlow(false)
+
+    private val _viewMode = MutableStateFlow(SessionViewMode.CHAT)
+    val viewMode: StateFlow<SessionViewMode> = _viewMode.asStateFlow()
+
+    private val _nativeTerminal = MutableStateFlow(NativeTerminalState())
+    val nativeTerminal: StateFlow<NativeTerminalState> = _nativeTerminal.asStateFlow()
+
+    private val _ptyOutputEvents = MutableSharedFlow<PtyOutputChunk>(
+        replay = 0,
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.SUSPEND,
+    )
+    val ptyOutputEvents: SharedFlow<PtyOutputChunk> = _ptyOutputEvents.asSharedFlow()
+    private var lastSentPtyResize: Triple<Int, Int, Boolean>? = null
 
     val transcriptLoadState: StateFlow<TranscriptLoadState> = combine(
         _cacheLoaded,
@@ -323,7 +370,14 @@ class SessionViewModel @Inject constructor(
     private var nvimHandoverJob: Job? = null
     private var fileSearchJob: Job? = null
     private var btwJob: Job? = null
-    private var compactingInFlight: Boolean = false
+    private val _compactingInFlight = MutableStateFlow(false)
+    val isCompacting: StateFlow<Boolean> = combine(_compactingInFlight, _messages, _sessionConfig) { inFlight, msgs, cfg ->
+        inFlight || (isCompactingTail(msgs) && cfg?.isRunning != false)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private var compactGuardUntilMs: Long = 0L
+    private var compactSawRunning: Boolean = false
+    private var compactCooldownJob: Job? = null
+    private var lastStaleCompactRefreshSeq: Long = 0L
     private var lastPresenceSentMs = 0L
     private var thinkingGuardGen = 0L
     private var pendingThinkingLevel: String? = null
@@ -388,6 +442,14 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun applyServerConfig(incoming: SessionConfigUi) {
+        if (incoming.supportedRuntimeModes.isNotEmpty() &&
+            bridgeId.isNotBlank() &&
+            sid.isNotBlank() &&
+            !sid.startsWith("_resume_")
+        ) {
+            repo.markRpcSession(bridgeId, sid)
+            _isRpcSession.value = true
+        }
         val pending = pendingThinkingLevel
         val now = System.currentTimeMillis()
         val adjusted = if (pending != null && now < pendingThinkingUntilMs) {
@@ -402,7 +464,7 @@ class SessionViewModel @Inject constructor(
             incoming
         }
         _sessionConfig.value = adjusted
-        if (adjusted.isRunning && !_streamingDraft.value.active && !compactingInFlight && !isCompactingTail()) {
+        if (adjusted.isRunning && !_streamingDraft.value.active && !_compactingInFlight.value && !isCompactingTail()) {
             val fallbackModel = _messages.value
                 .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
                 ?.model
@@ -415,11 +477,19 @@ class SessionViewModel @Inject constructor(
         updateTurnClockAndContext()
     }
 
-    private fun desiredStreams(structuredHistory: Boolean, livePty: Boolean): List<Stream> = when {
+    private fun desiredStreams(
+        structuredHistory: Boolean,
+        livePty: Boolean,
+        viewMode: SessionViewMode = _viewMode.value,
+    ): List<Stream> = when {
         repo.isRpcSession(bridgeId, sid) -> listOf(Stream.STREAM_MESSAGES)
+        viewMode == SessionViewMode.TERMINAL -> {
+            if (structuredHistory) listOf(Stream.STREAM_PTY, Stream.STREAM_MESSAGES)
+            else listOf(Stream.STREAM_PTY)
+        }
         structuredHistory && livePty -> listOf(Stream.STREAM_SCREEN, Stream.STREAM_MESSAGES)
         structuredHistory -> listOf(Stream.STREAM_MESSAGES)
-        else -> listOf(Stream.STREAM_SCREEN)
+        else -> listOf(Stream.STREAM_PTY)
     }
 
     fun setLivePtyStreamEnabled(enabled: Boolean) {
@@ -427,6 +497,109 @@ class SessionViewModel @Inject constructor(
         _livePtyStreamEnabled.value = enabled
         if (bridgeId.isNotBlank() && sid.isNotBlank() && structured) {
             coordinator.setContentDemand(bridgeId, sid, desiredStreams(structured, enabled), convId)
+        }
+    }
+
+    fun setViewMode(mode: SessionViewMode) {
+        val effective = if (tool.equals("shell", ignoreCase = true)) {
+            SessionViewMode.TERMINAL
+        } else {
+            mode
+        }
+        if (_viewMode.value == effective) return
+        _viewMode.value = effective
+        if (effective == SessionViewMode.TERMINAL) {
+            lastSentPtyResize = null
+            _nativeTerminal.update { it.copy(error = null) }
+        }
+        if (bridgeId.isNotBlank() && sid.isNotBlank() && !sid.startsWith("_resume_")) {
+            coordinator.setContentDemand(
+                bridgeId,
+                sid,
+                desiredStreams(structured, _livePtyStreamEnabled.value, effective),
+                convId,
+            )
+        }
+    }
+
+    fun sendPtyBytes(bytes: ByteArray) {
+        if (bridgeId.isBlank() || sid.isBlank() || bytes.isEmpty()) return
+        if (sid.startsWith("_resume_")) return
+        viewModelScope.launch {
+            runCatching { repo.ptyWrite(bridgeId, sid, bytes) }
+                .onFailure { err ->
+                    ChatTrace.w("vm.pty", "ptyWrite failed sid=$sid: ${err.message}")
+                }
+        }
+    }
+
+    fun resizePty(cols: Int, rows: Int, force: Boolean = _nativeTerminal.value.forceFitPhone) {
+        if (bridgeId.isBlank() || sid.isBlank() || cols < 20 || rows < 8) return
+        if (sid.startsWith("_resume_") || _isRpcSession.value) return
+        val key = Triple(cols, rows, force)
+        if (lastSentPtyResize == key) return
+        lastSentPtyResize = key
+        viewModelScope.launch {
+            runCatching { repo.ptyResize(bridgeId, sid, cols, rows, force) }
+                .onFailure { err ->
+                    ChatTrace.w("vm.pty", "ptyResize failed sid=$sid: ${err.message}")
+                }
+        }
+    }
+
+    fun toggleTerminalForceFit(phoneCols: Int, phoneRows: Int) {
+        val nextForce = !_nativeTerminal.value.forceFitPhone
+        _nativeTerminal.update { it.copy(forceFitPhone = nextForce) }
+        lastSentPtyResize = null
+        if (phoneCols >= 20 && phoneRows >= 8) {
+            resizePty(phoneCols, phoneRows, force = nextForce)
+        }
+    }
+
+    fun switchToNativeTerminal(
+        cols: Int = 60,
+        rows: Int = 28,
+        onReady: (sid: String, tool: String, title: String, convId: String, structured: Boolean, initialTerminalMode: Boolean) -> Unit,
+    ) {
+        val currentBridgeId = bridgeId
+        val currentSid = sid
+        if (currentBridgeId.isBlank() || currentSid.isBlank() || currentSid.startsWith("_resume_")) {
+            _toast.value = "当前会话尚未就绪，暂无法切换到终端"
+            return
+        }
+        if (!_isRpcSession.value) {
+            setViewMode(SessionViewMode.TERMINAL)
+            return
+        }
+        if (_switchingMode.value != null || _nativeTerminal.value.switchingToTerminal) return
+        viewModelScope.launch {
+            _switchingMode.value = "terminal"
+            _nativeTerminal.update { it.copy(switchingToTerminal = true, error = null) }
+            runCatchingNonCancel {
+                repo.switchToTerminal(currentBridgeId, currentSid, cols, rows)
+            }.onSuccess { sess ->
+                _switchingMode.value = null
+                _nativeTerminal.update { it.copy(switchingToTerminal = false) }
+                if (sess != null) {
+                    repo.unmarkRpcSession(currentBridgeId, sess.id)
+                    _toast.value = "已切换为终端"
+                    onReady(
+                        sess.id,
+                        sess.tool,
+                        sess.title.ifBlank { "${sess.tool} · terminal" },
+                        sess.conversation?.id ?: convId,
+                        !sess.tool.equals("shell", ignoreCase = true),
+                        true,
+                    )
+                } else {
+                    _toast.value = "切换终端失败：未返回新会话"
+                }
+            }.onFailure { err ->
+                val msg = formatUserFacingError(err, "切换终端失败")
+                _switchingMode.value = null
+                _nativeTerminal.update { it.copy(switchingToTerminal = false, error = msg) }
+                _toast.value = msg
+            }
         }
     }
 
@@ -520,6 +693,7 @@ class SessionViewModel @Inject constructor(
         structuredHistory: Boolean,
         pendingResume: Boolean = false,
         resumeCwd: String = "",
+        initialTerminalMode: Boolean = false,
     ) {
         android.util.Log.i(
             "SidekickAttach",
@@ -533,6 +707,8 @@ class SessionViewModel @Inject constructor(
                 this.convId = convId
                 _activeConvId.value = convId
                 _pendingConvAwaiting.value = false
+                OptimisticPromptCache.migrate(bridgeId, sid, convId)
+                restoreOptimisticUserMessages(convId)
                 if (structuredHistory) {
                     // The subscription cursor is derived from the conversation's cached max seq.
                     // Leaving the demand on the pending/old conversation made the bridge replay
@@ -617,9 +793,14 @@ class SessionViewModel @Inject constructor(
             btwJob?.cancel()
             btwJob = null
             _btwState.value = BtwSheetState()
-            compactingInFlight = false
+            _compactingInFlight.value = false
+            compactGuardUntilMs = 0L
+            compactSawRunning = false
+            compactCooldownJob?.cancel()
+            compactCooldownJob = null
+            lastStaleCompactRefreshSeq = 0L
         }
-        _optimisticUserMessages.value = emptyList()
+        _optimisticUserMessages.value = OptimisticPromptCache.get(bridgeId, convId, sid)
         _streamingDraft.value = StreamingMessageState()
         _interactiveDialog.value = null
         _sessionConfig.value = null
@@ -649,8 +830,16 @@ class SessionViewModel @Inject constructor(
         _lastResumeCommand.value = null
         _nvimHandover.value = NvimHandoverState()
         _isRpcSession.value = repo.isRpcSession(bridgeId, sid)
+        _switchingMode.value = null
         _cacheLoaded.value = false
         _livePtyStreamEnabled.value = false
+        _viewMode.value = if (initialTerminalMode || tool.equals("shell", ignoreCase = true)) {
+            SessionViewMode.TERMINAL
+        } else {
+            SessionViewMode.CHAT
+        }
+        _nativeTerminal.value = NativeTerminalState()
+        lastSentPtyResize = null
         clearIncomingBuffer()
         thinkingGuardGen++
         pendingThinkingLevel = null
@@ -675,6 +864,8 @@ class SessionViewModel @Inject constructor(
                 this@SessionViewModel.convId = resolvedConvId
                 _activeConvId.value = resolvedConvId
                 _pendingConvAwaiting.value = false
+                OptimisticPromptCache.migrate(bridgeId, sid, resolvedConvId)
+                restoreOptimisticUserMessages(resolvedConvId)
                 if (structuredHistory) {
                     _syncingHistory.value = true
                 }
@@ -683,7 +874,10 @@ class SessionViewModel @Inject constructor(
             if (cachedTools == null) {
                 launch {
                     runCatchingNonCancel { repo.hello(bridgeId) }
-                        .onSuccess { (toolsList, _) -> _availableTools.value = toolsList }
+                        .onSuccess { (toolsList, _) ->
+                            coordinator.markHelloDone(bridgeId)
+                            _availableTools.value = toolsList
+                        }
                         .onFailure { e ->
                             ChatTrace.e("vm.attach", "hello failed: ${e.message}")
                             if (!isTransientConnectionError(e)) {
@@ -723,6 +917,13 @@ class SessionViewModel @Inject constructor(
                 repo.observeSessions(bridgeId).collect { list ->
                     _otherSessions.value = list.filter { it.live && it.sid != sid }
                     val self = list.firstOrNull { it.sid == sid }
+                    if (self != null && !sid.startsWith("_resume_")) {
+                        repo.knownIsRpcSession(bridgeId, sid)?.let { rpc ->
+                            if (_isRpcSession.value != rpc) {
+                                _isRpcSession.value = rpc
+                            }
+                        }
+                    }
                     self?.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
                         sessionCwd = cwd
                     }
@@ -739,6 +940,8 @@ class SessionViewModel @Inject constructor(
                         this@SessionViewModel.convId = knownConv
                         _activeConvId.value = knownConv
                         _pendingConvAwaiting.value = false
+                        OptimisticPromptCache.migrate(bridgeId, sid, knownConv)
+                        restoreOptimisticUserMessages(knownConv)
                         // Keep the subscription cursor on the conversation the screen now shows.
                         coordinator.setContentDemand(
                             bridgeId,
@@ -878,6 +1081,29 @@ class SessionViewModel @Inject constructor(
                             "updated=${se.updated?.conversation?.id} reset=${se.reset}",
                     )
                     when {
+                        se.pty_output != null -> {
+                            val po = se.pty_output!!
+                            _nativeTerminal.update { cur ->
+                                cur.copy(
+                                    remoteCols = if (po.cols > 0) po.cols else cur.remoteCols,
+                                    remoteRows = if (po.rows > 0) po.rows else cur.remoteRows,
+                                    attachedLocally = po.attached_locally,
+                                    streamConnected = true,
+                                    error = null,
+                                )
+                            }
+                            val bytes = po.data_.toByteArray()
+                            if (bytes.isNotEmpty() || po.reset) {
+                                _ptyOutputEvents.emit(
+                                    PtyOutputChunk(
+                                        data = bytes,
+                                        reset = po.reset,
+                                        cols = po.cols,
+                                        rows = po.rows,
+                                    ),
+                                )
+                            }
+                        }
                         se.screen != null -> {
                             val scr = se.screen!!
                             _screenRevision.value = scr.revision
@@ -901,6 +1127,8 @@ class SessionViewModel @Inject constructor(
                                     }
                                     android.util.Log.i("SidekickAttach", "updated event: convId '$prevCid' -> '$updatedCid'")
                                     _activeConvId.value = updatedCid
+                                    OptimisticPromptCache.migrate(bridgeId, sid, updatedCid)
+                                    restoreOptimisticUserMessages(updatedCid)
                                     // Same cursor rule as the other late-binding paths: the
                                     // subscription must resume from the new conversation's seq.
                                     coordinator.setContentDemand(
@@ -973,8 +1201,36 @@ class SessionViewModel @Inject constructor(
                         }
                         se.config_updated != null -> {
                             val cfg = se.config_updated!!.toUi()
-                            if (!cfg.isRunning) {
-                                compactingInFlight = false
+                            val nowMs = System.currentTimeMillis()
+                            if (cfg.isRunning) {
+                                if (_compactingInFlight.value) {
+                                    compactSawRunning = true
+                                }
+                            } else {
+                                if (_compactingInFlight.value && (compactSawRunning || nowMs >= compactGuardUntilMs)) {
+                                    _compactingInFlight.value = false
+                                    compactGuardUntilMs = 0L
+                                    compactSawRunning = false
+                                }
+                                // Self-heal: if the local transcript tail is still stuck on `compact_started`
+                                // while the bridge reports idle outside our launch guard window, pull the tail
+                                // once so the in-place `compact_completed`/`compact_failed` update overwrites it.
+                                val staleTailSeq = pendingCompactTailSeq(_messages.value)
+                                if (staleTailSeq != null &&
+                                    !_compactingInFlight.value &&
+                                    nowMs >= compactGuardUntilMs &&
+                                    staleTailSeq != lastStaleCompactRefreshSeq
+                                ) {
+                                    lastStaleCompactRefreshSeq = staleTailSeq
+                                    val targetCid = _activeConvId.value.takeUnless { it.isBlank() || it.startsWith("_pending_") }
+                                    if (targetCid != null && bridgeId.isNotBlank()) {
+                                        viewModelScope.launch {
+                                            runCatchingNonCancel {
+                                                repo.fetchMessages(bridgeId, tool, targetCid, sid = sid, forceTailRefresh = true)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             applyServerConfig(cfg)
                             pendingConfigRefreshSignal?.complete(Unit)
@@ -1034,13 +1290,17 @@ class SessionViewModel @Inject constructor(
                             val msg = se.message!!
                             val sysEvents = msg.parts.mapNotNull { it.system_event }
                             if (sysEvents.any { it.kind == "compact_started" }) {
-                                compactingInFlight = true
+                                _compactingInFlight.value = true
+                                compactSawRunning = true
+                                compactGuardUntilMs = 0L
                                 val draft = _streamingDraft.value
                                 if (draft.active && draft.text.isBlank() && draft.thinking.isBlank()) {
                                     _streamingDraft.value = StreamingMessageState()
                                 }
                             } else if (sysEvents.any { it.kind == "compact_completed" || it.kind == "compact_failed" }) {
-                                compactingInFlight = false
+                                _compactingInFlight.value = false
+                                compactGuardUntilMs = 0L
+                                compactSawRunning = false
                             }
                             val targetCid = _activeConvId.value.ifBlank { "_pending_$sid" }
                             ChatTrace.i(
@@ -1114,14 +1374,20 @@ class SessionViewModel @Inject constructor(
                             }
                         }
                         se.closed != null -> {
-                            compactingInFlight = false
-                            _optimisticUserMessages.value = emptyList()
+                            _compactingInFlight.value = false
+                            compactGuardUntilMs = 0L
+                            compactSawRunning = false
+                            compactCooldownJob?.cancel()
+                            compactCooldownJob = null
+                            clearOptimisticUserMessages()
                             _streamingDraft.value = StreamingMessageState()
                             _interactiveDialog.value = null
                             _pendingRuntimeRequests.value = emptyList()
                             clearAllAnsweredRuntimeRequests()
                             updateTurnClockAndContext()
-                            _toast.value = "会话已关闭"
+                            if (_switchingMode.value == null && !_nativeTerminal.value.switchingToTerminal) {
+                                _toast.value = "会话已关闭"
+                            }
                         }
                     }
                   } catch (c: kotlinx.coroutines.CancellationException) {
@@ -1254,7 +1520,10 @@ class SessionViewModel @Inject constructor(
                         if (_availableTools.value.isEmpty()) {
                             launch {
                                 runCatchingNonCancel { repo.hello(bridgeId) }
-                                    .onSuccess { (toolsList, _) -> _availableTools.value = toolsList }
+                                    .onSuccess { (toolsList, _) ->
+                                        coordinator.markHelloDone(bridgeId)
+                                        _availableTools.value = toolsList
+                                    }
                             }
                         }
                         val activeSid = this@SessionViewModel.sid
@@ -1465,10 +1734,12 @@ class SessionViewModel @Inject constructor(
         lastPromptMaxSeq = afterSeq
         lastCommittedTurnAssistantText = null
         val optId = UUID.randomUUID().toString()
-        _optimisticUserMessages.value = _optimisticUserMessages.value + OptimisticUserMessage(
-            id = optId,
-            text = text.trim(),
-            afterSeq = afterSeq,
+        setOptimisticUserMessages(
+            _optimisticUserMessages.value + OptimisticUserMessage(
+                id = optId,
+                text = text.trim(),
+                afterSeq = afterSeq,
+            ),
         )
         ChatTrace.i(
             "vm.optimistic",
@@ -1501,7 +1772,7 @@ class SessionViewModel @Inject constructor(
             "vm.optimistic",
             "rollback id=$optId pending=${_optimisticUserMessages.value.size} -> ${remaining.size}",
         )
-        _optimisticUserMessages.value = remaining
+        setOptimisticUserMessages(remaining)
         if (remaining.isEmpty() && _streamingDraft.value.text.isBlank()) {
             _streamingDraft.value = StreamingMessageState()
         }
@@ -1511,14 +1782,25 @@ class SessionViewModel @Inject constructor(
         lastPromptMaxSeq = 0L
         val cur = _optimisticUserMessages.value
         if (cur.isNotEmpty()) {
-            _optimisticUserMessages.value = cur.map { it.copy(afterSeq = 0L) }
+            setOptimisticUserMessages(cur.map { it.copy(afterSeq = 0L) })
         }
     }
 
-    private fun isCompactingTail(): Boolean {
-        val tail = _messages.value.lastOrNull() ?: return false
-        return repo.decodeParts(tail.partsJson)
+    private fun isCompactingTail(msgs: List<MessageEntity> = _messages.value): Boolean {
+        return pendingCompactTailSeq(msgs) != null
+    }
+
+    private fun pendingCompactTailSeq(msgs: List<MessageEntity> = _messages.value): Long? {
+        val tail = msgs.lastOrNull() ?: return null
+        val pending = repo.decodeParts(tail.partsJson)
             .any { it is UiPart.SystemEvent && it.kind == "compact_started" }
+        return if (pending) tail.seq else null
+    }
+
+    private fun isJustCompactedTail(msgs: List<MessageEntity> = _messages.value): Boolean {
+        val tail = msgs.lastOrNull() ?: return false
+        return repo.decodeParts(tail.partsJson)
+            .any { it is UiPart.SystemEvent && it.kind == "compact_completed" }
     }
 
     fun openBtwSheet(quote: QuotedMessage? = null, autoSubmitQuestion: String? = null) {
@@ -1672,33 +1954,52 @@ class SessionViewModel @Inject constructor(
     fun compactSession(instructions: String = "") {
         if (bridgeId.isBlank() || sid.isBlank()) return
         if (guardHandedOff()) return
+        if (_compactingInFlight.value || (isCompactingTail() && _sessionConfig.value?.isRunning != false)) {
+            _toast.value = "正在压缩上下文，请稍候"
+            return
+        }
         if (_sessionConfig.value?.isRunning == true) {
             _toast.value = "当前会话正在执行任务，请等待完成后再压缩"
             return
         }
-        if (compactingInFlight) {
-            _toast.value = "正在压缩上下文，请稍候"
+        val trimmed = instructions.trim()
+        if (trimmed.isEmpty() && isJustCompactedTail()) {
+            _toast.value = "上下文已完成压缩，无需重复操作"
             return
         }
-        val trimmed = instructions.trim()
         val isRpc = _isRpcSession.value
-        if (isRpc) {
-            compactingInFlight = true
-        }
+        _compactingInFlight.value = true
+        compactSawRunning = false
+        compactGuardUntilMs = System.currentTimeMillis() + 5_000L
+        compactCooldownJob?.cancel()
+        compactCooldownJob = null
         viewModelScope.launch {
             val targetSid = awaitResumeReady()
             if (targetSid == null) {
-                compactingInFlight = false
+                _compactingInFlight.value = false
+                compactGuardUntilMs = 0L
                 return@launch
             }
+            val effectiveRpc = isRpc || repo.isRpcSession(bridgeId, targetSid)
             runCatching { repo.compactSession(bridgeId, targetSid, trimmed) }
                 .onSuccess { resp ->
-                    if (!isRpc && resp.status.isNotBlank()) {
-                        _toast.value = resp.status
+                    if (!effectiveRpc) {
+                        if (resp.status.isNotBlank()) {
+                            _toast.value = resp.status
+                        }
+                        // PTY sessions do not emit structured compact_completed events; hold a short
+                        // anti-double-tap guard so repeated clicks cannot flood /compact.
+                        compactCooldownJob = viewModelScope.launch {
+                            delay(3_000L)
+                            _compactingInFlight.value = false
+                            compactGuardUntilMs = 0L
+                        }
                     }
                 }
                 .onFailure { err ->
-                    compactingInFlight = false
+                    _compactingInFlight.value = false
+                    compactGuardUntilMs = 0L
+                    compactSawRunning = false
                     _toast.value = err.message ?: "上下文压缩失败"
                 }
         }
@@ -1747,6 +2048,7 @@ class SessionViewModel @Inject constructor(
             val result = matchOptimisticPrompts(
                 optimistic = optimistic,
                 committed = committed,
+                maxAgeMs = OPTIMISTIC_MAX_AGE_MS,
                 latestTranscriptSeq = latestTranscriptSeq,
             )
             if (result.matched.isNotEmpty() || result.remaining.size != optimistic.size) {
@@ -1764,7 +2066,7 @@ class SessionViewModel @Inject constructor(
                         "texts=${result.unclaimed.map { ChatTrace.preview(it.text) }}",
                 )
             }
-            _optimisticUserMessages.value = result.remaining
+            setOptimisticUserMessages(result.remaining)
         }
         val latestSeq = msgs.maxOfOrNull { it.seq } ?: 0L
         if (!_streamingDraft.value.active) {
@@ -2079,19 +2381,44 @@ class SessionViewModel @Inject constructor(
     }
 
     fun takeOverAsRpc(onReady: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit) {
+        if (_switchingMode.value != null) {
+            return
+        }
+        if (_isRpcSession.value && !_nvimHandover.value.active) {
+            if (_viewMode.value == SessionViewMode.TERMINAL) {
+                setViewMode(SessionViewMode.CHAT)
+            }
+            return
+        }
         val currentBridgeId = bridgeId
         val currentConvId = convId
         val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
         if (currentBridgeId.isBlank() || currentConvId.isBlank() || cwd.isBlank()) {
-            _toast.value = "当前会话尚无完整上下文或工作目录，无法切换接管"
+            if (_viewMode.value == SessionViewMode.TERMINAL) {
+                setViewMode(SessionViewMode.CHAT)
+            } else {
+                _toast.value = "当前会话尚无完整上下文或工作目录，无法切换流式"
+            }
             return
         }
         viewModelScope.launch {
-            runCatching { repo.startSession(currentBridgeId, tool, cwd, currentConvId) }
+            _switchingMode.value = "rpc"
+            runCatchingNonCancel {
+                repo.startSession(
+                    bridgeId = currentBridgeId,
+                    tool = tool,
+                    cwd = cwd,
+                    resumeConvId = currentConvId,
+                    attachExisting = false,
+                    preferMux = false,
+                )
+            }
                 .onSuccess { sess ->
+                    _switchingMode.value = null
                     if (sess != null) {
+                        repo.markRpcSession(currentBridgeId, sess.id)
                         _nvimHandover.value = NvimHandoverState()
-                        _toast.value = "已切换为原生 RPC 接管"
+                        _toast.value = "已切换为流式"
                         onReady(
                             sess.id,
                             sess.tool,
@@ -2100,11 +2427,12 @@ class SessionViewModel @Inject constructor(
                             true,
                         )
                     } else {
-                        _toast.value = "未返回 RPC 会话"
+                        _toast.value = "切换流式失败：未返回新会话"
                     }
                 }
                 .onFailure { err ->
-                    _toast.value = "切换 RPC 接管失败: ${err.message ?: err}"
+                    _switchingMode.value = null
+                    _toast.value = formatUserFacingError(err, "切换流式失败")
                 }
         }
     }
@@ -2446,6 +2774,8 @@ class SessionViewModel @Inject constructor(
                         }
                         _activeConvId.value = matched
                         targetCid = matched
+                        OptimisticPromptCache.migrate(bridgeId, sid, matched)
+                        restoreOptimisticUserMessages(matched)
                     }
                 }
                 coordinator.reconcileNow()

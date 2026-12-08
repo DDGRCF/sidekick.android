@@ -750,29 +750,61 @@ class LocalAiCoordinator @Inject constructor(
                     // after the conversation id is known puts month-old text in the briefing.
                     val meta = metaKeyFor(s.convId.orEmpty(), s.sid)?.let { aiMetas[it] }
                     val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
-                    // An idle session contributes its title only: its last reply describes work that is
-                    // already over, and spending digest budget on it starves the sessions that need attention.
-                    val digestText = if (live.state == SessionActivityState.IDLE) {
-                        ""
-                    } else {
-                        meta?.shortDigest?.takeIf { it.isNotBlank() } ?: run {
-                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 8)
-                            if (rows.isEmpty()) {
-                                live.statusText
-                            } else {
-                                val lastAssistant = toCompactMessages(rows).lastOrNull { it.isAssistant }
-                                val fallback = lastAssistant?.let { TranscriptCompactor.extractProgressLine(it, 180) }.orEmpty()
-                                if (live.statusText.isNotBlank() && fallback.isNotBlank()) "${live.statusText}；$fallback"
-                                else fallback.ifBlank { live.statusText }
-                            }
-                        }
-                    }
                     val stateLabel = when (live.state) {
                         SessionActivityState.APPROVAL -> "等待审批"
                         SessionActivityState.INPUT -> "等待回答"
                         SessionActivityState.WORKING -> "工作中"
                         SessionActivityState.ERROR -> "异常中断"
                         SessionActivityState.IDLE -> "空闲"
+                    }
+                    val isRecentIdle = live.state == SessionActivityState.IDLE &&
+                        s.lastActivityMs > 0L &&
+                        (nowMs - s.lastActivityMs) <= 24L * 3_600_000L
+                    val digestText = when (live.state) {
+                        SessionActivityState.IDLE -> {
+                            // Recent idle sessions (<=24h) contribute a compact outcome snippet so
+                            // "近期已完成" stays grounded in facts; older idle sessions stay title-only.
+                            if (!isRecentIdle) {
+                                ""
+                            } else {
+                                meta?.shortDigest?.takeIf { it.isNotBlank() }?.take(70) ?: run {
+                                    val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 3)
+                                    if (rows.isEmpty()) ""
+                                    else TranscriptCompactor.extractBriefingDigest(
+                                        messages = toCompactMessages(rows),
+                                        stateLabel = stateLabel,
+                                        statusText = "",
+                                        maxChars = 70,
+                                    )
+                                }
+                            }
+                        }
+                        SessionActivityState.APPROVAL, SessionActivityState.INPUT, SessionActivityState.ERROR -> {
+                            // Live blockers/errors must inspect fresh rows so stale cached summaries
+                            // never mask the active tool error or pending approval command.
+                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 6)
+                            val liveDigest = TranscriptCompactor.extractBriefingDigest(
+                                messages = toCompactMessages(rows),
+                                stateLabel = stateLabel,
+                                statusText = live.statusText,
+                                maxChars = 260,
+                            )
+                            liveDigest.ifBlank { meta?.shortDigest.orEmpty() }
+                        }
+                        SessionActivityState.WORKING -> {
+                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = 6)
+                            val liveDigest = if (rows.isNotEmpty()) {
+                                TranscriptCompactor.extractBriefingDigest(
+                                    messages = toCompactMessages(rows),
+                                    stateLabel = stateLabel,
+                                    statusText = live.statusText,
+                                    maxChars = 200,
+                                )
+                            } else {
+                                ""
+                            }
+                            liveDigest.ifBlank { meta?.shortDigest.orEmpty() }.ifBlank { live.statusText }
+                        }
                     }
                     built += Triple(
                         s,
@@ -898,7 +930,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。每条开头写会话标题并加方括号（如 [修复登录跳转]），标题必须照抄快照里的原文；绝不输出 sid、编号或“会话 1”这类指代。"""
+禁止编造未提供的事实。未变化的会话沿用上次描述，只改写“变化或新增的会话”里列出的行。直接用会话标题自然表述，绝不输出 sid 或内部编号。"""
                 } else {
                     """你是一个手机端远程开发工作站简报助手。请用中文输出一份一眼看清重点的工作站全局简报，严格分为以下小节（无内容的小节可略过）：
 ### 需优先处理
@@ -907,7 +939,7 @@ class LocalAiCoordinator @Inject constructor(
 （列出正在工作的会话进度）
 ### 近期已完成
 （简要列出空闲/已完成会话的关键成果）
-禁止编造未提供的事实。每条开头写会话标题并加方括号（如 [修复登录跳转]），标题必须照抄快照里的原文；绝不输出 sid、编号或“会话 1”这类指代。"""
+禁止编造未提供的事实。直接用会话标题自然表述，绝不输出 sid 或内部编号。"""
                 }
                 val userPrompt = if (isIncremental) {
                     "请基于上次简报并结合当前 ${digests.size} 个会话的最新状态，输出增量更新后的简报：\n\n$promptInput"
@@ -1024,10 +1056,27 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
+                val allSessions = db.sessionDao().listByBridge(bridgeId)
+                val liveMap = notifier.liveActivities.value
+                val orderedSessions = allSessions.sortedWith(
+                    compareByDescending<SessionEntity> { it.live }
+                        .thenBy { s ->
+                            val st = (liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()).state
+                            briefingStatePriority(st)
+                        }
+                        .thenByDescending { it.lastActivityMs },
+                )
+                val aiTitles = db.sessionAiMetaDao().listByBridge(bridgeId)
+                    .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
+                    .mapNotNull { meta -> meta.smartTitle.trim().takeIf { it.isNotEmpty() }?.let { meta.sessionKey to it } }
+                    .toMap()
+
                 val tools = WorkstationBriefingTools(
                     bridgeId = bridgeId,
                     db = db,
                     decodeParts = repo::decodeParts,
+                    orderedSessions = orderedSessions,
+                    aiTitles = aiTitles,
                     onStep = { step ->
                         synchronized(toolLogs) { toolLogs += step }
                     },
@@ -1051,8 +1100,8 @@ class LocalAiCoordinator @Inject constructor(
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
                     systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（只读工具最多 4 次，同样的调用重复一次不会带来新信息），只基于查到的真实内容用简明中文作答。" +
-                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：[标题] — 一句理由」，不要自己发消息。" +
-                        "引用会话时一律写方括号标题（如 [修复登录跳转]），标题照抄工具返回的原文；绝不输出 sid 或编号。" +
+                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：会话标题 — 一句理由」，不要自己发消息。" +
+                        "提及会话时直接写会话标题，绝不输出 sid 或内部编号。" +
                         "只有用户明确要求「把这段话发给某个会话」时才调用 requestSendToSession；它只会生成待确认卡片，不会发送。" +
                         "绝不能声称消息已发送、已提交或已转达，只能说已生成待确认请求、等待用户确认。",
                     userPrompt = contextPrompt,
@@ -1127,27 +1176,14 @@ class LocalAiCoordinator @Inject constructor(
         private val bridgeId: String,
         private val db: SidekickDatabase,
         private val decodeParts: (String) -> List<UiPart>,
+        private val orderedSessions: List<SessionEntity>,
+        private val aiTitles: Map<String, String>,
         private val onStep: (String) -> Unit,
         private val onRequestSend: (PendingSessionSend) -> Unit,
     ) : ToolSet {
         private val ledger = ToolCallLedger(maxReads = MAX_READ_TOOL_CALLS, maxWrites = MAX_WRITE_TOOL_CALLS)
 
-        @Volatile
-        private var sessionsSnapshot: List<SessionEntity>? = null
-
-        @Volatile
-        private var titlesSnapshot: Map<String, String>? = null
-
-        /** The session list is the same for every tool of one question: read it once. */
-        private suspend fun allSessions(): List<SessionEntity> =
-            sessionsSnapshot ?: db.sessionDao().listByBridge(bridgeId).also { sessionsSnapshot = it }
-
-        /** Smart titles, keyed the way [aiSessionKey] keys them (convId, else sid). */
-        private suspend fun smartTitles(): Map<String, String> =
-            titlesSnapshot ?: db.sessionAiMetaDao().listByBridge(bridgeId)
-                .mapNotNull { meta -> meta.smartTitle.takeIf { it.isNotBlank() }?.let { meta.sessionKey to it } }
-                .toMap()
-                .also { titlesSnapshot = it }
+        private fun allSessions(): List<SessionEntity> = orderedSessions
 
         /**
          * The single meta key for a session: the conversation id once the provider assigned one, the
@@ -1158,48 +1194,40 @@ class LocalAiCoordinator @Inject constructor(
             s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: s.sid
 
         /** The name the model was shown for a session: its smart title, else the bridge's own. */
-        private suspend fun labelOf(s: SessionEntity): String {
-            val titles = smartTitles()
-            return titles[metaKeyOf(s)]
+        private fun labelOf(s: SessionEntity): String =
+            aiTitles[metaKeyOf(s)]
                 ?: s.title?.takeIf { it.isNotBlank() }
                 ?: s.sid
-        }
 
-        // The model is shown smart titles in the briefing and in the tool output, so a reference
-        // has to resolve against those too: matching the raw bridge title only made every call
-        // that quoted the visible name fail with "未找到会话".
-        private suspend fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> {
-            val titles = smartTitles()
+        private fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> {
             return sessions.filter { s ->
                 s.sid.contains(q, ignoreCase = true) ||
                     s.convId?.contains(q, ignoreCase = true) == true ||
                     s.title?.contains(q, ignoreCase = true) == true ||
                     // Only the key the session is on right now: a stale sid title belongs to an
                     // earlier chat and would make an unrelated session answer to that name.
-                    titles[metaKeyOf(s)]?.contains(q, ignoreCase = true) == true
+                    aiTitles[metaKeyOf(s)]?.contains(q, ignoreCase = true) == true
             }
         }
 
-        private suspend fun resolveSession(sidOrConvId: String): SessionEntity? {
-            val q = sidOrConvId.trim()
-            if (q.isEmpty()) return null
+        private fun resolveSession(sidOrConvId: String): SessionEntity? {
+            val raw = sidOrConvId.trim().trim('[', ']', '【', '】', '「', '」', '《', '》', ' ')
+            if (raw.isEmpty()) return null
             val sessions = allSessions()
-            sessions.firstOrNull { it.sid == q || it.convId == q }?.let { return it }
-            val titles = smartTitles()
+            sessions.firstOrNull { it.sid == raw || it.convId == raw }?.let { return it }
             sessions.firstOrNull { s ->
-                // Only the key the session is on right now; a leftover sid row names an earlier chat.
-                val key = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: s.sid
-                titles[key]?.equals(q, ignoreCase = true) == true ||
-                    s.title?.equals(q, ignoreCase = true) == true
+                val key = metaKeyOf(s)
+                aiTitles[key]?.equals(raw, ignoreCase = true) == true ||
+                    s.title?.equals(raw, ignoreCase = true) == true
             }?.let { return it }
             // A fuzzy title match is only safe when it is unambiguous: with two sessions named
             // "sidekick" a queued send must never point at the wrong one.
-            return fuzzyMatches(sessions, q).singleOrNull()
+            return fuzzyMatches(sessions, raw).singleOrNull()
         }
 
         /** Names the candidates instead of failing silently when a reference matches several sessions. */
-        private suspend fun notFoundMessage(rawRef: String): String {
-            val q = rawRef.trim()
+        private fun notFoundMessage(rawRef: String): String {
+            val q = rawRef.trim().trim('[', ']', '【', '】', ' ')
             val fuzzy = fuzzyMatches(allSessions(), q)
             if (fuzzy.size <= 1) return "未找到会话 $q。"
             val names = fuzzy.take(4).map { labelOf(it) }
@@ -1251,9 +1279,7 @@ class LocalAiCoordinator @Inject constructor(
                 val lastUser = compact.lastOrNull { it.isUser }
                     ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
                 buildString {
-                    // No sid here: the model cited it verbatim, and a citation the user cannot
-                    // recognise is worse than none. The name shown is the one resolveSession accepts.
-                    append("[").append(labelOf(sess)).append("]")
+                    append(labelOf(sess))
                     append(" · tool=${sess.tool} · cwd=${sess.cwd}")
                     sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
                     if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
@@ -1288,7 +1314,7 @@ class LocalAiCoordinator @Inject constructor(
                     bridgeId = bridgeId,
                     sid = sess.sid,
                     tool = sess.tool,
-                    title = sess.title?.ifBlank { sess.sid } ?: sess.sid,
+                    title = labelOf(sess),
                     text = capped,
                     createdMs = System.currentTimeMillis(),
                 ),
@@ -1314,7 +1340,7 @@ class LocalAiCoordinator @Inject constructor(
                         .joinToString(" ") { it.text.trim() }
                     if (txt.isBlank()) null else "${row.role}: $txt"
                 }.joinToString("\n")
-                val header = "[${sess.sid} · ${sess.cwd}] "
+                val header = "[${labelOf(sess)} · ${sess.cwd}] "
                 TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = 500)
             }
         }
