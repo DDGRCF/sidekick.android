@@ -2032,7 +2032,11 @@ private fun UserPromptTurn(
     val haptic = LocalHapticFeedback.current
     val textParts = parts.filterIsInstance<UiPart.Text>()
     val mediaParts = parts.filterIsInstance<UiPart.Media>()
-    val userPlainText = remember(textParts) { textParts.joinToString("\n") { it.text }.trim() }
+    val rawUserText = remember(textParts) { textParts.joinToString("\n") { it.text }.trim() }
+    // A prompt that replies to another message carries the quote as a markdown line; render it
+    // as a card so the bubble only shows what the user actually wrote.
+    val quotedPrompt = remember(rawUserText) { parseQuotedUserPrompt(rawUserText) }
+    val userPlainText = quotedPrompt?.body ?: rawUserText
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2085,11 +2089,15 @@ private fun UserPromptTurn(
                             },
                         )
                         .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    textParts.forEach { tp ->
+                    if (quotedPrompt != null) {
+                        QuotedReplyCard(quotedPrompt)
+                    }
+                    val visibleText = quotedPrompt?.body ?: rawUserText
+                    if (visibleText.isNotEmpty()) {
                         Text(
-                            text = tp.text,
+                            text = visibleText,
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontSize = 16.sp,
                                 lineHeight = 23.sp,
@@ -2176,6 +2184,92 @@ private fun MessageActionItem(
             color = tint,
             maxLines = 1,
         )
+    }
+}
+
+/** A user prompt whose leading `> [author]: excerpt` line is a reply to another message. */
+internal data class ParsedQuotedPrompt(
+    val author: String,
+    val excerpt: String,
+    val body: String,
+)
+
+private val QUOTED_HEADER = Regex("""^> \[([^\]\n]{1,64})\]: ?(.*)$""")
+
+/**
+ * Splits the quote off a prompt produced by `formatMessageWithQuote` so the timeline can
+ * render it as a reply card instead of a plain blockquote inside the user bubble.
+ * Only a single leading quote line followed by a blank line (or the end of the prompt)
+ * qualifies: a free-form markdown quote typed by hand stays untouched.
+ */
+internal fun parseQuotedUserPrompt(raw: String): ParsedQuotedPrompt? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("> [")) return null
+    val newline = trimmed.indexOf('\n')
+    val headerLine = if (newline < 0) trimmed else trimmed.substring(0, newline)
+    val header = QUOTED_HEADER.matchEntire(headerLine) ?: return null
+    val rest = if (newline < 0) "" else trimmed.substring(newline)
+    val separator = when {
+        newline < 0 -> true
+        rest.startsWith("\n\n") -> true
+        rest.trim().isEmpty() -> true
+        else -> false
+    }
+    if (!separator) return null
+    return ParsedQuotedPrompt(
+        author = header.groupValues[1].trim(),
+        excerpt = header.groupValues[2].trim(),
+        body = if (newline < 0) "" else trimmed.substring(newline + 1).trim(),
+    )
+}
+
+@Composable
+private fun QuotedReplyCard(
+    quote: ParsedQuotedPrompt,
+    modifier: Modifier = Modifier,
+) {
+    val extras = SidekickThemeExtras.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = extras.onUserBubble.copy(alpha = 0.10f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "引用 ${quote.author}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (quote.excerpt.isNotEmpty()) {
+                    Text(
+                        text = quote.excerpt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extras.onUserBubble.copy(alpha = 0.75f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
