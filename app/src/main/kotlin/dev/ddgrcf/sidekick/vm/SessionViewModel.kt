@@ -762,7 +762,10 @@ class SessionViewModel @Inject constructor(
                     }
                 }
             } else {
-                android.util.Log.i("SidekickAttach", "attach EARLY-RETURN (same sid) — convId change ignored")
+                android.util.Log.i(
+                    "SidekickAttach",
+                    "attach EARLY-RETURN (same sid) sid=$sid pendingResume=$pendingResume convId='$convId' active='${_activeConvId.value}'",
+                )
             }
             return
         }
@@ -1447,7 +1450,11 @@ class SessionViewModel @Inject constructor(
                 }
             }
 
-            suspend fun runPendingResume() {
+            suspend fun runPendingResume(attempt: Int): Throwable? {
+                ChatTrace.i(
+                    "vm.resume",
+                    "attempt=$attempt sid=$sid conv=$convId cwd=$resumeCwd bridge=${bridgeId.take(8)}",
+                )
                 val res = runCatchingNonCancel {
                     repo.startSession(bridgeId, tool, resumeCwd, convId, attachExisting = true)
                 }
@@ -1456,11 +1463,17 @@ class SessionViewModel @Inject constructor(
                     val err = res.exceptionOrNull()
                     val msg = formatUserFacingError(err, "恢复会话失败")
                     resumeError = msg
+                    ChatTrace.w("vm.resume", "attempt=$attempt FAILED conv=$convId: ${err?.message ?: msg}", err)
                     if (!isTransientConnectionError(err)) {
                         _toast.value = msg
                     }
-                    return
+                    return err ?: IllegalStateException(msg)
                 }
+                ChatTrace.i(
+                    "vm.resume",
+                    "attempt=$attempt OK sid=${sess.id} conv=${sess.conversation?.id ?: convId} " +
+                        "rpc=${repo.isRpcSession(bridgeId, sess.id)}",
+                )
                 resumeError = null
                 this@SessionViewModel.sid = sess.id
                 _isRpcSession.value = repo.isRpcSession(bridgeId, sess.id)
@@ -1480,11 +1493,24 @@ class SessionViewModel @Inject constructor(
                         _isRpcSession.value = true
                     }
                 }
+                return null
             }
 
             if (pendingResume && convId.isNotBlank()) {
                 // Optimistically paint the Room cache first while startSession resumes in the background.
-                resumeJob = launch { runPendingResume() }
+                resumeJob = launch {
+                    val firstError = runPendingResume(attempt = 1)
+                    // The writer lock is released by the *previous* agent exiting, so one
+                    // quiet retry recovers the common case without user action. Without it
+                    // the screen stays on the fake `_resume_` sid until the user leaves.
+                    if (firstError != null && isRetryableResumeError(firstError)) {
+                        // Replace the failure toast: the retry is the state the user is in now.
+                        _toast.value = "会话恢复失败，正在重试…"
+                        ChatTrace.i("vm.resume", "retry in ${RESUME_RETRY_DELAY_MS}ms conv=$convId")
+                        delay(RESUME_RETRY_DELAY_MS)
+                        runPendingResume(attempt = 2)
+                    }
+                }
                 if (structuredHistory && resolvedConvId.isNotBlank()) {
                     launch {
                         _syncingHistory.value = true
@@ -1574,7 +1600,8 @@ class SessionViewModel @Inject constructor(
                         val activeSid = this@SessionViewModel.sid
                         if (activeSid.startsWith("_resume_")) {
                             if (pendingResume && convId.isNotBlank() && resumeJob?.isActive != true) {
-                                resumeJob = launch { runPendingResume() }
+                                ChatTrace.i("vm.resume", "relaunch on reconnect conv=$convId")
+                                resumeJob = launch { runPendingResume(attempt = 1) }
                             }
                             hadConnectedOnce = true
                             return@collect

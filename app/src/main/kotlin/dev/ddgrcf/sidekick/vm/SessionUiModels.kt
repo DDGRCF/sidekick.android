@@ -703,6 +703,29 @@ internal fun isTransientConnectionError(t: Throwable?): Boolean {
         msg.contains("正在恢复")
 }
 
+/** Backoff before the one automatic retry of a failed resume. */
+internal const val RESUME_RETRY_DELAY_MS = 6_000L
+
+/**
+ * Whether a failed `start_session` on the resume path is worth retrying once.
+ *
+ * The bridge refuses a resume while another process still holds the
+ * conversation's writer flock, and provider CLIs refuse while the conversation
+ * is open elsewhere. Both clear by themselves when the previous agent exits, so
+ * the same request succeeds a few seconds later. A rejected workspace or an
+ * unknown tool never will, and retrying only delays the error.
+ */
+internal fun isRetryableResumeError(t: Throwable?): Boolean {
+    if (t == null) return false
+    if (isTransientConnectionError(t)) return true
+    val msg = t.message.orEmpty().lowercase()
+    return msg.contains("active writer") ||
+        msg.contains("writer state could not be confirmed") ||
+        msg.contains("already open in another process") ||
+        msg.contains("timed out") ||
+        msg.contains("timeout")
+}
+
 internal fun formatUserFacingError(t: Throwable?, fallback: String): String {
     if (t == null) return fallback
     val raw = t.message?.trim().orEmpty()

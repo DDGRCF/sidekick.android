@@ -87,6 +87,7 @@ import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
@@ -171,10 +172,16 @@ fun BridgeScreen(
         onClickHistory = { h ->
             if (!h.liveSid.isNullOrBlank()) {
                 val resolvedTitle = aiTitlesByKey[h.convId] ?: aiTitlesByKey[h.liveSid] ?: (h.title ?: h.convId)
+                // The bridge said this conversation is still running. Opening the session
+                // directly is right *only* if that session really is alive; when it is not,
+                // this branch is the one that silently cannot reopen the chat.
+                ChatTrace.i("vm.history", "open LIVE sid=${h.liveSid} conv=${h.convId} tool=${h.tool}")
                 onOpenSession(h.liveSid!!, h.tool, resolvedTitle, h.convId, vm.isStructured(h.tool))
             } else if (onOpenPendingHistory != null) {
+                ChatTrace.i("vm.history", "open RESUME conv=${h.convId} tool=${h.tool} cwd=${h.cwd} (no live sid)")
                 onOpenPendingHistory(h, vm.isStructured(h.tool))
             } else {
+                ChatTrace.i("vm.history", "open START-OR-RESUME conv=${h.convId} tool=${h.tool} cwd=${h.cwd}")
                 vm.startOrResume(h.tool, h.cwd, h.convId) { sid, convId, structured ->
                     onOpenSession(sid, h.tool, aiTitlesByKey[convId] ?: h.title ?: sid, convId, structured)
                 }
