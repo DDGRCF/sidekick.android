@@ -141,6 +141,7 @@ data class SessionConfigUi(
     val isRunning: Boolean = false,
     val contextUsage: ContextUsageUi? = null,
     val quota: QuotaInfoUi? = null,
+    val turnStartedUnixMs: Long = 0L,
 )
 
 enum class RuntimeRequestKindUi {
@@ -275,6 +276,7 @@ internal fun SessionConfig.toUi(): SessionConfigUi = SessionConfigUi(
     isRunning = is_running,
     contextUsage = context_usage?.toUi(),
     quota = quota?.toUi(),
+    turnStartedUnixMs = turn_started_unix_ms,
 )
 
 internal fun RuntimeRequest.toUi(): RuntimeRequestUi = RuntimeRequestUi(

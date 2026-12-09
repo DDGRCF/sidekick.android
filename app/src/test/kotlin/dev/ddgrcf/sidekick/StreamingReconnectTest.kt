@@ -104,4 +104,10 @@ class StreamingReconnectTest {
         val optimistic = listOf(OptimisticUserMessage(id = "o1", text = "继续", afterSeq = 9, createdMs = 1_000_000L))
         assertTrue(shouldClearDraftOnIdle(draft, optimistic, nowMs = 1_000_000L + OPTIMISTIC_SEND_GUARD_MS + 1))
     }
+
+    @Test
+    fun runningConfigCarriesTheBridgeTurnStart() {
+        val cfg = SessionConfigUi(model = "gpt-5", isRunning = true, turnStartedUnixMs = 1_700_000_000_000L)
+        assertEquals(1_700_000_000_000L, cfg.turnStartedUnixMs)
+    }
 }

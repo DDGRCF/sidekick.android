@@ -489,6 +489,14 @@ class SessionViewModel @Inject constructor(
         } else if (!adjusted.isRunning) {
             clearStreamingDraftIfIdle()
         }
+        // Joining a turn that is already running: the bridge owns the start time, so the
+        // elapsed clock continues instead of restarting here. A start time in the future
+        // means the two clocks disagree — falling back to "now" keeps the timer sane
+        // instead of counting from a negative offset.
+        val bridgeTurnStart = adjusted.turnStartedUnixMs
+        if (adjusted.isRunning && bridgeTurnStart > 0L && bridgeTurnStart <= System.currentTimeMillis()) {
+            _turnStartedMs.value = bridgeTurnStart
+        }
         updateTurnClockAndContext()
     }
 
@@ -2237,7 +2245,11 @@ class SessionViewModel @Inject constructor(
             _interruptingTurn.value = false
         }
         if (nowRunning && !wasRunning) {
-            _turnStartedMs.value = System.currentTimeMillis()
+            val nowMs = System.currentTimeMillis()
+            _turnStartedMs.value = _sessionConfig.value
+                ?.turnStartedUnixMs
+                ?.takeIf { it in 1L..nowMs }
+                ?: nowMs
         } else if (!nowRunning && wasRunning) {
             _turnStartedMs.value = null
             refreshWorkspaceContext(includeDiff = false)
