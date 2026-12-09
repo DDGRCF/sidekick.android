@@ -12,12 +12,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -285,12 +289,21 @@ internal fun NativeTerminalPane(
         }
     }
 
+    // The keyboard belongs to termlib's own ImeInputView, which asks for it on tap and
+    // restores it on window focus. Reserving IME space unconditionally made the pane jump
+    // to keyboard height on entry even when no keyboard was showing, so the inset is only
+    // applied while the soft keyboard is actually requested. `ime` already covers the
+    // navigation bar, hence the union instead of stacking both paddings.
+    val bottomInset = if (showSoftKeyboard) {
+        Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+    } else {
+        Modifier.navigationBarsPadding()
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(TerminalCanvasBg)
-            .imePadding()
-            .navigationBarsPadding()
+            .then(bottomInset)
             .testTag("native_terminal_pane"),
     ) {
         TerminalStatusStrip(
