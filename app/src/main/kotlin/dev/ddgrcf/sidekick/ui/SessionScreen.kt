@@ -681,6 +681,13 @@ fun SessionContent(
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // The composer owns the IME while chat is showing. Switching to the terminal without
+    // dropping that focus leaves the keyboard up with no input connection: the terminal only
+    // pads for it (imePadding) and looks shoved upward until the user taps it.
+    fun dismissChatIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     var dismissSignal by rememberSaveable { mutableIntStateOf(0) }
     var composerFocused by remember { mutableStateOf(false) }
     var hasComposerPopup by remember { mutableStateOf(false) }
@@ -789,6 +796,7 @@ fun SessionContent(
                         {
                             headerPinned = false
                             headerExpanded = false
+                            dismissChatIme()
                             onSetViewMode(SessionViewMode.TERMINAL)
                             onSendInput("/model", true)
                         }
@@ -820,6 +828,7 @@ fun SessionContent(
                 darkTerminalStyle = useImmersiveTerminal,
                 onToggleViewMode = if (viewMode != SessionViewMode.TERMINAL && live && !isDemo && !isShellOnly) {
                     {
+                        dismissChatIme()
                         if (isRpcSession) {
                             val estCols = ((screenConfig.screenWidthDp - 16) / 7.2f).toInt().coerceIn(40, 120)
                             val estRows = ((screenConfig.screenHeightDp * 0.58f) / 15.5f).toInt().coerceIn(20, 60)
@@ -1345,6 +1354,7 @@ fun SessionContent(
                     showSettingsSheet = false
                     headerPinned = false
                     headerExpanded = false
+                    dismissChatIme()
                     onSetViewMode(SessionViewMode.TERMINAL)
                     onSendInput("/model", true)
                 }
