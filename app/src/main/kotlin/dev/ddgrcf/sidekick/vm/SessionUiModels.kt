@@ -707,6 +707,26 @@ internal fun isTransientConnectionError(t: Throwable?): Boolean {
 internal const val RESUME_RETRY_DELAY_MS = 6_000L
 
 /**
+ * Delays for the bounded usage backfill that runs after an attach reported no
+ * context usage. `config_updated` is a push with no replay, so the first one can
+ * race the subscription; three reads over ~3.7s cover the bridge's goroutine.
+ */
+internal val USAGE_BACKFILL_DELAYS_MS = listOf(700L, 1_500L, 1_500L)
+
+/**
+ * Whether an attached session still needs the usage backfill.
+ *
+ * Only sessions that reported nothing at all are polled: a session that already
+ * answered with a model came from a transcript snapshot, and re-reading it would
+ * just race the same missing runtime metrics without ever converging.
+ */
+internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean {
+    if (config == null) return true
+    if (config.model.isNotBlank()) return false
+    return config.contextUsage == null && config.quota == null
+}
+
+/**
  * Whether a failed `start_session` on the resume path is worth retrying once.
  *
  * The bridge refuses a resume while another process still holds the

@@ -63,6 +63,8 @@ import javax.inject.Inject
 /** Idle-event threshold before the watchdog asks the bridge for authoritative state. */
 private const val RUNNING_WATCHDOG_MS = 20_000L
 private const val RUNNING_WATCHDOG_TICK_MS = 5_000L
+/** PTY output this recent means the terminal agent is still working. */
+private const val PTY_BUSY_WINDOW_MS = 3_000L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -500,6 +502,31 @@ class SessionViewModel @Inject constructor(
         updateTurnClockAndContext()
     }
 
+    /**
+     * Fills the usage/context badge after an attach that did not carry it.
+     *
+     * `config_updated` is a push with no replay: the bridge refreshes usage on a goroutine
+     * while the phone is subscribing, so the first push can land before the subscription
+     * exists. Reading the config back a couple of times converges on the values the agent
+     * already has, without a spinner.
+     */
+    private suspend fun backfillSessionUsage() {
+        val targetBridge = bridgeId
+        repeat(USAGE_BACKFILL_DELAYS_MS.size) { attempt ->
+            if (bridgeId != targetBridge || !shouldBackfillUsage(_sessionConfig.value)) return
+            delay(USAGE_BACKFILL_DELAYS_MS[attempt])
+            val currentSid = sid
+            if (bridgeId != targetBridge || currentSid.isBlank() || currentSid.startsWith("_resume_")) return
+            val cfg = runCatchingNonCancel { repo.getSessionConfig(targetBridge, currentSid) }.getOrNull()
+            if (cfg == null) return
+            ChatTrace.i(
+                "vm.config",
+                "backfill attempt=${attempt + 1} sid=$currentSid ctx=${cfg.context_usage?.percent} model='${cfg.model}'",
+            )
+            applyServerConfig(cfg.toUi())
+        }
+    }
+
     private fun clearStreamingDraftIfIdle() {
         if (!shouldClearDraftOnIdle(_streamingDraft.value, _optimisticUserMessages.value, System.currentTimeMillis())) return
         _streamingDraft.value = _streamingDraft.value.copy(active = false, text = "", thinking = "", status = "")
@@ -584,6 +611,24 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Whether this session is mid-turn right now.
+     *
+     * Switching transport (terminal <-> streaming) is a process hand-over, so both
+     * directions kill the running agent. There is no single authority for "busy"
+     * across the two modes: a streaming session reports it in its config, a terminal
+     * session only through recent output, so both signals are consulted.
+     */
+    private fun isTurnInFlight(): Boolean {
+        if (_streamingDraft.value.active) return true
+        if (_sessionConfig.value?.isRunning == true) return true
+        // Terminal mode has no config channel: recent PTY traffic is the only clue.
+        if (_viewMode.value == SessionViewMode.TERMINAL && _lastEventMs.value > 0L) {
+            return System.currentTimeMillis() - _lastEventMs.value < PTY_BUSY_WINDOW_MS
+        }
+        return false
+    }
+
     fun switchToNativeTerminal(
         cols: Int = 60,
         rows: Int = 28,
@@ -600,6 +645,12 @@ class SessionViewModel @Inject constructor(
             return
         }
         if (_switchingMode.value != null || _nativeTerminal.value.switchingToTerminal) return
+        // Switching transport restarts the agent process, so a turn in flight is
+        // discarded. Refuse locally instead of asking the bridge to kill it.
+        if (isTurnInFlight()) {
+            _toast.value = "会话正在运行，等本轮结束后再切换终端"
+            return
+        }
         viewModelScope.launch {
             _switchingMode.value = "terminal"
             _nativeTerminal.update { it.copy(switchingToTerminal = true, error = null) }
@@ -1583,6 +1634,12 @@ class SessionViewModel @Inject constructor(
             if (!pendingResume) {
                 dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sid)
                 launch { refreshSessionConfig(false) }
+                // Switching back from the terminal view arrives on a freshly started session
+                // whose context usage/usage metrics are still empty: the bridge refreshes them
+                // asynchronously and pushes `config_updated`, but that event has no replay, so a
+                // push racing the subscribe is simply lost and the Ctx badge stays blank until
+                // the next turn. Poll a bounded couple of times instead of showing nothing.
+                launch { backfillSessionUsage() }
             }
             launch {
                 var hadConnectedOnce = false
@@ -2464,6 +2521,12 @@ class SessionViewModel @Inject constructor(
             if (_viewMode.value == SessionViewMode.TERMINAL) {
                 setViewMode(SessionViewMode.CHAT)
             }
+            return
+        }
+        // Same process hand-over as the terminal direction: both stop the running
+        // agent, so a live turn must finish first.
+        if (isTurnInFlight()) {
+            _toast.value = "会话正在运行，等本轮结束后再切换流式"
             return
         }
         val currentBridgeId = bridgeId
