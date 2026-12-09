@@ -28,6 +28,7 @@ internal object NotificationVisuals {
         "omp" -> "omp"
         "devin" -> "devin"
         "grok" -> "grok"
+        "opencode" -> "opencode"
         else -> tool.trim().lowercase().ifBlank { "agent" }
     }
 
@@ -39,6 +40,7 @@ internal object NotificationVisuals {
         "omp" -> "OMP"
         "devin" -> "Devin"
         "grok" -> "Grok"
+        "opencode" -> "OpenCode"
         else -> tool.trim().replaceFirstChar { it.uppercaseChar() }.ifBlank { "Agent" }
     }
 
@@ -50,6 +52,7 @@ internal object NotificationVisuals {
         "devin" -> Triple(0xFF34D399.toInt(), 0xFF047857.toInt(), "DV")
         "antigravity" -> Triple(0xFF60A5FA.toInt(), 0xFF1D4ED8.toInt(), "AG")
         "grok" -> Triple(0xFFF59E0B.toInt(), 0xFFB45309.toInt(), "GK")
+        "opencode" -> Triple(0xFFE5E7EB.toInt(), 0xFF111827.toInt(), "OC")
         else -> {
             val monogram = key.filter { it.isLetterOrDigit() }.take(2).uppercase().ifBlank { "SK" }
             Triple(0xFF64748B.toInt(), 0xFF334155.toInt(), monogram)

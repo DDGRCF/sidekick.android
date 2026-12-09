@@ -23,6 +23,7 @@ object ToolVisuals {
         "devin" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
         "antigravity", "agy" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
         "grok" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
+        "opencode" -> if (isDark) Color(0xFFE5E7EB) else Color(0xFF111827)
         "shell" -> if (isDark) Color(0xFF3FB950) else Color(0xFF15803D)
         else -> if (isDark) Color(0xFF8B949E) else Color(0xFF475569)
     }
@@ -35,6 +36,7 @@ object ToolVisuals {
         "devin" -> DevinIcon
         "antigravity", "agy" -> AntigravityIcon
         "grok" -> GrokIcon
+        "opencode" -> OpenCodeIcon
         else -> Icons.Rounded.Terminal
     }
 
@@ -174,5 +176,28 @@ private val GrokIcon: ImageVector by lazy {
         // Slashed orbit bar
         moveTo(5.5f, 18.5f)
         lineTo(18.5f, 5.5f)
+    }
+}
+
+private val OpenCodeIcon: ImageVector by lazy {
+    strokedAgentIcon("SidekickOpenCode") {
+        // Bracketed terminal prompt inside a rounded square.
+        moveTo(7f, 5f)
+        lineTo(17f, 5f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 19f, 7f)
+        lineTo(19f, 17f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 17f, 19f)
+        lineTo(7f, 19f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 5f, 17f)
+        lineTo(5f, 7f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 7f, 5f)
+        close()
+        // Chevron
+        moveTo(9f, 9.5f)
+        lineTo(11.5f, 12f)
+        lineTo(9f, 14.5f)
+        // Cursor line
+        moveTo(13f, 15f)
+        lineTo(16f, 15f)
     }
 }

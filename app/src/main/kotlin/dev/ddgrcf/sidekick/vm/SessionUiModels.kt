@@ -473,6 +473,12 @@ fun coreBuiltinSlashCommands(tool: String): List<SlashCommandSuggestion> {
             b("tree", "浏览对话分支树"),
             b("status", "查看会话状态"),
         )
+        "opencode" -> listOf(
+            b("compact", "压缩对话摘要", "[focus]"),
+            b("model", "切换当前对话模型"),
+            b("clear", "清空当前会话上下文"),
+            b("help", "显示内置命令帮助"),
+        )
         "grok" -> listOf(
             b("compact", "压缩对话历史释放上下文", "[focus]"),
             b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
