@@ -308,10 +308,19 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun refreshHistory(bridgeId: String, tool: String = "", cwd: String = ""): List<HistoryEntry> {
-        val resp = socketManager.request(bridgeId) { id ->
-            Frame(id = id, list_history = ListHistoryRequest(tool = tool, cwd = cwd, limit = 100))
+        val entries = mutableListOf<HistoryEntry>()
+        val seenTokens = mutableSetOf<String>()
+        var pageToken = ""
+        while (true) {
+            val resp = socketManager.request(bridgeId) { id ->
+                Frame(id = id, list_history = ListHistoryRequest(tool = tool, cwd = cwd, limit = 200, page_token = pageToken))
+            }
+            entries += resp.history?.entries.orEmpty()
+            val next = resp.history?.next_page_token.orEmpty()
+            if (next.isBlank()) break
+            check(seenTokens.add(next)) { "历史同步失败：分页令牌重复" }
+            pageToken = next
         }
-        val entries = resp.history?.entries ?: emptyList()
         val hidden = hiddenHistoryKeys.value
         db.historyDao().replaceByBridge(
             bridgeId,
