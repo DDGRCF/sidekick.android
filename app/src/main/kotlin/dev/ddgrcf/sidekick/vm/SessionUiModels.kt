@@ -312,6 +312,21 @@ data class OptimisticUserMessage(
     val createdMs: Long = System.currentTimeMillis(),
 )
 
+/** How long an unconfirmed optimistic prompt may hold the running indicator open. */
+internal const val OPTIMISTIC_SEND_GUARD_MS = 90_000L
+
+/**
+ * The bridge is the only authority on whether a turn is running, but it only pushes on change:
+ * one lost terminal event used to leave the spinner up until the screen was recreated. An idle
+ * config may therefore clear the draft, unless a prompt was sent so recently that the bridge has
+ * not seen it yet (that window is what the optimistic guard protects).
+ */
+internal fun shouldClearDraftOnIdle(
+    draft: StreamingMessageState,
+    optimistic: List<OptimisticUserMessage>,
+    nowMs: Long,
+): Boolean = draft.active && optimistic.none { nowMs - it.createdMs < OPTIMISTIC_SEND_GUARD_MS }
+
 data class WorkspaceFileSuggestion(
     val relPath: String,
     val isDir: Boolean = false,

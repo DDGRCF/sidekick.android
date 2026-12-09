@@ -3,9 +3,12 @@ package dev.ddgrcf.sidekick
 import dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator
 import dev.ddgrcf.sidekick.data.shouldApplySubscription
 import dev.ddgrcf.sidekick.proto.v1.Stream
+import dev.ddgrcf.sidekick.vm.OPTIMISTIC_SEND_GUARD_MS
+import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import dev.ddgrcf.sidekick.vm.reconcileDraftWithRunningConfig
+import dev.ddgrcf.sidekick.vm.shouldClearDraftOnIdle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,5 +78,30 @@ class StreamingReconnectTest {
                 generation = 2L,
             ),
         )
+    }
+
+    @Test
+    fun idleConfigClearsDraftWhoseTerminalEventWasLost() {
+        val draft = StreamingMessageState(active = true, text = "partial", status = "正在运行 bash…")
+        assertTrue(shouldClearDraftOnIdle(draft, emptyList(), nowMs = 1_000_000L))
+    }
+
+    @Test
+    fun inactiveDraftNeedsNoClearing() {
+        assertFalse(shouldClearDraftOnIdle(StreamingMessageState(), emptyList(), nowMs = 1_000_000L))
+    }
+
+    @Test
+    fun freshOptimisticPromptHoldsDraftOpenDuringIdleRace() {
+        val draft = StreamingMessageState(active = true)
+        val optimistic = listOf(OptimisticUserMessage(id = "o1", text = "继续", afterSeq = 9, createdMs = 1_000_000L))
+        assertFalse(shouldClearDraftOnIdle(draft, optimistic, nowMs = 1_000_000L + 5_000L))
+    }
+
+    @Test
+    fun staleOptimisticPromptStopsBlockingIdle() {
+        val draft = StreamingMessageState(active = true)
+        val optimistic = listOf(OptimisticUserMessage(id = "o1", text = "继续", afterSeq = 9, createdMs = 1_000_000L))
+        assertTrue(shouldClearDraftOnIdle(draft, optimistic, nowMs = 1_000_000L + OPTIMISTIC_SEND_GUARD_MS + 1))
     }
 }

@@ -60,6 +60,10 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
+/** Idle-event threshold before the watchdog asks the bridge for authoritative state. */
+private const val RUNNING_WATCHDOG_MS = 20_000L
+private const val RUNNING_WATCHDOG_TICK_MS = 5_000L
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SessionViewModel @Inject constructor(
@@ -482,8 +486,15 @@ class SessionViewModel @Inject constructor(
                 config = adjusted,
                 fallbackModel = fallbackModel,
             )
+        } else if (!adjusted.isRunning) {
+            clearStreamingDraftIfIdle()
         }
         updateTurnClockAndContext()
+    }
+
+    private fun clearStreamingDraftIfIdle() {
+        if (!shouldClearDraftOnIdle(_streamingDraft.value, _optimisticUserMessages.value, System.currentTimeMillis())) return
+        _streamingDraft.value = _streamingDraft.value.copy(active = false, text = "", thinking = "", status = "")
     }
 
     private fun desiredStreams(
@@ -1052,6 +1063,23 @@ class SessionViewModel @Inject constructor(
                         resyncAfterGap()
                     }
                 }
+                // Terminal events are pushes: if one is lost the spinner stays up until the
+                // screen is recreated. Probe the authoritative config when the session claims to
+                // be running but nothing has arrived for a while.
+                launch {
+                    var lastProbeMs = 0L
+                    while (true) {
+                        delay(RUNNING_WATCHDOG_TICK_MS)
+                        val running = _streamingDraft.value.active || _sessionConfig.value?.isRunning == true
+                        if (!running || _sessionConfigRefreshing.value) continue
+                        val nowMs = System.currentTimeMillis()
+                        val silentMs = nowMs - maxOf(_lastEventMs.value, lastProbeMs)
+                        if (silentMs < RUNNING_WATCHDOG_MS) continue
+                        lastProbeMs = nowMs
+                        ChatTrace.i("vm.watchdog", "no event for ${silentMs}ms while running; refreshing config sid=$sid")
+                        refreshSessionConfig(false)
+                    }
+                }
                 repo.events.collect { ev ->
                   try {
                     if (ev.bridgeId != bridgeId) return@collect
@@ -1250,19 +1278,11 @@ class SessionViewModel @Inject constructor(
                             }
                             applyServerConfig(cfg)
                             pendingConfigRefreshSignal?.complete(Unit)
+                            // An idle config clears the draft inside applyServerConfig: the bridge is
+                            // authoritative, and a prompt that has not been confirmed yet is protected
+                            // there by a bounded optimistic guard instead of an open-ended one.
                             if (cfg.isRunning || cfg.model.isNotBlank()) {
                                 _pendingConvAwaiting.value = false
-                            }
-                            // A config push that still says "not running" can arrive while the prompt
-                            // is in flight: the phone inserted its bubble optimistically, the bridge
-                            // has not received the RPC yet, so its last known state is idle. Clearing
-                            // the draft here erased the just-created header and left the user staring
-                            // at an empty list until the model produced its first token. An
-                            // unconfirmed optimistic prompt means "send not acknowledged yet", which
-                            // is exactly the window this guard must not touch.
-                            val sendInFlight = _optimisticUserMessages.value.isNotEmpty()
-                            if (!cfg.isRunning && _streamingDraft.value.active && !sendInFlight) {
-                                _streamingDraft.value = _streamingDraft.value.copy(active = false, text = "", thinking = "", status = "")
                             }
                             updateTurnClockAndContext()
                         }
