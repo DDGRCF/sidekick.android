@@ -477,7 +477,7 @@ private fun settleStaleCompactionEvents(turns: List<ChatTurn>): List<ChatTurn> {
                 out += turn.copy(
                     kind = "compact_completed",
                     title = "上下文已压缩",
-                    detail = turn.detail.ifBlank { "关键状态已保留" },
+                    detail = turn.detail,
                     isError = false,
                 )
                 continue

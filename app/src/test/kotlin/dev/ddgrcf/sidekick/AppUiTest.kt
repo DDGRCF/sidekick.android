@@ -4133,7 +4133,7 @@ class AppUiTest {
         val sentInputs = mutableListOf<String>()
         val parts = mapOf(
             "s1" to listOf(UiPart.SystemEvent("compact_started", "正在压缩上下文…", "保留接口改动", false)),
-            "s2" to listOf(UiPart.SystemEvent("compact_completed", "上下文已压缩", "84k → 18k · 关键状态已保留", false)),
+            "s2" to listOf(UiPart.SystemEvent("compact_completed", "上下文已压缩", "84k → 18k", false)),
             "s3" to listOf(UiPart.SystemEvent("compact_failed", "上下文压缩失败", "nothing to compact", true)),
         )
         composeRule.setContent {
@@ -4165,7 +4165,7 @@ class AppUiTest {
         composeRule.onNodeWithTag("system_event_row_compact_started").assertIsDisplayed()
         composeRule.onNodeWithTag("system_event_row_compact_completed").assertIsDisplayed()
         composeRule.onNodeWithTag("system_event_row_compact_failed").assertIsDisplayed()
-        composeRule.onNodeWithText("84k → 18k · 关键状态已保留").assertIsDisplayed()
+        composeRule.onNodeWithText("84k → 18k").assertIsDisplayed()
 
         composeRule.onNode(hasSetTextAction()).performTextInput("/compact 保留接口改动")
         composeRule.onNodeWithContentDescription("发送").performClick()

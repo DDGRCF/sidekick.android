@@ -608,7 +608,7 @@ class PulseAndCurrentActionTest {
                 UiPart.SystemEvent(
                     kind = "compact_completed",
                     title = "上下文已压缩",
-                    detail = "84k → 18k · 关键状态已保留",
+                    detail = "84k → 18k",
                     isError = false,
                 ),
             ),
@@ -629,7 +629,7 @@ class PulseAndCurrentActionTest {
         assertEquals("sys-3", sys.key)
         assertEquals("compact_completed", sys.kind)
         assertEquals("上下文已压缩", sys.title)
-        assertEquals("84k → 18k · 关键状态已保留", sys.detail)
+        assertEquals("84k → 18k", sys.detail)
         assertEquals(listOf("压缩后继续回复"), secondAsst.textBlocks)
     }
 
@@ -665,6 +665,7 @@ class PulseAndCurrentActionTest {
         val settled = turns[1] as ChatTurn.SystemEvent
         assertEquals("compact_completed", settled.kind)
         assertEquals("上下文已压缩", settled.title)
+        assertEquals("", settled.detail)
         assertEquals(listOf("继续修复 bug"), (turns[2] as ChatTurn.User).textParts.map { it.text })
 
         // A compact_started at the very tail still renders as pending while compaction is live.
