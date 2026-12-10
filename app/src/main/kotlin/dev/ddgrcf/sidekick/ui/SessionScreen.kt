@@ -1447,6 +1447,12 @@ fun SessionContent(
                 clipboard.setText(AnnotatedString(txt))
                 notify("已复制$label")
             },
+            onInsertToMainComposer = { answer ->
+                SidekickHaptics.click(view)
+                pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to answer
+                onDismissBtw()
+                notify("已填入主输入框")
+            },
         )
     }
 }

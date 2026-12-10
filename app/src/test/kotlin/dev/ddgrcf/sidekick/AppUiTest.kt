@@ -4077,6 +4077,7 @@ class AppUiTest {
         val sentQuestions = mutableListOf<String>()
         var cancelClicks = 0
         val retriedIds = mutableListOf<String>()
+        val insertedToMain = mutableListOf<String>()
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
                 BtwBottomSheet(
@@ -4089,6 +4090,7 @@ class AppUiTest {
                     onClearQuote = { state.value = state.value.copy(pendingQuote = null) },
                     onClearHistory = {},
                     onCopyText = { _, _ -> },
+                    onInsertToMainComposer = { insertedToMain += it },
                 )
             }
         }
@@ -4100,8 +4102,8 @@ class AppUiTest {
             turns = listOf(BtwTurnUi(id = "t1", question = "解释这段内容", isLoading = true)),
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("旁白思考中…").assertIsDisplayed()
-        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithText("正在思考…").assertIsDisplayed()
+        composeRule.onNodeWithTag("btw_stop_button").performClick()
         assertEquals(1, cancelClicks)
 
         state.value = state.value.copy(
@@ -4125,6 +4127,8 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("这里使用令牌桶限制并发。", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("复制").assertIsDisplayed()
+        composeRule.onNodeWithTag("btw_insert_main_button").performClick()
+        assertEquals(listOf("这里使用令牌桶限制并发。"), insertedToMain)
     }
 
     @Test
