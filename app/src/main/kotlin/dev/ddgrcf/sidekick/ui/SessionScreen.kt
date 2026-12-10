@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -54,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -106,6 +110,7 @@ import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SessionViewMode
 import dev.ddgrcf.sidekick.vm.SessionViewModel
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
+import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
@@ -233,6 +238,7 @@ fun SessionScreen(
     val nativeTerminal by vm.nativeTerminal.collectAsStateWithLifecycle()
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
+    val fileDownload by vm.fileDownload.collectAsStateWithLifecycle()
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
@@ -390,6 +396,7 @@ fun SessionScreen(
             onCollapseLastDir = vm::collapseLastExpanded,
             onOpenWorkspaceFile = vm::openFile,
             onDownloadWorkspaceFile = vm::downloadAndOpenFile,
+            fileDownload = fileDownload,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
@@ -475,12 +482,12 @@ fun SessionScreen(
                 onLoadMore = {},
                 onRetry = {},
                 onDownloadFull = vm::downloadAndOpenFile,
+                downloadState = fileDownload,
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SessionContent(
     title: String,
@@ -599,6 +606,7 @@ fun SessionContent(
     onCollapseLastDir: () -> Boolean = { false },
     onOpenWorkspaceFile: (String) -> Unit = {},
     onDownloadWorkspaceFile: (String) -> Unit = {},
+    fileDownload: FileDownloadUi = FileDownloadUi(),
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismissResumeCommand: () -> Unit = {},
@@ -1176,6 +1184,7 @@ fun SessionContent(
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
+                    fileDownload = fileDownload,
                     onCopyText = { txt, label ->
                         SidekickHaptics.tick(view)
                         clipboard.setText(AnnotatedString(txt))
@@ -1517,6 +1526,7 @@ fun SessionContent(
             onCollapseLastDir = onCollapseLastDir,
             onOpenFile = onOpenWorkspaceFile,
             onDownloadFile = onDownloadWorkspaceFile,
+            fileDownload = fileDownload,
             onLoadMoreFile = onLoadMoreFile,
             onCloseFileViewer = onCloseFileViewer,
             onDismiss = { showWorkspaceSheet = false },
@@ -1530,6 +1540,7 @@ fun SessionContent(
             onLoadMore = onLoadMoreFile,
             onRetry = { onOpenWorkspaceFile(fileViewer.relPath) },
             onDownloadFull = onDownloadWorkspaceFile,
+            downloadState = fileDownload,
         )
     }
 

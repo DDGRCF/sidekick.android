@@ -155,6 +155,7 @@ import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
+import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -2833,6 +2834,7 @@ fun WorkspaceContextSheet(
     onCollapseLastDir: () -> Boolean = { false },
     onOpenFile: (String) -> Unit = {},
     onDownloadFile: (String) -> Unit = {},
+    fileDownload: FileDownloadUi = FileDownloadUi(),
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -2988,6 +2990,7 @@ fun WorkspaceContextSheet(
         onLoadMore = onLoadMoreFile,
         onRetry = { onOpenFile(fileViewer.relPath) },
         onDownloadFull = onDownloadFile,
+        downloadState = fileDownload,
     )
 }
 

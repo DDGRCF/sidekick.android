@@ -317,6 +317,9 @@ class SessionViewModel @Inject constructor(
     private val _fileViewer = MutableStateFlow(WorkspaceFileViewerUi())
     val fileViewer: StateFlow<WorkspaceFileViewerUi> = _fileViewer.asStateFlow()
 
+    private val _fileDownload = MutableStateFlow(FileDownloadUi())
+    val fileDownload: StateFlow<FileDownloadUi> = _fileDownload.asStateFlow()
+
     private var fileBrowserJob: Job? = null
     private var fileViewerJob: Job? = null
 
@@ -3439,15 +3442,20 @@ class SessionViewModel @Inject constructor(
         val name = relPath.substringAfterLast('/').ifBlank { "download.bin" }
         val safeName = name.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
         _toast.value = "正在下载 $name…"
+        _fileDownload.value = FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L)
         viewModelScope.launch {
             runCatching {
-                val dir = java.io.File(appContext.cacheDir, "workspace_downloads").apply { mkdirs() }
-                val out = java.io.File(dir, safeName)
+                // Only cache/sidekick_media/ is exposed by the FileProvider, so a download written
+                // anywhere else fails with "无法生成安全文件访问地址".
+                val dir = java.io.File(appContext.cacheDir, "sidekick_media").apply { mkdirs() }
+                val out = java.io.File(dir, "workspace_$safeName")
                 var offset = 0L
                 var total = 0L
+                var written = 0L
                 var first = true
                 var effectiveName = name
                 var isBinary = false
+                var lastPercent = -1
                 java.io.FileOutputStream(out).use { sink ->
                     while (true) {
                         val resp = repo.readFile(
@@ -3463,13 +3471,40 @@ class SessionViewModel @Inject constructor(
                             isBinary = resp.is_binary
                             effectiveName = resp.rel_path.substringAfterLast('/').ifBlank { name }
                             first = false
+                            _fileDownload.value = FileDownloadUi(
+                                active = true,
+                                name = effectiveName,
+                                bytes = 0L,
+                                total = total,
+                            )
                         }
                         val chunk = resp.data_.toByteArray()
-                        if (chunk.isNotEmpty()) sink.write(chunk)
+                        if (chunk.isNotEmpty()) {
+                            sink.write(chunk)
+                            written += chunk.size
+                            val percent = if (total > 0L) ((written * 100) / total).toInt() else 0
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                _fileDownload.value = FileDownloadUi(
+                                    active = true,
+                                    name = effectiveName,
+                                    bytes = written,
+                                    total = total,
+                                )
+                            }
+                        }
+                        if (resp.truncated && written < total) {
+                            error("服务端只返回了 $written / $total 字节，请重启 sidekick-bridge 后重试")
+                        }
                         if (resp.eof || resp.next_offset <= offset) break
                         offset = resp.next_offset
                     }
                 }
+                _fileDownload.value = _fileDownload.value.copy(
+                    active = false,
+                    bytes = written,
+                    total = if (total > 0L) total else written,
+                )
                 if (out.length() <= 0L) error("文件内容为空")
                 if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
                 val err = dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
@@ -3480,7 +3515,10 @@ class SessionViewModel @Inject constructor(
                 )
                 _toast.value = err ?: "已下载 $effectiveName"
             }.onFailure { err ->
-                _toast.value = "下载失败：${err.message ?: "未知错误"}"
+                android.util.Log.e("SidekickFile", "download failed for $relPath", err)
+                _fileDownload.value = FileDownloadUi()
+                val detail = err.message?.takeIf { it.isNotBlank() } ?: err::class.simpleName.orEmpty()
+                _toast.value = "下载失败：$detail"
             }
         }
     }

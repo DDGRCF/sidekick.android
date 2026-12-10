@@ -82,13 +82,28 @@ internal fun MarkdownContent(
     val click = onLinkClick ?: remember(handler) {
         { url: String -> handler.open(context, url) }
     }
-    MarkdownBlocks(
-        blocks = blocks,
-        textColor = textColor,
-        onCopyCode = onCopyCode,
-        selectionEnabled = selectionEnabled,
-        onLinkClick = click,
-    )
+    // One selection container for the whole message. Giving every paragraph, list item and code
+    // block its own container made a drag that spanned blocks highlight only the block the
+    // gesture started in, so the middle of a selection looked unselected.
+    if (selectionEnabled) {
+        SelectionContainer {
+            MarkdownBlocks(
+                blocks = blocks,
+                textColor = textColor,
+                onCopyCode = onCopyCode,
+                selectionEnabled = false,
+                onLinkClick = click,
+            )
+        }
+    } else {
+        MarkdownBlocks(
+            blocks = blocks,
+            textColor = textColor,
+            onCopyCode = onCopyCode,
+            selectionEnabled = false,
+            onLinkClick = click,
+        )
+    }
 }
 
 /**
@@ -171,6 +186,7 @@ private fun MarkdownBlocks(
                     lang = block.lang,
                     code = block.code,
                     onCopy = { onCopyCode(block.code) },
+                    selectionEnabled = selectionEnabled,
                 )
                 is MdBlock.Quote -> Row(
                     modifier = Modifier
@@ -415,6 +431,7 @@ private fun CodeBlockCard(
     lang: String,
     code: String,
     onCopy: () -> Unit,
+    selectionEnabled: Boolean = true,
 ) {
     val extras = SidekickThemeExtras.colors
     var copiedRecently by remember { mutableStateOf(false) }
@@ -505,7 +522,7 @@ private fun CodeBlockCard(
                     }
                 }
             }
-            SelectionContainer {
+            MaybeSelection(enabled = selectionEnabled) {
                 Text(
                     text = highlighted,
                     color = extras.codeText,

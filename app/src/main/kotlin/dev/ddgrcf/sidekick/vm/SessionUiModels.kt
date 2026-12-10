@@ -406,6 +406,20 @@ internal fun updateTreeNode(
     return if (changed) node.copy(children = children) else null
 }
 
+/** Progress of a full-file download triggered from a link or the file page. */
+data class FileDownloadUi(
+    val active: Boolean = false,
+    val name: String = "",
+    val bytes: Long = 0L,
+    val total: Long = 0L,
+) {
+    val percent: Int
+        get() = when {
+            total > 0L -> ((bytes * 100) / total).toInt().coerceIn(0, 100)
+            else -> 0
+        }
+}
+
 /** State of the full-screen read-only file viewer, including paging over `Frame.read_file_resp`. */
 data class WorkspaceFileViewerUi(
     val visible: Boolean = false,

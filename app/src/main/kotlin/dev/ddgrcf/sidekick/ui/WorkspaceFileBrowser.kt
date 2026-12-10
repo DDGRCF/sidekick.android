@@ -46,8 +46,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -82,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
 import dev.ddgrcf.sidekick.vm.WorkspaceTreeNode
@@ -608,6 +612,7 @@ fun WorkspaceFileViewerDialog(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onDownloadFull: (String) -> Unit = {},
+    downloadState: FileDownloadUi = FileDownloadUi(),
 ) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -678,9 +683,10 @@ fun WorkspaceFileViewerDialog(
     fun saveAndOpenLocally() {
         if (state.data.isEmpty()) return
         runCatching {
-            val dir = File(context.cacheDir, "workspace_downloads").apply { mkdirs() }
+            // Only cache/sidekick_media/ is exposed by the FileProvider.
+            val dir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
             val safeName = fileName.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
-            val outFile = File(dir, safeName)
+            val outFile = File(dir, "workspace_$safeName")
             outFile.writeBytes(state.data)
             val err = openOrInstallMediaFile(context, outFile, "", fileName)
             if (err != null) {
@@ -844,6 +850,7 @@ fun WorkspaceFileViewerDialog(
                             fileName = fileName,
                             totalSize = state.totalSize,
                             onDownloadFull = { onDownloadFull(state.relPath) },
+                            downloadState = downloadState,
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -984,8 +991,10 @@ private fun WorkspaceBinaryNotice(
     fileName: String,
     totalSize: Long,
     onDownloadFull: () -> Unit,
+    downloadState: FileDownloadUi = FileDownloadUi(),
     modifier: Modifier = Modifier,
 ) {
+    val downloading = downloadState.active && downloadState.name == fileName
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1010,11 +1019,38 @@ private fun WorkspaceBinaryNotice(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(4.dp))
-        Button(
-            onClick = onDownloadFull,
-            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-        ) {
-            Text(if (fileName.endsWith(".apk", ignoreCase = true)) "下载并安装" else "下载并打开")
+        if (downloading) {
+            Text(
+                text = buildString {
+                    append("下载中 ").append(downloadState.percent).append('%')
+                    if (downloadState.total > 0L) {
+                        append("　").append(humanSize(downloadState.bytes))
+                            .append(" / ").append(humanSize(downloadState.total))
+                    }
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            LinearProgressIndicator(
+                progress = {
+                    if (downloadState.total > 0L) {
+                        downloadState.bytes.toFloat() / downloadState.total
+                    } else {
+                        0f
+                    }
+                },
+                modifier = Modifier
+                    .widthIn(min = 200.dp, max = 280.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+            )
+        } else {
+            Button(
+                onClick = onDownloadFull,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+            ) {
+                Text(if (fileName.endsWith(".apk", ignoreCase = true)) "下载并安装" else "下载并打开")
+            }
         }
     }
 }

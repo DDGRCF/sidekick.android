@@ -114,6 +114,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
@@ -326,6 +327,7 @@ internal fun ChatView(
     decodeParts: (String) -> List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    fileDownload: FileDownloadUi = FileDownloadUi(),
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String) -> Unit,
     onBtwQuoteMessage: (String, String) -> Unit = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -769,7 +771,7 @@ internal fun ChatView(
                             false
                         }
                     }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
@@ -850,6 +852,7 @@ internal fun ChatView(
                                 )
                             }
                         }
+                        DownloadProgressUnderTurn(item = item, fileDownload = fileDownload)
                     }
                 }
                 if (showStandaloneStreaming) {
@@ -2641,6 +2644,54 @@ private fun BtwAsideCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * Shows the file download percentage under the message that links the file, so leaving the file
+ * page does not hide the transfer. Only the turn whose text names the file renders it.
+ */
+@Composable
+private fun DownloadProgressUnderTurn(
+    item: ChatItem,
+    fileDownload: FileDownloadUi,
+) {
+    if (!fileDownload.active || fileDownload.name.isBlank()) return
+    val turnText = when (item) {
+        is ChatItem.Turn -> when (val turn = item.turn) {
+            is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text }
+            is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n")
+            is ChatTurn.SystemEvent -> turn.detail
+        }
+        is ChatItem.Optimistic -> item.message.text
+    }
+    if (!turnText.contains(fileDownload.name)) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "下载中",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LinearProgressIndicator(
+            progress = {
+                if (fileDownload.total > 0L) fileDownload.bytes.toFloat() / fileDownload.total else 0f
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp)),
+        )
+        Text(
+            text = "${fileDownload.percent}%",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
