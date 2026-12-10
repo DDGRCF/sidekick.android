@@ -1,7 +1,6 @@
 package dev.ddgrcf.sidekick.core.llm
 
 import kotlin.math.max
-import java.security.MessageDigest
 
 data class CompactMessage(
     val seq: Long,
@@ -37,6 +36,18 @@ data class BriefingSessionDigest(
     val cwd: String,
     val digest: String,
     val sinceLabel: String = "",
+    /** Highest message seq already folded into this digest; the cursor the next refresh diffs against. */
+    val lastSeq: Long = 0L,
+)
+
+/** One persisted briefing line, keyed by sid so refreshes can keep the rows that did not change. */
+data class BriefingRow(
+    val sid: String,
+    val title: String,
+    val stateLabel: String,
+    val line: String,
+    val coveredSeq: Long,
+    val updatedMs: Long,
 )
 
 data class LocalContextBudget(
@@ -439,24 +450,6 @@ object TranscriptCompactor {
         }
     }
 
-    /** Per-session fingerprint used to tell which briefing rows actually changed. */
-    fun briefingEntryFingerprint(e: BriefingSessionDigest): String {
-        val raw = "${e.sid}|${e.stateLabel}|${e.title}|${e.digest.take(120)}"
-        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-        return bytes.take(6).joinToString("") { "%02x".format(it) }
-    }
-
-    fun encodeBriefingFingerprints(map: Map<String, String>): String =
-        map.entries.joinToString(",") { "${it.key}:${it.value}" }
-
-    fun decodeBriefingFingerprints(raw: String): Map<String, String> =
-        raw.split(',')
-            .mapNotNull { part ->
-                val sep = part.lastIndexOf(':')
-                if (sep <= 0) null else part.substring(0, sep) to part.substring(sep + 1)
-            }
-            .toMap()
-
     /**
      * Extracts a high-signal progress or blocker snippet for a workstation briefing row:
      * - Error / approval / input rows surface the latest tool error or pending tool call first;
@@ -558,7 +551,140 @@ object TranscriptCompactor {
     private fun repoNameOf(cwd: String): String =
         cwd.trim().trimEnd('/', '\\').substringAfterLast('/').ifBlank { cwd.trim() }
 
-    private fun renderBriefingLines(
+    // ---------------------------------------------------------------------------------------------
+    // Cursor-based briefing rows
+    // ---------------------------------------------------------------------------------------------
+
+    private const val ROW_RECORD_SEP = "\u001E"
+    private const val ROW_FIELD_SEP = "\u001F"
+
+    /** 会话状态 → 简报小节。分组由代码决定，模型不参与排版。 */
+    fun briefingSectionFor(stateLabel: String): String = when (stateLabel) {
+        "等待审批", "异常中断", "等待回答" -> "需优先处理"
+        "工作中" -> "进行中"
+        else -> "近期已完成"
+    }
+
+    fun sectionOrder(): List<String> = listOf("需优先处理", "进行中", "近期已完成")
+
+    private fun escapeRowField(value: String): String =
+        value.replace(ROW_RECORD_SEP, " ").replace(ROW_FIELD_SEP, " ").replace("\n", " ").trim()
+
+    fun encodeBriefingRows(rows: List<BriefingRow>): String =
+        rows.joinToString(ROW_RECORD_SEP) { row ->
+            listOf(
+                row.sid,
+                row.coveredSeq.toString(),
+                row.updatedMs.toString(),
+                row.stateLabel,
+                row.title,
+                row.line,
+            ).joinToString(ROW_FIELD_SEP, transform = ::escapeRowField)
+        }
+
+    fun decodeBriefingRows(raw: String): List<BriefingRow> =
+        raw.split(ROW_RECORD_SEP).mapNotNull { record ->
+            val f = record.split(ROW_FIELD_SEP)
+            if (f.size < 6 || f[0].isBlank()) return@mapNotNull null
+            BriefingRow(
+                sid = f[0],
+                title = f[4],
+                stateLabel = f[3],
+                line = f[5],
+                coveredSeq = f[1].toLongOrNull() ?: 0L,
+                updatedMs = f[2].toLongOrNull() ?: 0L,
+            )
+        }
+
+    /** 确定性排版：小节归类和顺序都在代码里，保证行不会因为模型输出缺行而消失。 */
+    fun renderBriefingRows(rows: List<BriefingRow>): String {
+        if (rows.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (section in sectionOrder()) {
+            val group = rows.filter { briefingSectionFor(it.stateLabel) == section }
+            if (group.isEmpty()) continue
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append("### ").append(section).append('\n')
+            for (row in group) {
+                sb.append("- ")
+                if (row.line.isBlank()) {
+                    sb.append(row.title.ifBlank { row.sid })
+                } else {
+                    sb.append(row.title.ifBlank { row.sid }).append('：').append(row.line)
+                }
+                sb.append('\n')
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /** 只有游标之后有新消息、状态变了、或根本没有旧行的会话才需要模型改写。 */
+    fun needsBriefingRewrite(entry: BriefingSessionDigest, previous: BriefingRow?): Boolean =
+        previous == null || entry.lastSeq > previous.coveredSeq || previous.stateLabel != entry.stateLabel
+
+    /**
+     * 合并：改写过的行用新行，未变化的行沿用旧行并同步最新标题，已消失的会话丢弃，顺序 follow 当前会话顺序。
+     * 合并发生在代码里，所以模型无论漏写多少个 sid，已有行都不会凭空消失。
+     */
+    fun mergeBriefingRows(
+        current: List<BriefingSessionDigest>,
+        previous: List<BriefingRow>,
+        rewritten: Map<String, BriefingRow>,
+    ): List<BriefingRow> {
+        val previousBySid = previous.associateBy { it.sid }
+        return current.mapNotNull { entry ->
+            val row = rewritten[entry.sid] ?: previousBySid[entry.sid] ?: return@mapNotNull null
+            val freshTitle = entry.title.takeIf { it.isNotBlank() }
+            if (freshTitle != null && row.title != freshTitle) row.copy(title = freshTitle) else row
+        }
+    }
+
+    /** 行改写提示：只给需要更新的会话，模型只回一行 "sid|进展"。 */
+    fun buildBriefingLinePrompt(
+        entries: List<BriefingSessionDigest>,
+        previousLines: Map<String, String> = emptyMap(),
+        digestMaxChars: Int = 240,
+    ): String {
+        val digestLimit = digestMaxChars.coerceAtLeast(120)
+        val sb = StringBuilder()
+        sb.append("请为下面 ").append(entries.size).append(" 个会话各写一句中文进展（每题最多 60 字）：\n\n")
+        entries.forEach { e ->
+            sb.append("sid=").append(e.sid)
+            sb.append(" 标题=").append(e.title.ifBlank { "未命名会话" }.take(40))
+            sb.append(" 状态=").append(e.stateLabel)
+            if (e.sinceLabel.isNotBlank()) sb.append(" 最近活动=").append(e.sinceLabel)
+            sb.append('\n')
+            val previous = previousLines[e.sid]?.trim()
+            if (!previous.isNullOrBlank()) sb.append("  上次进展: ").append(previous.take(120)).append('\n')
+            val digest = e.digest.replace(Regex("\\s+"), " ").trim()
+            if (digest.isNotBlank()) sb.append("  最新内容: ").append(digest.take(digestLimit)).append('\n')
+            sb.append('\n')
+        }
+        sb.append("输出格式（每会话一行，不要编号、不要小标题）：\nsid|一句话进展")
+        return sb.toString()
+    }
+
+    fun parseBriefingLineResponse(raw: String, sids: Set<String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        raw.lineSequence().forEach { line ->
+            val text = line.trim().trimStart('-', '*', ' ').replace("**", "")
+            if (text.isBlank()) return@forEach
+            val sep = text.indexOf('|')
+            if (sep <= 0) return@forEach
+            val sid = text.substring(0, sep).trim().removePrefix("sid=").trim()
+            val value = text.substring(sep + 1).trim()
+            if (sid in sids && value.isNotBlank()) out[sid] = value.take(120)
+        }
+        return out
+    }
+
+    /** 模型没回这一行时的确定性回退，保证行仍然有内容。 */
+    fun fallbackBriefingLine(entry: BriefingSessionDigest): String {
+        val flat = entry.digest.replace(Regex("\\s+"), " ").trim()
+        return if (flat.isBlank()) "" else if (flat.length > 80) flat.take(79).trimEnd() + "…" else flat
+    }
+
+    fun renderBriefingLines(
         indexed: List<Pair<Int, BriefingSessionDigest>>,
         maxChars: Int,
         withDigest: Boolean,
@@ -658,7 +784,7 @@ object TranscriptCompactor {
             return listOf(entries)
         }
 
-        val batches = ArrayList<List<BriefingSessionDigest>>(batchLimit)
+        val batches = ArrayList<List<BriefingSessionDigest>>(minOf(batchLimit, 16))
         val cur = ArrayList<BriefingSessionDigest>(sessionLimit)
         var curChars = 0
         for (i in entries.indices) {
@@ -702,60 +828,6 @@ object TranscriptCompactor {
             sb.append(block)
         }
         return sb.toString().take(charLimit).trim()
-    }
-
-    /**
-     * Incremental briefing input. When [previousFingerprints] is available only the sessions that
-     * actually changed carry a digest, unchanged sessions are listed as "keep the previous wording"
-     * and ended sessions are listed for removal — a 1.7B~2B model no longer has to re-merge every
-     * row of a 1000-char briefing from scratch.
-     */
-    fun compactForWorkstationBriefingIncremental(
-        existingBriefing: String,
-        entries: List<BriefingSessionDigest>,
-        previousFingerprints: Map<String, String> = emptyMap(),
-        maxChars: Int = 2200,
-        endedTitlesBySid: Map<String, String> = emptyMap(),
-        existingMaxChars: Int = 1000,
-    ): String {
-        val indexed = entries.mapIndexed { i, e -> (i + 1) to e }
-        val existingBlock = existingBriefing.trim().take(existingMaxChars.coerceAtLeast(300))
-        if (previousFingerprints.isEmpty()) {
-            val snapshotBudget = (maxChars - existingBlock.length - 60).coerceAtLeast(800)
-            return buildString {
-                append("## 上次工作站简报\n")
-                append(existingBlock)
-                append("\n\n## 当前最新会话快照\n")
-                append(renderBriefingLines(indexed, snapshotBudget, withDigest = true))
-            }.take(maxChars).trim()
-        }
-
-        val changed = indexed.filter { (_, e) -> previousFingerprints[e.sid] != briefingEntryFingerprint(e) }
-        val unchanged = indexed.filter { (_, e) -> previousFingerprints[e.sid] == briefingEntryFingerprint(e) }
-        val ended = previousFingerprints.keys.filter { sid -> entries.none { it.sid == sid } }.sorted()
-        val changedBudget = (maxChars - existingBlock.length - 420).coerceAtLeast(600)
-
-        return buildString {
-            append("## 上次工作站简报\n")
-            append(existingBlock)
-            if (unchanged.isNotEmpty()) {
-                append("\n\n## 未变化的会话（沿用上次描述，不要重写）\n")
-                append(renderBriefingLines(unchanged, 400, withDigest = false))
-            }
-            append("\n\n## 变化或新增的会话（只更新这些）\n")
-            append(renderBriefingLines(changed, changedBudget, withDigest = true).ifBlank { "（无）" })
-            if (ended.isNotEmpty()) {
-                append("\n\n## 已结束的会话（从简报中移除）\n")
-                ended.forEach { sid ->
-                    val endedTitle = endedTitlesBySid[sid]?.takeIf { it.isNotBlank() }
-                    if (endedTitle != null) {
-                        append("- 标题=").append(endedTitle).append('\n')
-                    } else {
-                        append("- sid=").append(sid).append('\n')
-                    }
-                }
-            }
-        }.take(maxChars).trim()
     }
 
     fun sanitizeFollowUpQuestion(raw: String, maxChars: Int = FOLLOW_UP_QUESTION_MAX_CHARS): String {
@@ -903,6 +975,14 @@ object TranscriptCompactor {
     const val SMART_TITLE_MAX_CHARS = 18
     private const val MIN_TITLE_CHARS = 4
     private const val TITLE_CLIP_FLOOR = 6
+
+    /** 简报单行改写：只回 `sid|一句话`，排版和归组全部由代码完成。 */
+    const val BRIEFING_LINE_SYSTEM_PROMPT = """你是一个工作站简报改写助手。为每个会话写一句中文进展，说清"在做什么 / 卡在哪里 / 做完了什么"。
+规则：
+- 每个会话只输出一行，格式严格为 `sid|一句话`
+- 一句话不超过 60 字，不写小标题、不写编号、不加引号
+- 只能依据给出的"最新内容"，禁止编造未提供的事实
+- 只输出这些行，不要任何前后说明"""
 
     const val TITLE_SYSTEM_PROMPT = """你是一个会话标题生成器。根据对话内容输出 1 个中文标题。
 规则：

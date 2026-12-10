@@ -390,16 +390,25 @@ fun WorkspaceFileBrowser(
             ) {
                 if (rows.isEmpty()) {
                     item(key = "empty") {
-                        Text(
-                            text = if (filtering) {
-                                "已加载的目录里没有匹配项（未展开的目录不会被搜索）"
-                            } else {
-                                "此目录为空"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (filtering) "无匹配文件" else "此目录为空",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (filtering) {
+                                Text(
+                                    text = "仅搜索已展开目录",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                )
+                            }
+                        }
                     }
                 }
                 items(items = rows, key = { it.key }) { row ->

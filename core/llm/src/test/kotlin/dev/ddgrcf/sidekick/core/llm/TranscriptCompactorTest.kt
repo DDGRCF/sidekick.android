@@ -340,63 +340,7 @@ class TranscriptCompactorTest {
         assertFalse(workDigest.contains("上轮旧回复"))
     }
 
-    @Test
-    fun compactForWorkstationBriefingIncrementalOnlyDigestsChangedSessions() {
-        val unchanged = BriefingSessionDigest("b1", "s-1", "pi", "修复分页", "工作中", "/home/r/repo", "已定位分页 bug")
-        val changed = BriefingSessionDigest("b1", "s-2", "pi", "标题跑偏", "等待审批", "/home/r/repo", "等用户确认")
-        val previous = mapOf(
-            "s-1" to TranscriptCompactor.briefingEntryFingerprint(unchanged),
-            "s-2" to "deadbeef",
-            "s-3" to "cafebabe",
-        )
-        val out = TranscriptCompactor.compactForWorkstationBriefingIncremental(
-            existingBriefing = "### 进行中\n- [S1] 修复分页",
-            entries = listOf(unchanged, changed),
-            previousFingerprints = previous,
-            maxChars = 2000,
-            endedTitlesBySid = mapOf("s-3" to "旧重构任务"),
-        )
-        assertTrue(out.contains("## 未变化的会话"))
-        assertTrue(out.contains("## 变化或新增的会话"))
-        assertTrue(out.contains("等用户确认"))
-        assertTrue(out.contains("## 已结束的会话"))
-        assertTrue(out.contains("标题=旧重构任务"))
-        assertFalse(out.contains("sid=s-3"))
-        // The unchanged row keeps its slot but carries no digest to re-merge.
-        assertFalse(out.contains("已定位分页 bug"))
-    }
 
-    @Test
-    fun briefingFingerprintsRoundTrip() {
-        val map = mapOf("s-1" to "aa", "s-2" to "bb")
-        assertEquals(map, TranscriptCompactor.decodeBriefingFingerprints(TranscriptCompactor.encodeBriefingFingerprints(map)))
-        assertEquals(emptyMap<String, String>(), TranscriptCompactor.decodeBriefingFingerprints(""))
-    }
-
-    @Test
-    fun compactForWorkstationBriefingIncrementalPreservesHistoryWithinBudget() {
-        val digests = listOf(
-            BriefingSessionDigest(
-                bridgeId = "b1",
-                sid = "s-pi-1",
-                tool = "pi",
-                title = "修复简报缓存",
-                stateLabel = "工作中",
-                cwd = "/home/r/repo",
-                digest = "正在添加增量更新和三档 GPU/CPU 开关",
-            ),
-        )
-        val out = TranscriptCompactor.compactForWorkstationBriefingIncremental(
-            existingBriefing = "### 进行中\n- [s-pi-1] 之前已完成模型接入",
-            entries = digests,
-            maxChars = 1600,
-        )
-        assertTrue(out.length <= 1600)
-        assertTrue(out.contains("上次工作站简报"))
-        assertTrue(out.contains("之前已完成模型接入"))
-        assertTrue(out.contains("当前最新会话快照"))
-        assertTrue(out.contains("s-pi-1"))
-    }
 
     @Test
     fun localContextBudgetScalesAcross2k4k8k() {
@@ -458,5 +402,89 @@ class TranscriptCompactorTest {
         assertTrue(out.contains("## 第 1/2 批工作站要点"))
         assertTrue(out.contains("## 第 2/2 批工作站要点"))
         assertTrue(out.contains("发布审批等待确认"))
+    }
+
+    @Test
+    fun briefingRowsRoundTripKeepsCursorAndLine() {
+        val rows = listOf(
+            BriefingRow("s-1", "修复分页", "工作中", "在改分页查询", 42L, 1000L),
+            BriefingRow("s-2", "部署脚本", "空闲", "", 7L, 2000L),
+        )
+        val decoded = TranscriptCompactor.decodeBriefingRows(TranscriptCompactor.encodeBriefingRows(rows))
+        assertEquals(rows, decoded)
+    }
+
+    @Test
+    fun renderBriefingRowsGroupsByUrgencyAndNeverDropsRows() {
+        val rows = listOf(
+            BriefingRow("s-1", "普通会话", "空闲", "已合并", 5L, 0L),
+            BriefingRow("s-2", "等审批", "等待审批", "等确认删除", 9L, 0L),
+            BriefingRow("s-3", "在做的", "工作中", "在跑测试", 12L, 0L),
+        )
+        val md = TranscriptCompactor.renderBriefingRows(rows)
+        assertTrue(md.indexOf("需优先处理") < md.indexOf("进行中"))
+        assertTrue(md.indexOf("进行中") < md.indexOf("近期已完成"))
+        rows.forEach { assertTrue(md.contains(it.title)) }
+        assertTrue(md.contains("等确认删除"))
+        // 空行：只写标题，不留冒号尾巴
+        assertTrue(md.lines().none { it.trim() == "- ：" })
+    }
+
+    @Test
+    fun needsBriefingRewriteUsesCursorAndState() {
+        val entry = BriefingSessionDigest("b1", "s-1", "pi", "标题", "工作中", "/r", "进展", "", 30L)
+        val previous = BriefingRow("s-1", "标题", "工作中", "旧进展", 20L, 0L)
+        assertTrue(TranscriptCompactor.needsBriefingRewrite(entry, null))
+        assertTrue(TranscriptCompactor.needsBriefingRewrite(entry, previous))
+        assertFalse(TranscriptCompactor.needsBriefingRewrite(entry.copy(lastSeq = 20L), previous))
+        assertTrue(TranscriptCompactor.needsBriefingRewrite(entry.copy(lastSeq = 20L, stateLabel = "空闲"), previous))
+    }
+
+    @Test
+    fun mergeBriefingRowsKeepsUnchangedDropsVanishedAndFollowsCurrentOrder() {
+        val previous = listOf(
+            BriefingRow("s-1", "旧标题A", "工作中", "旧进展A", 20L, 0L),
+            BriefingRow("s-2", "旧标题B", "空闲", "旧进展B", 11L, 0L),
+            BriefingRow("s-gone", "已结束", "空闲", "旧行", 3L, 0L),
+        )
+        val current = listOf(
+            BriefingSessionDigest("b1", "s-2", "pi", "新自动标题B", "空闲", "/r", "", "", 11L),
+            BriefingSessionDigest("b1", "s-1", "pi", "旧标题A", "工作中", "/r", "新内容", "", 40L),
+            BriefingSessionDigest("b1", "s-new", "pi", "新会话", "工作中", "/r", "刚开工", "", 2L),
+        )
+        val rewritten = mapOf("s-1" to BriefingRow("s-1", "旧标题A", "工作中", "新进展A", 40L, 1L))
+        val merged = TranscriptCompactor.mergeBriefingRows(current, previous, rewritten)
+        assertEquals(listOf("s-2", "s-1"), merged.map { it.sid })
+        assertEquals("新自动标题B", merged[0].title)
+        assertEquals("旧进展B", merged[0].line)
+        assertEquals("新进展A", merged[1].line)
+    }
+
+    @Test
+    fun parseBriefingLineResponseTakesKnownSidsOnly() {
+        val raw = """
+            s-1|在改分页查询
+            - s-2 | 等用户确认
+            胡说八道没有分隔符
+            s-unknown|不该出现
+        """.trimIndent()
+        val parsed = TranscriptCompactor.parseBriefingLineResponse(raw, setOf("s-1", "s-2"))
+        assertEquals(mapOf("s-1" to "在改分页查询", "s-2" to "等用户确认"), parsed)
+    }
+
+    @Test
+    fun buildBriefingLinePromptCarriesSidTitleDigestAndPreviousLine() {
+        val longDigest = "关键报错堆栈：" + "x".repeat(360) + "TAIL_MARKER"
+        val entry = BriefingSessionDigest("b1", "s-1", "pi", "修复分页", "工作中", "/r", longDigest, "", 9L)
+        val prompt = TranscriptCompactor.buildBriefingLinePrompt(
+            entries = listOf(entry),
+            previousLines = mapOf("s-1" to "上一版进展"),
+            digestMaxChars = 500,
+        )
+        assertTrue(prompt.contains("sid=s-1"))
+        assertTrue(prompt.contains("修复分页"))
+        assertTrue(prompt.contains("上一版进展"))
+        assertTrue(prompt.contains("TAIL_MARKER"))
+        assertTrue(prompt.contains("sid|一句话进展"))
     }
 }

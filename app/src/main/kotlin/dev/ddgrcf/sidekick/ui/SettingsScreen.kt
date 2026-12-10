@@ -1303,7 +1303,7 @@ private fun LocalModelSettingsPage(
                             SettingsRowDivider()
                             SettingsSwitchRow(
                                 title = "打开会话自动提炼标题",
-                                subtitle = "进入会话且积累 2 条以上消息后自动替换 UUID 为中文主题标题",
+                                subtitle = "积累 2 条以上消息后自动生成中文标题",
                                 checked = localLlmAutoTitle,
                                 onCheckedChange = { auto ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null, null)
@@ -1312,7 +1312,7 @@ private fun LocalModelSettingsPage(
                             SettingsRowDivider()
                             SettingsSwitchRow(
                                 title = "低电量暂停后台自动推理",
-                                subtitle = "电量低于 20% 且未充电时暂停后台自动标题（手动点击概要不受限）",
+                                subtitle = "未充电且电量低于 20% 时暂停自动标题",
                                 checked = localLlmPauseLowBattery,
                                 onCheckedChange = { pause ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null, null)
@@ -1343,9 +1343,9 @@ private fun LocalModelSettingsPage(
                                     }
                                 }
                                 val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
-                                    LocalBackendPreference.AUTO -> "自动：优先尝试 GPU，初始化或推理异常时自动回退 CPU 兜底"
-                                    LocalBackendPreference.GPU -> "GPU：强制使用 GPU；初始化或推理失败时直接报错，不回退 CPU"
-                                    LocalBackendPreference.CPU -> "CPU：强制仅使用 CPU 多线程推理，稳定性高但速度较 GPU 慢"
+                                    LocalBackendPreference.AUTO -> "自动：优先 GPU，异常时回退 CPU"
+                                    LocalBackendPreference.GPU -> "GPU：仅用 GPU，失败不回退"
+                                    LocalBackendPreference.CPU -> "CPU：多线程推理，稳定性高"
                                 }
                                 Text(
                                     text = backendExplain,
@@ -1378,10 +1378,10 @@ private fun LocalModelSettingsPage(
                                     }
                                 }
                                 val ctxExplain = when (normalizedCtx) {
-                                    2048 -> "2K：降低内存占用与首字延迟，适合轻量摘要"
-                                    4096 -> "4K：均衡推荐，适配全部内置模型"
-                                    8192 -> "8K：扩展简报与追问预算（若模型包或设备内存不支持，自动回退 4K）"
-                                    else -> "自动：按当前模型标称上下文运行（当前 ${selectedSpec.defaultMaxTokens} tokens）"
+                                    2048 -> "2K：低内存占用、响应更快"
+                                    4096 -> "4K：均衡推荐，适配全部模型"
+                                    8192 -> "8K：更大摘要容量，不支持时自动回退 4K"
+                                    else -> "自动：跟随模型默认（${selectedSpec.defaultMaxTokens} tokens）"
                                 }
                                 Text(
                                     text = ctxExplain,
@@ -1637,11 +1637,6 @@ private fun LocalModelSettingsPage(
             text = {
                 val usingMirror = downloadDialogUrl.contains("hf-mirror.com", ignoreCase = true)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "直接从 HuggingFace 下载 .litertlm 模型到本地存储（支持断点续传），网络受限时可一键切换 HF-Mirror 镜像：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = !usingMirror,

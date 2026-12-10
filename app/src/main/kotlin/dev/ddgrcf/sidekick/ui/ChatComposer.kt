@@ -61,8 +61,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -691,13 +692,102 @@ internal fun SessionComposer(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
             ) {
-                Text("添加到 ${ToolVisuals.label(tool)}", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("添加到 ${ToolVisuals.label(tool)}", style = MaterialTheme.typography.titleLarge)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.5.dp, extras.hairline),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "端到端加密 · ≤16 MiB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    listOf(
+                        Triple(Icons.Rounded.Image, "图片") {
+                            showMediaSheet = false
+                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        Triple(Icons.Rounded.Videocam, "视频") {
+                            showMediaSheet = false
+                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        },
+                        Triple(Icons.Rounded.AudioFile, "音频") {
+                            showMediaSheet = false
+                            audioPicker.launch("audio/*")
+                        },
+                        Triple(Icons.Rounded.ContentPaste, "剪贴板") {
+                            showMediaSheet = false
+                            val clip = clipboard.getText()?.text
+                            if (!clip.isNullOrEmpty()) updateText(text + clip)
+                        },
+                    ).forEach { (icon, label, action) ->
+                        Surface(
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                action()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, extras.hairline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 68.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 HairlineDivider()
                 MediaPickerTile(
                     icon = Icons.Rounded.FolderOpen,
-                    title = "聊天软件文件（微信 / QQ / 飞书）",
-                    subtitle = "探查近期接收的文档、压缩包与媒体文件（≤ 16 MiB）",
+                    title = "聊天软件文件",
+                    subtitle = "微信 · QQ · 飞书",
                     onClick = {
                         SidekickHaptics.tick(view)
                         showMediaSheet = false
@@ -707,57 +797,12 @@ internal fun SessionComposer(
                 HairlineDivider(Modifier.padding(start = 34.dp))
                 MediaPickerTile(
                     icon = Icons.Rounded.Description,
-                    title = "常规文件（PDF / 文档 / 代码 / 压缩包）",
-                    subtitle = "从系统文件管理器选择任意本地文件（≤ 16 MiB）",
+                    title = "本地文件",
+                    subtitle = "PDF · 文档 · 代码 · 压缩包",
                     onClick = {
                         SidekickHaptics.tick(view)
                         showMediaSheet = false
                         filePicker.launch(arrayOf("*/*"))
-                    },
-                )
-                HairlineDivider(Modifier.padding(start = 34.dp))
-                MediaPickerTile(
-                    icon = Icons.Rounded.Image,
-                    title = "图片",
-                    subtitle = "选择本地图片并端到端加密发送（≤ 16 MiB）",
-                    onClick = {
-                        SidekickHaptics.tick(view)
-                        showMediaSheet = false
-                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                )
-                HairlineDivider(Modifier.padding(start = 34.dp))
-                MediaPickerTile(
-                    icon = Icons.Rounded.Videocam,
-                    title = "视频",
-                    subtitle = "选择本地视频并端到端加密发送（≤ 16 MiB）",
-                    onClick = {
-                        SidekickHaptics.tick(view)
-                        showMediaSheet = false
-                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    },
-                )
-                HairlineDivider(Modifier.padding(start = 34.dp))
-                MediaPickerTile(
-                    icon = Icons.Rounded.AudioFile,
-                    title = "音频",
-                    subtitle = "选择本地音频并端到端加密发送（≤ 16 MiB）",
-                    onClick = {
-                        SidekickHaptics.tick(view)
-                        showMediaSheet = false
-                        audioPicker.launch("audio/*")
-                    },
-                )
-                HairlineDivider(Modifier.padding(start = 34.dp))
-                MediaPickerTile(
-                    icon = Icons.Rounded.ContentPaste,
-                    title = "粘贴剪贴板",
-                    subtitle = "插入当前系统剪贴板文本",
-                    onClick = {
-                        SidekickHaptics.tick(view)
-                        showMediaSheet = false
-                        val clip = clipboard.getText()?.text
-                        if (!clip.isNullOrEmpty()) updateText(text + clip)
                     },
                 )
             }
@@ -1324,12 +1369,31 @@ private fun SlashCommandAutocompleteSheet(
                     }
                 }
             } else if (commands.isEmpty()) {
-                Text(
-                    text = "没有匹配的命令，可点右上角「终端实时 >_」直连 CLI 菜单",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "无匹配命令",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        onClick = onToggleLivePty,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    ) {
+                        Text(
+                            text = "切换到终端 >_",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier

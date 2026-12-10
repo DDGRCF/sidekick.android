@@ -2013,7 +2013,7 @@ class AppUiTest {
         assertEquals(1, restoredCount)
 
         composeRule.onNodeWithText("Old task").performTouchInput { longClick() }
-        composeRule.onNodeWithText("从列表移除（保留电脑原文件）").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("从列表移除").assertIsDisplayed().performClick()
         assertEquals(listOf("conv-1"), deletedHistory)
     }
 

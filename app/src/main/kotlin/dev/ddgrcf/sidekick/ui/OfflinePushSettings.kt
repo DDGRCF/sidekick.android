@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,25 +14,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -108,18 +115,56 @@ internal fun OfflinePushSettingsPage(
     }
 
     val statusText = offlinePushStatusLabel(pushEnabled, pushMode, pushEndpoint)
+    var showSecurityInfo by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
     ) {
         item {
-            Text(
-                text = "锁屏或后台被系统回收后，Relay 仅通过推送通道发送脱敏事件头（审批 / 提问 / 完成 / 异常），聊天正文与提示词仍保持端到端加密。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "正文端到端加密 · 仅推脱敏事件",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = { showSecurityInfo = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "推送隐私说明",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
 
         item {
@@ -186,11 +231,29 @@ internal fun OfflinePushSettingsPage(
                         }
 
                         if (pushDistributors.isEmpty()) {
-                            Text(
-                                text = "未检测到已安装的 UnifiedPush 分发器。请安装 ntfy、Sunup 或 NextPush，或切换到右侧「ntfy 直连」模式。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "未检测到 UnifiedPush 分发器",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        selectedMode = UnifiedPushManager.MODE_NTFY
+                                    },
+                                    enabled = !pushBusy,
+                                    shape = SettingsTokens.ControlShape,
+                                    contentPadding = SettingsTokens.TextButtonContentPadding,
+                                ) {
+                                    Text("切到 ntfy 直连", maxLines = 1, softWrap = false)
+                                }
+                            }
                         } else {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 pushDistributors.forEachIndexed { idx, dist ->
@@ -404,5 +467,22 @@ internal fun OfflinePushSettingsPage(
                 }
             }
         }
+    }
+
+    if (showSecurityInfo) {
+        AlertDialog(
+            onDismissRequest = { showSecurityInfo = false },
+            title = { Text("离线推送隐私保护") },
+            text = {
+                Text(
+                    "锁屏或后台断连后，Relay 仅通过推送通道发送脱敏事件类型（审批 / 提问 / 完成 / 异常），提示词与聊天正文仍保持端到端加密，不经由推送通道传输。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showSecurityInfo = false }) {
+                    Text("知道了")
+                }
+            },
+        )
     }
 }

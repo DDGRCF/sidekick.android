@@ -497,6 +497,7 @@ internal fun SwipeRevealActionRow(
 internal fun SheetActionRow(
     icon: ImageVector,
     label: String,
+    subtitle: String? = null,
     destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -521,7 +522,16 @@ internal fun SheetActionRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Text(text = label, style = MaterialTheme.typography.bodyLarge, color = tint)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = label, style = MaterialTheme.typography.bodyLarge, color = tint)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

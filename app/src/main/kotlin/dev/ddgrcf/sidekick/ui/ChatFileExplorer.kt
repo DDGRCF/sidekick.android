@@ -513,15 +513,14 @@ fun ChatAppFileExplorerSheet(
                         modifier = Modifier.size(32.dp),
                     )
                     Text(
-                        text = "未发现符合条件的文件（仅显示 ≤ 16 MiB）",
+                        text = "未找到符合条件的文件",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "微信 / QQ / 飞书收到的文件通常在 Download 等共享目录，会自动列出。若找不到，可按目录授权访问（仅授权你选择的那个目录，不涉及全盘文件）。",
+                        text = "支持 ≤ 16 MiB 的文档与媒体，可按目录授权",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(

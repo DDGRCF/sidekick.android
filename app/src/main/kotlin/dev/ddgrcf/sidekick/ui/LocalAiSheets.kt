@@ -622,17 +622,22 @@ fun WorkstationBriefingSheet(
                     val counts = buildList {
                         if (state.approvalCount > 0) add("${state.approvalCount} 待审批")
                         if (state.inputCount > 0) add("${state.inputCount} 待回答")
+                        if (state.errorCount > 0) add("${state.errorCount} 异常")
                         if (state.workingCount > 0) add("${state.workingCount} 工作中")
                         if (state.idleCount > 0) add("${state.idleCount} 空闲")
                         if (state.backendUsed.isNotBlank()) add(state.backendUsed.uppercase())
                         if (state.contextMaxTokens > 0) add("${state.contextMaxTokens / 1024}K")
                         if (state.speedCharsPerSec > 0f) add("${state.speedCharsPerSec.toInt()} 字/s")
+                        if (state.cachedUsed && !state.streaming && !state.hasPendingUpdates) {
+                            val timeLabel = formatAiTime(state.cachedUpdatedMs)
+                            if (timeLabel.isNotBlank()) add("更新于 $timeLabel")
+                        }
                     }.joinToString(" · ")
                     if (counts.isNotBlank()) {
                         Text(
                             text = counts,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = if (state.approvalCount + state.inputCount > 0) {
+                            color = if (state.approvalCount + state.inputCount + state.errorCount > 0) {
                                 extras.onWarningContainer
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -674,7 +679,7 @@ fun WorkstationBriefingSheet(
                                     state.progressNote.isNotBlank() -> state.progressNote
                                     state.loadingModel -> "正在加载端侧模型并汇总 ${state.sessionCount} 个会话…"
                                     state.updatingIncremental -> "正在基于历史简报增量更新…"
-                                    else -> "模型已就绪，正在读取工作站上下文等待首字…"
+                                    else -> "正在提炼工作站会话进展…"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -683,7 +688,7 @@ fun WorkstationBriefingSheet(
                     }
                 }
 
-                if (state.cachedUsed && !state.streaming) {
+                if (state.cachedUsed && !state.streaming && state.hasPendingUpdates) {
                     val timeLabel = formatAiTime(state.cachedUpdatedMs)
                     val timeSuffix = if (timeLabel.isNotBlank()) "（$timeLabel）" else ""
                     item {
@@ -697,19 +702,13 @@ fun WorkstationBriefingSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = if (state.hasPendingUpdates) {
-                                        "已载入历史简报$timeSuffix · 检测到工作站变动"
-                                    } else {
-                                        "已载入历史简报$timeSuffix · 暂无新变动"
-                                    },
+                                    text = "已载入历史简报$timeSuffix · 检测到工作站变动",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (state.hasPendingUpdates) {
-                                    TextButton(onClick = incHandler) {
-                                        Text("增量更新")
-                                    }
+                                TextButton(onClick = incHandler) {
+                                    Text("增量更新")
                                 }
                             }
                         }
@@ -776,9 +775,6 @@ fun WorkstationBriefingSheet(
                                         ToolIcon(tool = sess.tool, size = 14.dp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            // The briefing text still numbers its rows so the
-                                            // model can cite "[n]"; the jump buttons stay clean
-                                            // and keep the same order.
                                             text = label,
                                             style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1,
@@ -1053,7 +1049,7 @@ private fun MissingLocalModelGuideCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             Text(
-                text = "支持在手机离线运行 ${LocalModelCatalog.specs.joinToString("、") { it.displayName }}，请前往设置直接从 HuggingFace（或 HF-Mirror 镜像）断点续传下载。",
+                text = "支持离线运行 ${LocalModelCatalog.specs.joinToString("、") { it.displayName }}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -904,8 +905,9 @@ fun BridgeContent(
                     },
                 )
                 SheetActionRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = "从列表移除（保留电脑原文件）",
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = "从列表移除",
+                    subtitle = "保留电脑原文件",
                     destructive = true,
                     onClick = {
                         sheetHistory = null

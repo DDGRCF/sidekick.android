@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -1087,6 +1088,7 @@ internal fun HandoverBottomSheet(
     var selectedTargetSid by remember { mutableStateOf<String?>(null) }
     var note by rememberSaveable { mutableStateOf("") }
     var includeContext by rememberSaveable { mutableStateOf(false) }
+    val extras = SidekickThemeExtras.colors
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1103,19 +1105,12 @@ internal fun HandoverBottomSheet(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("移交给同机其他 Agent", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "选好目标后，下面会写明「交给谁」；确认后手机直接切进目标会话。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text("移交给同机其他 Agent", style = MaterialTheme.typography.titleLarge)
 
-            // 来源卡片：把「正在移交什么」写清楚 —— 标题、简介、工作区、Session ID。
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.5.dp, extras.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -1124,7 +1119,7 @@ internal fun HandoverBottomSheet(
                 ) {
                     Text(
                         text = "来源会话",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(
@@ -1153,20 +1148,22 @@ internal fun HandoverBottomSheet(
                         }
                     }
                     val snippet = handoverSummarySnippet(sourceSummary)
-                    Text(
-                        text = if (snippet.isNotBlank()) "简介：$snippet" else "暂无会话简介（可在会话菜单里生成）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (snippet.isNotBlank()) {
+                        Text(
+                            text = snippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
             if (selectableTools.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "目标 Agent（新建同目录会话）",
+                        text = "新建同目录会话",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1181,7 +1178,7 @@ internal fun HandoverBottomSheet(
                                     selectedTargetSid = null
                                     selectedTool = t.name
                                 },
-                                label = { Text("＋ 新建 ${ToolVisuals.label(t.name)}") },
+                                label = { Text(ToolVisuals.label(t.name)) },
                                 leadingIcon = { ToolIcon(tool = t.name, size = 18.dp, contentDescription = null) },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             )
@@ -1193,7 +1190,7 @@ internal fun HandoverBottomSheet(
             if (otherSessions.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "或注入到同机运行中会话",
+                        text = "注入运行中会话",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1241,22 +1238,41 @@ internal fun HandoverBottomSheet(
                 }
             }
 
-            // 目标卡片：实时写明「交给谁」—— 新建同目录会话，还是注入某个运行中会话。
             val targetSession = otherSessions.firstOrNull { it.sid == selectedTargetSid }
             if (selectedTool.isNotBlank()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "将移交给",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1279,15 +1295,11 @@ internal fun HandoverBottomSheet(
                                 Text(
                                     text = if (targetSession != null) {
                                         listOfNotNull(
-                                            "注入到运行中会话",
                                             targetSession.sid.take(8),
                                             targetSession.cwd.takeIf { it.isNotBlank() },
                                         ).joinToString(" · ")
                                     } else {
-                                        listOfNotNull(
-                                            "在来源会话同一工作区新建",
-                                            sourceCwd.takeIf { it.isNotBlank() },
-                                        ).joinToString(" · ")
+                                        sourceCwd.ifBlank { "同一工作区" }
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1296,12 +1308,17 @@ internal fun HandoverBottomSheet(
                                 )
                             }
                         }
-                        Text(
-                            text = "自动附带：来源 Agent、Session ID、工作区" +
-                                if (includeContext) "、最近对话 / 终端上下文" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            HandoverContextChip("来源 Agent")
+                            HandoverContextChip("SID")
+                            HandoverContextChip("工作区")
+                            if (includeContext) {
+                                HandoverContextChip("+ 最近对话上下文", highlighted = true)
+                            }
+                        }
                     }
                 }
             }
@@ -1328,7 +1345,7 @@ internal fun HandoverBottomSheet(
                 onValueChange = { note = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("移交内容与指令") },
-                placeholder = { Text("说明当前已完成工作、关键约束、待办事项或需要继续处理的文件…") },
+                placeholder = { Text("当前进展、待办或需关注的文件…") },
                 minLines = 2,
                 maxLines = 5,
             )
@@ -1345,9 +1362,9 @@ internal fun HandoverBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("附带最近对话 / 终端上下文（可选）", style = MaterialTheme.typography.bodyMedium)
+                    Text("附带最近对话上下文", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "默认关闭；开启后会额外提取最近对话或终端输出一并发送",
+                        text = "同步发送近期对话或终端输出",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1392,6 +1409,32 @@ internal fun HandoverBottomSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HandoverContextChip(
+    label: String,
+    highlighted: Boolean = false,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 
