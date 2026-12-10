@@ -429,6 +429,8 @@ class LocalLlmEngine(
         val callbackFinished = CompletableDeferred<Unit>()
         val callbackError = AtomicReference<Throwable?>(null)
         val cancelled = AtomicBoolean(false)
+        var stoppedByLoop = false
+        val maxChars = maxOutputTokens?.let { (it * 6).coerceAtLeast(1600) } ?: 6000
 
         try {
             conv.sendMessageAsync(
@@ -476,10 +478,27 @@ class LocalLlmEngine(
                         firstChunkMs = System.currentTimeMillis()
                     }
                     sb.append(piece)
-                    onDelta(sb.toString())
+                    val accumulated = sb.toString()
+                    val loop = GenerationLoopDetector.inspect(accumulated, maxChars = maxChars)
+                    if (loop != null) {
+                        android.util.Log.w(
+                            "SidekickLlm",
+                            "generation loop detected (${loop.reason}); stopping early at ${accumulated.length} chars",
+                        )
+                        sb.clear()
+                        sb.append(loop.cleanText)
+                        onDelta(loop.cleanText)
+                        stoppedByLoop = true
+                        cancelled.set(true)
+                        runCatching { conv.cancelProcess() }
+                        break
+                    }
+                    onDelta(accumulated)
                 }
             }
-            callbackError.get()?.let { throw it }
+            if (!stoppedByLoop) {
+                callbackError.get()?.let { throw it }
+            }
         } catch (c: CancellationException) {
             cancelled.set(true)
             runCatching { conv.cancelProcess() }
