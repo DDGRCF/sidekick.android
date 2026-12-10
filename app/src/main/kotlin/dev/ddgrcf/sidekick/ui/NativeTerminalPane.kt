@@ -1,15 +1,25 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,8 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
@@ -52,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +71,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -70,13 +86,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.vm.NativeTerminalState
 import dev.ddgrcf.sidekick.vm.PtyOutputChunk
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import org.connectbot.terminal.ModifierManager
+import org.connectbot.terminal.SelectionController
 import org.connectbot.terminal.Terminal
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 internal val TerminalCanvasBg = Color(0xFF0D1117)
 internal val TerminalCanvasFg = Color(0xFFE6EDF3)
@@ -126,6 +146,7 @@ private class TerminalStickyModifiers : ModifierManager {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NativeTerminalPane(
     sessionId: String,
@@ -173,8 +194,22 @@ internal fun NativeTerminalPane(
 
     val modifiers = remember(sessionId) { TerminalStickyModifiers() }
     val focusRequester = remember(sessionId) { FocusRequester() }
+    val density = LocalDensity.current
     var showSoftKeyboard by remember(sessionId) { mutableStateOf(false) }
+    var userRequestedKeyboard by remember(sessionId) { mutableStateOf(false) }
+    var selectionController by remember(sessionId) { mutableStateOf<SelectionController?>(null) }
     var measuredPhoneCols by remember(sessionId) { mutableIntStateOf(60) }
+
+    // Clear any stale IME state left over from the chat composer on first entry into Terminal.
+    LaunchedEffect(sessionId) {
+        if (!userRequestedKeyboard) {
+            (context as? Activity)?.window?.let { win ->
+                WindowCompat.getInsetsController(win, view).hide(WindowInsetsCompat.Type.ime())
+            }
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+    }
     var measuredPhoneRows by remember(sessionId) { mutableIntStateOf(28) }
     var hasMeasuredPhoneSize by remember(sessionId) { mutableStateOf(false) }
     val suppressEmulatorResize = remember(sessionId) { AtomicBoolean(false) }
@@ -193,6 +228,9 @@ internal fun NativeTerminalPane(
 
     val latestSendPtyBytes by rememberUpdatedState(onSendPtyBytes)
     val latestCopyToast by rememberUpdatedState(onCopyToast)
+    val latestOnResizePty by rememberUpdatedState(onResizePty)
+    val latestUseDesktopFixedSize by rememberUpdatedState(useDesktopFixedSize)
+    val latestForceFitPhone by rememberUpdatedState(terminalState.forceFitPhone)
 
     // Create libvterm emulator safely; falls back gracefully on host JVM (Robolectric) without ARM64 JNI.
     val emulator: TerminalEmulator? = remember(sessionId) {
@@ -254,16 +292,32 @@ internal fun NativeTerminalPane(
             if (chunk.reset) {
                 suppressEmulatorResize.set(true)
                 try {
-                    if (chunk.cols >= 20 && chunk.rows >= 8) {
+                    if (latestUseDesktopFixedSize && chunk.cols >= 20 && chunk.rows >= 8) {
                         val curDims = emu.dimensions
                         if (curDims.rows != chunk.rows || curDims.columns != chunk.cols) {
                             runCatching { emu.resize(chunk.rows, chunk.cols) }
+                        }
+                    } else if (hasMeasuredPhoneSize && measuredPhoneCols >= 20 && measuredPhoneRows >= 8) {
+                        val curDims = emu.dimensions
+                        if (curDims.rows != measuredPhoneRows || curDims.columns != measuredPhoneCols) {
+                            runCatching { emu.resize(measuredPhoneRows, measuredPhoneCols) }
                         }
                     }
                     emu.clearScreen()
                     emu.writeInput(chunk.data, 0, chunk.data.size)
                 } finally {
                     suppressEmulatorResize.set(false)
+                }
+                // If the initial server snapshot arrived at fallback 80x24 while phone dimensions
+                // are already known, immediately push the phone dimensions so tmux fills the screen.
+                if (
+                    !latestUseDesktopFixedSize &&
+                    hasMeasuredPhoneSize &&
+                    measuredPhoneCols >= 20 &&
+                    measuredPhoneRows >= 8 &&
+                    (chunk.cols != measuredPhoneCols || chunk.rows != measuredPhoneRows)
+                ) {
+                    latestOnResizePty(measuredPhoneCols, measuredPhoneRows, latestForceFitPhone)
                 }
             } else {
                 emu.writeInput(chunk.data, 0, chunk.data.size)
@@ -289,21 +343,20 @@ internal fun NativeTerminalPane(
         }
     }
 
-    // The keyboard belongs to termlib's own ImeInputView, which asks for it on tap and
-    // restores it on window focus. Reserving IME space unconditionally made the pane jump
-    // to keyboard height on entry even when no keyboard was showing, so the inset is only
-    // applied while the soft keyboard is actually requested. `ime` already covers the
-    // navigation bar, hence the union instead of stacking both paddings.
-    val bottomInset = if (showSoftKeyboard) {
-        Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+    // Guard IME padding behind both explicit keyboard state AND live system IME visibility:
+    // on first switch from chat, stale WindowInsets.ime can linger even with no visible keyboard,
+    // which previously shoved the extra-keys bar up over a blank dark gap.
+    val imeVisible = WindowInsets.isImeVisible
+    val activeBottomInsets = if (showSoftKeyboard && imeVisible) {
+        WindowInsets.ime.union(WindowInsets.navigationBars)
     } else {
-        Modifier.navigationBarsPadding()
+        WindowInsets.navigationBars
     }
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(TerminalCanvasBg)
-            .then(bottomInset)
+            .windowInsetsPadding(activeBottomInsets)
             .testTag("native_terminal_pane"),
     ) {
         TerminalStatusStrip(
@@ -333,12 +386,99 @@ internal fun NativeTerminalPane(
             },
         )
 
+        val scrollStepPx = with(density) { 18.dp.toPx() }
+        val scrollScope = rememberCoroutineScope()
+        var flingJob by remember(sessionId) { mutableStateOf<Job?>(null) }
+        DisposableEffect(sessionId) {
+            onDispose { flingJob?.cancel() }
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(TerminalCanvasBg)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .pointerInput(emulator, scrollStepPx) {
+                    if (emulator == null) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // Touching the terminal stops any in-flight momentum scroll immediately.
+                        flingJob?.cancel()
+                        flingJob = null
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        var totalX = 0f
+                        var totalY = 0f
+                        var accumY = 0f
+                        var verticalScrollActive = false
+                        var multiTouch = false
+                        val touchSlop = viewConfiguration.touchSlop
+
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            if (event.changes.size > 1) {
+                                multiTouch = true
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            if (multiTouch) continue
+                            if (selectionController?.isSelectionActive == true) continue
+
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val delta = change.positionChange()
+                            totalX += delta.x
+                            totalY += delta.y
+                            if (!verticalScrollActive) {
+                                if (abs(totalY) > touchSlop && abs(totalY) > abs(totalX) * 1.25f) {
+                                    verticalScrollActive = true
+                                    accumY = totalY
+                                }
+                            } else {
+                                accumY += delta.y
+                            }
+
+                            if (verticalScrollActive && abs(accumY) >= scrollStepPx) {
+                                val steps = (abs(accumY) / scrollStepPx).toInt().coerceAtMost(6)
+                                if (steps > 0) {
+                                    // Natural touch scroll: drag down -> scroll up (wheel up 64); drag up -> scroll down (wheel down 65).
+                                    val wheelUp = accumY > 0f
+                                    accumY -= if (wheelUp) steps * scrollStepPx else -steps * scrollStepPx
+                                    latestSendPtyBytes(buildSgrWheelSequence(wheelUp = wheelUp, steps = steps))
+                                }
+                            }
+                        }
+
+                        // Launch smooth physics-based momentum decay after finger release.
+                        if (verticalScrollActive && !multiTouch && selectionController?.isSelectionActive != true) {
+                            val initialVelocityY = velocityTracker.calculateVelocity().y.coerceIn(-9000f, 9000f)
+                            if (abs(initialVelocityY) > 140f) {
+                                val carry = accumY
+                                flingJob = scrollScope.launch {
+                                    var prev = 0f
+                                    var flingAccum = carry
+                                    AnimationState(
+                                        initialValue = 0f,
+                                        initialVelocity = initialVelocityY,
+                                    ).animateDecay(
+                                        exponentialDecay(frictionMultiplier = 1.55f),
+                                    ) {
+                                        val stepDelta = value - prev
+                                        prev = value
+                                        flingAccum += stepDelta
+                                        if (abs(flingAccum) >= scrollStepPx) {
+                                            val steps = (abs(flingAccum) / scrollStepPx).toInt().coerceAtMost(4)
+                                            if (steps > 0) {
+                                                val wheelUp = flingAccum > 0f
+                                                flingAccum -= if (wheelUp) steps * scrollStepPx else -steps * scrollStepPx
+                                                latestSendPtyBytes(buildSgrWheelSequence(wheelUp = wheelUp, steps = steps))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
         ) {
             if (emulator != null) {
                 key(fontSizeApplyGen) {
@@ -358,13 +498,23 @@ internal fun NativeTerminalPane(
                         focusRequester = focusRequester,
                         forcedSize = forcedSize,
                         modifierManager = modifiers,
+                        onSelectionControllerAvailable = { controller ->
+                            selectionController = controller
+                        },
                         onTerminalTap = {
+                            userRequestedKeyboard = true
                             if (!showSoftKeyboard) {
                                 showSoftKeyboard = true
                             }
+                            runCatching { focusRequester.requestFocus() }
                         },
                         onImeVisibilityChanged = { visible ->
-                            showSoftKeyboard = visible
+                            if (!visible) {
+                                showSoftKeyboard = false
+                                userRequestedKeyboard = false
+                            } else if (userRequestedKeyboard) {
+                                showSoftKeyboard = true
+                            }
                         },
                         onHyperlinkClick = { url ->
                             runCatching { uriHandler.openUri(url) }
@@ -455,7 +605,18 @@ internal fun NativeTerminalPane(
             },
             onToggleKeyboard = {
                 SidekickHaptics.tick(view)
-                showSoftKeyboard = !showSoftKeyboard
+                val next = !showSoftKeyboard
+                userRequestedKeyboard = next
+                showSoftKeyboard = next
+                if (next) {
+                    runCatching { focusRequester.requestFocus() }
+                } else {
+                    (context as? Activity)?.window?.let { win ->
+                        WindowCompat.getInsetsController(win, view).hide(WindowInsetsCompat.Type.ime())
+                    }
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+                }
             },
         )
     }
@@ -778,4 +939,14 @@ private fun TerminalKeyIconCap(
             )
         }
     }
+}
+
+/**
+ * Encodes SGR 1006 mouse wheel escape sequences so full-screen tmux/TUI sessions
+ * scroll smoothly on touch drag even when libvterm's local scrollback is empty.
+ */
+internal fun buildSgrWheelSequence(wheelUp: Boolean, steps: Int = 1): ByteArray {
+    val count = steps.coerceIn(1, 12)
+    val unit = if (wheelUp) "\u001B[<64;10;5M" else "\u001B[<65;10;5M"
+    return unit.repeat(count).toByteArray(Charsets.US_ASCII)
 }

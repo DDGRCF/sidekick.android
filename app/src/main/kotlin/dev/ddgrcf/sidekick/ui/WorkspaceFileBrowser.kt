@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.graphics.BitmapFactory
+import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -26,6 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -34,9 +37,15 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image as ImageIcon
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -129,16 +138,34 @@ private fun syntaxLanguageFor(relPath: String): SyntaxLanguage? {
     }
 }
 
-private fun workspaceFileIcon(name: String, isDir: Boolean): ImageVector {
+internal fun humanSize(bytes: Long): String = when {
+    bytes <= 0L -> "0 B"
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+    bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+/** Per-extension icon so an APK never looks like a plain text file. */
+internal fun iconForFilename(name: String): ImageVector {
     val ext = name.substringAfterLast('.', "").lowercase()
     return when {
-        isDir -> Icons.Rounded.Folder
-        isImageRelPath(name) -> Icons.Rounded.ImageIcon
+        ext == "apk" -> Icons.Rounded.Android
+        ext == "pdf" -> Icons.Rounded.PictureAsPdf
+        ext in setOf("zip", "tar", "gz", "7z", "rar") -> Icons.Rounded.FolderZip
+        ext in setOf("html", "htm", "svg", "xml") -> Icons.Rounded.Language
+        ext in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "md", "txt", "csv") -> Icons.Rounded.Article
         ext in videoExtensions -> Icons.Rounded.Videocam
         ext in audioExtensions -> Icons.Rounded.AudioFile
+        isImageRelPath(name) -> Icons.Rounded.ImageIcon
         syntaxLanguageFor(name) != null -> Icons.Rounded.Code
         else -> Icons.Rounded.Description
     }
+}
+
+private fun workspaceFileIcon(name: String, isDir: Boolean): ImageVector {
+    if (isDir) return Icons.Rounded.Folder
+    return iconForFilename(name)
 }
 
 private fun decodeUtf8(data: ByteArray): String {
@@ -580,8 +607,10 @@ fun WorkspaceFileViewerDialog(
     onClose: () -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    onDownloadFull: (String) -> Unit = {},
 ) {
     if (!state.visible) return
+    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -592,6 +621,131 @@ fun WorkspaceFileViewerDialog(
     }
     val isImage = isImageRelPath(state.relPath)
     val showText = !isImage && !state.isBinary
+    val fileName = remember(state.relPath) { state.relPath.substringAfterLast('/').ifBlank { "file" } }
+    val htmlFileExt = remember(state.relPath) { state.relPath.substringAfterLast('.', "").lowercase() }
+    val canPreviewHtmlFile = showText && state.data.isNotEmpty() && htmlFileExt in setOf("html", "htm", "svg")
+    var showHtmlPreview by remember(state.relPath) { mutableStateOf(false) }
+    var autoActionFired by remember(state.relPath) { mutableStateOf(false) }
+    // A file opened from a chat link with a web extension goes straight to the rendered preview:
+    // showing the source viewer first made the code flash on screen for a frame before the
+    // preview replaced it.
+    val webFileExt = htmlFileExt in setOf("html", "htm", "svg")
+    val directPreview = state.openedFromLink && webFileExt
+
+    if (directPreview) {
+        if (canPreviewHtmlFile) {
+            val htmlSource = remember(state.data) { decodeUtf8(state.data) }
+            HtmlPreviewDialog(
+                lang = htmlFileExt,
+                code = htmlSource,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(htmlSource))
+                    copied = true
+                },
+                onDismiss = onClose,
+            )
+        } else {
+            Dialog(
+                onDismissRequest = onClose,
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.surface,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        if (state.error != null) {
+                            Text(
+                                text = state.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    fun saveAndOpenLocally() {
+        if (state.data.isEmpty()) return
+        runCatching {
+            val dir = File(context.cacheDir, "workspace_downloads").apply { mkdirs() }
+            val safeName = fileName.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
+            val outFile = File(dir, safeName)
+            outFile.writeBytes(state.data)
+            val err = openOrInstallMediaFile(context, outFile, "", fileName)
+            if (err != null) {
+                toastShort(context, err)
+            }
+        }.onFailure { err ->
+            toastShort(context, "保存或打开失败：${err.message.orEmpty()}")
+        }
+    }
+
+    var confirmOpen by remember(state.relPath) { mutableStateOf(false) }
+
+    // Only auto-act when the viewer was opened by tapping a link in chat. Opening a file from the
+    // workspace panel must stay a plain source viewer. Binary files are NOT auto-opened: the file
+    // page already carries its own 下载 button, so a second confirmation popup is noise.
+    LaunchedEffect(
+        state.openedFromLink,
+        state.relPath,
+        state.loading,
+        state.data.size,
+        state.isBinary,
+        canPreviewHtmlFile,
+    ) {
+        if (!state.openedFromLink || autoActionFired || state.loading || state.data.isEmpty()) {
+            return@LaunchedEffect
+        }
+        autoActionFired = true
+        if (canPreviewHtmlFile) {
+            showHtmlPreview = true
+        }
+    }
+
+    if (confirmOpen) {
+        val isApk = fileName.endsWith(".apk", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { confirmOpen = false },
+            icon = {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Icon(iconForFilename(fileName), contentDescription = null)
+                }
+            },
+            title = { Text(fileName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Text(
+                    if (isApk) {
+                        "下载到手机并安装？大小 ${humanSize(state.totalSize)}"
+                    } else {
+                        "下载到手机并用系统应用打开？大小 ${humanSize(state.totalSize)}"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmOpen = false
+                        runCatching { onDownloadFull(state.relPath) }
+                        if (state.openedFromLink) onClose()
+                    },
+                ) { Text(if (isApk) "下载并安装" else "下载并打开") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOpen = false }) { Text("取消") }
+            },
+        )
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -626,6 +780,29 @@ fun WorkspaceFileViewerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (canPreviewHtmlFile) {
+                        IconButton(
+                            onClick = { showHtmlPreview = true },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = "预览网页",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (state.data.isNotEmpty() && !state.loading) {
+                        IconButton(
+                            onClick = { saveAndOpenLocally() },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = "下载并用系统打开",
+                            )
+                        }
+                    }
                     if (showText && state.data.isNotEmpty()) {
                         IconButton(
                             onClick = {
@@ -664,7 +841,9 @@ fun WorkspaceFileViewerDialog(
                         )
 
                         state.isBinary -> WorkspaceBinaryNotice(
+                            fileName = fileName,
                             totalSize = state.totalSize,
+                            onDownloadFull = { onDownloadFull(state.relPath) },
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -686,7 +865,7 @@ fun WorkspaceFileViewerDialog(
                 }
                 if (state.truncated) {
                     Text(
-                        text = "文件超过 2 MiB，仅显示前 2 MiB",
+                        text = "文件超过 2 MiB，预览只显示前 2 MiB；可点右上角下载完整文件",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -712,6 +891,23 @@ fun WorkspaceFileViewerDialog(
                 }
             }
         }
+    }
+    if (showHtmlPreview && canPreviewHtmlFile) {
+        val htmlSource = remember(state.data) { decodeUtf8(state.data) }
+        HtmlPreviewDialog(
+            lang = htmlFileExt,
+            code = htmlSource,
+            onCopy = {
+                clipboard.setText(AnnotatedString(htmlSource))
+                copied = true
+            },
+            onDismiss = {
+                showHtmlPreview = false
+                // Came from a chat link: closing the preview returns to the conversation
+                // instead of dropping the user into a source-code view they never asked for.
+                if (state.openedFromLink) onClose()
+            },
+        )
     }
 }
 
@@ -784,20 +980,27 @@ private fun WorkspaceImageContent(data: ByteArray, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun WorkspaceBinaryNotice(totalSize: Long, modifier: Modifier = Modifier) {
+private fun WorkspaceBinaryNotice(
+    fileName: String,
+    totalSize: Long,
+    onDownloadFull: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Description,
+            imageVector = iconForFilename(fileName),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(32.dp),
         )
         Text(
-            text = "无法预览二进制文件",
+            text = if (fileName.endsWith(".apk", ignoreCase = true)) "Android 安装包" else "无法预览二进制文件",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -807,5 +1010,11 @@ private fun WorkspaceBinaryNotice(totalSize: Long, modifier: Modifier = Modifier
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(4.dp))
+        Button(
+            onClick = onDownloadFull,
+            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+        ) {
+            Text(if (fileName.endsWith(".apk", ignoreCase = true)) "下载并安装" else "下载并打开")
+        }
     }
 }

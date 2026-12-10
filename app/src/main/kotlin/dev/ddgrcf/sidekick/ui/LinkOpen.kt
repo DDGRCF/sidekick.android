@@ -89,7 +89,16 @@ internal class MarkdownLinkHandler(
     private fun openWorkspaceFile(context: Context, url: String) {
         val rel = workspaceRelativeLinkPath(url, workspaceCwd)
         when {
-            rel == null -> toastShort(context, "该路径不在会话工作区内，手机无法打开")
+            rel == null -> {
+                // Absolute link outside the session root: the bridge still accepts it when the
+                // path lives in another configured workspace, so hand the absolute path over.
+                val absPath = fileLinkPath(url)
+                when {
+                    onOpenWorkspaceFile == null -> toastShort(context, "无法在手机打开该文件")
+                    absPath.isBlank() -> toastShort(context, "该路径不在会话工作区内，手机无法打开")
+                    else -> onOpenWorkspaceFile(absPath)
+                }
+            }
             rel.isEmpty() -> toastShort(context, "这是工作区目录，请用文件面板浏览")
             onOpenWorkspaceFile == null -> toastShort(context, "无法在手机打开该文件")
             else -> onOpenWorkspaceFile(rel)

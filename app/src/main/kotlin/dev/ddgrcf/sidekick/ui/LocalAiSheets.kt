@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -36,12 +37,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
@@ -58,10 +60,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -922,44 +925,84 @@ private fun FollowUpInputBar(
             )
         }
     }
-    Row(
+    val canSend = queryText.isNotBlank() && !anyBusy
+    fun submitQuery() {
+        val q = queryText.trim()
+        if (q.isNotEmpty() && !anyBusy) {
+            SidekickHaptics.click(view)
+            queryText = ""
+            onAskFollowUp(q)
+        }
+    }
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
     ) {
-        OutlinedTextField(
-            value = queryText,
-            onValueChange = { queryText = it },
-            placeholder = { Text("追问细节（如：哪个会话报错 / 改了哪些文件）", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(
-                onSend = {
-                    val q = queryText.trim()
-                    if (q.isNotEmpty() && !anyBusy) {
-                        queryText = ""
-                        onAskFollowUp(q)
-                    }
-                },
-            ),
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(
-            onClick = {
-                val q = queryText.trim()
-                if (q.isNotEmpty() && !anyBusy) {
-                    SidekickHaptics.click(view)
-                    queryText = ""
-                    onAskFollowUp(q)
-                }
-            },
-            enabled = queryText.isNotBlank() && !anyBusy,
-            modifier = Modifier.size(48.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 10.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送追问")
+            TextField(
+                value = queryText,
+                onValueChange = { queryText = it },
+                placeholder = {
+                    Text(
+                        text = "追问细节（如：哪个会话报错 / 改了哪些文件）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                singleLine = false,
+                maxLines = 3,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitQuery() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 46.dp, max = 92.dp),
+            )
+            Surface(
+                onClick = { submitQuery() },
+                enabled = canSend,
+                shape = CircleShape,
+                color = if (canSend) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                modifier = Modifier
+                    .padding(bottom = 10.dp)
+                    .size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = "发送追问",
+                        tint = if (canSend) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick.ui
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
@@ -94,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -667,6 +670,9 @@ internal fun ChatView(
     }
 
     var highlightedMediaId by remember { mutableStateOf<String?>(null) }
+    var highlightedTurnKey by remember { mutableStateOf<String?>(null) }
+    var jumpToQuotedTurnSeq by remember { mutableIntStateOf(0) }
+    var jumpToQuotedTurnRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
     LaunchedEffect(jumpToAttachmentRequest) {
         val req = jumpToAttachmentRequest ?: return@LaunchedEffect
@@ -683,6 +689,24 @@ internal fun ChatView(
             if (highlightedMediaId == mediaId) {
                 highlightedMediaId = null
             }
+        }
+    }
+
+    LaunchedEffect(jumpToQuotedTurnRequest) {
+        val (_, targetKey) = jumpToQuotedTurnRequest ?: return@LaunchedEffect
+        val targetIndex = chatItems.indexOfFirst { it.key == targetKey }
+        if (targetIndex < 0) return@LaunchedEffect
+        followBottom = false
+        programmaticScrolling = true
+        try {
+            listState.animateScrollToItem(targetIndex)
+        } finally {
+            programmaticScrolling = false
+        }
+        highlightedTurnKey = targetKey
+        delay(1_400L)
+        if (highlightedTurnKey == targetKey) {
+            highlightedTurnKey = null
         }
     }
 
@@ -724,73 +748,107 @@ internal fun ChatView(
                     chatItems,
                     key = { _, item -> item.key },
                     contentType = { _, item -> item.contentType },
-                ) { _, item ->
-                    when (item) {
-                        is ChatItem.Turn -> {
-                            val turn = item.turn
-                            val isLastTurn = turn === turns.lastOrNull()
-                            when (turn) {
-                                is ChatTurn.User -> UserPromptTurn(
-                                    parts = turn.textParts + turn.mediaParts,
+                ) { itemIndex, item ->
+                    val isTurnHighlighted = highlightedTurnKey != null && highlightedTurnKey == item.key
+                    val highlightColor by animateColorAsState(
+                        targetValue = if (isTurnHighlighted) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        label = "quotedTurnHighlight",
+                    )
+                    val jumpToQuote: (ParsedQuotedPrompt) -> Boolean = { quote ->
+                        val sourceIndex = findQuotedSourceIndex(chatItems, itemIndex, quote)
+                        if (sourceIndex != null) {
+                            jumpToQuotedTurnSeq++
+                            jumpToQuotedTurnRequest = jumpToQuotedTurnSeq to chatItems[sourceIndex].key
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (highlightColor.alpha > 0f) {
+                                    Modifier.background(highlightColor, RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        when (item) {
+                            is ChatItem.Turn -> {
+                                val turn = item.turn
+                                val isLastTurn = turn === turns.lastOrNull()
+                                when (turn) {
+                                    is ChatTurn.User -> UserPromptTurn(
+                                        parts = turn.textParts + turn.mediaParts,
+                                        fetchedMediaPaths = fetchedMediaPaths,
+                                        mediaDownloadProgress = mediaDownloadProgress,
+                                        highlightedMediaId = highlightedMediaId,
+                                        onLongPressText = { text -> bubbleMenuText = text },
+                                        onJumpToQuote = jumpToQuote,
+                                        onAutoFetchMedia = onAutoFetchMedia,
+                                        onOpenImage = onOpenImage,
+                                        onOpenVideo = onOpenVideo,
+                                        onOpenFile = onOpenFile,
+                                        onCancelFileDownload = onCancelFileDownload,
+                                    )
+                                    is ChatTurn.Assistant -> {
+                                        val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
+                                        ModernAssistantTurn(
+                                            tool = tool,
+                                            turn = turn,
+                                            liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
+                                            lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
+                                            liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
+                                            lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
+                                            turnWorkLogCommand = workLogCommands[turn.key],
+                                            chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
+                                            collapseAllSignal = collapseAllSignal,
+                                            onChainCollapsedChange = { collapsed ->
+                                                chainCollapsedByTurn[turn.key] = collapsed
+                                                if (!collapsed && workLogCommands[turn.key]?.second == false) {
+                                                    workLogCommands.remove(turn.key)
+                                                }
+                                            },
+                                            onLongPressTurn = { target -> assistantMenuTarget = target },
+                                            fetchedMediaPaths = fetchedMediaPaths,
+                                            mediaDownloadProgress = mediaDownloadProgress,
+                                            highlightedMediaId = highlightedMediaId,
+                                            onCopyText = onCopyText,
+                                            onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
+                                            onAutoFetchMedia = onAutoFetchMedia,
+                                            onOpenImage = onOpenImage,
+                                            onOpenVideo = onOpenVideo,
+                                            onOpenFile = onOpenFile,
+                                            onCancelFileDownload = onCancelFileDownload,
+                                            onSelectQuestionOption = onSelectQuestionOption,
+                                            answeredByDock = answeredByDock,
+                                            turnStartedMs = turnStartedMs,
+                                        )
+                                    }
+                                    is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
+                                }
+                            }
+                            is ChatItem.Optimistic -> {
+                                UserPromptTurn(
+                                    parts = listOf(UiPart.Text(item.message.text)),
                                     fetchedMediaPaths = fetchedMediaPaths,
                                     mediaDownloadProgress = mediaDownloadProgress,
-                                    highlightedMediaId = highlightedMediaId,
                                     onLongPressText = { text -> bubbleMenuText = text },
+                                    onJumpToQuote = jumpToQuote,
                                     onAutoFetchMedia = onAutoFetchMedia,
                                     onOpenImage = onOpenImage,
                                     onOpenVideo = onOpenVideo,
                                     onOpenFile = onOpenFile,
                                     onCancelFileDownload = onCancelFileDownload,
                                 )
-                                is ChatTurn.Assistant -> {
-                                    val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
-                                    ModernAssistantTurn(
-                                        tool = tool,
-                                        turn = turn,
-                                        liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
-                                        lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
-                                        liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
-                                        lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
-                                        turnWorkLogCommand = workLogCommands[turn.key],
-                                        chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
-                                        collapseAllSignal = collapseAllSignal,
-                                        onChainCollapsedChange = { collapsed ->
-                                            chainCollapsedByTurn[turn.key] = collapsed
-                                            if (!collapsed && workLogCommands[turn.key]?.second == false) {
-                                                workLogCommands.remove(turn.key)
-                                            }
-                                        },
-                                        onLongPressTurn = { target -> assistantMenuTarget = target },
-                                        fetchedMediaPaths = fetchedMediaPaths,
-                                        mediaDownloadProgress = mediaDownloadProgress,
-                                        highlightedMediaId = highlightedMediaId,
-                                        onCopyText = onCopyText,
-                                        onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
-                                        onAutoFetchMedia = onAutoFetchMedia,
-                                        onOpenImage = onOpenImage,
-                                        onOpenVideo = onOpenVideo,
-                                        onOpenFile = onOpenFile,
-                                        onCancelFileDownload = onCancelFileDownload,
-                                        onSelectQuestionOption = onSelectQuestionOption,
-                                        answeredByDock = answeredByDock,
-                                        turnStartedMs = turnStartedMs,
-                                    )
-                                }
-                                is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
                             }
-                        }
-                        is ChatItem.Optimistic -> {
-                            UserPromptTurn(
-                                parts = listOf(UiPart.Text(item.message.text)),
-                                fetchedMediaPaths = fetchedMediaPaths,
-                                mediaDownloadProgress = mediaDownloadProgress,
-                                onLongPressText = { text -> bubbleMenuText = text },
-                                onAutoFetchMedia = onAutoFetchMedia,
-                                onOpenImage = onOpenImage,
-                                onOpenVideo = onOpenVideo,
-                                onOpenFile = onOpenFile,
-                                onCancelFileDownload = onCancelFileDownload,
-                            )
                         }
                     }
                 }
@@ -2022,6 +2080,7 @@ private fun UserPromptTurn(
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     highlightedMediaId: String? = null,
     onLongPressText: (String) -> Unit,
+    onJumpToQuote: ((ParsedQuotedPrompt) -> Boolean)? = null,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
@@ -2077,8 +2136,10 @@ private fun UserPromptTurn(
                 color = extras.userBubble,
                 border = BorderStroke(0.5.dp, extras.userBubbleBorder),
             ) {
+                val hasQuote = quotedPrompt != null
                 Column(
                     modifier = Modifier
+                        .then(if (hasQuote) Modifier.width(IntrinsicSize.Max) else Modifier)
                         .combinedClickable(
                             onClick = {},
                             onLongClick = {
@@ -2088,11 +2149,17 @@ private fun UserPromptTurn(
                                 }
                             },
                         )
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(
+                            horizontal = if (hasQuote) 10.dp else 16.dp,
+                            vertical = if (hasQuote) 9.dp else 11.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (quotedPrompt != null) {
-                        QuotedReplyCard(quotedPrompt)
+                        QuotedReplyCard(
+                            quote = quotedPrompt,
+                            onJumpToSource = onJumpToQuote?.let { jump -> { jump(quotedPrompt) } },
+                        )
                     }
                     val visibleText = quotedPrompt?.body ?: rawUserText
                     if (visibleText.isNotEmpty()) {
@@ -2103,6 +2170,7 @@ private fun UserPromptTurn(
                                 lineHeight = 23.sp,
                             ),
                             color = extras.onUserBubble,
+                            modifier = if (hasQuote) Modifier.padding(horizontal = 6.dp) else Modifier,
                         )
                     }
                 }
@@ -2226,46 +2294,97 @@ internal fun parseQuotedUserPrompt(raw: String): ParsedQuotedPrompt? {
 @Composable
 private fun QuotedReplyCard(
     quote: ParsedQuotedPrompt,
+    onJumpToSource: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
+    var expanded by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
+    var isTruncated by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
+    val canToggle = isTruncated || expanded
+    val canClickCard = onJumpToSource != null || canToggle
+
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = extras.onUserBubble.copy(alpha = 0.10f),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (canClickCard) {
+                    Modifier.clickable {
+                        val jumped = onJumpToSource?.invoke() == true
+                        if (!jumped && canToggle) {
+                            expanded = !expanded
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        shape = RoundedCornerShape(12.dp),
+        color = extras.onUserBubble.copy(alpha = 0.08f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+                .height(IntrinsicSize.Min)
+                .animateContentSize()
+                .padding(start = 8.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .width(2.5.dp)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.primary),
+                    .padding(vertical = 1.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
             )
+            Spacer(Modifier.width(8.dp))
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = "引用 ${quote.author}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatQuote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "引用 ${quote.author}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (canToggle) {
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (expanded) "收起引用" else "展开引用",
+                            tint = extras.onUserBubble.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { expanded = !expanded }
+                                .padding(2.dp),
+                        )
+                    }
+                }
                 if (quote.excerpt.isNotEmpty()) {
                     Text(
                         text = quote.excerpt,
                         style = MaterialTheme.typography.bodySmall,
                         color = extras.onUserBubble.copy(alpha = 0.75f),
-                        maxLines = 3,
+                        maxLines = if (expanded) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            if (!expanded) {
+                                isTruncated = result.hasVisualOverflow
+                            }
+                        },
                     )
                 }
             }
@@ -2273,13 +2392,95 @@ private fun QuotedReplyCard(
     }
 }
 
+/**
+ * Locates the most recent chat item before [currentItemIndex] that produced [quote].
+ * Matches against Markdown-stripped text so both recent and legacy quoted prompts resolve.
+ */
+internal fun findQuotedSourceIndex(
+    chatItems: List<ChatItem>,
+    currentItemIndex: Int,
+    quote: ParsedQuotedPrompt,
+): Int? {
+    val rawNeedle = quote.excerpt.trim().removeSuffix("…").trim()
+    if (rawNeedle.isEmpty() || currentItemIndex <= 0) return null
+    val normalizedNeedle = summarizeExcerpt(rawNeedle, maxChars = Int.MAX_VALUE)
+    if (normalizedNeedle.isEmpty()) return null
+    val shortNeedle = normalizedNeedle.take(48)
+    val isUserAuthor = quote.author == "你" || quote.author.equals("you", ignoreCase = true)
+
+    fun extractCandidates(item: ChatItem): List<String> = when (item) {
+        is ChatItem.Turn -> when (val turn = item.turn) {
+            is ChatTurn.User -> if (isUserAuthor) {
+                val raw = turn.textParts.joinToString("\n") { it.text }.trim()
+                val body = parseQuotedUserPrompt(raw)?.body ?: raw
+                listOfNotNull(body.takeIf { it.isNotEmpty() })
+            } else {
+                emptyList()
+            }
+            is ChatTurn.Assistant -> if (!isUserAuthor) {
+                buildList {
+                    val prose = turn.textBlocks.joinToString("\n\n").trim()
+                    if (prose.isNotEmpty()) add(prose)
+                    turn.questions.forEach { q ->
+                        if (q.question.isNotBlank()) add(q.question)
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            is ChatTurn.SystemEvent -> emptyList()
+        }
+        is ChatItem.Optimistic -> if (isUserAuthor) {
+            val raw = item.message.text.trim()
+            val body = parseQuotedUserPrompt(raw)?.body ?: raw
+            listOfNotNull(body.takeIf { it.isNotEmpty() })
+        } else {
+            emptyList()
+        }
+    }
+
+    var fallbackContains: Int? = null
+    val upper = (currentItemIndex - 1).coerceAtMost(chatItems.lastIndex)
+    for (idx in upper downTo 0) {
+        val candidates = extractCandidates(chatItems[idx])
+        for (raw in candidates) {
+            val normalized = summarizeExcerpt(raw, maxChars = Int.MAX_VALUE)
+            if (normalized.startsWith(normalizedNeedle)) return idx
+            if (fallbackContains == null && (normalized.contains(normalizedNeedle) || (shortNeedle.length >= 16 && normalized.contains(shortNeedle)))) {
+                fallbackContains = idx
+            }
+        }
+    }
+    return fallbackContains
+}
+
+private val EXCERPT_CODE_BLOCK_REGEX = Regex("""```[\s\S]*?```""")
+private val EXCERPT_IMAGE_REGEX = Regex("""!\[([^\]]*)]\([^)]+\)""")
+private val EXCERPT_LINK_REGEX = Regex("""\[([^\]]+)]\([^)]+\)""")
+private val EXCERPT_LINE_PREFIX_REGEX = Regex("""^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)""")
+private val EXCERPT_INLINE_STYLE_REGEX = Regex("""\*\*|__|~~|`""")
+private val EXCERPT_ITALIC_REGEX = Regex("""(?<!\w)\*([^*\n]+)\*(?!\w)""")
+private val EXCERPT_WHITESPACE_REGEX = Regex("""\s+""")
+
 internal fun summarizeExcerpt(raw: String, maxChars: Int = 160): String {
     val clean = raw
-        .replace(Regex("```[\\s\\S]*?```"), " [代码块] ")
+        .replace(EXCERPT_CODE_BLOCK_REGEX, " [代码块] ")
+        .replace(EXCERPT_IMAGE_REGEX) { m -> m.groupValues[1].trim().ifEmpty { "[图片]" } }
+        .replace(EXCERPT_LINK_REGEX, "$1")
         .lines()
-        .map { it.trim() }
+        .map { line ->
+            var s = line.trim()
+            while (EXCERPT_LINE_PREFIX_REGEX.containsMatchIn(s)) {
+                s = EXCERPT_LINE_PREFIX_REGEX.replaceFirst(s, "").trimStart()
+            }
+            s
+        }
         .filter { it.isNotEmpty() }
         .joinToString(" ")
+        .replace(EXCERPT_INLINE_STYLE_REGEX, "")
+        .replace(EXCERPT_ITALIC_REGEX, "$1")
+        .replace(EXCERPT_WHITESPACE_REGEX, " ")
+        .trim()
     return if (clean.length <= maxChars) clean else clean.take(maxChars - 1) + "…"
 }
 

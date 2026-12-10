@@ -1,6 +1,12 @@
 package dev.ddgrcf.sidekick
 
+import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.ui.ChatItem
+import dev.ddgrcf.sidekick.ui.ChatTurn
+import dev.ddgrcf.sidekick.ui.ParsedQuotedPrompt
+import dev.ddgrcf.sidekick.ui.findQuotedSourceIndex
 import dev.ddgrcf.sidekick.ui.parseQuotedUserPrompt
+import dev.ddgrcf.sidekick.ui.summarizeExcerpt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -38,5 +44,83 @@ class QuotedPromptParseTest {
     @Test
     fun plainPromptIsUntouched() {
         assertNull(parseQuotedUserPrompt("帮我看看这个问题"))
+    }
+
+    @Test
+    fun summarizeExcerptStripsMarkdownSyntax() {
+        val raw = """
+            ## 修复方案
+            - 修改 **ChatComposer.kt** 中的 `QuotedMessageBanner`
+            - 参考 [设计文档](https://example.com/spec) 和 *斜体说明*
+            ```kotlin
+            val x = 1
+            ```
+        """.trimIndent()
+        assertEquals(
+            "修复方案 修改 ChatComposer.kt 中的 QuotedMessageBanner 参考 设计文档 和 斜体说明 [代码块]",
+            summarizeExcerpt(raw),
+        )
+    }
+
+    @Test
+    fun summarizeExcerptTruncatesLongText() {
+        val long = "a".repeat(200)
+        val out = summarizeExcerpt(long, maxChars = 20)
+        assertEquals(20, out.length)
+        assertEquals("a".repeat(19) + "…", out)
+    }
+
+    @Test
+    fun findQuotedSourceIndexResolvesAssistantAndUserTurns() {
+        val items = listOf(
+            ChatItem.Turn(
+                ChatTurn.User(
+                    key = "u1",
+                    seq = 1L,
+                    textParts = listOf(UiPart.Text("先帮我检查 **SessionScreen.kt** 的状态")),
+                    mediaParts = emptyList(),
+                ),
+            ),
+            ChatItem.Turn(
+                ChatTurn.Assistant(
+                    key = "a1",
+                    seq = 2L,
+                    model = "gemini-4-neon",
+                    thinkingBlocks = emptyList(),
+                    activities = emptyList(),
+                    textBlocks = listOf("## 结论\n已经修复 `quotedMessage` 跨会话串台问题，并补充了单测。"),
+                    mediaParts = emptyList(),
+                ),
+            ),
+            ChatItem.Turn(
+                ChatTurn.User(
+                    key = "u2",
+                    seq = 3L,
+                    textParts = listOf(UiPart.Text("> [gemini-4-neon]: 结论 已经修复 quotedMessage 跨会话串台…\n\n五可以做")),
+                    mediaParts = emptyList(),
+                ),
+            ),
+        )
+
+        val assistantQuote = ParsedQuotedPrompt(
+            author = "gemini-4-neon",
+            excerpt = "结论 已经修复 quotedMessage 跨会话串台…",
+            body = "五可以做",
+        )
+        assertEquals(1, findQuotedSourceIndex(items, currentItemIndex = 2, quote = assistantQuote))
+
+        val userQuote = ParsedQuotedPrompt(
+            author = "你",
+            excerpt = "先帮我检查 SessionScreen.kt 的状态",
+            body = "补充一下",
+        )
+        assertEquals(0, findQuotedSourceIndex(items, currentItemIndex = 2, quote = userQuote))
+
+        val missingQuote = ParsedQuotedPrompt(
+            author = "gemini-4-neon",
+            excerpt = "不存在的历史消息内容",
+            body = "看看",
+        )
+        assertNull(findQuotedSourceIndex(items, currentItemIndex = 2, quote = missingQuote))
     }
 }

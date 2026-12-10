@@ -2832,6 +2832,7 @@ fun WorkspaceContextSheet(
     onReloadFileBrowser: () -> Unit = {},
     onCollapseLastDir: () -> Boolean = { false },
     onOpenFile: (String) -> Unit = {},
+    onDownloadFile: (String) -> Unit = {},
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -2986,6 +2987,7 @@ fun WorkspaceContextSheet(
         onClose = onCloseFileViewer,
         onLoadMore = onLoadMoreFile,
         onRetry = { onOpenFile(fileViewer.relPath) },
+        onDownloadFull = onDownloadFile,
     )
 }
 

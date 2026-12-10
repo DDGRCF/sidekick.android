@@ -1,8 +1,10 @@
 package dev.ddgrcf.sidekick.vm
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
 import dev.ddgrcf.sidekick.core.ansi.AnsiParser
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
@@ -72,6 +74,7 @@ class SessionViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
     private val localAi: LocalAiCoordinator,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = repo.connectionState
 
@@ -164,6 +167,10 @@ class SessionViewModel @Inject constructor(
 
     private val _switchingMode = MutableStateFlow<String?>(null)
     val switchingMode: StateFlow<String?> = _switchingMode.asStateFlow()
+
+    private val _pendingTerminalSwitch = MutableStateFlow(false)
+    val pendingTerminalSwitch: StateFlow<Boolean> = _pendingTerminalSwitch.asStateFlow()
+    private var pendingTerminalSwitchJob: Job? = null
 
     private val OPTIMISTIC_MAX_AGE_MS = 10 * 60_000L
 
@@ -629,6 +636,15 @@ class SessionViewModel @Inject constructor(
         return false
     }
 
+    fun cancelPendingTerminalSwitch() {
+        pendingTerminalSwitchJob?.cancel()
+        pendingTerminalSwitchJob = null
+        if (_pendingTerminalSwitch.value) {
+            _pendingTerminalSwitch.value = false
+            _toast.value = "已取消自动切终端"
+        }
+    }
+
     fun switchToNativeTerminal(
         cols: Int = 60,
         rows: Int = 28,
@@ -641,16 +657,46 @@ class SessionViewModel @Inject constructor(
             return
         }
         if (!_isRpcSession.value) {
+            pendingTerminalSwitchJob?.cancel()
+            pendingTerminalSwitchJob = null
+            _pendingTerminalSwitch.value = false
             setViewMode(SessionViewMode.TERMINAL)
             return
         }
         if (_switchingMode.value != null || _nativeTerminal.value.switchingToTerminal) return
-        // Switching transport restarts the agent process, so a turn in flight is
-        // discarded. Refuse locally instead of asking the bridge to kill it.
+        // Switching transport restarts the agent process, so a turn in flight cannot be
+        // hand-over mid-stream. Queue the switch instead and execute it once the turn settles.
         if (isTurnInFlight()) {
-            _toast.value = "会话正在运行，等本轮结束后再切换终端"
+            if (_pendingTerminalSwitch.value) {
+                cancelPendingTerminalSwitch()
+                return
+            }
+            _pendingTerminalSwitch.value = true
+            _toast.value = "已排队：本轮结束后自动切入终端"
+            pendingTerminalSwitchJob?.cancel()
+            pendingTerminalSwitchJob = viewModelScope.launch {
+                val idleFlow = combine(_streamingDraft, _sessionConfig, _isRpcSession) { draft, cfg, rpc ->
+                    !rpc || (!draft.active && cfg?.isRunning != true)
+                }
+                while (true) {
+                    idleFlow.first { it }
+                    // Guard against brief idle gaps between consecutive tool calls in the same turn.
+                    delay(400L)
+                    if (bridgeId != currentBridgeId || sid != currentSid) {
+                        _pendingTerminalSwitch.value = false
+                        return@launch
+                    }
+                    if (!isTurnInFlight()) break
+                }
+                _pendingTerminalSwitch.value = false
+                pendingTerminalSwitchJob = null
+                switchToNativeTerminal(cols, rows, onReady)
+            }
             return
         }
+        pendingTerminalSwitchJob?.cancel()
+        pendingTerminalSwitchJob = null
+        _pendingTerminalSwitch.value = false
         viewModelScope.launch {
             _switchingMode.value = "terminal"
             _nativeTerminal.update { it.copy(switchingToTerminal = true, error = null) }
@@ -920,6 +966,9 @@ class SessionViewModel @Inject constructor(
         _nvimHandover.value = NvimHandoverState()
         _isRpcSession.value = repo.isRpcSession(bridgeId, sid)
         _switchingMode.value = null
+        pendingTerminalSwitchJob?.cancel()
+        pendingTerminalSwitchJob = null
+        _pendingTerminalSwitch.value = false
         _cacheLoaded.value = false
         _livePtyStreamEnabled.value = false
         _viewMode.value = if (initialTerminalMode || tool.equals("shell", ignoreCase = true)) {
@@ -3315,14 +3364,19 @@ class SessionViewModel @Inject constructor(
         job.invokeOnCompletion { if (dirLoadJobs[relPath] === job) dirLoadJobs.remove(relPath) }
     }
 
-    fun openFile(relPath: String) {
+    fun openFile(relPath: String, openedFromLink: Boolean = false) {
         val bid = bridgeId
         val s = sid
         if (bid.isBlank() || relPath.isBlank()) return
         val cwd = fileBrowseCwd()
         val pullWholeFile = isImageRelPath(relPath)
         fileViewerJob?.cancel()
-        _fileViewer.value = WorkspaceFileViewerUi(visible = true, relPath = relPath, loading = true)
+        _fileViewer.value = WorkspaceFileViewerUi(
+            visible = true,
+            relPath = relPath,
+            loading = true,
+            openedFromLink = openedFromLink,
+        )
         fileViewerJob = viewModelScope.launch {
             try {
                 var offset = 0L
@@ -3358,6 +3412,7 @@ class SessionViewModel @Inject constructor(
                     isBinary = resp.is_binary,
                     truncated = resp.truncated,
                     loading = false,
+                    openedFromLink = openedFromLink,
                 )
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -3365,6 +3420,67 @@ class SessionViewModel @Inject constructor(
                 _fileViewer.update {
                     it.copy(loading = false, loadingMore = false, error = t.message ?: "读取文件失败")
                 }
+            }
+        }
+    }
+
+    /**
+     * Pulls a whole workspace file to the phone cache and hands it to the system opener.
+     *
+     * Inline preview stops at 2 MiB, which made large APK/PDF links fail silently. The bridge
+     * lifts its cap when the request carries [DOWNLOAD_FILE_LIMIT], so this pages the file at
+     * 1 MiB and never holds more than one chunk in memory.
+     */
+    fun downloadAndOpenFile(relPath: String) {
+        val bid = bridgeId
+        val s = sid
+        if (bid.isBlank() || relPath.isBlank()) return
+        val cwd = fileBrowseCwd()
+        val name = relPath.substringAfterLast('/').ifBlank { "download.bin" }
+        val safeName = name.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
+        _toast.value = "正在下载 $name…"
+        viewModelScope.launch {
+            runCatching {
+                val dir = java.io.File(appContext.cacheDir, "workspace_downloads").apply { mkdirs() }
+                val out = java.io.File(dir, safeName)
+                var offset = 0L
+                var total = 0L
+                var first = true
+                var effectiveName = name
+                var isBinary = false
+                java.io.FileOutputStream(out).use { sink ->
+                    while (true) {
+                        val resp = repo.readFile(
+                            bridgeId = bid,
+                            sid = s,
+                            relPath = relPath,
+                            offset = offset,
+                            limit = DOWNLOAD_FILE_LIMIT,
+                            cwd = cwd,
+                        )
+                        if (first) {
+                            total = resp.total_size
+                            isBinary = resp.is_binary
+                            effectiveName = resp.rel_path.substringAfterLast('/').ifBlank { name }
+                            first = false
+                        }
+                        val chunk = resp.data_.toByteArray()
+                        if (chunk.isNotEmpty()) sink.write(chunk)
+                        if (resp.eof || resp.next_offset <= offset) break
+                        offset = resp.next_offset
+                    }
+                }
+                if (out.length() <= 0L) error("文件内容为空")
+                if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
+                val err = dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
+                    appContext,
+                    out,
+                    if (isBinary) "" else "text/plain",
+                    effectiveName,
+                )
+                _toast.value = err ?: "已下载 $effectiveName"
+            }.onFailure { err ->
+                _toast.value = "下载失败：${err.message ?: "未知错误"}"
             }
         }
     }

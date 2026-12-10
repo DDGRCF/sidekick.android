@@ -1,7 +1,11 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -218,6 +222,7 @@ fun SessionScreen(
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
     val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
+    val pendingTerminalSwitch by vm.pendingTerminalSwitch.collectAsStateWithLifecycle()
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
     val workspaceContext by vm.workspaceContext.collectAsStateWithLifecycle()
     val workspaceContextLoading by vm.workspaceContextLoading.collectAsStateWithLifecycle()
@@ -231,7 +236,7 @@ fun SessionScreen(
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
-            onOpenWorkspaceFile = vm::openFile,
+            onOpenWorkspaceFile = { rel -> vm.openFile(rel, openedFromLink = true) },
         )
     }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
@@ -241,6 +246,48 @@ fun SessionScreen(
     val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
+    var previewHtmlAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewTextAttachment by remember { mutableStateOf<WorkspaceFileViewerUi?>(null) }
+
+    fun openDownloadedMedia(media: UiPart.Media, file: File) {
+        val ext = media.name.substringAfterLast('.', "").lowercase()
+        val mime = media.mimeType.lowercase()
+        val isHtmlOrSvg = ext in setOf("html", "htm", "svg") ||
+            mime.contains("text/html") ||
+            mime.contains("image/svg+xml")
+        if (isHtmlOrSvg) {
+            val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            if (!content.isNullOrBlank()) {
+                val lang = if (ext == "svg" || mime.contains("svg")) "svg" else "html"
+                previewHtmlAttachment = lang to content
+                return
+            }
+        }
+        val isInlineCodeOrText = mime.startsWith("text/") ||
+            mime in setOf("application/json", "application/xml") ||
+            ext in setOf(
+                "md", "txt", "log", "json", "csv", "xml", "yaml", "yml", "toml", "ini", "conf",
+                "kt", "kts", "java", "go", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs",
+                "lua", "rs", "sh", "zsh", "bash", "c", "h", "cpp", "hpp", "cc",
+                "css", "scss", "sql", "vue", "svelte", "proto", "gradle",
+            )
+        if (isInlineCodeOrText) {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
+                previewTextAttachment = WorkspaceFileViewerUi(
+                    visible = true,
+                    relPath = media.name.ifBlank { file.name },
+                    loading = false,
+                    data = bytes,
+                    totalSize = bytes.size.toLong(),
+                    eof = true,
+                    isBinary = false,
+                )
+                return
+            }
+        }
+        openOrInstallMediaFile(context, file, media.mimeType, media.name)?.let(vm::showToast)
+    }
 
     CompositionLocalProvider(LocalMarkdownLinkHandler provides markdownLinkHandler) {
         SessionContent(
@@ -251,6 +298,8 @@ fun SessionScreen(
             structuredHistory = structuredHistory,
             isRpcSession = isRpcSession,
             switchingMode = switchingMode,
+            pendingTerminalSwitch = pendingTerminalSwitch,
+            onCancelPendingTerminalSwitch = vm::cancelPendingTerminalSwitch,
             connectionState = connState,
             messages = messages,
             precomputedTurns = precomputedTurns,
@@ -340,6 +389,7 @@ fun SessionScreen(
             onReloadFileBrowser = vm::reloadFileBrowser,
             onCollapseLastDir = vm::collapseLastExpanded,
             onOpenWorkspaceFile = vm::openFile,
+            onDownloadWorkspaceFile = vm::downloadAndOpenFile,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
@@ -359,10 +409,10 @@ fun SessionScreen(
             onOpenFile = { media ->
                 val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
                 if (cached != null) {
-                    openOrInstallMediaFile(context, File(cached), media.mimeType, media.name)?.let(vm::showToast)
+                    openDownloadedMedia(media, File(cached))
                 } else {
                     vm.fetchMediaAndOpen(media) { downloaded ->
-                        openOrInstallMediaFile(context, downloaded, media.mimeType, media.name)?.let(vm::showToast)
+                        openDownloadedMedia(media, downloaded)
                     }
                 }
             },
@@ -406,6 +456,27 @@ fun SessionScreen(
             onRefreshSummary = vm::refreshCurrentSummary,
             onOpenSettings = onOpenSettings,
         )
+        previewHtmlAttachment?.let { (lang, code) ->
+            val clipboard = LocalClipboardManager.current
+            HtmlPreviewDialog(
+                lang = lang,
+                code = code,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(code))
+                    vm.showToast("已复制源码")
+                },
+                onDismiss = { previewHtmlAttachment = null },
+            )
+        }
+        previewTextAttachment?.let { viewerState ->
+            WorkspaceFileViewerDialog(
+                state = viewerState,
+                onClose = { previewTextAttachment = null },
+                onLoadMore = {},
+                onRetry = {},
+                onDownloadFull = vm::downloadAndOpenFile,
+            )
+        }
     }
 }
 
@@ -434,6 +505,8 @@ fun SessionContent(
     live: Boolean = true,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
+    pendingTerminalSwitch: Boolean = false,
+    onCancelPendingTerminalSwitch: () -> Unit = {},
     isDemo: Boolean = false,
     syncingHistory: Boolean = false,
     transcriptLoadState: TranscriptLoadState = when {
@@ -525,6 +598,7 @@ fun SessionContent(
     onReloadFileBrowser: () -> Unit = {},
     onCollapseLastDir: () -> Boolean = { false },
     onOpenWorkspaceFile: (String) -> Unit = {},
+    onDownloadWorkspaceFile: (String) -> Unit = {},
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismissResumeCommand: () -> Unit = {},
@@ -596,6 +670,7 @@ fun SessionContent(
         ),
     ) { mutableStateOf<UiPart.Media?>(null) }
     var quotedMessage by rememberSaveable(
+        sessionId,
         stateSaver = Saver<QuotedMessage?, String>(
             save = { q -> q?.let { stateJson.encodeToString(it) } ?: "" },
             restore = { raw -> if (raw.isBlank()) null else runCatching { stateJson.decodeFromString<QuotedMessage>(raw) }.getOrNull() },
@@ -681,12 +756,17 @@ fun SessionContent(
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    // The composer owns the IME while chat is showing. Switching to the terminal without
-    // dropping that focus leaves the keyboard up with no input connection: the terminal only
-    // pads for it (imePadding) and looks shoved upward until the user taps it.
+    // The composer owns the IME while chat is showing. Hide the IME via WindowInsetsController
+    // and InputMethodManager *before* clearing Compose focus, so the window manager reliably
+    // zeroes WindowInsets.ime even though SessionComposer is unmounted on the very next frame.
     fun dismissChatIme() {
-        focusManager.clearFocus(force = true)
         keyboardController?.hide()
+        (context as? Activity)?.window?.let { win ->
+            WindowCompat.getInsetsController(win, view).hide(WindowInsetsCompat.Type.ime())
+        }
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        focusManager.clearFocus(force = true)
     }
     var dismissSignal by rememberSaveable { mutableIntStateOf(0) }
     var composerFocused by remember { mutableStateOf(false) }
@@ -895,7 +975,13 @@ fun SessionContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .then(
+                    if (viewMode == SessionViewMode.TERMINAL) {
+                        Modifier.padding(top = padding.calculateTopPadding())
+                    } else {
+                        Modifier.padding(padding)
+                    },
+                ),
         ) {
             if (nvimHandover.active) {
                 Surface(
@@ -955,6 +1041,43 @@ fun SessionContent(
                                 ) {
                                     Text("返回列表")
                                 }
+                            }
+                        }
+                        HairlineDivider()
+                    }
+                }
+            }
+            if (pendingTerminalSwitch && viewMode != SessionViewMode.TERMINAL) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_terminal_switch_banner"),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "已排队：本轮回复结束后自动切入终端",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onCancelPendingTerminalSwitch()
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                            ) {
+                                Text("取消")
                             }
                         }
                         HairlineDivider()
@@ -1393,9 +1516,20 @@ fun SessionContent(
             onReloadFileBrowser = onReloadFileBrowser,
             onCollapseLastDir = onCollapseLastDir,
             onOpenFile = onOpenWorkspaceFile,
+            onDownloadFile = onDownloadWorkspaceFile,
             onLoadMoreFile = onLoadMoreFile,
             onCloseFileViewer = onCloseFileViewer,
             onDismiss = { showWorkspaceSheet = false },
+        )
+    } else if (fileViewer.visible) {
+        // Also host the file viewer when opened directly from a `file://` link in chat prose,
+        // without requiring the user to open the workspace sheet first.
+        WorkspaceFileViewerDialog(
+            state = fileViewer,
+            onClose = onCloseFileViewer,
+            onLoadMore = onLoadMoreFile,
+            onRetry = { onOpenWorkspaceFile(fileViewer.relPath) },
+            onDownloadFull = onDownloadWorkspaceFile,
         )
     }
 

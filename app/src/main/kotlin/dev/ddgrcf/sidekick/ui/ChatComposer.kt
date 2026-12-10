@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,7 +61,10 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Stop
@@ -69,6 +73,7 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +98,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -202,8 +209,24 @@ internal fun SessionComposer(
     val clipboard = LocalClipboardManager.current
     val extras = SidekickThemeExtras.colors
     val focusManager = LocalFocusManager.current
+    val composerFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+
+    var cachedQuote by remember { mutableStateOf(quotedMessage) }
+    var lastFocusedQuote by remember { mutableStateOf(quotedMessage) }
+    if (quotedMessage != null && cachedQuote != quotedMessage) {
+        cachedQuote = quotedMessage
+    }
+    LaunchedEffect(quotedMessage) {
+        if (quotedMessage != null && quotedMessage != lastFocusedQuote) {
+            lastFocusedQuote = quotedMessage
+            runCatching { composerFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else if (quotedMessage == null) {
+            lastFocusedQuote = null
+        }
+    }
 
     fun hideKeyboard() {
         focusManager.clearFocus(force = true)
@@ -531,15 +554,6 @@ internal fun SessionComposer(
             }
         }
 
-        AnimatedVisibility(visible = quotedMessage != null) {
-            quotedMessage?.let { quote ->
-                QuotedMessageBanner(
-                    quote = quote,
-                    onClear = onClearQuote,
-                )
-            }
-        }
-
         AnimatedVisibility(visible = pendingAttachments.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -563,6 +577,21 @@ internal fun SessionComposer(
             border = BorderStroke(0.5.dp, extras.hairline),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                val renderedQuote = quotedMessage ?: cachedQuote
+                AnimatedVisibility(
+                    visible = quotedMessage != null,
+                    enter = expandVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                        fadeIn(animationSpec = tween(160)),
+                    exit = shrinkVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+                        fadeOut(animationSpec = tween(120)),
+                ) {
+                    renderedQuote?.let { quote ->
+                        QuotedMessageBanner(
+                            quote = quote,
+                            onClear = onClearQuote,
+                        )
+                    }
+                }
                 val hasPayloadNow = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
                 Row(
                     modifier = Modifier
@@ -617,6 +646,7 @@ internal fun SessionComposer(
                             .weight(1f)
                             .heightIn(min = 48.dp, max = 112.dp)
                             .padding(start = 8.dp, end = if (composerExpanded) 8.dp else 0.dp, top = 2.dp)
+                            .focusRequester(composerFocusRequester)
                             .onFocusChanged {
                                 if (it.isFocused) autocompleteDismissed = false
                                 composerFocused = it.isFocused
@@ -1228,50 +1258,98 @@ private fun QuotedMessageBanner(
     onClear: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, extras.hairline),
+    var expanded by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
+    var isTruncated by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
+    val canToggle = isTruncated || expanded
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
-                .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                .animateContentSize()
+                .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .width(2.5.dp)
                     .fillMaxHeight()
+                    .padding(vertical = 2.dp)
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
             )
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "引用 ${quote.author}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = quote.excerpt,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (canToggle) {
+                            Modifier.clickable { expanded = !expanded }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatQuote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "引用 ${quote.author}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (canToggle) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (expanded) "收起引用预览" else "展开引用预览",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+                if (quote.excerpt.isNotBlank()) {
+                    Text(
+                        text = quote.excerpt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            if (!expanded) {
+                                isTruncated = result.hasVisualOverflow
+                            }
+                        },
+                    )
+                }
             }
-            IconButton(onClick = onClear) {
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(32.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "取消引用",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
     }
 }
 
