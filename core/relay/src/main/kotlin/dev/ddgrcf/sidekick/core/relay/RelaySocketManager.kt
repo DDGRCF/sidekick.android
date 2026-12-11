@@ -79,6 +79,17 @@ class RelaySocketManager(
         .build()
 
     private val _connectionState = MutableStateFlow(ConnectionState.OFFLINE)
+
+    /**
+     * Every tunnel transition is logged once. A screen that stopped updating is otherwise
+     * indistinguishable from an idle one when the report is read back later.
+     */
+    private fun setState(next: ConnectionState, reason: String) {
+        val prev = _connectionState.value
+        if (prev == next) return
+        _connectionState.value = next
+        android.util.Log.i("SidekickRelay", "state ${prev.name} -> ${next.name} ($reason)")
+    }
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
     private val _bridges = MutableStateFlow<List<RelayDevice>>(emptyList())
@@ -187,14 +198,16 @@ class RelaySocketManager(
         if (loopJob?.isActive == true) return
         loopJob = scope.launch(Dispatchers.IO) {
             var backoffMs = 500L
+            var attempt = 0
             while (true) {
+                attempt++
                 val prefs = secretStore.current()
                 if (prefs.relayUrl.isBlank() || prefs.deviceId.isBlank() || prefs.refreshToken.isBlank()) {
-                    _connectionState.value = ConnectionState.OFFLINE
+                    setState(ConnectionState.OFFLINE, "missing credentials")
                     withTimeoutOrNull(1_000L) { reconnectSignal.receive() }
                     continue
                 }
-                _connectionState.value = ConnectionState.CONNECTING
+                setState(ConnectionState.CONNECTING, "attempt $attempt")
                 val startAt = System.currentTimeMillis()
                 runCatching {
                     val token = if (forceTokenRefresh) {
@@ -204,14 +217,21 @@ class RelaySocketManager(
                         tokenManager.validAccessToken()
                     }
                     connectOnce(prefs.relayUrl, prefs.deviceId, token)
+                }.onFailure { err ->
+                    android.util.Log.w(
+                        "SidekickRelay",
+                        "connect failed attempt $attempt after ${System.currentTimeMillis() - startAt}ms: ${err.message}",
+                        err,
+                    )
                 }
-                _connectionState.value = ConnectionState.OFFLINE
+                setState(ConnectionState.OFFLINE, "attempt $attempt ended after ${System.currentTimeMillis() - startAt}ms")
                 clearSessions()
                 if (System.currentTimeMillis() - startAt > 5_000L) {
                     backoffMs = 500L
                 }
                 val jitter = 0.8 + Random.nextDouble() * 0.4
                 val sleepMs = (backoffMs * jitter).toLong()
+                android.util.Log.i("SidekickRelay", "reconnect in ${sleepMs}ms (backoff=${backoffMs}ms)")
                 val woken = withTimeoutOrNull(sleepMs) { reconnectSignal.receive() } != null
                 backoffMs = if (woken) 500L else minOf(backoffMs * 2L, 12_000L)
             }
@@ -224,10 +244,18 @@ class RelaySocketManager(
         activeSocket?.close(1000, "stopped")
         activeSocket = null
         clearSessions()
-        _connectionState.value = ConnectionState.OFFLINE
+        setState(ConnectionState.OFFLINE, "stopped")
     }
 
     private fun clearSessions() {
+        val pending = pendingHandshakes.size
+        val noise = noiseSessions.size
+        if (pending > 0 || noise > 0) {
+            android.util.Log.w(
+                "SidekickRelay",
+                "disconnect drops $pending pending request(s) and $noise noise session(s)",
+            )
+        }
         pongWaiter.getAndSet(null)?.cancel()
         noiseSessions.values.forEach { it.close() }
         noiseSessions.clear()
@@ -295,7 +323,10 @@ class RelaySocketManager(
                 return
             }
             if (msg.ok) {
-                _connectionState.value = ConnectionState.CONNECTED
+                setState(
+                    ConnectionState.CONNECTED,
+                    "${msg.paired_devices.count { it.online }} bridge(s) online",
+                )
                 val bridgeList = msg.paired_devices.filter { it.kind == "bridge" }
                 _bridges.value = bridgeList
                 prewarmBridges(bridgeList.filter { it.online }.map { it.id })
