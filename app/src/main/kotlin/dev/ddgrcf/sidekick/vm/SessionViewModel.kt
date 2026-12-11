@@ -3017,6 +3017,19 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Re-asks the bridge for provider quota snapshots. Quota warmup there is asynchronous, so the
+     * first answer after entering a session can still be empty; the caller retries a few times.
+     */
+    fun refreshToolQuotas() {
+        val bid = bridgeId
+        if (bid.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repo.refreshToolQuotas(bid) }
+                .onFailure { ChatTrace.w("vm.quota", "refreshToolQuotas failed: ${it.message}") }
+        }
+    }
+
     fun refreshMessages() {
         if (!structured || bridgeId.isBlank()) return
         if (_syncingHistory.value) return

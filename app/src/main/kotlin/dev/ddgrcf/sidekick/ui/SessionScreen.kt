@@ -239,6 +239,16 @@ fun SessionScreen(
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
     val fileDownload by vm.fileDownload.collectAsStateWithLifecycle()
+    // Provider quota warmup is asynchronous on the bridge: after entering a session, re-ask twice so
+    // an agy/omp/grok snapshot that finishes after the first answer still reaches the header.
+    LaunchedEffect(sid) {
+        if (sid.isBlank()) return@LaunchedEffect
+        vm.refreshToolQuotas()
+        delay(2_500L)
+        vm.refreshToolQuotas()
+        delay(4_000L)
+        vm.refreshToolQuotas()
+    }
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },

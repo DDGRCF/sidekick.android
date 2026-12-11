@@ -294,6 +294,17 @@ class SessionRepository @Inject constructor(
         return result
     }
 
+    /**
+     * Pulls provider quota snapshots only. Quota warmup on the bridge is asynchronous, so a client
+     * that just entered a session re-asks without paying for a full session-list refresh.
+     */
+    suspend fun refreshToolQuotas(bridgeId: String) {
+        val resp = socketManager.request(bridgeId) { id ->
+            Frame(id = id, list_sessions = ListSessionsRequest())
+        }
+        resp.sessions?.tool_quotas?.let { mergeToolQuotas(bridgeId, it) }
+    }
+
     suspend fun refreshSessions(bridgeId: String): List<Session> {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, list_sessions = ListSessionsRequest())
