@@ -241,22 +241,26 @@ internal fun MediaPartCard(
                                 )
                             }
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.45f),
+                        // The menu must be anchored to a Box wrapping only the button;
+                        // as a child of the full-image Box it positioned from the image corner.
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(8.dp),
                         ) {
-                            IconButton(onClick = { showImageMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "更多操作",
-                                    tint = Color.White,
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.45f),
+                            ) {
+                                IconButton(onClick = { showImageMenu = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "更多操作",
+                                        tint = Color.White,
+                                    )
+                                }
                             }
-                        }
-                        DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
+                            DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                             DropdownMenuItem(
                                 text = { Text("保存到相册") },
@@ -308,6 +312,7 @@ internal fun MediaPartCard(
                                     onOpenImage()
                                 },
                             )
+                            }
                         }
                     }
                     Row(
