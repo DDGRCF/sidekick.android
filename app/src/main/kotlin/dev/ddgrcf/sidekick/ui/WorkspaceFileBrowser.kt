@@ -1038,6 +1038,7 @@ private fun WorkspaceBinaryNotice(
             TransferProgressRow(
                 bytes = downloadState.bytes,
                 total = downloadState.total,
+                speedPerSec = downloadState.bytesPerSec,
                 onCancel = onCancelDownload,
                 modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )

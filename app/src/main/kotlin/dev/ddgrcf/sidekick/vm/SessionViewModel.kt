@@ -225,6 +225,9 @@ class SessionViewModel @Inject constructor(
     val mediaDownloadError: StateFlow<Map<String, String>> = _mediaDownloadError.asStateFlow()
     private val _mediaDownloadNames = MutableStateFlow<Map<String, String>>(emptyMap())
     val mediaDownloadNames: StateFlow<Map<String, String>> = _mediaDownloadNames.asStateFlow()
+    private val _mediaDownloadSpeed = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val mediaDownloadSpeed: StateFlow<Map<String, Long>> = _mediaDownloadSpeed.asStateFlow()
+    private val mediaSpeedSamples = mutableMapOf<String, ArrayDeque<Pair<Long, Long>>>()
     private val _snackbarAction = MutableStateFlow<SnackbarActionUi?>(null)
     val snackbarAction: StateFlow<SnackbarActionUi?> = _snackbarAction.asStateFlow()
 
@@ -911,6 +914,8 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadProgress.value = emptyMap()
             _mediaDownloadError.value = emptyMap()
             _mediaDownloadNames.value = emptyMap()
+            _mediaDownloadSpeed.value = emptyMap()
+            mediaSpeedSamples.clear()
             fileDownloadJobs.values.forEach { it.cancel() }
             fileDownloadJobs.clear()
             _fileDownloads.value = emptyMap()
@@ -3133,6 +3138,8 @@ class SessionViewModel @Inject constructor(
         _mediaDownloadProgress.value = _mediaDownloadProgress.value - mediaId
         _mediaDownloadError.value = _mediaDownloadError.value - mediaId
         _mediaDownloadNames.value = _mediaDownloadNames.value - mediaId
+        _mediaDownloadSpeed.value = _mediaDownloadSpeed.value - mediaId
+        mediaSpeedSamples.remove(mediaId)
     }
 
     fun fetchMediaIfNeeded(media: UiPart.Media) {
@@ -3166,7 +3173,16 @@ class SessionViewModel @Inject constructor(
                     filename = media.name,
                     expectedSizeBytes = media.sizeBytes,
                 ) { done, total ->
+                    val nowMs = System.currentTimeMillis()
+                    val samples = mediaSpeedSamples.getOrPut(media.mediaId) { ArrayDeque() }
+                    samples.addLast(nowMs to done)
+                    while (samples.isNotEmpty() && samples.first().first < nowMs - 2_000L) {
+                        samples.removeFirst()
+                    }
                     _mediaDownloadProgress.update { it + (media.mediaId to (done to total)) }
+                    _mediaDownloadSpeed.update {
+                        it + (media.mediaId to dev.ddgrcf.sidekick.ui.transferRatePerSec(samples.toList(), nowMs))
+                    }
                 }
                 _fetchedMediaPaths.update { it + (media.mediaId to file.absolutePath) }
                 onReady?.invoke(file)
@@ -3184,6 +3200,8 @@ class SessionViewModel @Inject constructor(
                 _loadingMediaIds.update { it - media.mediaId }
                 _mediaDownloadProgress.update { it - media.mediaId }
                 _mediaDownloadNames.update { it - media.mediaId }
+                _mediaDownloadSpeed.update { it - media.mediaId }
+                mediaSpeedSamples.remove(media.mediaId)
             }
         }
         mediaFetchJobs[media.mediaId] = job
@@ -3499,6 +3517,7 @@ class SessionViewModel @Inject constructor(
                 var effectiveName = name
                 var isBinary = false
                 var lastPercent = -1
+                val speedSamples = ArrayDeque<Pair<Long, Long>>()
                 java.io.FileOutputStream(out).use { sink ->
                     while (true) {
                         val resp = repo.readFile(
@@ -3528,6 +3547,11 @@ class SessionViewModel @Inject constructor(
                         if (chunk.isNotEmpty()) {
                             sink.write(chunk)
                             written += chunk.size
+                            val sampleNowMs = System.currentTimeMillis()
+                            speedSamples.addLast(sampleNowMs to written)
+                            while (speedSamples.isNotEmpty() && speedSamples.first().first < sampleNowMs - 2_000L) {
+                                speedSamples.removeFirst()
+                            }
                             val percent = if (total > 0L) ((written * 100) / total).toInt() else 0
                             if (percent != lastPercent) {
                                 lastPercent = percent
@@ -3538,6 +3562,7 @@ class SessionViewModel @Inject constructor(
                                         bytes = written,
                                         total = total,
                                         relPath = relPath,
+                                        bytesPerSec = dev.ddgrcf.sidekick.ui.transferRatePerSec(speedSamples.toList(), sampleNowMs),
                                     ))
                                 }
                             }

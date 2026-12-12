@@ -127,6 +127,7 @@ internal fun MediaPartCard(
     resolvedPath: String?,
     downloadProgress: Pair<Long, Long>? = null,
     downloadError: String? = null,
+    downloadSpeed: Long = 0L,
     onDismissDownloadError: () -> Unit = {},
     onAutoFetch: () -> Unit,
     onOpenImage: () -> Unit,
@@ -601,11 +602,6 @@ internal fun MediaPartCard(
             val isDownloading = downloadProgress != null
             val downloadedBytes = downloadProgress?.first ?: 0L
             val totalBytes = downloadProgress?.second ?: media.sizeBytes
-            val progressPct = if (totalBytes > 0L) {
-                ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
-            } else {
-                0
-            }
             var showCancelConfirm by remember { mutableStateOf(false) }
             val isCached = !resolvedPath.isNullOrBlank()
 
@@ -649,11 +645,7 @@ internal fun MediaPartCard(
                             )
                             val subtitle = when {
                                 downloadError != null && !isDownloading -> "下载失败，点击重试"
-                                isDownloading -> if (totalBytes > 0L) {
-                                    "${formatByteSize(downloadedBytes)} / ${formatByteSize(totalBytes)} · $progressPct%"
-                                } else {
-                                    "下载中 · ${formatByteSize(downloadedBytes)}"
-                                }
+                                isDownloading -> transferProgressLabel(downloadedBytes, totalBytes, downloadSpeed)
                                 isCached -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
                                     add(if (isApk) "已缓存（应用内）·点击安装" else "已缓存（应用内）·点击打开")

@@ -214,6 +214,7 @@ fun SessionScreen(
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
     val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
+    val mediaDownloadSpeed by vm.mediaDownloadSpeed.collectAsStateWithLifecycle()
     val mediaDownloadNames by vm.mediaDownloadNames.collectAsStateWithLifecycle()
     val mediaDownloadErrors by vm.mediaDownloadError.collectAsStateWithLifecycle()
     val fileSuggestions by vm.fileSuggestions.collectAsStateWithLifecycle()
@@ -374,6 +375,7 @@ fun SessionScreen(
             loadingMediaIds = loadingMediaIds,
             mediaDownloadProgress = mediaDownloadProgress,
             mediaDownloadErrors = mediaDownloadErrors,
+            mediaDownloadSpeed = mediaDownloadSpeed,
             mediaDownloadNames = mediaDownloadNames,
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
             fileSuggestions = fileSuggestions,
@@ -585,6 +587,7 @@ fun SessionContent(
     loadingMediaIds: Set<String> = emptySet(),
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    mediaDownloadSpeed: Map<String, Long> = emptyMap(),
     mediaDownloadNames: Map<String, String> = emptyMap(),
     workspaceCwd: String = "",
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
@@ -994,6 +997,7 @@ fun SessionContent(
                 fileDownloads = fileDownloads,
                 mediaProgress = mediaDownloadProgress,
                 mediaNames = mediaDownloadNames,
+                mediaSpeed = mediaDownloadSpeed,
                 onCancelWorkspace = onCancelWorkspaceDownload,
                 onCancelMedia = onCancelFileDownload,
             )
@@ -1249,6 +1253,7 @@ fun SessionContent(
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
                     mediaDownloadErrors = mediaDownloadErrors,
+                    mediaDownloadSpeed = mediaDownloadSpeed,
                     workspaceCwd = workspaceCwd,
                     fileDownloads = fileDownloads,
                     onCopyText = { txt, label ->

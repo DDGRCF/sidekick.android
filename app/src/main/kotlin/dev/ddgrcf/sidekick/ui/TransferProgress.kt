@@ -75,6 +75,7 @@ internal fun TransferProgressBar(
 internal fun TransferProgressRow(
     bytes: Long,
     total: Long,
+    speedPerSec: Long = 0L,
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
@@ -122,7 +123,7 @@ internal fun TransferProgressRow(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = transferProgressLabel(bytes, total),
+                    text = transferProgressLabel(bytes, total, speedPerSec),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -164,6 +165,7 @@ internal fun TransferStatusBar(
     fileDownloads: Map<String, FileDownloadUi>,
     mediaProgress: Map<String, Pair<Long, Long>>,
     mediaNames: Map<String, String>,
+    mediaSpeed: Map<String, Long> = emptyMap(),
     onCancelWorkspace: (String) -> Unit,
     onCancelMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -187,6 +189,7 @@ internal fun TransferStatusBar(
                 TransferProgressRow(
                     bytes = workspace.bytes,
                     total = workspace.total,
+                    speedPerSec = workspace.bytesPerSec,
                     onCancel = { onCancelWorkspace(workspace.relPath) },
                     title = workspace.name.ifBlank { null },
                     modifier = Modifier.fillMaxWidth(),
@@ -214,6 +217,7 @@ internal fun TransferStatusBar(
                 TransferProgressRow(
                     bytes = mediaEntry.value.first,
                     total = mediaEntry.value.second,
+                    speedPerSec = mediaSpeed[mediaEntry.key] ?: 0L,
                     onCancel = { onCancelMedia(mediaEntry.key) },
                     title = mediaNames[mediaEntry.key]?.ifBlank { null } ?: "附件",
                     modifier = Modifier.fillMaxWidth(),
@@ -274,13 +278,34 @@ internal fun ConfirmCancelTransferDialog(
     )
 }
 
-internal fun transferProgressLabel(bytes: Long, total: Long): String =
-    if (total > 0L) {
+internal fun transferProgressLabel(bytes: Long, total: Long, speedPerSec: Long = 0L): String {
+    val base = if (total > 0L) {
         val pct = ((bytes * 100) / total).coerceIn(0, 100)
         "${formatByteSize(bytes)} / ${formatByteSize(total)} · $pct%"
     } else {
         formatByteSize(bytes)
     }
+    if (speedPerSec <= 0L) return base
+    val etaText = if (total > bytes) {
+        val etaSeconds = ((total - bytes) / speedPerSec).coerceAtLeast(1L)
+        if (etaSeconds >= 60L) " · 约 ${etaSeconds / 60}分" else " · 约 ${etaSeconds}秒"
+    } else {
+        ""
+    }
+    return "$base · ${formatByteSize(speedPerSec)}/s$etaText"
+}
+
+/** Bytes/sec over the trailing 2s window of `(timestampMs, bytes)` samples; 0 when unknown. */
+internal fun transferRatePerSec(samples: List<Pair<Long, Long>>, nowMs: Long): Long {
+    val window = samples.filter { it.first >= nowMs - 2_000L }
+    if (window.size < 2) return 0L
+    val first = window.first()
+    val last = window.last()
+    val dtMs = last.first - first.first
+    if (dtMs <= 0L) return 0L
+    val deltaBytes = last.second - first.second
+    return if (deltaBytes <= 0L) 0L else deltaBytes * 1000L / dtMs
+}
 
 /**
  * Whether a workspace file transfer belongs under [turnText] / the turn's media. Bound by the

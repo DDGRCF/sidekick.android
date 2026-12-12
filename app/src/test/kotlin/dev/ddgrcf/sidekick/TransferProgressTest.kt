@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick
 import dev.ddgrcf.sidekick.ui.fileDownloadMatchesTurn
 import dev.ddgrcf.sidekick.ui.humanizeTransferError
 import dev.ddgrcf.sidekick.ui.shouldConfirmTransferCancel
+import dev.ddgrcf.sidekick.ui.transferRatePerSec
 import dev.ddgrcf.sidekick.ui.transferProgressLabel
 import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import org.junit.Assert.assertEquals
@@ -85,6 +86,28 @@ class TransferProgressTest {
         assertTrue(shouldConfirmTransferCancel(bytes = 11 * mib, total = 100 * mib))
         assertTrue(shouldConfirmTransferCancel(bytes = 11 * mib, total = 0))
         assertFalse(shouldConfirmTransferCancel(bytes = 1 * mib, total = 0))
+    }
+
+    @Test
+    fun `rate is computed over the trailing two second window`() {
+        assertEquals(0L, transferRatePerSec(emptyList(), nowMs = 10_000))
+        assertEquals(0L, transferRatePerSec(listOf(10_000L to 500L), nowMs = 10_000))
+        // 1000 bytes in 1s inside the window; the older sample is pruned.
+        val samples = listOf(0L to 0L, 8_500L to 1_000L, 9_500L to 2_000L)
+        assertEquals(1_000L, transferRatePerSec(samples, nowMs = 9_500))
+        assertEquals(0L, transferRatePerSec(listOf(9_000L to 100L, 9_500L to 100L), nowMs = 9_500))
+    }
+
+    @Test
+    fun `label appends speed and eta when known`() {
+        val withEta = transferProgressLabel(bytes = 512, total = 1024, speedPerSec = 256)
+        assertTrue(withEta.contains("/s"))
+        assertTrue(withEta.contains("约 2秒"))
+        val minutes = transferProgressLabel(bytes = 0, total = 120_000_000, speedPerSec = 1_000_000)
+        assertTrue(minutes.contains("约 2分"))
+        val unknown = transferProgressLabel(bytes = 512, total = 0, speedPerSec = 256)
+        assertTrue(unknown.contains("/s"))
+        assertFalse(unknown.contains("%"))
     }
 
     @Test
