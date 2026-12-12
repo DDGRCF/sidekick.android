@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
@@ -248,10 +249,10 @@ internal fun MediaPartCard(
                                 .padding(8.dp),
                         ) {
                             IconButton(onClick = { showImageMenu = true }) {
-                                Text(
-                                    text = "⋮",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleLarge,
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "更多操作",
+                                    tint = Color.White,
                                 )
                             }
                         }
