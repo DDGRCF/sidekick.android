@@ -98,6 +98,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -1283,6 +1284,23 @@ private fun QuotedMessageBanner(
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
             )
             Spacer(Modifier.width(10.dp))
+            val quoteThumbB64 = quote.mediaThumbnailB64
+            if (!quoteThumbB64.isNullOrBlank()) {
+                val thumbBmp = remember(quoteThumbB64) {
+                    decodeMediaBitmap(localPath = null, localUri = null, thumbnailB64 = quoteThumbB64, maxDim = 256)
+                }
+                if (thumbBmp != null) {
+                    Image(
+                        bitmap = thumbBmp,
+                        contentDescription = "引用中的图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)

@@ -28,6 +28,8 @@ enum class TranscriptLoadState {
 data class QuotedMessage(
     val author: String,
     val excerpt: String,
+    /** First image thumbnail of the quoted turn (base64), shown in the quote banner. */
+    val mediaThumbnailB64: String? = null,
 )
 
 data class BtwTurnUi(

@@ -338,8 +338,8 @@ internal fun ChatView(
     onRetryWorkspaceDownload: (String) -> Unit = {},
     workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
-    onQuoteMessage: (String, String) -> Unit,
-    onBtwQuoteMessage: (String, String) -> Unit = { author, excerpt -> onQuoteMessage(author, excerpt) },
+    onQuoteMessage: (String, String, String?) -> Unit,
+    onBtwQuoteMessage: (String, String, String?) -> Unit = { author, excerpt, thumb -> onQuoteMessage(author, excerpt, thumb) },
     onReeditMessage: (String) -> Unit = {},
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
@@ -765,7 +765,7 @@ internal fun ChatView(
         }
     }
 
-    var bubbleMenuText by remember { mutableStateOf<String?>(null) }
+    var bubbleMenuText by remember { mutableStateOf<Pair<String, String?>?>(null) }
     val workLogCommands = remember { mutableStateMapOf<String, Pair<Int, Boolean>>() }
     var workLogCommandSeq by remember { mutableIntStateOf(0) }
     val chainCollapsedByTurn = remember { mutableStateMapOf<String, Boolean>() }
@@ -849,7 +849,7 @@ internal fun ChatView(
                                         onDismissMediaDownloadError = onDismissMediaDownloadError,
                                         onMediaSavedToPublic = onMediaSavedToPublic,
                                         highlightedMediaId = highlightedMediaId,
-                                        onLongPressText = { text -> bubbleMenuText = text },
+                                        onLongPressText = { text, thumb -> bubbleMenuText = text to thumb },
                                         onJumpToQuote = jumpToQuote,
                                         onAutoFetchMedia = onAutoFetchMedia,
                                         onOpenImage = onOpenImage,
@@ -887,7 +887,7 @@ internal fun ChatView(
                                             mediaLinkTargets = globalMediaLinkTargets,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
-                                            onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
+                                            onQuote = { author, excerpt, thumb -> onQuoteMessage(author, excerpt, thumb) },
                                             onAutoFetchMedia = onAutoFetchMedia,
                                             onOpenImage = onOpenImage,
                                             onOpenVideo = onOpenVideo,
@@ -910,7 +910,7 @@ internal fun ChatView(
                                     mediaDownloadSpeed = mediaDownloadSpeed,
                                     onDismissMediaDownloadError = onDismissMediaDownloadError,
                                     onMediaSavedToPublic = onMediaSavedToPublic,
-                                    onLongPressText = { text -> bubbleMenuText = text },
+                                    onLongPressText = { text, thumb -> bubbleMenuText = text to thumb },
                                     onJumpToQuote = jumpToQuote,
                                     onAutoFetchMedia = onAutoFetchMedia,
                                     onOpenImage = onOpenImage,
@@ -980,7 +980,7 @@ internal fun ChatView(
         }
     }
 
-    bubbleMenuText?.let { targetText ->
+    bubbleMenuText?.let { (targetText, targetThumb) ->
         val actions = listOf(
             Triple(Icons.Rounded.ContentCopy, "复制消息") {
                 bubbleMenuText = null
@@ -988,7 +988,7 @@ internal fun ChatView(
             },
             Triple(Icons.Rounded.FormatQuote, "引用回复") {
                 bubbleMenuText = null
-                onQuoteMessage("你", summarizeExcerpt(targetText))
+                onQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
             },
             Triple(Icons.Rounded.Edit, "填入输入框重编") {
                 bubbleMenuText = null
@@ -996,7 +996,7 @@ internal fun ChatView(
             },
             Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
                 bubbleMenuText = null
-                onBtwQuoteMessage("你", summarizeExcerpt(targetText))
+                onBtwQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
             },
         )
         ChatTurnActionSheet(
@@ -1053,13 +1053,13 @@ internal fun ChatView(
                 add(
                     Triple(Icons.Rounded.FormatQuote, "引用回复") {
                         assistantMenuTarget = null
-                        onQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText))
+                        onQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
                 )
                 add(
                     Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
                         assistantMenuTarget = null
-                        onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText))
+                        onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
                 )
             }
@@ -1145,6 +1145,7 @@ private data class AssistantTurnMenuTarget(
     val hasWorkLog: Boolean,
     val workLogExpanded: Boolean,
     val chainCollapsed: Boolean = false,
+    val mediaThumbnailB64: String? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1172,7 +1173,7 @@ private fun ModernAssistantTurn(
     mediaLinkTargets: Map<String, String> = emptyMap(),
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
-    onQuote: (String, String) -> Unit,
+    onQuote: (String, String, String?) -> Unit,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
@@ -1223,6 +1224,7 @@ private fun ModernAssistantTurn(
                 hasWorkLog = hasWorkLog,
                 workLogExpanded = workLogExpanded,
                 chainCollapsed = chainCollapsedOverride,
+                mediaThumbnailB64 = turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64,
             ),
         )
     }
@@ -1317,6 +1319,7 @@ private fun ModernAssistantTurn(
                             hasWorkLog = hasWorkLog,
                             workLogExpanded = expanded,
                             chainCollapsed = collapsed,
+                            mediaThumbnailB64 = turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64,
                         ),
                     )
                 },
@@ -1441,7 +1444,7 @@ private fun ModernAssistantTurn(
                 copyContentDescription = "复制回复",
                 quoteContentDescription = "引用回复",
                 onCopy = { onCopyText(plainText, "回复") },
-                onQuote = { onQuote(authorLabel, summarizeExcerpt(plainText)) },
+                onQuote = { onQuote(authorLabel, summarizeExcerpt(plainText), turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64) },
             )
         }
     }
@@ -2177,7 +2180,7 @@ private fun UserPromptTurn(
     onDismissMediaDownloadError: (String) -> Unit = {},
     onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
     highlightedMediaId: String? = null,
-    onLongPressText: (String) -> Unit,
+    onLongPressText: (String, String?) -> Unit,
     onJumpToQuote: ((ParsedQuotedPrompt) -> Boolean)? = null,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
@@ -2243,7 +2246,7 @@ private fun UserPromptTurn(
                             onLongClick = {
                                 if (userPlainText.isNotEmpty()) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPressText(userPlainText)
+                                    onLongPressText(userPlainText, mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64)
                                 }
                             },
                         )
@@ -2563,7 +2566,9 @@ private val EXCERPT_WHITESPACE_REGEX = Regex("""\s+""")
 internal fun summarizeExcerpt(raw: String, maxChars: Int = 160): String {
     val clean = raw
         .replace(EXCERPT_CODE_BLOCK_REGEX, " [代码块] ")
-        .replace(EXCERPT_IMAGE_REGEX) { m -> m.groupValues[1].trim().ifEmpty { "[图片]" } }
+        // Image embeds are dropped from excerpts entirely; the quote banner shows the
+        // real thumbnail (carried on QuotedMessage) instead of placeholder text.
+        .replace(EXCERPT_IMAGE_REGEX, " ")
         .replace(EXCERPT_LINK_REGEX, "$1")
         .lines()
         .map { line ->

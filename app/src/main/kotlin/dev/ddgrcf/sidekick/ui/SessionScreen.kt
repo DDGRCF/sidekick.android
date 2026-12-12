@@ -1271,13 +1271,13 @@ fun SessionContent(
                         clipboard.setText(AnnotatedString(txt))
                         notify("已复制$label")
                     },
-                    onQuoteMessage = { author, excerpt ->
+                    onQuoteMessage = { author, excerpt, thumb ->
                         SidekickHaptics.tick(view)
-                        quotedMessage = QuotedMessage(author, excerpt)
+                        quotedMessage = QuotedMessage(author, excerpt, thumb)
                     },
-                    onBtwQuoteMessage = { author, excerpt ->
+                    onBtwQuoteMessage = { author, excerpt, thumb ->
                         SidekickHaptics.tick(view)
-                        onOpenBtw(QuotedMessage(author, excerpt), null)
+                        onOpenBtw(QuotedMessage(author, excerpt, thumb), null)
                     },
                     onReeditMessage = { txt ->
                         SidekickHaptics.tick(view)
