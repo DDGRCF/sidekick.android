@@ -3,7 +3,6 @@ package dev.ddgrcf.sidekick.ui
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,7 +32,6 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -53,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,15 +76,16 @@ internal fun TerminalFontSettingsPage(
     fontSize: Float,
     onSelectFont: (String) -> Unit,
     onFontSizeChange: (Float) -> Unit,
+    onNotify: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val installed = remember { mutableStateListOf<TerminalFonts.Installed>() }
     var url by remember { mutableStateOf("") }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
-    val isActiveState = remember { mutableStateOf(true) }
 
     suspend fun refresh() {
         val items = withContext(Dispatchers.IO) { TerminalFonts.list(context) }
@@ -93,8 +93,6 @@ internal fun TerminalFontSettingsPage(
         installed.addAll(items)
     }
     LaunchedEffect(Unit) { refresh() }
-
-    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
     fun installFromUri(uri: android.net.Uri) {
         scope.launch {
@@ -104,21 +102,20 @@ internal fun TerminalFontSettingsPage(
             result.onSuccess {
                 refresh()
                 onSelectFont(it.id)
-                toast("已安装并启用：${it.displayName}")
-            }.onFailure { toast(it.message ?: "安装失败") }
+                onNotify("已安装并启用：${it.displayName}")
+            }.onFailure { onNotify(it.message ?: "安装失败") }
         }
     }
 
     fun startDownload(target: String) {
         if (target.isBlank()) {
-            toast("先填入字体 URL")
+            onNotify("先填入字体 URL")
             return
         }
         downloadJob?.cancel()
         downloadJob = scope.launch {
             busyLabel = "正在下载…"
             progress = null
-            isActiveState.value = true
             val result = TerminalFonts.download(
                 context = context,
                 urlText = target,
@@ -131,8 +128,8 @@ internal fun TerminalFontSettingsPage(
                 refresh()
                 onSelectFont(it.id)
                 url = ""
-                toast("已安装并启用：${it.displayName}")
-            }.onFailure { toast(it.message ?: "下载失败") }
+                onNotify("已安装并启用：${it.displayName}")
+            }.onFailure { onNotify(it.message ?: "下载失败") }
         }
     }
 
@@ -190,15 +187,16 @@ internal fun TerminalFontSettingsPage(
                     SettingsRowDivider(insetWithIcon = true)
                     FontRow(
                         title = font.displayName,
-                        subtitle = formatFontBytes(font.sizeBytes),
+                        subtitle = formatByteSize(font.sizeBytes),
                         selected = selectedFontId == font.id,
                         onSelect = { onSelectFont(font.id) },
                         trailing = {
                             IconButton(onClick = {
+                                SidekickHaptics.tick(view)
                                 if (selectedFontId == font.id) onSelectFont("")
                                 TerminalFonts.discard(context, font.id)
                                 scope.launch { refresh() }
-                                toast("已删除：${font.displayName}")
+                                onNotify("已删除：${font.displayName}")
                             }) {
                                 Icon(
                                     Icons.Rounded.Delete,
@@ -213,10 +211,13 @@ internal fun TerminalFontSettingsPage(
                 if (installed.isNotEmpty()) {
                     SettingsRowDivider()
                     Text(
-                        text = "已安装占用 ${formatFontBytes(totalBytes)}",
+                        text = "已安装占用 ${formatByteSize(totalBytes)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(
+                            horizontal = SettingsTokens.RowHorizontalPadding,
+                            vertical = 10.dp,
+                        ),
                     )
                 }
             }
@@ -225,7 +226,7 @@ internal fun TerminalFontSettingsPage(
         item {
             SettingsSectionTitle(title = "添加字体")
             SettingsGroupCard {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(Modifier.padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp)) {
                     Text(
                         text = "从手机文件选择 .ttf/.otf，或粘贴直链下载。含中文的字体（Sarasa Term SC Nerd 等）官方只发压缩包，先解压再用「从文件选择」。",
                         style = MaterialTheme.typography.bodySmall,
@@ -273,14 +274,9 @@ internal fun TerminalFontSettingsPage(
                     }
                     progress?.let { (done, total) ->
                         Spacer(Modifier.height(6.dp))
-                        val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
-                        if (fraction != null) {
-                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(3.dp))
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
-                        }
+                        TransferProgressBar(bytes = done, total = total, modifier = Modifier.fillMaxWidth())
                         Text(
-                            text = "${formatFontBytes(done)}" + if (total > 0) " / ${formatFontBytes(total)}" else "",
+                            text = "${formatByteSize(done)}" + if (total > 0) " / ${formatByteSize(total)}" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -298,10 +294,11 @@ internal fun TerminalFontSettingsPage(
                         Modifier
                             .fillMaxWidth()
                             .clickable(enabled = busyLabel == null) {
+                                SidekickHaptics.tick(view)
                                 url = src.url
                                 startDownload(src.url)
                             }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp),
                     ) {
                         Text(src.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
@@ -333,11 +330,15 @@ private fun FontRow(
     onSelect: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clickable {
+                SidekickHaptics.tick(view)
+                onSelect()
+            }
+            .padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -410,10 +411,4 @@ private fun TerminalFontPreview(typeface: Typeface, fontSize: Float, label: Stri
             modifier = Modifier.padding(top = 4.dp),
         )
     }
-}
-
-private fun formatFontBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> "%.1f MB".format(Locale.US, bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> "%.0f KB".format(Locale.US, bytes / 1024.0)
-    else -> "$bytes B"
 }

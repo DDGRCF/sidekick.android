@@ -471,6 +471,9 @@ fun SettingsContent(
                     fontSize = terminalFontSize,
                     onSelectFont = onSetTerminalFont,
                     onFontSizeChange = onSetTerminalFontSize,
+                    // Settings-wide snackbar host, so messages look like every other
+                    // settings page instead of a system toast.
+                    onNotify = { text -> scope.launch { snackbarHostState.showSnackbar(text) } },
                 )
             }
         }
