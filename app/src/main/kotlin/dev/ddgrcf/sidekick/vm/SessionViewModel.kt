@@ -228,6 +228,8 @@ class SessionViewModel @Inject constructor(
     private val _mediaDownloadSpeed = MutableStateFlow<Map<String, Long>>(emptyMap())
     val mediaDownloadSpeed: StateFlow<Map<String, Long>> = _mediaDownloadSpeed.asStateFlow()
     private val mediaSpeedSamples = mutableMapOf<String, ArrayDeque<Pair<Long, Long>>>()
+    private val mediaNotifyPercents = mutableMapOf<String, Int>()
+    private val mediaNotifyBytes = mutableMapOf<String, Long>()
     private val _snackbarAction = MutableStateFlow<SnackbarActionUi?>(null)
     val snackbarAction: StateFlow<SnackbarActionUi?> = _snackbarAction.asStateFlow()
 
@@ -911,6 +913,14 @@ class SessionViewModel @Inject constructor(
             mediaFetchJobs.values.forEach { it.cancel() }
             mediaFetchJobs.clear()
             _loadingMediaIds.value = emptySet()
+            _mediaDownloadProgress.value.keys.forEach {
+                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:$it")
+            }
+            _fileDownloads.value.keys.forEach {
+                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$it")
+            }
+            mediaNotifyPercents.clear()
+            mediaNotifyBytes.clear()
             _mediaDownloadProgress.value = emptyMap()
             _mediaDownloadError.value = emptyMap()
             _mediaDownloadNames.value = emptyMap()
@@ -3140,6 +3150,9 @@ class SessionViewModel @Inject constructor(
         _mediaDownloadNames.value = _mediaDownloadNames.value - mediaId
         _mediaDownloadSpeed.value = _mediaDownloadSpeed.value - mediaId
         mediaSpeedSamples.remove(mediaId)
+        mediaNotifyPercents.remove(mediaId)
+        mediaNotifyBytes.remove(mediaId)
+        dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:$mediaId")
     }
 
     fun fetchMediaIfNeeded(media: UiPart.Media) {
@@ -3179,9 +3192,17 @@ class SessionViewModel @Inject constructor(
                     while (samples.isNotEmpty() && samples.first().first < nowMs - 2_000L) {
                         samples.removeFirst()
                     }
+                    val speedNow = dev.ddgrcf.sidekick.ui.transferRatePerSec(samples.toList(), nowMs)
                     _mediaDownloadProgress.update { it + (media.mediaId to (done to total)) }
-                    _mediaDownloadSpeed.update {
-                        it + (media.mediaId to dev.ddgrcf.sidekick.ui.transferRatePerSec(samples.toList(), nowMs))
+                    _mediaDownloadSpeed.update { it + (media.mediaId to speedNow) }
+                    val pct = if (total > 0L) ((done * 100) / total).toInt() else -1
+                    val lastNotifiedBytes = mediaNotifyBytes[media.mediaId] ?: 0L
+                    if (mediaNotifyPercents[media.mediaId] != pct || done - lastNotifiedBytes >= 1_048_576L) {
+                        mediaNotifyPercents[media.mediaId] = pct
+                        mediaNotifyBytes[media.mediaId] = done
+                        dev.ddgrcf.sidekick.ui.notifyTransferProgress(
+                            appContext, "media:${media.mediaId}", media.name, done, total, speedNow,
+                        )
                     }
                 }
                 _fetchedMediaPaths.update { it + (media.mediaId to file.absolutePath) }
@@ -3202,6 +3223,9 @@ class SessionViewModel @Inject constructor(
                 _mediaDownloadNames.update { it - media.mediaId }
                 _mediaDownloadSpeed.update { it - media.mediaId }
                 mediaSpeedSamples.remove(media.mediaId)
+                mediaNotifyPercents.remove(media.mediaId)
+                mediaNotifyBytes.remove(media.mediaId)
+                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:${media.mediaId}")
             }
         }
         mediaFetchJobs[media.mediaId] = job
@@ -3555,6 +3579,7 @@ class SessionViewModel @Inject constructor(
                             val percent = if (total > 0L) ((written * 100) / total).toInt() else 0
                             if (percent != lastPercent) {
                                 lastPercent = percent
+                                val speedNow = dev.ddgrcf.sidekick.ui.transferRatePerSec(speedSamples.toList(), sampleNowMs)
                                 _fileDownloads.update {
                                     it + (relPath to FileDownloadUi(
                                         active = true,
@@ -3562,9 +3587,12 @@ class SessionViewModel @Inject constructor(
                                         bytes = written,
                                         total = total,
                                         relPath = relPath,
-                                        bytesPerSec = dev.ddgrcf.sidekick.ui.transferRatePerSec(speedSamples.toList(), sampleNowMs),
+                                        bytesPerSec = speedNow,
                                     ))
                                 }
+                                dev.ddgrcf.sidekick.ui.notifyTransferProgress(
+                                    appContext, "ws:$relPath", effectiveName, written, total, speedNow,
+                                )
                             }
                         }
                         if (resp.truncated && written < total) {
@@ -3582,6 +3610,7 @@ class SessionViewModel @Inject constructor(
                         localPath = out.absolutePath,
                     )
                 }
+                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
                 if (out.length() <= 0L) error("文件内容为空")
                 if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
                 val err = dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
@@ -3605,6 +3634,7 @@ class SessionViewModel @Inject constructor(
                 if (err is kotlinx.coroutines.CancellationException) {
                     updateFileDownload(relPath) { it.copy(active = false, error = null) }
                     fileDownloadJobs.remove(relPath)
+                    dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
                     throw err
                 }
                 android.util.Log.e("SidekickFile", "download failed for $relPath", err)
@@ -3614,6 +3644,7 @@ class SessionViewModel @Inject constructor(
                 // Keep name/relPath/bytes so the originating turn and file page can show the
                 // failure in place and offer retry, instead of vanishing back to idle.
                 updateFileDownload(relPath) { it.copy(active = false, error = detail) }
+                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
                 _toast.value = "下载失败：$detail"
             }
             fileDownloadJobs.remove(relPath)
