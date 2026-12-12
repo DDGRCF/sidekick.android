@@ -3217,12 +3217,14 @@ class SessionViewModel @Inject constructor(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                // One surface per failure: the card/transfer-bar row carries the humanized
+                // reason with retry and dismiss. A snackbar here duplicated the same event
+                // with the raw bridge text (e.g. "path is outside workspace").
                 _mediaDownloadError.update {
                     it + (media.mediaId to dev.ddgrcf.sidekick.ui.humanizeTransferError(
                         t.message?.takeIf { msg -> msg.isNotBlank() } ?: "加载文件失败",
                     ))
                 }
-                _toast.value = t.message ?: "加载文件失败"
             } finally {
                 mediaFetchJobs.remove(media.mediaId)
                 _loadingMediaIds.update { it - media.mediaId }
