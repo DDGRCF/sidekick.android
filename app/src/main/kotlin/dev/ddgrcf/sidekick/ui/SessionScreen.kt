@@ -210,6 +210,7 @@ fun SessionScreen(
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
     val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
+    val mediaDownloadErrors by vm.mediaDownloadError.collectAsStateWithLifecycle()
     val fileSuggestions by vm.fileSuggestions.collectAsStateWithLifecycle()
     val slashCommands by vm.slashCommands.collectAsStateWithLifecycle()
     val availableTools by vm.availableTools.collectAsStateWithLifecycle()
@@ -366,6 +367,7 @@ fun SessionScreen(
             fetchedMediaPaths = fetchedMediaPaths,
             loadingMediaIds = loadingMediaIds,
             mediaDownloadProgress = mediaDownloadProgress,
+            mediaDownloadErrors = mediaDownloadErrors,
             fileSuggestions = fileSuggestions,
             slashCommands = slashCommands,
             availableTools = availableTools,
@@ -434,6 +436,8 @@ fun SessionScreen(
                 }
             },
             onCancelFileDownload = vm::cancelMediaFetch,
+            onCancelWorkspaceDownload = vm::cancelFileDownload,
+            onRetryWorkspaceDownload = vm::downloadAndOpenFile,
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
             },
@@ -492,6 +496,7 @@ fun SessionScreen(
                 onLoadMore = {},
                 onRetry = {},
                 onDownloadFull = vm::downloadAndOpenFile,
+                onCancelFileDownload = vm::cancelFileDownload,
                 downloadState = fileDownload,
             )
         }
@@ -560,6 +565,7 @@ fun SessionContent(
     fetchedMediaPaths: Map<String, String> = emptyMap(),
     loadingMediaIds: Set<String> = emptySet(),
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    mediaDownloadErrors: Map<String, String> = emptyMap(),
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
     slashCommands: List<SlashCommandSuggestion> = remember(tool) { coreBuiltinSlashCommands(tool) },
     availableTools: List<ToolInfo> = emptyList(),
@@ -631,6 +637,8 @@ fun SessionContent(
     onRequestMedia: (UiPart.Media) -> Unit = {},
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
+    onCancelWorkspaceDownload: () -> Unit = {},
+    onRetryWorkspaceDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
     precomputedTurns: List<ChatTurn>? = null,
     precomputedAttachments: List<SessionAttachmentEntry>? = null,
@@ -1194,6 +1202,7 @@ fun SessionContent(
                     decodeParts = decodeParts,
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
+                    mediaDownloadErrors = mediaDownloadErrors,
                     fileDownload = fileDownload,
                     onCopyText = { txt, label ->
                         SidekickHaptics.tick(view)
@@ -1223,6 +1232,8 @@ fun SessionContent(
                     },
                     onOpenFile = onOpenFile,
                     onCancelFileDownload = onCancelFileDownload,
+                    onCancelWorkspaceDownload = onCancelWorkspaceDownload,
+                    onRetryWorkspaceDownload = onRetryWorkspaceDownload,
                     scrollToBottomSignal = jumpToPendingSignal,
                     precomputedTurns = turns,
                     jumpToAttachmentRequest = jumpToAttachmentRequest,

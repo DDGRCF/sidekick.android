@@ -327,7 +327,10 @@ internal fun ChatView(
     decodeParts: (String) -> List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    mediaDownloadErrors: Map<String, String> = emptyMap(),
     fileDownload: FileDownloadUi = FileDownloadUi(),
+    onCancelWorkspaceDownload: () -> Unit = {},
+    onRetryWorkspaceDownload: (String) -> Unit = {},
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String) -> Unit,
     onBtwQuoteMessage: (String, String) -> Unit = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -791,6 +794,7 @@ internal fun ChatView(
                                         parts = turn.textParts + turn.mediaParts,
                                         fetchedMediaPaths = fetchedMediaPaths,
                                         mediaDownloadProgress = mediaDownloadProgress,
+                                        mediaDownloadErrors = mediaDownloadErrors,
                                         highlightedMediaId = highlightedMediaId,
                                         onLongPressText = { text -> bubbleMenuText = text },
                                         onJumpToQuote = jumpToQuote,
@@ -821,6 +825,7 @@ internal fun ChatView(
                                             onLongPressTurn = { target -> assistantMenuTarget = target },
                                             fetchedMediaPaths = fetchedMediaPaths,
                                             mediaDownloadProgress = mediaDownloadProgress,
+                                            mediaDownloadErrors = mediaDownloadErrors,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
                                             onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -842,6 +847,7 @@ internal fun ChatView(
                                     parts = listOf(UiPart.Text(item.message.text)),
                                     fetchedMediaPaths = fetchedMediaPaths,
                                     mediaDownloadProgress = mediaDownloadProgress,
+                                    mediaDownloadErrors = mediaDownloadErrors,
                                     onLongPressText = { text -> bubbleMenuText = text },
                                     onJumpToQuote = jumpToQuote,
                                     onAutoFetchMedia = onAutoFetchMedia,
@@ -852,7 +858,12 @@ internal fun ChatView(
                                 )
                             }
                         }
-                        DownloadProgressUnderTurn(item = item, fileDownload = fileDownload)
+                        DownloadProgressUnderTurn(
+                            item = item,
+                            fileDownload = fileDownload,
+                            onCancel = onCancelWorkspaceDownload,
+                            onRetry = onRetryWorkspaceDownload,
+                        )
                     }
                 }
                 if (showStandaloneStreaming) {
@@ -1089,6 +1100,7 @@ private fun ModernAssistantTurn(
     onLongPressTurn: (AssistantTurnMenuTarget) -> Unit = {},
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    mediaDownloadErrors: Map<String, String> = emptyMap(),
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String) -> Unit,
@@ -1264,6 +1276,7 @@ private fun ModernAssistantTurn(
                             media = media,
                             resolvedPath = fetchedMediaPaths[media.mediaId],
                             downloadProgress = mediaDownloadProgress[media.mediaId],
+                            downloadError = mediaDownloadErrors[media.mediaId],
                             onAutoFetch = { onAutoFetchMedia(media) },
                             onOpenImage = { onOpenImage(media) },
                             onOpenVideo = { onOpenVideo(media) },
@@ -1335,6 +1348,7 @@ private fun ModernAssistantTurn(
                         media = media,
                         resolvedPath = fetchedMediaPaths[media.mediaId],
                         downloadProgress = mediaDownloadProgress[media.mediaId],
+                        downloadError = mediaDownloadErrors[media.mediaId],
                         onAutoFetch = { onAutoFetchMedia(media) },
                         onOpenImage = { onOpenImage(media) },
                         onOpenVideo = { onOpenVideo(media) },
@@ -2081,6 +2095,7 @@ private fun UserPromptTurn(
     parts: List<UiPart>,
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
+    mediaDownloadErrors: Map<String, String> = emptyMap(),
     highlightedMediaId: String? = null,
     onLongPressText: (String) -> Unit,
     onJumpToQuote: ((ParsedQuotedPrompt) -> Boolean)? = null,
@@ -2124,6 +2139,7 @@ private fun UserPromptTurn(
                     media = media,
                     resolvedPath = fetchedMediaPaths[media.mediaId],
                     downloadProgress = mediaDownloadProgress[media.mediaId],
+                    downloadError = mediaDownloadErrors[media.mediaId],
                     onAutoFetch = { onAutoFetchMedia(media) },
                     onOpenImage = { onOpenImage(media) },
                     onOpenVideo = { onOpenVideo(media) },
@@ -2648,51 +2664,54 @@ private fun BtwAsideCard(
 }
 
 /**
- * Shows the file download percentage under the message that links the file, so leaving the file
- * page does not hide the transfer. Only the turn whose text names the file renders it.
+ * Shows the file transfer under the turn that owns it, so leaving the file page does not hide
+ * the transfer. Binding is by workspace relPath (see [fileDownloadMatchesTurn]), and the row
+ * stays visible after a failure so the user can retry from the chat itself.
  */
 @Composable
 private fun DownloadProgressUnderTurn(
     item: ChatItem,
     fileDownload: FileDownloadUi,
+    onCancel: () -> Unit = {},
+    onRetry: (String) -> Unit = {},
 ) {
-    if (!fileDownload.active || fileDownload.name.isBlank()) return
-    val turnText = when (item) {
+    val turnText: String
+    val turnMediaNames: List<String>
+    when (item) {
         is ChatItem.Turn -> when (val turn = item.turn) {
-            is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text }
-            is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n")
-            is ChatTurn.SystemEvent -> turn.detail
+            is ChatTurn.User -> {
+                turnText = turn.textParts.joinToString("\n") { it.text }
+                turnMediaNames = turn.mediaParts.map { it.name }
+            }
+            is ChatTurn.Assistant -> {
+                turnText = turn.textBlocks.joinToString("\n")
+                turnMediaNames = turn.mediaParts.map { it.name }
+            }
+            is ChatTurn.SystemEvent -> {
+                turnText = turn.detail
+                turnMediaNames = emptyList()
+            }
         }
-        is ChatItem.Optimistic -> item.message.text
+        is ChatItem.Optimistic -> {
+            turnText = item.message.text
+            turnMediaNames = emptyList()
+        }
     }
-    if (!turnText.contains(fileDownload.name)) return
-    Row(
+    if (!fileDownloadMatchesTurn(fileDownload, turnText, turnMediaNames)) return
+    TransferProgressRow(
+        bytes = fileDownload.bytes,
+        total = fileDownload.total,
+        error = fileDownload.error,
+        onRetry = if (fileDownload.error != null && fileDownload.relPath.isNotBlank()) {
+            ({ onRetry(fileDownload.relPath) })
+        } else {
+            null
+        },
+        onCancel = if (fileDownload.active) onCancel else null,
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = "下载中",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LinearProgressIndicator(
-            progress = {
-                if (fileDownload.total > 0L) fileDownload.bytes.toFloat() / fileDownload.total else 0f
-            },
-            modifier = Modifier
-                .weight(1f)
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp)),
-        )
-        Text(
-            text = "${fileDownload.percent}%",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    )
 }
 
 @Composable

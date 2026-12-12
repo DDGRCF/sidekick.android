@@ -613,6 +613,7 @@ fun WorkspaceFileViewerDialog(
     onRetry: () -> Unit,
     onDownloadFull: (String) -> Unit = {},
     downloadState: FileDownloadUi = FileDownloadUi(),
+    onCancelFileDownload: () -> Unit = {},
 ) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -849,8 +850,10 @@ fun WorkspaceFileViewerDialog(
                         state.isBinary -> WorkspaceBinaryNotice(
                             fileName = fileName,
                             totalSize = state.totalSize,
+                            relPath = state.relPath,
                             onDownloadFull = { onDownloadFull(state.relPath) },
                             downloadState = downloadState,
+                            onCancelDownload = onCancelFileDownload,
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -990,11 +993,16 @@ private fun WorkspaceImageContent(data: ByteArray, modifier: Modifier = Modifier
 private fun WorkspaceBinaryNotice(
     fileName: String,
     totalSize: Long,
+    relPath: String,
     onDownloadFull: () -> Unit,
     downloadState: FileDownloadUi = FileDownloadUi(),
+    onCancelDownload: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val downloading = downloadState.active && downloadState.name == fileName
+    val mine = (downloadState.relPath.isNotBlank() && downloadState.relPath == relPath) ||
+        downloadState.name == fileName
+    val downloading = mine && downloadState.active
+    val failed = mine && !downloadState.active && downloadState.error != null
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1020,29 +1028,19 @@ private fun WorkspaceBinaryNotice(
         )
         Spacer(modifier = Modifier.height(4.dp))
         if (downloading) {
-            Text(
-                text = buildString {
-                    append("下载中 ").append(downloadState.percent).append('%')
-                    if (downloadState.total > 0L) {
-                        append("　").append(humanSize(downloadState.bytes))
-                            .append(" / ").append(humanSize(downloadState.total))
-                    }
-                },
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurface,
+            TransferProgressRow(
+                bytes = downloadState.bytes,
+                total = downloadState.total,
+                onCancel = onCancelDownload,
+                modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )
-            LinearProgressIndicator(
-                progress = {
-                    if (downloadState.total > 0L) {
-                        downloadState.bytes.toFloat() / downloadState.total
-                    } else {
-                        0f
-                    }
-                },
-                modifier = Modifier
-                    .widthIn(min = 200.dp, max = 280.dp)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+        } else if (failed) {
+            TransferProgressRow(
+                bytes = downloadState.bytes,
+                total = downloadState.total,
+                error = downloadState.error,
+                onRetry = onDownloadFull,
+                modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )
         } else {
             Button(

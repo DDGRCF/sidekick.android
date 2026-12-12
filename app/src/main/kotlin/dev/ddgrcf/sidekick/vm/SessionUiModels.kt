@@ -412,6 +412,10 @@ data class FileDownloadUi(
     val name: String = "",
     val bytes: Long = 0L,
     val total: Long = 0L,
+    /** Workspace path being downloaded; binds progress UI to the originating turn/file. */
+    val relPath: String = "",
+    /** Failure reason while inactive; kept (with relPath) so the UI can offer retry. */
+    val error: String? = null,
 ) {
     val percent: Int
         get() = when {

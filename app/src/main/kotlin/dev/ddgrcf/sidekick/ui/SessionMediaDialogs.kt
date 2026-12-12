@@ -117,6 +117,7 @@ internal fun MediaPartCard(
     media: UiPart.Media,
     resolvedPath: String?,
     downloadProgress: Pair<Long, Long>? = null,
+    downloadError: String? = null,
     onAutoFetch: () -> Unit,
     onOpenImage: () -> Unit,
     onOpenVideo: () -> Unit,
@@ -507,9 +508,12 @@ internal fun MediaPartCard(
             }
             val isDownloading = downloadProgress != null
             val downloadedBytes = downloadProgress?.first ?: 0L
-            val totalBytes = (downloadProgress?.second ?: media.sizeBytes).coerceAtLeast(1L)
-            val progressFraction = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-            val progressPct = (progressFraction * 100f).toInt().coerceIn(0, 100)
+            val totalBytes = downloadProgress?.second ?: media.sizeBytes
+            val progressPct = if (totalBytes > 0L) {
+                ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+            } else {
+                0
+            }
             val isCached = !resolvedPath.isNullOrBlank()
 
             Surface(
@@ -519,6 +523,7 @@ internal fun MediaPartCard(
                 border = BorderStroke(0.5.dp, extras.hairline),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .alpha(if (isDownloading) 0.6f else 1f)
                     .testTag("media_file_card"),
             ) {
                 Column(
@@ -550,7 +555,12 @@ internal fun MediaPartCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val subtitle = when {
-                                isDownloading -> "${formatByteSize(downloadedBytes)} / ${formatByteSize(totalBytes)} · $progressPct%"
+                                downloadError != null && !isDownloading -> "下载失败，点击重试"
+                                isDownloading -> if (totalBytes > 0L) {
+                                    "${formatByteSize(downloadedBytes)} / ${formatByteSize(totalBytes)} · $progressPct%"
+                                } else {
+                                    "下载中 · ${formatByteSize(downloadedBytes)}"
+                                }
                                 isCached -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
                                     add(if (isApk) "已缓存，点击安装" else "已缓存，点击打开")
@@ -577,6 +587,7 @@ internal fun MediaPartCard(
                             }
                         } else {
                             val actionLabel = when {
+                                downloadError != null -> "重试"
                                 isCached && isApk -> "安装"
                                 isCached -> "打开"
                                 isApk -> "下载安装"
@@ -596,12 +607,18 @@ internal fun MediaPartCard(
                         }
                     }
                     if (isDownloading) {
-                        LinearProgressIndicator(
-                            progress = { progressFraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp)),
+                        TransferProgressBar(
+                            bytes = downloadedBytes,
+                            total = totalBytes,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (downloadError != null) {
+                        TransferProgressRow(
+                            bytes = downloadedBytes,
+                            total = media.sizeBytes,
+                            error = downloadError,
+                            onRetry = onOpenFile,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }

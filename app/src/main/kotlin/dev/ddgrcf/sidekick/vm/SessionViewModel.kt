@@ -221,6 +221,8 @@ class SessionViewModel @Inject constructor(
 
     private val _mediaDownloadProgress = MutableStateFlow<Map<String, Pair<Long, Long>>>(emptyMap())
     val mediaDownloadProgress: StateFlow<Map<String, Pair<Long, Long>>> = _mediaDownloadProgress.asStateFlow()
+    private val _mediaDownloadError = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mediaDownloadError: StateFlow<Map<String, String>> = _mediaDownloadError.asStateFlow()
 
     private val mediaFetchJobs = mutableMapOf<String, Job>()
 
@@ -319,6 +321,7 @@ class SessionViewModel @Inject constructor(
 
     private val _fileDownload = MutableStateFlow(FileDownloadUi())
     val fileDownload: StateFlow<FileDownloadUi> = _fileDownload.asStateFlow()
+    private var fileDownloadJob: kotlinx.coroutines.Job? = null
 
     private var fileBrowserJob: Job? = null
     private var fileViewerJob: Job? = null
@@ -895,6 +898,7 @@ class SessionViewModel @Inject constructor(
             mediaFetchJobs.clear()
             _loadingMediaIds.value = emptySet()
             _mediaDownloadProgress.value = emptyMap()
+            _mediaDownloadError.value = emptyMap()
         }
         this.bridgeId = bridgeId
         this.sid = sid
@@ -3112,6 +3116,7 @@ class SessionViewModel @Inject constructor(
         mediaFetchJobs.remove(mediaId)?.cancel()
         _loadingMediaIds.value = _loadingMediaIds.value - mediaId
         _mediaDownloadProgress.value = _mediaDownloadProgress.value - mediaId
+        _mediaDownloadError.value = _mediaDownloadError.value - mediaId
     }
 
     fun fetchMediaIfNeeded(media: UiPart.Media) {
@@ -3134,6 +3139,7 @@ class SessionViewModel @Inject constructor(
         if (media.sizeBytes > 0L) {
             _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes)) }
         }
+        _mediaDownloadError.update { it - media.mediaId }
         val job = viewModelScope.launch {
             try {
                 val file = repo.fetchMedia(
@@ -3150,6 +3156,9 @@ class SessionViewModel @Inject constructor(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                _mediaDownloadError.update {
+                    it + (media.mediaId to (t.message?.takeIf { msg -> msg.isNotBlank() } ?: "加载文件失败"))
+                }
                 _toast.value = t.message ?: "加载文件失败"
             } finally {
                 mediaFetchJobs.remove(media.mediaId)
@@ -3455,8 +3464,8 @@ class SessionViewModel @Inject constructor(
         val name = relPath.substringAfterLast('/').ifBlank { "download.bin" }
         val safeName = name.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
         _toast.value = "正在下载 $name…"
-        _fileDownload.value = FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L)
-        viewModelScope.launch {
+        _fileDownload.value = FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L, relPath = relPath)
+        fileDownloadJob = viewModelScope.launch {
             runCatching {
                 // Only cache/sidekick_media/ is exposed by the FileProvider, so a download written
                 // anywhere else fails with "无法生成安全文件访问地址".
@@ -3489,6 +3498,7 @@ class SessionViewModel @Inject constructor(
                                 name = effectiveName,
                                 bytes = 0L,
                                 total = total,
+                                relPath = relPath,
                             )
                         }
                         val chunk = resp.data_.toByteArray()
@@ -3503,6 +3513,7 @@ class SessionViewModel @Inject constructor(
                                     name = effectiveName,
                                     bytes = written,
                                     total = total,
+                                    relPath = relPath,
                                 )
                             }
                         }
@@ -3528,12 +3539,23 @@ class SessionViewModel @Inject constructor(
                 )
                 _toast.value = err ?: "已下载 $effectiveName"
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) {
+                    _fileDownload.value = _fileDownload.value.copy(active = false, error = null)
+                    throw err
+                }
                 android.util.Log.e("SidekickFile", "download failed for $relPath", err)
-                _fileDownload.value = FileDownloadUi()
                 val detail = err.message?.takeIf { it.isNotBlank() } ?: err::class.simpleName.orEmpty()
+                // Keep name/relPath/bytes so the originating turn and file page can show the
+                // failure in place and offer retry, instead of vanishing back to idle.
+                _fileDownload.value = _fileDownload.value.copy(active = false, error = detail)
                 _toast.value = "下载失败：$detail"
             }
         }
+    }
+
+    fun cancelFileDownload() {
+        fileDownloadJob?.cancel()
+        fileDownloadJob = null
     }
 
     fun loadMoreFile() {
