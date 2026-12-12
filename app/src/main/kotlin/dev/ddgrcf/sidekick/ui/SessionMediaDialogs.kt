@@ -1,5 +1,13 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import java.io.File
+
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -112,6 +120,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.Base64
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MediaPartCard(
     media: UiPart.Media,
@@ -155,22 +164,104 @@ internal fun MediaPartCard(
                     }
                 }
             }
+            val context = LocalContext.current
+            val exportScope = rememberCoroutineScope()
+            var showImageMenu by remember { mutableStateOf(false) }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (previewBmp != null) {
-                    Surface(
-                        onClick = onOpenImage,
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Image(
-                            bitmap = previewBmp!!,
-                            contentDescription = media.name,
-                            contentScale = ContentScale.FillWidth,
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp),
-                        )
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .combinedClickable(
+                                    onClick = onOpenImage,
+                                    onLongClick = { showImageMenu = true },
+                                ),
+                        ) {
+                            Image(
+                                bitmap = previewBmp!!,
+                                contentDescription = media.name,
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp),
+                            )
+                        }
+                        val badgeText = when {
+                            resolvedPath == null && media.localUri == null && !media.thumbnailB64.isNullOrBlank() ->
+                                "缩略图 · 点按看原图"
+                            media.sizeBytes > 0L -> {
+                                val ext = media.name.substringAfterLast('.', "").uppercase()
+                                if (ext.isNotBlank()) "$ext · ${formatByteSize(media.sizeBytes)}" else formatByteSize(media.sizeBytes)
+                            }
+                            else -> null
+                        }
+                        if (badgeText != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Black.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(8.dp),
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("保存到相册") },
+                                onClick = {
+                                    showImageMenu = false
+                                    val path = resolvedPath
+                                    if (path != null && File(path).exists()) {
+                                        exportScope.launch {
+                                            toastShort(
+                                                context,
+                                                saveMediaToPublicStorage(
+                                                    context, File(path),
+                                                    inferMediaMime(media.name, media.mimeType),
+                                                    media.name.ifBlank { "sidekick-image" },
+                                                ),
+                                            )
+                                        }
+                                    } else {
+                                        onAutoFetch()
+                                        toastShort(context, "正在拉取原图，请稍后再试")
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("分享") },
+                                onClick = {
+                                    showImageMenu = false
+                                    val path = resolvedPath
+                                    if (path != null && File(path).exists()) {
+                                        shareMediaFile(
+                                            context, File(path),
+                                            inferMediaMime(media.name, media.mimeType),
+                                            media.name.ifBlank { "分享图片" },
+                                        )?.let { toastShort(context, it) }
+                                    } else {
+                                        onAutoFetch()
+                                        toastShort(context, "正在拉取原图，请稍后再试")
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("查看原图") },
+                                onClick = {
+                                    showImageMenu = false
+                                    onOpenImage()
+                                },
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -1462,6 +1553,8 @@ internal fun MediaLightboxDialog(
     isLoading: Boolean,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
@@ -1544,6 +1637,39 @@ internal fun MediaLightboxDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),
                 )
+                val exportFile = resolvedPath?.let { File(it) }
+                val canExport = exportFile != null && exportFile.exists() && !isLoading
+                val exportMime = inferMediaMime(media.name, media.mimeType)
+                val exportName = media.name.ifBlank { "sidekick-image" }
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        enabled = canExport,
+                        onClick = {
+                            val file = exportFile ?: return@TextButton
+                            scope.launch {
+                                toastShort(context, saveMediaToPublicStorage(context, file, exportMime, exportName))
+                            }
+                        },
+                    ) { Text("保存", color = Color.White) }
+                    TextButton(
+                        enabled = canExport,
+                        onClick = {
+                            val file = exportFile ?: return@TextButton
+                            shareMediaFile(context, file, exportMime, media.name.ifBlank { "分享图片" })
+                                ?.let { toastShort(context, it) }
+                        },
+                    ) { Text("分享", color = Color.White) }
+                    TextButton(
+                        enabled = canExport,
+                        onClick = {
+                            val file = exportFile ?: return@TextButton
+                            openOrInstallMediaFile(context, file, exportMime, exportName)?.let { toastShort(context, it) }
+                        },
+                    ) { Text("打开方式", color = Color.White) }
+                }
             }
 
             if (isLoading) {
