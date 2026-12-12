@@ -2784,17 +2784,16 @@ private fun DownloadProgressUnderTurn(
     onRetry: (String) -> Unit = {},
     onDismissError: (String) -> Unit = {},
 ) {
-    // Active progress lives on the card and the composer transfer bar now; the under-turn
-    // row only remains for failures, which need their retry/dismiss in context.
-    val failedDownloads = downloads.filter { it.error != null }
-    if (failedDownloads.isEmpty()) return
+    // Home surface for workspace (inline-link) downloads: progress stays under the
+    // turn that mentioned the file. Media progress lives on its card instead.
+    if (downloads.isEmpty()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        failedDownloads.forEach { download ->
+        downloads.forEach { download ->
             TransferProgressRow(
                 bytes = download.bytes,
                 total = download.total,

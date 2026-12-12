@@ -999,9 +999,9 @@ fun SessionContent(
             if (viewMode != SessionViewMode.TERMINAL) {
             Column {
             TransferStatusBar(
-                fileDownloads = fileDownloads,
-                // Media downloads show progress and failures on their cards only;
-                // the bar remains for workspace downloads and their failures.
+                // Failures only: active workspace progress lives under its turn (and
+                // in the file dialog while open); media progress lives on its card.
+                fileDownloads = fileDownloads.filterValues { it.error != null },
                 mediaProgress = emptyMap(),
                 mediaNames = mediaDownloadNames,
                 mediaSpeed = mediaDownloadSpeed,
