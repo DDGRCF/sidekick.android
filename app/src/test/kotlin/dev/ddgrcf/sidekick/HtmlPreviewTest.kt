@@ -6,8 +6,23 @@ import dev.ddgrcf.sidekick.ui.isSvgBlock
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import dev.ddgrcf.sidekick.ui.documentType
+import dev.ddgrcf.sidekick.ui.offlineDocument
+import org.junit.Assert.assertEquals
 
 class HtmlPreviewTest {
+    @Test
+    fun documentDetectionAndOfflinePolicy() {
+        assertEquals("md", documentType("README.MD"))
+        assertEquals("svg", documentType("drawing", "image/svg+xml; charset=utf-8"))
+        assertEquals("html", documentType("page.xhtml"))
+        assertEquals(null, documentType("plain.kt"))
+        val html = offlineDocument("<!DOCTYPE html><script>example()</script>")
+        assertTrue(html.startsWith("<!DOCTYPE html>"))
+        assertTrue(html.contains("connect-src 'none'"))
+        assertTrue(html.indexOf("connect-src") < html.indexOf("<script>"))
+    }
+
 
     @Test
     fun detectsHtmlAndSvgBlocksWithoutFalsePositives() {

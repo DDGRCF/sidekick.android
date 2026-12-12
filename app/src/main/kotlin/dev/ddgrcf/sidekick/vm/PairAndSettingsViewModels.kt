@@ -116,6 +116,7 @@ class PairViewModel @Inject constructor(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    private val downloads: dev.ddgrcf.sidekick.ui.Downloads,
     private val api: RelayApi,
     private val tokenManager: TokenManager,
     private val secretStore: SecretStore,
@@ -125,6 +126,10 @@ class SettingsViewModel @Inject constructor(
     private val pushManager: UnifiedPushManager,
 ) : ViewModel() {
     val prefs = secretStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, dev.ddgrcf.sidekick.core.store.SecretPrefs())
+
+    fun pendingSavePaths(): Set<String> = downloads.rows.value.asSequence()
+        .filter { it.record.uri.isEmpty() && it.record.cache.isNotBlank() }
+        .map { it.record.cache }.toSet()
 
     val installedLocalModels: StateFlow<List<InstalledLocalModel>> = localAi.installedModels
     val localModelTransfer: StateFlow<ModelTransferState> = localAi.transferState
@@ -338,6 +343,7 @@ class SettingsViewModel @Inject constructor(
             runCatching { pushManager.disablePush() }
             val cur = secretStore.current()
             api.logout(cur.relayUrl, cur.refreshToken)
+            downloads.clearAccount()
             coordinator.clearAll()
             socketManager.stop()
             secretStore.clearAuth()

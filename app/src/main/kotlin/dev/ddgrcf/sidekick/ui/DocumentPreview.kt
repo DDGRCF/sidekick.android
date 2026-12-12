@@ -1,0 +1,227 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+internal fun documentType(name: String, mime: String = ""): String? = when {
+    name.substringAfterLast('.', "").lowercase() in setOf("svg", "html", "htm", "xhtml", "md", "markdown") ->
+        when (name.substringAfterLast('.').lowercase()) {
+            "svg" -> "svg"
+            "md", "markdown" -> "md"
+            else -> "html"
+        }
+    else -> when (mime.substringBefore(';').trim().lowercase()) {
+        "image/svg+xml" -> "svg"
+        "text/html", "application/xhtml+xml" -> "html"
+        "text/markdown" -> "md"
+        else -> null
+    }
+}
+
+internal fun offlineDocument(html: String): String {
+    val policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'">"""
+    val start = Regex("""^\s*<!doctype\s+html\s*>""", RegexOption.IGNORE_CASE).find(html)?.range?.last?.plus(1) ?: 0
+    return html.substring(0, start) + policy + html.substring(start)
+}
+
+// TODO(sidekick): fullscreen previews intermittently lose the page body background
+// (white canvas under pale text) while static thumbnails render correctly.
+// Ruled out by on-device experiment: load timing (post-attach load), forced repaint
+// on page finish, hardware vs software layer, page backdrop-filter CSS, and cache.
+// A solid body background color masks the bug (the color still paints); a
+// gradient-only body exposes it. Next suspects: hosting the WebView in a Dialog
+// window (try a fullscreen Activity) and loadDataWithBaseURL + overview viewport.
+@Suppress("SetJavaScriptEnabled")
+internal fun offlineWebView(context: Context, interactive: Boolean, dark: Boolean, ready: () -> Unit = {}): WebView =
+    WebView(context).apply {
+        setBackgroundColor(if (dark) 0xff0d1117.toInt() else android.graphics.Color.WHITE)
+        settings.apply {
+            blockNetworkLoads = true
+            javaScriptEnabled = interactive
+            domStorageEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            builtInZoomControls = interactive
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            mediaPlaybackRequiresUserGesture = true
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = true
+            override fun onPageFinished(view: WebView?, url: String?) { ready() }
+        }
+    }
+
+// 仅在生成静态缩略图期间创建 WebView。同一进程最多一个生成任务，列表只持有位图。
+internal val fullPreviewCount = mutableIntStateOf(0)
+private val snapshotLock = Mutex()
+
+private suspend fun capture(
+    context: Context, source: String, svg: Boolean, dark: Boolean, width: Int, height: Int,
+): ImageBitmap? {
+    val key = withContext(Dispatchers.Default) {
+        "doc:$svg:$dark:$width:$height:${UUID.nameUUIDFromBytes(source.toByteArray())}"
+    }
+    RenderCaches.getBitmap(key)?.let { return it }
+    delay(280)
+    return snapshotLock.withLock {
+        RenderCaches.getBitmap(key)?.let { return@withLock it }
+        val html = withContext(Dispatchers.Default) {
+            offlineDocument(buildSandboxedHtmlDocument(source, svg, dark))
+        }
+        val loaded = CompletableDeferred<Unit>()
+        val view = offlineWebView(context, false, dark) { loaded.complete(Unit) }
+        try {
+            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, width, height)
+            view.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null)
+            withTimeoutOrNull(3000) {
+                loaded.await()
+                delay(100)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bitmap))
+                bitmap.asImageBitmap().also { RenderCaches.putBitmap(key, it) }
+            }
+        } finally {
+            view.stopLoading()
+            view.destroy()
+        }
+    }
+}
+
+@Composable
+internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
+    val context = LocalContext.current
+    val dark = SidekickThemeExtras.colors.isDark
+    val svg = remember(lang, code) { isSvgBlock(lang, code) }
+    val inspect = LocalInspectionMode.current
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(208.dp).clipToBounds().clickable(onClickLabel = "全屏预览", onClick = open).testTag("document_thumbnail"),
+        contentAlignment = Alignment.Center,
+    ) {
+        val width = constraints.maxWidth.coerceIn(1, 1080)
+        val height = (width * constraints.maxHeight.toFloat() / constraints.maxWidth.coerceAtLeast(1)).toInt().coerceIn(1, 800)
+        if (lang == "md") {
+            // Keep the thumbnail passive. Nested links and code actions belong to the full viewer.
+            val excerpt = remember(code) {
+                RenderCaches.getOrParseMarkdown(code.take(800)).joinToString("\n") { it.plainText() }
+            }
+            Text(
+                excerpt, Modifier.fillMaxSize().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 36.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        } else {
+            val paused = fullPreviewCount.intValue > 0
+            val bitmap by produceState<ImageBitmap?>(null, code, svg, dark, width to height, paused) {
+                if (paused) return@produceState
+                value = null
+                if (!inspect && code.length <= 512 * 1024) {
+                    try {
+                        value = capture(context, code, svg, dark, width, height)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: RuntimeException) {
+                        // 系统 WebView 不可用时保留全屏和源码入口。
+                    }
+                }
+            }
+            val image = bitmap
+            if (image != null) Image(image, "文档预览", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            else Text("点按查看完整预览", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = .92f), tonalElevation = 2.dp) {
+            Text("全屏查看 ↗", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+internal fun DocumentAttachment(
+    media: dev.ddgrcf.sidekick.data.UiPart.Media,
+    lang: String,
+    resolvedPath: String?,
+    loading: Boolean,
+    error: String?,
+    request: () -> Unit,
+    openFile: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var expanded by remember(media.mediaId) { mutableStateOf(false) }
+    val path = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
+    val source by produceState<String?>(null, path, media.mediaId) {
+        value = null
+        if (path != null) value = withContext(Dispatchers.IO) {
+            val file = java.io.File(path)
+            if (file.length() in 1..2097152L) runCatching { file.readText() }.getOrNull() else null
+        }
+    }
+    LaunchedEffect(media.mediaId, path) {
+        if (path == null && media.sizeBytes in 1..524288L && media.mediaId.isNotBlank() && error == null) {
+            delay(320)
+            request()
+        }
+    }
+    val text = source
+    val open = {
+        if (text != null) expanded = true
+        else if (!loading) openFile()
+    }
+    fun copy() {
+        if (text == null) return
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+        toastShort(context, "已复制源码")
+    }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(media.name.ifBlank { lang.uppercase() }, Modifier.weight(1f), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                if (text != null) TextButton({ copy() }) { Text("复制源码") }
+                DownloadAction(media)
+            }
+            if (text != null) DocumentThumbnail(lang, text, open)
+            else Box(Modifier.fillMaxWidth().height(104.dp).clickable(enabled = !loading, onClick = open),
+                contentAlignment = Alignment.Center) {
+                Text(when {
+                    loading -> "正在加载预览…"
+                    error != null -> "加载失败，点按重试"
+                    else -> "点按查看 · ${lang.uppercase()}"
+                }, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    if (expanded && text != null) HtmlPreviewDialog(lang, text, { copy() }, { expanded = false }, attachment = media)
+}

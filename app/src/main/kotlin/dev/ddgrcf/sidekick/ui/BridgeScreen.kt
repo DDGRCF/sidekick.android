@@ -48,6 +48,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -341,13 +348,49 @@ fun BridgeContent(
     var sheetSession by remember { mutableStateOf<SessionEntity?>(null) }
     var handoverSource by remember { mutableStateOf<SessionEntity?>(null) }
     var sheetHistory by remember { mutableStateOf<HistoryEntity?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("conversation_view", 0)
+    var pinned by remember { mutableStateOf(prefs.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
+    var archived by remember { mutableStateOf(prefs.getStringSet("archived", emptySet()).orEmpty().toSet()) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    fun SessionEntity.pinKey() = "$bridgeId:${convId?.ifBlank { null } ?: sid}"
+    fun HistoryEntity.pinKey() = "$bridgeId:$convId"
+    fun togglePin(id: String) {
+        pinned = if (id in pinned) pinned - id else pinned + id
+        prefs.edit().putStringSet("pinned", pinned).apply()
+    }
+    val matches = remember(query, sessions, history, aiTitlesByKey, pinned, archived, showArchived) {
+        val term = query.trim()
+        fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
+        val active = if (term.isEmpty()) sessions else sessions.filter {
+            match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get))
+        }
+        val past = history.filter {
+            (it.pinKey() in archived) == showArchived &&
+                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId], it.liveSid?.let(aiTitlesByKey::get))
+        }
+        if (pinned.isEmpty()) active to past else active.sortedByDescending { it.pinKey() in pinned } to
+            past.sortedByDescending { it.pinKey() in pinned }
+    }
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
-    LaunchedEffect(tabIdx) { revealedKey = null }
+    val hasArchive = remember(history, archived) { history.any { it.pinKey() in archived } }
+    val searchFocus = remember { FocusRequester() }
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    LaunchedEffect(tabIdx, showArchived, query) {
+        revealedKey = null
+        if (searching || showArchived) {
+            if (tabIdx == 0) sessionsListState.scrollToItem(0) else historyListState.scrollToItem(0)
+        }
+    }
     LaunchedEffect(sessionsListState.isScrollInProgress) {
         if (sessionsListState.isScrollInProgress) revealedKey = null
     }
@@ -374,27 +417,31 @@ fun BridgeContent(
                 navigationIcon = {
                     IconButton(onClick = {
                         SidekickHaptics.tick(view)
-                        onBack()
+                        when {
+                            searching -> closeSearch()
+                            tabIdx == 1 && showArchived -> showArchived = false
+                            else -> onBack()
+                        }
                     }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
-                    if (onOpenBriefing != null && sessions.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                SidekickHaptics.click(view)
-                                onOpenBriefing()
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("简报")
+                    if (tabIdx == 1 && (hasArchive || showArchived)) {
+                        IconButton({ showArchived = !showArchived }) {
+                            Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
+                        }
+                    }
+                    IconButton({
+                        searching = !searching
+                        if (!searching) query = ""
+                    }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, contentDescription = if (searching) "关闭搜索" else "搜索会话") }
+                    if (!searching && onOpenBriefing != null && sessions.isNotEmpty()) {
+                        IconButton(onClick = {
+                            SidekickHaptics.click(view)
+                            onOpenBriefing()
+                        }) {
+                            Icon(Icons.Rounded.Description, contentDescription = "工作站简报")
                         }
                     }
                     IconButton(onClick = {
@@ -407,7 +454,7 @@ fun BridgeContent(
             )
         },
         floatingActionButton = {
-            if (tools.isNotEmpty()) {
+            if (tools.isNotEmpty() && !searching && !(tabIdx == 0 && sessions.isEmpty() && !loading && error.isNullOrBlank())) {
                 FloatingActionButton(
                     onClick = {
                         SidekickHaptics.click(view)
@@ -439,7 +486,7 @@ fun BridgeContent(
                         if (tabIdx != 0) SidekickHaptics.tick(view)
                         tabIdx = 0
                     },
-                    text = { Text("会话 (${sessions.size})") },
+                    text = { Text("会话 (${matches.first.size})") },
                 )
                 Tab(
                     selected = tabIdx == 1,
@@ -449,10 +496,27 @@ fun BridgeContent(
                     },
                     text = {
                         Text(
-                            if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${history.size})",
+                            if (showArchived) "已归档 (${matches.second.size})" else if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${matches.second.size})",
                         )
                     },
                 )
+            }
+            androidx.activity.compose.BackHandler(enabled = !searching && tabIdx == 1 && showArchived) { showArchived = false }
+            if (searching) {
+                androidx.activity.compose.BackHandler { closeSearch() }
+                LaunchedEffect(Unit) { searchFocus.requestFocus() }
+                androidx.compose.material3.OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).focusRequester(searchFocus),
+                    placeholder = { Text("搜索会话、工具或项目路径") },
+                    trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } },
+                )
+                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else history.isNotEmpty() && matches.second.isEmpty())) {
+                    Text("没有匹配的会话", Modifier.padding(16.dp))
+                }
+            }
+            if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
+                Text(if (showArchived) "暂无归档，点右上角返回历史" else "历史已归档，点右上角查看", Modifier.padding(16.dp))
             }
             val showTopProgress = !pullRefreshing && (loading || syncingHistory || startingSession)
             if (showTopProgress) {
@@ -523,7 +587,7 @@ fun BridgeContent(
                                         icon = Icons.Rounded.Terminal,
                                         title = "暂无运行中会话",
                                         subtitle = if (tools.isNotEmpty()) {
-                                            "点击右下角 + 启动一个新会话，或切换到“全部历史”继续之前的对话"
+                                            "新建会话，或从历史记录继续之前的对话"
                                         } else {
                                             "当前未检测到运行中的会话"
                                         },
@@ -536,7 +600,7 @@ fun BridgeContent(
                             }
                             sessions.isNotEmpty() -> {
                                 itemsIndexed(
-                                    sessions,
+                                    matches.first,
                                     key = { _, it -> it.sid },
                                     contentType = { _, _ -> "live_session" },
                                 ) { idx, s ->
@@ -580,7 +644,7 @@ fun BridgeContent(
                                             },
                                         )
                                     }
-                                    if (idx < sessions.lastIndex) {
+                                    if (idx < matches.first.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 52.dp))
                                     } else {
                                         HairlineDivider()
@@ -662,7 +726,7 @@ fun BridgeContent(
                             }
                             history.isNotEmpty() -> {
                                 itemsIndexed(
-                                    history,
+                                    matches.second,
                                     key = { _, it -> it.convId },
                                     contentType = { _, _ -> "history_entry" },
                                 ) { idx, h ->
@@ -706,7 +770,7 @@ fun BridgeContent(
                                             },
                                         )
                                     }
-                                    if (idx < history.lastIndex) {
+                                    if (idx < matches.second.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 16.dp))
                                     } else {
                                         HairlineDivider()
@@ -771,6 +835,11 @@ fun BridgeContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))
+                SheetActionRow(
+                    icon = Icons.Rounded.PushPin,
+                    label = if (s.pinKey() in pinned) "取消置顶" else "置顶会话",
+                    onClick = { togglePin(s.pinKey()); sheetSession = null },
+                )
                 SheetActionRow(
                     icon = Icons.Rounded.Terminal,
                     label = "进入会话",
@@ -878,6 +947,20 @@ fun BridgeContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))
+                SheetActionRow(
+                    icon = Icons.Rounded.PushPin,
+                    label = if (h.pinKey() in pinned) "取消置顶" else "置顶会话",
+                    onClick = { togglePin(h.pinKey()); sheetHistory = null },
+                )
+                SheetActionRow(
+                    icon = Icons.Rounded.Archive,
+                    label = if (showArchived) "移出归档" else "归档历史",
+                    onClick = {
+                        archived = if (showArchived) archived - h.pinKey() else archived + h.pinKey()
+                        prefs.edit().putStringSet("archived", archived).apply()
+                        sheetHistory = null
+                    },
+                )
                 SheetActionRow(
                     icon = Icons.Rounded.History,
                     label = "继续对话",

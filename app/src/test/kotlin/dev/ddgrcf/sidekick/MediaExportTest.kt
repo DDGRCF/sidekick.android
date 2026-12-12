@@ -4,8 +4,33 @@ import dev.ddgrcf.sidekick.ui.inferMediaMime
 import dev.ddgrcf.sidekick.ui.uniqueMediaFilename
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import dev.ddgrcf.sidekick.ui.DownloadRequest
+import dev.ddgrcf.sidekick.ui.DownloadRecord
+import dev.ddgrcf.sidekick.ui.safeDisplayName
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
+import org.junit.Assert.assertNotEquals
 
 class MediaExportTest {
+    @Test
+    fun downloadIdentitySurvivesRestoreAndSeparatesDirectories() {
+        val req = DownloadRequest("bridge", "session", "file.pdf", path = "file.pdf", cwd = "/one")
+        val record = DownloadRecord(req, uri = "content://test/1")
+        val restored = Json.decodeFromString<DownloadRecord>(Json.encodeToString(record))
+        assertEquals(record.key, restored.key)
+        assertNotEquals(req.key, req.copy(bridge = "other").key)
+        assertNotEquals(req.key, req.copy(cwd = "/two").key)
+        assertNotEquals(req.key, req.copy(session = "other").key)
+    }
+
+    @Test
+    fun downloadedNamesStayInsideTarget() {
+        assertEquals("a.pdf", safeDisplayName("../../a.pdf"))
+        assertEquals("attachment", safeDisplayName(".."))
+        assertEquals("a.txt", safeDisplayName("docs\\a.txt"))
+        assertEquals("application/pdf", inferMediaMime("a.PDF", "application/octet-stream"))
+    }
+
 
     @Test
     fun `unique filename leaves free names alone`() {

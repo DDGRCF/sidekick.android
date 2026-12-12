@@ -462,7 +462,7 @@ internal const val IMAGE_PREVIEW_CHUNK_BYTES = 1024 * 1024
 internal const val MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 /** Sentinel `limit` that asks the bridge for a full-file download instead of a preview. */
 internal const val DOWNLOAD_FILE_LIMIT = 1 shl 30
-internal const val MAX_DOWNLOAD_BYTES = 48L * 1024 * 1024
+internal const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
 
 private val imagePreviewExtensions = setOf("png", "jpg", "jpeg", "webp", "gif")
 
@@ -583,6 +583,8 @@ data class PendingAttachment(
     // Server-side attachment paths are content-addressed (sha256), so a cached
     // rel path stays valid across retries and re-uploading is never needed.
     val uploadedRelPath: String? = null,
+    val uploadPercent: Int? = null,
+    val uploadFailed: Boolean = false,
 ) {
     val usesBlobTier: Boolean get() = sizeBytes > 2L * 1024 * 1024
 }

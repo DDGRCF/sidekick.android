@@ -168,6 +168,10 @@ internal fun SessionComposer(
     onAddAttachment: (PendingAttachment) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSendInput: (String, Boolean) -> Unit,
+    onSendAttachments: ((String) -> Unit)? = null,
+    sendingFiles: Boolean = false,
+    sentAttachmentText: String? = null,
+    consumeAttachmentReceipt: () -> Unit = {},
     onSendKey: (Key) -> Unit,
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
     onToggleLivePtyStream: (Boolean) -> Unit = {},
@@ -321,7 +325,17 @@ internal fun SessionComposer(
         }
     }
 
+    LaunchedEffect(sentAttachmentText) {
+        val sent = sentAttachmentText ?: return@LaunchedEffect
+        if (sent == formatMessageWithQuote(quotedMessage, fieldState.text)) {
+            onClearQuote()
+            clearComposer()
+        }
+        consumeAttachmentReceipt()
+    }
+
     fun dispatchSend() {
+        if (sendingFiles || pendingAttachments.any { it.uploadPercent != null }) return
         val trimmedRaw = text.trim()
         val lowerRaw = trimmedRaw.lowercase()
         if (lowerRaw == "/btw" || lowerRaw.startsWith("/btw ")) {
@@ -380,6 +394,10 @@ internal fun SessionComposer(
                 livePtySlashMode = false
                 onClearQuote()
                 clearComposer()
+            }
+            pendingAttachments.isNotEmpty() && onSendAttachments != null -> {
+                livePtySlashMode = false
+                onSendAttachments(payload)
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
                 onSendInput(payload, true)
@@ -560,6 +578,13 @@ internal fun SessionComposer(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (pendingAttachments.size > 1) item {
+                    Column(Modifier.padding(6.dp)) {
+                        Text("${pendingAttachments.size} 个附件", style = MaterialTheme.typography.labelMedium)
+                        Text(formatByteSize(pendingAttachments.sumOf { it.sizeBytes.coerceAtLeast(0L) }),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 items(pendingAttachments, key = { it.id }) { att ->
                     PendingAttachmentChip(att = att, onRemove = { onRemoveAttachment(att.id) })
                 }
@@ -696,7 +721,14 @@ internal fun SessionComposer(
                             )
                         }
                         Spacer(Modifier.weight(1f))
-                        ComposerTrailingControls(
+                        if (sendingFiles) {
+                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp).semantics { contentDescription = "正在发送附件" },
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        } else ComposerTrailingControls(
                             isRunning = isRunning,
                             interrupting = interruptingTurn,
                             hasPayload = hasPayloadNow,
@@ -1088,6 +1120,7 @@ private fun PendingAttachmentChip(
     att: PendingAttachment,
     onRemove: () -> Unit,
 ) {
+    val previewContext = androidx.compose.ui.platform.LocalContext.current
     val icon = when (att.kind) {
         MediaKind.IMAGE -> Icons.Rounded.Image
         MediaKind.VIDEO -> Icons.Rounded.Videocam
@@ -1099,7 +1132,13 @@ private fun PendingAttachmentChip(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp),
+            modifier = Modifier.padding(start = 10.dp).clickable {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(android.net.Uri.parse(att.uri), att.mimeType)
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching { previewContext.startActivity(intent) }
+                    .onFailure { toastShort(previewContext, "暂时无法预览该附件") }
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1123,13 +1162,18 @@ private fun PendingAttachmentChip(
                 Text(
                     text = buildString {
                         if (att.sizeBytes > 0) append(formatByteSize(att.sizeBytes)).append(" · ")
-                        append(if (att.usesBlobTier) "Blob" else "Noise")
+                        append(when {
+                            att.uploadFailed -> "失败 · 重新发送可重试"
+                            att.uploadedRelPath != null -> "已上传"
+                            att.uploadPercent != null -> "上传 ${att.uploadPercent}%"
+                            else -> att.kind.label
+                        })
                     },
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (att.uploadFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onRemove) {
+            IconButton(onClick = onRemove, enabled = att.uploadPercent == null) {
                 Icon(Icons.Rounded.Close, contentDescription = "移除附件", modifier = Modifier.size(16.dp))
             }
         }

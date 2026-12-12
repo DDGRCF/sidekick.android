@@ -348,8 +348,6 @@ fun DemoPreviewFlow(
                 onBack = { page = DemoPage.Bridge(DemoSampleData.bridges.first().name) },
                 onAddAttachment = { att -> pendingAttachments += att },
                 onRemoveAttachment = { id -> pendingAttachments.removeAll { it.id == id } },
-                onRefreshMessages = { demoToast = "演示数据已刷新" },
-                onStopSession = { page = DemoPage.Bridge(DemoSampleData.bridges.first().name) },
                 onSendInput = { text, _ ->
                     val atts = pendingAttachments.toList()
                     if (atts.isNotEmpty()) {

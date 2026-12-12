@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,7 +44,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -75,8 +73,12 @@ internal fun MarkdownContent(
     onLinkClick: ((String) -> Unit)? = null,
     mediaLinkTargets: Map<String, String> = emptyMap(),
     workspaceCwd: String = "",
+    attachmentTargets: Map<String, String> = emptyMap(),
 ) {
-    val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
+    val blocks = remember(md, attachmentTargets) {
+        RenderCaches.getOrParseMarkdown(md).withoutAttachmentMarkers(attachmentTargets)
+    }
+    if (blocks.isEmpty()) return
     // Every link must go through [MarkdownLinkHandler]: the default Compose UriHandler would turn
     // an agent-written `file:///…` into a system Intent and crash the app.
     val context = LocalContext.current
@@ -284,17 +286,12 @@ private fun MarkdownBlocks(
                     workspaceCwd = workspaceCwd,
                 )
                 MdBlock.Divider -> HairlineDivider()
-                is MdBlock.Html -> MaybeSelection(enabled = selectionEnabled) {
-                    Text(
-                        text = block.raw,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                is MdBlock.Html -> CodeBlockCard(
+                    lang = if (isSvgBlock("", block.raw)) "svg" else "html",
+                    code = block.raw,
+                    onCopy = { onCopyCode(block.raw) },
+                    selectionEnabled = selectionEnabled,
+                )
             }
         }
     }
@@ -532,11 +529,6 @@ private fun CodeBlockCard(
             copiedRecently = false
         }
     }
-    val highlighted = remember(code, lang, extras.isDark) {
-        RenderCaches.getOrHighlightCode(code, lang, extras.isDark) {
-            highlightCode(code, lang, extras.isDark)
-        }
-    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -554,75 +546,58 @@ private fun CodeBlockCard(
             ) {
                 Text(
                     text = lang.ifBlank { "code" },
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (canPreviewHtml) {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { showHtmlPreview = true }
-                                .padding(horizontal = 8.dp)
-                                .testTag("code_block_preview_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Visibility,
-                                contentDescription = "预览 HTML",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "预览",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            onCopy()
+                            copiedRecently = true
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                onCopy()
-                                copiedRecently = true
-                            }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (copiedRecently) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = "复制代码",
-                            tint = if (copiedRecently) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = if (copiedRecently) "已复制" else "复制",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (copiedRecently) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (copiedRecently) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = if (copiedRecently) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (copiedRecently) "已复制" else if (canPreviewHtml) "复制源码" else "复制代码",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (copiedRecently) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            MaybeSelection(enabled = selectionEnabled) {
-                Text(
-                    text = highlighted,
-                    color = extras.codeText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                )
+            if (canPreviewHtml) {
+                DocumentThumbnail(lang, code) { showHtmlPreview = true }
+            } else {
+                val highlighted = remember(code, lang, extras.isDark) {
+                    RenderCaches.getOrHighlightCode(code, lang, extras.isDark) {
+                        highlightCode(code, lang, extras.isDark)
+                    }
+                }
+                MaybeSelection(enabled = selectionEnabled) {
+                    Text(
+                        text = highlighted,
+                        color = extras.codeText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
             }
         }
     }

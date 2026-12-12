@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -47,6 +48,10 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -242,6 +247,15 @@ private fun buildCodeLines(
         lineNo++
     }
     return lines
+}
+
+internal fun codeSearchHits(lines: List<AnnotatedString>, query: String): List<Int> {
+    if (query.isBlank()) return emptyList()
+    val line = query.takeIf { it.startsWith('#') }?.drop(1)?.toIntOrNull()
+    if (line != null) return listOfNotNull((line - 1).takeIf { it in lines.indices })
+    // buildCodeLines adds a fixed-width line number and two spaces before each source line.
+    val start = lines.size.toString().length + 2
+    return lines.indices.filter { lines[it].text.indexOf(query, startIndex = start, ignoreCase = true) >= 0 }
 }
 
 private fun decodePreviewBitmap(data: ByteArray): ImageBitmap? = runCatching {
@@ -608,6 +622,24 @@ private fun WorkspaceBrowserStatus(
     }
 }
 
+@Composable
+private fun FileTransferButton(state: FileDownloadUi, download: () -> Unit, open: (String) -> Unit) {
+    val saved = state.localPath.isNotEmpty()
+    IconButton(
+        enabled = !state.active,
+        onClick = { if (saved) open(state.localPath) else download() },
+    ) {
+        when {
+            state.active -> androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
+            )
+            saved -> Icon(Icons.Rounded.Check, "打开已下载文件")
+            state.error != null -> Icon(Icons.Rounded.Refresh, "重试下载")
+            else -> Icon(Icons.Rounded.Download, "下载到手机")
+        }
+    }
+}
+
 /** Full-screen read-only viewer, drawn above the workspace panel. */
 @Composable
 fun WorkspaceFileViewerDialog(
@@ -623,7 +655,7 @@ fun WorkspaceFileViewerDialog(
     onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     if (!state.visible) return
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -635,131 +667,26 @@ fun WorkspaceFileViewerDialog(
     val isImage = isImageRelPath(state.relPath)
     val showText = !isImage && !state.isBinary
     val fileName = remember(state.relPath) { state.relPath.substringAfterLast('/').ifBlank { "file" } }
-    val htmlFileExt = remember(state.relPath) { state.relPath.substringAfterLast('.', "").lowercase() }
-    val canPreviewHtmlFile = showText && state.data.isNotEmpty() && htmlFileExt in setOf("html", "htm", "svg")
-    var showHtmlPreview by remember(state.relPath) { mutableStateOf(false) }
-    var autoActionFired by remember(state.relPath) { mutableStateOf(false) }
-    // A file opened from a chat link with a web extension goes straight to the rendered preview:
-    // showing the source viewer first made the code flash on screen for a frame before the
-    // preview replaced it.
-    val webFileExt = htmlFileExt in setOf("html", "htm", "svg")
-    val directPreview = state.openedFromLink && webFileExt
-
-    if (directPreview) {
-        if (canPreviewHtmlFile) {
-            val htmlSource = remember(state.data) { decodeUtf8(state.data) }
-            HtmlPreviewDialog(
-                lang = htmlFileExt,
-                code = htmlSource,
-                onCopy = {
-                    clipboard.setText(AnnotatedString(htmlSource))
-                    copied = true
-                },
-                onDismiss = onClose,
-            )
-        } else {
-            Dialog(
-                onDismissRequest = onClose,
-                properties = DialogProperties(usePlatformDefaultWidth = false),
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surface,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        if (state.error != null) {
-                            Text(
-                                text = state.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(24.dp),
-                            )
-                        } else {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                        }
-                    }
-                }
-            }
-        }
+    val previewType = remember(state.relPath) { documentType(state.relPath) }
+    val canPreviewHtmlFile = showText && state.data.isNotEmpty() && previewType != null &&
+        state.eof && !state.truncated
+    if (canPreviewHtmlFile) {
+        val htmlSource = remember(state.data) { decodeUtf8(state.data) }
+        HtmlPreviewDialog(
+            lang = previewType,
+            downloadAction = {
+                FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
+            },
+            code = htmlSource,
+            onCopy = {
+                clipboard.setText(AnnotatedString(htmlSource))
+                toastShort(context, "已复制源码")
+            },
+            onDismiss = onClose,
+        )
         return
     }
-
-    fun saveAndOpenLocally() {
-        if (state.data.isEmpty()) return
-        runCatching {
-            // Only cache/sidekick_media/ is exposed by the FileProvider.
-            val dir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
-            val safeName = fileName.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
-            val outFile = File(dir, "workspace_$safeName")
-            outFile.writeBytes(state.data)
-            val err = openOrInstallMediaFile(context, outFile, "", fileName)
-            if (err != null) {
-                toastShort(context, err)
-            }
-        }.onFailure { err ->
-            toastShort(context, "保存或打开失败：${err.message.orEmpty()}")
-        }
-    }
-
-    var confirmOpen by remember(state.relPath) { mutableStateOf(false) }
-
-    // Only auto-act when the viewer was opened by tapping a link in chat. Opening a file from the
-    // workspace panel must stay a plain source viewer. Binary files are NOT auto-opened: the file
-    // page already carries its own 下载 button, so a second confirmation popup is noise.
-    LaunchedEffect(
-        state.openedFromLink,
-        state.relPath,
-        state.loading,
-        state.data.size,
-        state.isBinary,
-        canPreviewHtmlFile,
-    ) {
-        if (!state.openedFromLink || autoActionFired || state.loading || state.data.isEmpty()) {
-            return@LaunchedEffect
-        }
-        autoActionFired = true
-        if (canPreviewHtmlFile) {
-            showHtmlPreview = true
-        }
-    }
-
-    if (confirmOpen) {
-        val isApk = fileName.endsWith(".apk", ignoreCase = true)
-        AlertDialog(
-            onDismissRequest = { confirmOpen = false },
-            icon = {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Icon(iconForFilename(fileName), contentDescription = null)
-                }
-            },
-            title = { Text(fileName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Text(
-                    if (isApk) {
-                        "下载到手机并安装？大小 ${humanSize(state.totalSize)}"
-                    } else {
-                        "下载到手机并用系统应用打开？大小 ${humanSize(state.totalSize)}"
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmOpen = false
-                        runCatching { onDownloadFull(state.relPath) }
-                        if (state.openedFromLink) onClose()
-                    },
-                ) { Text(if (isApk) "下载并安装" else "下载并打开") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmOpen = false }) { Text("取消") }
-            },
-        )
-    }
+    var find by remember(state.relPath) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onClose,
@@ -794,27 +721,12 @@ fun WorkspaceFileViewerDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (canPreviewHtmlFile) {
-                        IconButton(
-                            onClick = { showHtmlPreview = true },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Visibility,
-                                contentDescription = "预览网页",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                    if (showText && state.data.isNotEmpty()) {
+                        IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) "关闭查找" else "查找代码") }
                     }
-                    if (state.data.isNotEmpty() && !state.loading) {
-                        IconButton(
-                            onClick = { saveAndOpenLocally() },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "下载并用系统打开",
-                            )
+                    if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
+                        if (!downloadState.active && downloadState.error == null) {
+                            FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
                         }
                     }
                     if (showText && state.data.isNotEmpty()) {
@@ -827,12 +739,22 @@ fun WorkspaceFileViewerDialog(
                         ) {
                             Icon(
                                 imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = if (copied) "已复制" else "复制全部内容",
+                                contentDescription = when {
+                                    copied -> "已复制"
+                                    state.truncated || !state.eof -> "复制已加载内容"
+                                    else -> "复制全部内容"
+                                },
                             )
                         }
                     }
                 }
 
+                if ((showText || isImage) && (downloadState.active || downloadState.error != null)) {
+                    TransferProgressRow(downloadState.bytes, downloadState.total, downloadState.bytesPerSec,
+                        error = downloadState.error, onRetry = { onDownloadFull(state.relPath) },
+                        onCancel = onCancelFileDownload, onDismiss = onDismissDownloadError,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                }
                 Box(modifier = Modifier.weight(1f)) {
                     when {
                         state.loading -> WorkspaceBrowserStatus(
@@ -868,6 +790,7 @@ fun WorkspaceFileViewerDialog(
                         )
 
                         else -> WorkspaceCodeContent(
+                            find = find,
                             data = state.data,
                             relPath = state.relPath,
                             modifier = Modifier.fillMaxSize(),
@@ -912,27 +835,11 @@ fun WorkspaceFileViewerDialog(
             }
         }
     }
-    if (showHtmlPreview && canPreviewHtmlFile) {
-        val htmlSource = remember(state.data) { decodeUtf8(state.data) }
-        HtmlPreviewDialog(
-            lang = htmlFileExt,
-            code = htmlSource,
-            onCopy = {
-                clipboard.setText(AnnotatedString(htmlSource))
-                copied = true
-            },
-            onDismiss = {
-                showHtmlPreview = false
-                // Came from a chat link: closing the preview returns to the conversation
-                // instead of dropping the user into a source-code view they never asked for.
-                if (state.openedFromLink) onClose()
-            },
-        )
-    }
+
 }
 
 @Composable
-private fun WorkspaceCodeContent(data: ByteArray, relPath: String, modifier: Modifier = Modifier) {
+private fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: String, modifier: Modifier = Modifier) {
     val extras = SidekickThemeExtras.colors
     val dark = extras.isDark
     val baseColor = extras.codeText
@@ -945,28 +852,50 @@ private fun WorkspaceCodeContent(data: ByteArray, relPath: String, modifier: Mod
     }
     val horizontalScroll = rememberScrollState()
 
-    Surface(
-        modifier = modifier,
-        color = extras.codeBg,
-        border = BorderStroke(0.5.dp, extras.codeBorder),
-    ) {
-        LazyColumn(
-            // One scroll container for the whole file. Attaching it to every row made each row
-            // measure its own range, so short lines clamped the shared offset back to 0 and long
-            // lines could not be panned at all (same bug as the full-screen diff).
-            modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(horizontalScroll),
-        ) {
-            items(count = lines.size, key = { it }) { idx ->
-                Text(
-                    text = lines[idx],
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = baseColor,
-                    softWrap = false,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                )
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    var term by remember(relPath) { mutableStateOf("") }
+    var wrap by remember { mutableStateOf(false) }
+    var index by remember(term) { mutableStateOf(0) }
+    val focus = remember { FocusRequester() }
+    val hits by produceState(emptyList<Int>(), find, term, lines) {
+        value = emptyList()
+        if (find && term.isNotBlank()) {
+            delay(180)
+            val snapshot = lines
+            val query = term
+            value = withContext(Dispatchers.Default) {
+                codeSearchHits(snapshot, query)
+            }
+        }
+    }
+    val selected = hits.getOrNull(index)
+    LaunchedEffect(selected) { if (selected != null) scroll.scrollToItem(selected) }
+    Column(modifier) {
+        if (find) Row(verticalAlignment = Alignment.CenterVertically) {
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            androidx.compose.material3.OutlinedTextField(term, { term = it }, Modifier.weight(1f).focusRequester(focus),
+                singleLine = true, placeholder = { Text("搜索或 #行号") })
+            TextButton({ index = (index + 1) % hits.size }, enabled = hits.isNotEmpty()) {
+                Text(if (hits.isEmpty()) "0" else "${index + 1}/${hits.size} ›")
+            }
+            TextButton({ wrap = !wrap }) { Text(if (wrap) "不换行" else "换行") }
+        }
+        Surface(Modifier.weight(1f), color = extras.codeBg, border = BorderStroke(0.5.dp, extras.codeBorder)) {
+            LazyColumn(
+                state = scroll,
+                modifier = Modifier.fillMaxSize().then(if (wrap) Modifier else Modifier.horizontalScroll(horizontalScroll)),
+            ) {
+                items(count = lines.size, key = { it }) { idx ->
+                    Text(
+                        text = lines[idx],
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = if (idx == selected) MaterialTheme.colorScheme.primary else baseColor,
+                        softWrap = wrap,
+                        maxLines = if (wrap) Int.MAX_VALUE else 1,
+                        modifier = Modifier.then(if (idx == selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+                            .padding(horizontal = 12.dp, vertical = 1.dp),
+                    )
+                }
             }
         }
     }
@@ -1070,22 +999,6 @@ private fun WorkspaceBinaryNotice(
                 }
                 TextButton(onClick = onDownloadFull) { Text("重新下载") }
                 val exportContext = LocalContext.current
-                val exportScope = rememberCoroutineScope()
-                TextButton(
-                    onClick = {
-                        val mime = inferMediaMime(fileName, "")
-                        exportScope.launch {
-                            val (msg, uri) = saveMediaToPublicStorageResult(
-                                exportContext, File(downloadState.localPath), mime, fileName,
-                            )
-                            if (uri != null) {
-                                onMediaSaved(msg, uri, mime)
-                            } else {
-                                toastShort(exportContext, msg)
-                            }
-                        }
-                    },
-                ) { Text("保存到手机") }
                 TextButton(
                     onClick = {
                         shareMediaFile(
@@ -1099,7 +1012,7 @@ private fun WorkspaceBinaryNotice(
                 onClick = onDownloadFull,
                 modifier = Modifier.defaultMinSize(minHeight = 44.dp),
             ) {
-                Text(if (fileName.endsWith(".apk", ignoreCase = true)) "下载并安装" else "下载并打开")
+                Text("下载到手机")
             }
         }
     }

@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.DropdownMenu
@@ -51,8 +54,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -74,6 +79,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -139,8 +146,15 @@ internal fun MediaPartCard(
 ) {
     val extras = SidekickThemeExtras.colors
 
+    val doc = remember(media.name, media.mimeType) { documentType(media.name, media.mimeType) }
+    if (doc != null) {
+        DocumentAttachment(media, doc, resolvedPath, downloadProgress != null, downloadError, onAutoFetch, onOpenFile)
+        return
+    }
+    val mediaContext = LocalContext.current
     LaunchedEffect(media.mediaId) {
         if (media.kind.equals("image", ignoreCase = true) &&
+            (media.thumbnailB64.isNullOrBlank() || mediaContext.downloadOptions().getBoolean("original", false)) &&
             resolvedPath == null &&
             media.localUri == null &&
             media.mediaId.isNotBlank()
@@ -170,6 +184,7 @@ internal fun MediaPartCard(
             }
             val context = LocalContext.current
             val exportScope = rememberCoroutineScope()
+            val session = LocalDownloads.current
             var showImageMenu by remember { mutableStateOf(false) }
             var pendingExport by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(resolvedPath) {
@@ -213,32 +228,33 @@ internal fun MediaPartCard(
                                 contentScale = ContentScale.FillWidth,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 260.dp),
+                                    .heightIn(min = 88.dp, max = 260.dp),
                             )
-                        }
-                        val badgeText = when {
-                            resolvedPath == null && media.localUri == null && !media.thumbnailB64.isNullOrBlank() ->
-                                "缩略图 · 点按看原图"
-                            media.sizeBytes > 0L -> {
-                                val ext = media.name.substringAfterLast('.', "").uppercase()
-                                if (ext.isNotBlank()) "$ext · ${formatByteSize(media.sizeBytes)}" else formatByteSize(media.sizeBytes)
+                            val detail = when {
+                                resolvedPath == null && media.localUri == null && !media.thumbnailB64.isNullOrBlank() -> "缩略图"
+                                media.sizeBytes > 0L -> formatByteSize(media.sizeBytes)
+                                else -> null
                             }
-                            else -> null
-                        }
-                        if (badgeText != null) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color.Black.copy(alpha = 0.55f),
+                            Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .padding(8.dp),
+                                    .fillMaxWidth()
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                                    .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = media.name.ifBlank { "图片" },
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (detail != null) {
+                                    Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                                }
                             }
                         }
                         // The menu must be anchored to a Box wrapping only the button;
@@ -266,78 +282,64 @@ internal fun MediaPartCard(
                                 }
                             }
                             DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                            DropdownMenuItem(
-                                text = { Text("保存到相册") },
-                                onClick = {
-                                    showImageMenu = false
-                                    val path = resolvedPath
-                                    if (path != null && File(path).exists()) {
-                                        exportScope.launch {
-                                            val mime = inferMediaMime(media.name, media.mimeType)
-                                            val (msg, uri) = saveMediaToPublicStorageResult(
-                                                context, File(path), mime, media.name.ifBlank { "sidekick-image" },
-                                            )
-                                            if (uri != null) {
-                                                onMediaSaved(msg, uri, mime)
-                                            } else {
-                                                toastShort(context, msg)
+                                val publicSave = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+                                if (publicSave || (session != null && media.mediaId.isNotBlank())) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (publicSave) "保存到相册" else "下载到应用") },
+                                        onClick = {
+                                            showImageMenu = false
+                                            if (session != null && media.mediaId.isNotBlank()) {
+                                                session.store.start(session.request(media))
+                                                return@DropdownMenuItem
                                             }
+                                            val path = resolvedPath
+                                            if (path != null && File(path).exists()) {
+                                                exportScope.launch {
+                                                    val mime = inferMediaMime(media.name, media.mimeType)
+                                                    val (msg, uri) = saveMediaToPublicStorageResult(
+                                                        context, File(path), mime, media.name.ifBlank { "sidekick-image" },
+                                                    )
+                                                    if (uri != null) {
+                                                        onMediaSaved(msg, uri, mime)
+                                                    } else {
+                                                        toastShort(context, msg)
+                                                    }
+                                                }
+                                            } else {
+                                                pendingExport = "save"
+                                                onAutoFetch()
+                                                toastShort(context, "正在拉取原图，完成后自动保存")
+                                            }
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("分享") },
+                                    onClick = {
+                                        showImageMenu = false
+                                        val path = resolvedPath
+                                        if (path != null && File(path).exists()) {
+                                            shareMediaFile(
+                                                context, File(path),
+                                                inferMediaMime(media.name, media.mimeType),
+                                                media.name.ifBlank { "分享图片" },
+                                            )?.let { toastShort(context, it) }
+                                        } else {
+                                            pendingExport = "share"
+                                            onAutoFetch()
+                                            toastShort(context, "正在拉取原图，完成后自动分享")
                                         }
-                                    } else {
-                                        pendingExport = "save"
-                                        onAutoFetch()
-                                        toastShort(context, "正在拉取原图，完成后自动保存")
-                                    }
-                                },
-                            )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("分享") },
-                                onClick = {
-                                    showImageMenu = false
-                                    val path = resolvedPath
-                                    if (path != null && File(path).exists()) {
-                                        shareMediaFile(
-                                            context, File(path),
-                                            inferMediaMime(media.name, media.mimeType),
-                                            media.name.ifBlank { "分享图片" },
-                                        )?.let { toastShort(context, it) }
-                                    } else {
-                                        pendingExport = "share"
-                                        onAutoFetch()
-                                        toastShort(context, "正在拉取原图，完成后自动分享")
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("查看原图") },
-                                onClick = {
-                                    showImageMenu = false
-                                    onOpenImage()
-                                },
-                            )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("查看原图") },
+                                    onClick = {
+                                        showImageMenu = false
+                                        onOpenImage()
+                                    },
+                                )
                             }
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clickable(onClick = onOpenImage)
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = media.name.ifBlank { "图片" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-
                     }
                 } else {
                     Surface(
@@ -474,6 +476,7 @@ internal fun MediaPartCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    DownloadAction(media)
                     if (media.sizeBytes > 0) {
                         Text(
                             text = formatByteSize(media.sizeBytes),
@@ -622,6 +625,7 @@ internal fun MediaPartCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (isPlaying) player?.let { PlaybackSpeed(it, MaterialTheme.colorScheme.primary) }
                         AudioWaveformBars(
                             accent = MaterialTheme.colorScheme.primary,
                             track = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -632,6 +636,7 @@ internal fun MediaPartCard(
                                 .height(14.dp),
                         )
                     }
+                    DownloadAction(media)
                     Text(
                         text = when {
                             isPlaying && totalMs > 0L -> "${formatDuration(positionMs)} / ${formatDuration(totalMs)}"
@@ -649,15 +654,34 @@ internal fun MediaPartCard(
                 isApkMedia(media.mimeType, media.name)
             }
             val context = LocalContext.current
-            val fileScope = rememberCoroutineScope()
             val isDownloading = downloadProgress != null
             val downloadedBytes = downloadProgress?.first ?: 0L
             val totalBytes = downloadProgress?.second ?: media.sizeBytes
             var showCancelConfirm by remember { mutableStateOf(false) }
             val isCached = !resolvedPath.isNullOrBlank()
+            val session = LocalDownloads.current
+            var confirmInstall by remember(media.mediaId) { mutableStateOf(false) }
+            if (confirmInstall) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmInstall = false },
+                    title = { Text(media.name) },
+                    text = { Text("Android 安装包 · ${formatByteSize(media.sizeBytes)}") },
+                    confirmButton = {
+                        TextButton({
+                            confirmInstall = false
+                            if (isCached) onOpenFile() else session?.store?.start(session.request(media))
+                        }) { Text(if (isCached) "安装" else "下载到手机") }
+                    },
+                    dismissButton = { TextButton({ confirmInstall = false }) { Text("取消") } },
+                )
+            }
 
             Surface(
-                onClick = if (isDownloading) ({}) else onOpenFile,
+                onClick = {
+                    if (!isDownloading) {
+                        if (session != null && isApk && media.mediaId.isNotBlank()) confirmInstall = true else onOpenFile()
+                    }
+                },
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(0.5.dp, extras.hairline),
@@ -678,7 +702,7 @@ internal fun MediaPartCard(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = if (isApk) Icons.Rounded.ArrowDownward else Icons.Rounded.Description,
+                            imageVector = if (isApk) Icons.Rounded.Android else Icons.Rounded.Description,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp),
@@ -699,11 +723,11 @@ internal fun MediaPartCard(
                                 isDownloading -> transferProgressLabel(downloadedBytes, totalBytes, downloadSpeed)
                                 isCached -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                                    add(if (isApk) "已下载 · 点击安装" else "已下载 · 点击打开")
+                                    add(if (isApk) "已缓存 · 点击安装" else "已缓存 · 点击打开")
                                 }.joinToString(" · ")
                                 else -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                                    add(if (isApk) "点击下载并安装" else "点击下载")
+                                    add(if (isApk) "安装包" else "点击预览或打开")
                                 }.joinToString(" · ")
                             }
                             Text(
@@ -728,12 +752,13 @@ internal fun MediaPartCard(
                                 Text("取消")
                             }
                         } else {
+                            if (session != null && media.mediaId.isNotBlank()) DownloadAction(media) else {
                             val actionLabel = when {
                                 downloadError != null -> "重试"
                                 isCached && isApk -> "安装"
                                 isCached -> "打开"
                                 isApk -> "下载安装"
-                                else -> "下载"
+                                else -> "打开"
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -746,6 +771,7 @@ internal fun MediaPartCard(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
+                            }
                         }
                     }
                     if (isCached && !isDownloading && downloadError == null && !resolvedPath.isNullOrBlank()) {
@@ -754,22 +780,6 @@ internal fun MediaPartCard(
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(
-                                onClick = {
-                                    val path = resolvedPath ?: return@TextButton
-                                    fileScope.launch {
-                                        val mime = inferMediaMime(media.name, media.mimeType)
-                                        val (msg, uri) = saveMediaToPublicStorageResult(
-                                            context, File(path), mime, media.name.ifBlank { "sidekick-file" },
-                                        )
-                                        if (uri != null) {
-                                            onMediaSaved(msg, uri, mime)
-                                        } else {
-                                            toastShort(context, msg)
-                                        }
-                                    }
-                                },
-                            ) { Text("保存到手机", style = MaterialTheme.typography.labelSmall) }
                             TextButton(
                                 onClick = {
                                     val path = resolvedPath ?: return@TextButton
@@ -824,8 +834,15 @@ internal fun SessionAttachmentsSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var filterKind by remember { mutableStateOf("all") }
-    val reversed = remember(attachments) { attachments.asReversed() }
+    var downloads by rememberSaveable { mutableStateOf(false) }
+    val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var filterKind by rememberSaveable { mutableStateOf("all") }
+    var query by rememberSaveable { mutableStateOf("") }
+    val session = LocalDownloads.current
+    val reversed = remember(attachments, query) {
+        attachments.asReversed().filter { it.media.name.contains(query.trim(), true) ||
+            it.contextExcerpt.contains(query.trim(), true) }
+    }
     val filtered = remember(reversed, filterKind) {
         when (filterKind) {
             "all" -> reversed
@@ -848,7 +865,7 @@ internal fun SessionAttachmentsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .heightIn(max = 560.dp)
+                .height(560.dp)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -859,7 +876,7 @@ internal fun SessionAttachmentsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "会话附件 (${attachments.size})",
+                    text = if (attachments.isEmpty()) "附件" else "附件 (${attachments.size})",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -868,164 +885,192 @@ internal fun SessionAttachmentsSheet(
                 }
             }
 
-            if (attachments.isNotEmpty()) {
-                val filterOptions = listOf(
-                    "all" to "全部",
-                    "image" to "图片",
-                    "video" to "视频",
-                    "audio" to "音频",
-                    "file" to "文件",
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(filterOptions, key = { it.first }) { (key, label) ->
-                        FilterChip(
-                            selected = filterKind == key,
-                            onClick = { filterKind = key },
-                            label = { Text(label) },
-                        )
-                    }
+            if (session != null) {
+                PrimaryTabRow(selectedTabIndex = if (downloads) 1 else 0) {
+                    Tab(selected = !downloads, onClick = { downloads = false }, text = { Text("本会话") })
+                    Tab(selected = downloads, onClick = { downloads = true }, text = { Text("下载记录") })
                 }
             }
-
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (attachments.isEmpty()) "当前已加载的对话中暂无附件" else "该分类下暂无附件",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val showDownloads = session != null && downloads
+            tabState.SaveableStateProvider(showDownloads) {
+                if (showDownloads) {
+                    DownloadList()
+                    return@SaveableStateProvider
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(
-                        filtered,
-                        key = { idx, e -> "${e.turnKey}-${e.media.mediaId}-$idx" },
-                    ) { _, entry ->
-                        val media = entry.media
-                        val isImage = media.kind.equals("image", ignoreCase = true)
-                        val isVideo = media.kind.equals("video", ignoreCase = true)
-                        val isAudio = media.kind.equals("audio", ignoreCase = true)
-                        val icon = when {
-                            isImage -> Icons.Rounded.Image
-                            isVideo -> Icons.Rounded.Videocam
-                            isAudio -> Icons.Rounded.AudioFile
-                            isApkMedia(media.mimeType, media.name) -> Icons.Rounded.ArrowDownward
-                            else -> Icons.Rounded.Description
+                if (attachments.isNotEmpty()) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        placeholder = { Text("搜索文件名或消息") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    val filterOptions = listOf(
+                        "all" to "全部",
+                        "image" to "图片",
+                        "video" to "视频",
+                        "audio" to "音频",
+                        "file" to "文件",
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (session != null && filtered.isNotEmpty()) item {
+                            TextButton(onClick = {
+                                val known = session.store.rows.value.map { it.key }.toSet()
+                                filtered.map { it.media }.filter { it.mediaId.isNotBlank() }
+                                    .map(session::request).distinctBy { it.key }.filterNot { it.key in known }
+                                    .forEach(session.store::start)
+                            }) { Text("下载未保存项") }
                         }
-                        val thumbPath = fetchedMediaPaths[media.mediaId]
-                        val thumbBmp by produceState<ImageBitmap?>(
-                            initialValue = null,
-                            thumbPath,
-                            media.localUri,
-                            media.thumbnailB64,
-                            isImage,
-                        ) {
-                            value = if (isImage) {
-                                withContext(Dispatchers.IO) {
-                                    decodeMediaBitmap(thumbPath, media.localUri, media.thumbnailB64, maxDim = 256)
-                                }
-                            } else {
-                                null
-                            }
+                        items(filterOptions, key = { it.first }) { (key, label) ->
+                            FilterChip(
+                                selected = filterKind == key,
+                                onClick = { filterKind = key },
+                                label = { Text(label) },
+                            )
                         }
+                    }
+                }
 
-                        Surface(
-                            onClick = { onLocate(entry) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (attachments.isEmpty()) "当前已加载的对话中暂无附件" else "该分类下暂无附件",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(
+                            filtered,
+                            key = { idx, e -> "${e.turnKey}-${e.media.mediaId}-$idx" },
+                        ) { _, entry ->
+                            val media = entry.media
+                            val isImage = media.kind.equals("image", ignoreCase = true)
+                            val isVideo = media.kind.equals("video", ignoreCase = true)
+                            val isAudio = media.kind.equals("audio", ignoreCase = true)
+                            val icon = when {
+                                isImage -> Icons.Rounded.Image
+                                isVideo -> Icons.Rounded.Videocam
+                                isAudio -> Icons.Rounded.AudioFile
+                                isApkMedia(media.mimeType, media.name) -> Icons.Rounded.Android
+                                else -> Icons.Rounded.Description
+                            }
+                            val thumbPath = fetchedMediaPaths[media.mediaId]
+                            val thumbBmp by produceState<ImageBitmap?>(
+                                initialValue = null,
+                                thumbPath,
+                                media.localUri,
+                                media.thumbnailB64,
+                                isImage,
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.size(44.dp),
+                                value = if (isImage) {
+                                    withContext(Dispatchers.IO) {
+                                        decodeMediaBitmap(thumbPath, media.localUri, media.thumbnailB64, maxDim = 256)
+                                    }
+                                } else {
+                                    null
+                                }
+                            }
+
+                            Surface(
+                                onClick = { onOpenMedia(media) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (thumbBmp != null) {
-                                            Image(
-                                                bitmap = thumbBmp!!,
-                                                contentDescription = media.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(22.dp),
-                                            )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.size(44.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (thumbBmp != null) {
+                                                Image(
+                                                    bitmap = thumbBmp!!,
+                                                    contentDescription = media.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = media.name.ifBlank {
-                                            when {
-                                                isImage -> "图片"
-                                                isVideo -> "视频"
-                                                isAudio -> "语音"
-                                                else -> "文件"
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val meta = buildList {
-                                        add(entry.senderLabel)
-                                        if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                                        if (media.durationMs > 0L) add(formatDuration(media.durationMs))
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (entry.contextExcerpt.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
                                         Text(
-                                            text = entry.contextExcerpt,
+                                            text = media.name.ifBlank {
+                                                when {
+                                                    isImage -> "图片"
+                                                    isVideo -> "视频"
+                                                    isAudio -> "语音"
+                                                    else -> "文件"
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val meta = buildList {
+                                            add(entry.senderLabel)
+                                            if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
+                                            if (media.durationMs > 0L) add(formatDuration(media.durationMs))
+                                        }.joinToString(" · ")
+                                        Text(
+                                            text = meta,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        if (entry.contextExcerpt.isNotBlank()) {
+                                            Text(
+                                                text = entry.contextExcerpt,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
-                                }
 
-                                IconButton(
-                                    onClick = { onOpenMedia(media) },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                        contentDescription = "打开附件",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
+                                    if (session != null && media.mediaId.isNotBlank()) {
+                                        DownloadAction(media)
+                                    }
+                                    IconButton(
+                                        onClick = { onLocate(entry) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MyLocation,
+                                            contentDescription = "定位原消息",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1083,6 +1128,8 @@ internal fun VideoPlayerDialog(
     val hasPlayableSource = !localPath.isNullOrBlank() || contentUri != null
     var isPrepared by remember(localPath, contentUri) { mutableStateOf(false) }
     var playbackError by remember(localPath, contentUri) { mutableStateOf(false) }
+    var activePlayer by remember(media.mediaId) { mutableStateOf<MediaPlayer?>(null) }
+    val bookmarks = remember { context.getSharedPreferences("video_positions", Context.MODE_PRIVATE) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
     val posterBmp by produceState<ImageBitmap?>(
@@ -1098,7 +1145,11 @@ internal fun VideoPlayerDialog(
 
     DisposableEffect(videoViewRef) {
         onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
+            val view = videoViewRef
+            if (view != null && isPrepared && media.mediaId.isNotBlank()) {
+                runCatching { bookmarks.edit().putInt(media.mediaId, view.currentPosition).apply() }
+            }
+            runCatching { view?.stopPlayback() }
         }
     }
 
@@ -1126,6 +1177,9 @@ internal fun VideoPlayerDialog(
                                 setMediaController(controller)
                                 setOnPreparedListener { mp ->
                                     isPrepared = true
+                                    activePlayer = mp
+                                    val position = bookmarks.getInt(media.mediaId, 0)
+                                    if (position in 1 until mp.duration - 2000) seekTo(position)
                                     mp.isLooping = false
                                     runCatching { start() }
                                 }
@@ -1218,6 +1272,7 @@ internal fun VideoPlayerDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                activePlayer?.let { PlaybackSpeed(it, Color.White) }
                 Text(
                     text = media.name.ifBlank { "视频播放" },
                     style = MaterialTheme.typography.titleMedium,
@@ -1644,6 +1699,7 @@ private fun HandoverContextChip(
 
 @Composable
 internal fun MediaLightboxDialog(
+    onNavigate: (Int) -> Unit = {},
     media: UiPart.Media,
     resolvedPath: String?,
     isLoading: Boolean,
@@ -1688,7 +1744,26 @@ internal fun MediaLightboxDialog(
                         translationX = offset.x
                         translationY = offset.y
                     }
-                    .transformable(state = transformState),
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            scale = if (scale > 1f) 1f else 2.5f
+                            offset = Offset.Zero
+                        })
+                    }
+                    .pointerInput(scale == 1f) {
+                        if (scale == 1f) {
+                            var drag = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { drag = Offset.Zero },
+                                onDragEnd = {
+                                    if (kotlin.math.abs(drag.x) > kotlin.math.abs(drag.y)) {
+                                        if (kotlin.math.abs(drag.x) > 72.dp.toPx()) onNavigate(if (drag.x < 0) 1 else -1)
+                                    } else if (drag.y > 100.dp.toPx()) onDismiss()
+                                },
+                            ) { change, delta -> if (change.pressed) drag += delta }
+                        }
+                    }
+                    .transformable(state = transformState, canPan = { scale > 1f }),
                 contentAlignment = Alignment.Center,
             ) {
                 if (fullBmp != null) {
@@ -1734,6 +1809,7 @@ internal fun MediaLightboxDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1),
                 )
+                val session = LocalDownloads.current
                 val exportFile = resolvedPath?.let { File(it) }
                 val canExport = exportFile != null && exportFile.exists() && !isLoading
                 val exportMime = inferMediaMime(media.name, media.mimeType)
@@ -1762,6 +1838,10 @@ internal fun MediaLightboxDialog(
                         TextButton(
                             enabled = canExport || isLoading,
                             onClick = {
+                                if (session != null && media.mediaId.isNotBlank()) {
+                                    session.store.start(session.request(media))
+                                    return@TextButton
+                                }
                                 val file = exportFile
                                 if (file != null && canExport) {
                                     scope.launch {
@@ -1934,4 +2014,20 @@ internal fun decodeVideoPosterBitmap(
         }
     }
     return null
+}
+
+
+@Composable
+private fun PlaybackSpeed(player: MediaPlayer, color: Color) {
+    var rate by remember(player) { mutableStateOf(1f) }
+    val context = LocalContext.current
+    TextButton(onClick = {
+        val next = when (rate) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
+        runCatching {
+            val playing = player.isPlaying
+            player.playbackParams = player.playbackParams.setSpeed(next)
+            if (!playing) player.pause()
+            rate = next
+        }.onFailure { toastShort(context, "当前设备不支持倍速") }
+    }) { Text("${rate}×", color = color) }
 }

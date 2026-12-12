@@ -65,6 +65,14 @@ class PinMismatchException(val bridgeId: String) : SecurityException("设备密�
  */
 class RelayTransientDisconnectException(message: String = "连接已断开，正在重连") : IllegalStateException(message)
 
+internal fun CoroutineScope.orderedPushQueue(events: MutableSharedFlow<PeerFrameEvent>): Channel<PeerFrameEvent> {
+    val pushes = Channel<PeerFrameEvent>(256)
+    launch {
+        for (event in pushes) events.emit(event)
+    }
+    return pushes
+}
+
 class RelaySocketManager(
     private val client: OkHttpClient,
     private val tokenManager: TokenManager,
@@ -116,7 +124,6 @@ class RelaySocketManager(
     private val expectedBridgePub = ConcurrentHashMap<String, ByteArray>()
     private val rpcs = ConcurrentHashMap<String, RpcClient>()
     private val lastRxMs = AtomicLong(0L)
-    private val droppedEvents = AtomicLong(0L)
     private val pongWaiter = AtomicReference<CompletableDeferred<Unit>?>(null)
 
     // Per-bridge monitor serializing Noise encryption + ws.send so nonce allocation
@@ -128,23 +135,16 @@ class RelaySocketManager(
     private val decodeQueues = ConcurrentHashMap<String, Channel<ByteArray>>()
 
     private fun decodeQueueFor(bridgeId: String): Channel<ByteArray> =
-        decodeQueues.getOrPut(bridgeId) {
+        decodeQueues.computeIfAbsent(bridgeId) {
             val ch = Channel<ByteArray>(Channel.UNLIMITED)
+            // RPC 回复优先交付。事件由独立协程顺序发送，慢订阅者不会让 64 帧后的消息消失。
+            val pushes = prewarmScope.orderedPushQueue(_events)
             prewarmScope.launch(Dispatchers.Default) {
                 for (frameBytes in ch) {
                     val frame = FrameCodec.decode(frameBytes) ?: continue
                     val rpc = rpcs[bridgeId]
                     if (rpc != null && rpc.onFrame(frame)) continue
-                    // `tryEmit` drops the frame when the 64-slot buffer is full or nobody is
-                    // collecting. That used to be silent, so a frozen session looked identical
-                    // to an idle one; count it and log so the loss is visible in a bug report.
-                    if (!_events.tryEmit(PeerFrameEvent(bridgeId, frame))) {
-                        val total = droppedEvents.incrementAndGet()
-                        android.util.Log.w(
-                            "SidekickRelay",
-                            "event dropped (buffer full or no collector) bridge=${bridgeId.take(8)} total=$total",
-                        )
-                    }
+                    pushes.send(PeerFrameEvent(bridgeId, frame))
                 }
             }
             ch

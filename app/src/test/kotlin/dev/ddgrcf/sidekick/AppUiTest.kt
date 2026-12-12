@@ -131,6 +131,46 @@ class AppUiTest {
     val composeRule = createComposeRule()
 
     @Test
+    @Config(sdk = [30])
+    fun documentCardIsBoundedAndCopiesOriginalFromEitherMode() {
+        val source = "<svg viewBox='0 0 100 100'><circle r='20'/></svg>"
+        val copies = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.MarkdownContent(
+                    "```svg\n$source\n```", androidx.compose.ui.graphics.Color.Black, { copies += it },
+                )
+            }
+        }
+        val thumbnail = composeRule.onNodeWithTag("document_thumbnail")
+        composeRule.onNodeWithText("复制源码").performClick()
+        composeRule.onNodeWithText("全屏").assertDoesNotExist()
+        thumbnail.assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("html_preview_dialog").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("复制源码").performClick()
+        composeRule.onNodeWithText("源码").performClick()
+        composeRule.onNodeWithTag("document_source").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("复制源码").performClick()
+        assertEquals(listOf(source, source, source), copies.map { it.trimEnd() })
+        composeRule.onNodeWithText("预览").performClick()
+        composeRule.onNodeWithContentDescription("关闭预览").performClick()
+        thumbnail.assertIsDisplayed()
+    }
+
+    @Test
+    fun markdownThumbnailHasNoNestedCopyAction() {
+        var opened = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.DocumentThumbnail("md", "```kt\nval n = 1\n```") { opened = true }
+            }
+        }
+        composeRule.onNodeWithText("复制代码").assertDoesNotExist()
+        composeRule.onNodeWithTag("document_thumbnail").performClick()
+        assertTrue(opened)
+    }
+
+    @Test
     fun loginScreenTriggersGitHubLogin() {
         var clicked = false
         composeRule.setContent {
@@ -239,6 +279,12 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("Fix bug").assertIsDisplayed()
         composeRule.onNodeWithText("空闲").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("搜索会话").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("not-found")
+        composeRule.onNodeWithText("会话 (0)").assertIsDisplayed()
+        composeRule.onNodeWithText("没有匹配的会话").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("关闭搜索").performClick()
+        composeRule.onNodeWithText("Fix bug").assertIsDisplayed()
     }
 
     @Test
@@ -405,6 +451,47 @@ class AppUiTest {
     }
 
     @Test
+    fun sendingFilesKeepsDraftUntilAcknowledgedAndPreservesNewEdits() {
+        val pending = listOf(PendingAttachment(
+            id = "p", uri = "content://demo/1", name = "a.txt", mimeType = "text/plain",
+            sizeBytes = 10, kind = MediaKind.FILE,
+        ))
+        var receipt by mutableStateOf<String?>(null)
+        var submitted = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "draft", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED, messages = emptyList(),
+                    decodeParts = { emptyList() }, screenLines = emptyList(), screenRevision = 0L,
+                    pendingAttachments = pending, toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> error("unexpected plain send") }, onSendKey = {}, onFocusChanged = {},
+                    onSendAttachments = { submitted = it }, sentAttachmentText = receipt,
+                    consumeAttachmentReceipt = { receipt = null },
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("old")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        assertEquals("old", submitted)
+        composeRule.onNodeWithText("old").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("next")
+        composeRule.runOnIdle { receipt = submitted }
+        composeRule.onNodeWithText("next").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.runOnIdle { receipt = submitted }
+        composeRule.onNodeWithText("next").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchOnlyCountsCodeAndRecognizesNumericLineJumps() {
+        val lines = listOf("1  #include", "2  return 1").map { androidx.compose.ui.text.AnnotatedString(it) }
+        assertEquals(listOf(1), dev.ddgrcf.sidekick.ui.codeSearchHits(lines, "1"))
+        assertEquals(listOf(0), dev.ddgrcf.sidekick.ui.codeSearchHits(lines, "#include"))
+        assertEquals(listOf(1), dev.ddgrcf.sidekick.ui.codeSearchHits(lines, "#2"))
+    }
+
+    @Test
     fun sessionChatRendersMediaCardsAndPendingAttachmentTray() {
         val parts = listOf(
             UiPart.Media("m1", "image", "image/webp", "screenshot.webp", sizeBytes = 320_000L, width = 1280, height = 720),
@@ -447,7 +534,7 @@ class AppUiTest {
         composeRule.onNodeWithText("voice.ogg").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("播放音频").assertIsDisplayed()
         composeRule.onNodeWithText("clip.mp4").assertIsDisplayed()
-        composeRule.onNodeWithText("3.0 MiB · Blob").assertIsDisplayed()
+        composeRule.onNodeWithText("3.0 MiB · 视频").assertIsDisplayed()
 
         // Tapping video card opens fullscreen VideoPlayerDialog
         composeRule.onNodeWithContentDescription("视频预览").performClick()
@@ -502,6 +589,44 @@ class AppUiTest {
 
         composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithText("draft kept").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatOverflowShowsOnlyOneAttachmentEntryWithCurrentCount() {
+        var count by mutableStateOf(0)
+        var open by mutableStateOf(false)
+        var selected = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.SessionAdaptiveHeader(
+                    tool = "codex", sessionId = "chat", structuredHistory = true,
+                    expanded = false, showOverflow = open, onToggleExpanded = {}, onBack = {},
+                    onOpenOverflow = { open = true }, onDismissOverflow = { open = false },
+                    attachmentCount = count, onOpenAttachments = { selected = true },
+                    onCopySessionId = {},
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.onNodeWithText("附件").assertIsDisplayed()
+        composeRule.onNodeWithText("下载中心").assertDoesNotExist()
+        composeRule.onNodeWithText("停止会话").assertDoesNotExist()
+        composeRule.onNodeWithText("同步历史").assertDoesNotExist()
+        composeRule.runOnIdle { count = 3 }
+        composeRule.onNodeWithText("附件 (3)").performClick()
+        composeRule.runOnIdle { assertTrue(selected && !open) }
+    }
+
+    @Test
+    fun tallOverflowMenuStaysBelowButton() {
+        val offset = dev.ddgrcf.sidekick.ui.BelowOverflowButton.calculatePosition(
+            androidx.compose.ui.unit.IntRect(300, 30, 348, 78),
+            androidx.compose.ui.unit.IntSize(360, 300),
+            androidx.compose.ui.unit.LayoutDirection.Ltr,
+            androidx.compose.ui.unit.IntSize(224, 280),
+        )
+        assertEquals(78, offset.y)
+        assertEquals(124, offset.x)
     }
 
     @Test

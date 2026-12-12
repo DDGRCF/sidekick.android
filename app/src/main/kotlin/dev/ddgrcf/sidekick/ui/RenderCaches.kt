@@ -21,9 +21,18 @@ object RenderCaches {
     private val codeHighlightCache = LruCache<String, AnnotatedString>(256)
 
     private val bitmapLock = Any()
-    private val bitmapCache = LruCache<String, ImageBitmap>(48)
+    // 依据解码后的像素预算，避免按张数缓存几十张原图。
+    private val bitmapBudgetKiB = (Runtime.getRuntime().maxMemory() / 1024 / 8)
+        .coerceIn(4096L, 49152L).toInt()
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(bitmapBudgetKiB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height * 4 + 1023) / 1024).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun clearImages() = synchronized(bitmapLock) { bitmapCache.evictAll() }
 
     fun getOrDecodeParts(partsJson: String, decode: (String) -> List<UiPart>): List<UiPart> {
+        if (partsJson.length > 131072) return decode(partsJson)
         synchronized(partsLock) {
             partsCache.get(partsJson)?.let { return it }
         }

@@ -27,8 +27,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -43,17 +46,32 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +107,48 @@ import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SessionViewMode
 
+internal object BelowOverflowButton : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - popupContentSize.width
+            else anchorBounds.left
+        return IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)), anchorBounds.bottom)
+    }
+}
+
+@Composable
+private fun SessionOverflowMenu(
+    anchorBottom: Int,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val density = LocalDensity.current
+    val available = LocalWindowInfo.current.containerSize.height - anchorBottom -
+        WindowInsets.safeDrawing.getBottom(density)
+    val maxHeight = with(density) { (available.toDp() - 8.dp).coerceAtLeast(1.dp) }
+    Popup(
+        popupPositionProvider = BelowOverflowButton,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shadowElevation = 6.dp,
+        ) {
+            Column(
+                Modifier.widthIn(max = 280.dp).width(IntrinsicSize.Max).heightIn(max = maxHeight)
+                    .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                content = content,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun SessionAdaptiveHeader(
     tool: String,
@@ -107,14 +167,12 @@ internal fun SessionAdaptiveHeader(
     onDismissOverflow: () -> Unit,
     attachmentCount: Int = 0,
     onOpenAttachments: (() -> Unit)? = null,
-    onRefreshMessages: () -> Unit,
     onOpenModelPicker: (() -> Unit)? = null,
     modelPickerLabel: String = "切换模型 (/model)",
     onOpenHandover: () -> Unit = {},
     onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
-    onRequestStopSession: () -> Unit,
     onOpenBtw: (() -> Unit)? = null,
     smartTitle: String = "",
     onOpenSummary: (() -> Unit)? = null,
@@ -193,7 +251,8 @@ internal fun SessionAdaptiveHeader(
                     )
                 }
 
-                Box {
+                var anchorBottom by remember { mutableStateOf(0) }
+                Box(Modifier.onGloballyPositioned { anchorBottom = it.boundsInWindow().bottom.toInt() }) {
                     IconButton(onClick = {
                         SidekickHaptics.tick(view)
                         onOpenOverflow()
@@ -204,8 +263,8 @@ internal fun SessionAdaptiveHeader(
                             tint = headerFg,
                         )
                     }
-                    DropdownMenu(
-                        expanded = showOverflow,
+                    if (showOverflow && anchorBottom > 0) SessionOverflowMenu(
+                        anchorBottom = anchorBottom,
                         onDismissRequest = onDismissOverflow,
                     ) {
                         val inTerminal = viewMode == SessionViewMode.TERMINAL
@@ -308,7 +367,7 @@ internal fun SessionAdaptiveHeader(
                                             if (attachmentCount > 0) "附件 ($attachmentCount)" else "附件",
                                         )
                                     },
-                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
                                         onDismissOverflow()
@@ -316,15 +375,6 @@ internal fun SessionAdaptiveHeader(
                                     },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("同步历史") },
-                                leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onDismissOverflow()
-                                    onRefreshMessages()
-                                },
-                            )
                         }
                         if (sessionId.isNotBlank()) {
                             DropdownMenuItem(
@@ -337,24 +387,6 @@ internal fun SessionAdaptiveHeader(
                                 },
                             )
                         }
-                        if (structuredHistory || sessionId.isNotBlank()) {
-                            HairlineDivider()
-                        }
-                        DropdownMenuItem(
-                            text = { Text("停止会话", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.StopCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                SidekickHaptics.heavy(view)
-                                onDismissOverflow()
-                                onRequestStopSession()
-                            },
-                        )
                     }
                 }
             }

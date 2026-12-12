@@ -383,6 +383,8 @@ class SessionRepository @Inject constructor(
         }
     }
 
+    private val syncLocks = Array(64) { Mutex() }
+
     /**
      * Pulls the conversation tail.
      *
@@ -397,15 +399,24 @@ class SessionRepository @Inject constructor(
         convId: String,
         sid: String = "",
         forceTailRefresh: Boolean = false,
+        replaceTail: Boolean = false,
+    ): Boolean = syncLocks[(bridgeId.hashCode() * 31 + convId.hashCode()) and 63].withLock {
+        fetchWindow(bridgeId, tool, convId, sid, forceTailRefresh, replaceTail)
+    }
+
+    private suspend fun fetchWindow(
+        bridgeId: String, tool: String, convId: String, sid: String,
+        forceTailRefresh: Boolean, replaceTail: Boolean,
     ): Boolean {
-        val cachedMax = db.messageDao().maxSeq(bridgeId, convId)
-        val tailPage = cachedMax == 0L
+        val snapshot = db.messageDao().latestMessages(bridgeId, convId, 1).firstOrNull()
+        val cachedMax = snapshot?.seq ?: 0L
+        val tailPage = cachedMax == 0L || replaceTail
         var after = if (tailPage) 0L else cachedMax
         var pendingCompactSeq: Long? = null
         if (!tailPage) {
-            if (forceTailRefresh) {
-                after = minOf(after, (cachedMax - 10L).coerceAtLeast(0L))
-            }
+            val gap = db.messageDao().firstTailGap(bridgeId, convId, cachedMax)
+            if (gap != null) after = minOf(after, gap)
+            if (forceTailRefresh) after = minOf(after, (cachedMax - 40L).coerceAtLeast(1L))
             // Re-fetch any trailing messages still marked RUNNING/PENDING locally, or any
             // unsettled compact_started system event (rewritten in place at the same seq by
             // the bridge on completion/failure), so stale spinners overwrite on re-entry.
@@ -423,99 +434,44 @@ class SessionRepository @Inject constructor(
                 after = minOf(after, (pendingCompactSeq - 1L).coerceAtLeast(0L))
             }
         }
-        val resp = socketManager.request(bridgeId) { id ->
-            Frame(
-                id = id,
-                get_messages = GetMessagesRequest(
-                    tool = tool,
-                    conversation_id = convId,
-                    after_seq = after,
-                    // No cursor on the first sync asks the bridge for the newest window; a cached
-                    // conversation only asks for what arrived after its head.
-                    limit = if (tailPage) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
-                ),
-            )
-        }
-        val body = resp.messages ?: run {
-            ChatTrace.w("repo.fetch", "bridge=${bridgeId.take(8)} conv=$convId sid=$sid: empty GetMessages response")
-            return false
-        }
-        ChatTrace.i(
-            "repo.fetch",
-            "bridge=${bridgeId.take(8)} conv=$convId sid=$sid cachedMax=$cachedMax tailPage=$tailPage " +
-                "after=$after reset=${body.reset} hasMore=${body.has_more} got=${body.messages.size} " +
-                "seqRange=${body.messages.minOfOrNull { it.seq }}..${body.messages.maxOfOrNull { it.seq }}",
-        )
-        var wasReset = false
-        if (body.reset) {
-            val full = socketManager.request(bridgeId) { id ->
-                Frame(id = id, get_messages = GetMessagesRequest(tool = tool, conversation_id = convId, after_seq = 0L, limit = FIRST_PAGE_LIMIT))
-            }.messages
-            if (full != null) {
-                db.messageDao().replaceMessages(bridgeId, convId, full.messages.map { it.toEntity(bridgeId, convId, sid) })
-                ChatTrace.i(
-                    "repo.fetch",
-                    "conv=$convId reset path: replaced with ${full.messages.size} rows " +
-                        "seqRange=${full.messages.minOfOrNull { it.seq }}..${full.messages.maxOfOrNull { it.seq }}",
-                )
-            } else {
-                db.messageDao().resetMessages(bridgeId, convId)
+        val dao = db.messageDao()
+        var cursor = after
+        var base = cachedMax
+        var expectedTail = snapshot
+        var replacing = replaceTail
+        while (true) {
+            val body = socketManager.request(bridgeId) { id ->
+                Frame(id = id, get_messages = GetMessagesRequest(
+                    tool = tool, conversation_id = convId, after_seq = cursor,
+                    limit = if (tailPage || replacing) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
+                ))
+            }.messages ?: error("缺少消息历史响应")
+            if (body.reset) {
+                check(!replacing) { "主机历史正在重建" }
+                replacing = true
+                cursor = 0
+                continue
             }
-            wasReset = true
-        } else if (body.messages.isNotEmpty()) {
-            db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
-            val serverMax = body.messages.maxOf { it.seq }
-            if (!tailPage && !body.has_more && serverMax < cachedMax) {
-                // When the backend process restarted or fell back to disk history with a
-                // shorter sequence range while `after` was pulled back (e.g. for running
-                // tool calls or forceTailRefresh), prune orphaned trailing rows so old and
-                // new user messages never coexist at different seqs.
-                db.messageDao().deleteMessagesAfterSeq(bridgeId, convId, serverMax)
-                ChatTrace.i(
-                    "repo.fetch",
-                    "conv=$convId pruned trailing rows seq>$serverMax (cachedMax=$cachedMax)",
-                )
-                wasReset = true
+            val rows = withContext(Dispatchers.Default) {
+                body.messages.map { it.toEntity(bridgeId, convId, sid) }
             }
-            if (!tailPage && body.has_more) {
-                // Skip multi-page incremental catch-up: jump directly to the newest tail window so
-                // reconnecting or resuming after long gaps renders in one round trip.
-                val tailBody = socketManager.request(bridgeId) { id ->
-                    Frame(
-                        id = id,
-                        get_messages = GetMessagesRequest(
-                            tool = tool,
-                            conversation_id = convId,
-                            after_seq = 0L,
-                            limit = FIRST_PAGE_LIMIT,
-                        ),
-                    )
-                }.messages
-                tailBody?.messages?.takeIf { it.isNotEmpty() }?.let { tailMsgs ->
-                    // Clear potentially stale mid-history segment in one transaction so
-                    // minSeq reflects the newest contiguous window without empty-list flicker.
-                    db.messageDao().replaceMessages(bridgeId, convId, tailMsgs.map { it.toEntity(bridgeId, convId, sid) })
-                    ChatTrace.i(
-                        "repo.fetch",
-                        "conv=$convId catch-up jump: replaced with ${tailMsgs.size} tail rows " +
-                            "seqRange=${tailMsgs.minOf { it.seq }}..${tailMsgs.maxOf { it.seq }} " +
-                            "(older pages loaded earlier are dropped by this replace)",
-                    )
-                    wasReset = true
-                }
+            val high = rows.maxOfOrNull { it.seq }
+            val prune = when {
+                replacing || tailPage || body.has_more -> null
+                high != null && high < base && pendingCompactSeq != null && high < pendingCompactSeq -> high
+                high == null && pendingCompactSeq != null && cursor < base -> cursor
+                else -> null
             }
-        } else if (!tailPage && !body.has_more && pendingCompactSeq != null && after < cachedMax) {
-            // The bridge no longer has any row past `after` (e.g. restarted and fell back to disk
-            // history that omits transient in-memory compact_started events). Prune orphaned rows
-            // so the stale spinner does not remain pinned at the tail forever.
-            db.messageDao().deleteMessagesAfterSeq(bridgeId, convId, after)
-            ChatTrace.i(
-                "repo.fetch",
-                "conv=$convId pruned orphaned compact_started tail seq>$after (cachedMax=$cachedMax)",
-            )
-            wasReset = true
+            val applied = dao.mergeHistoryPage(bridgeId, convId, base, rows, replacing, prune, expectedTail)
+            check(!replacing || applied) { "新消息已到达，请重新同步历史" }
+            ChatTrace.d("repo.fetch", "conv=$convId after=$cursor rows=${rows.size} reset=$replacing more=${body.has_more} applied=$applied")
+            // after_seq=0 返回最新一页，has_more 指向更早历史。正向增量则必须追完后续页。
+            if (cursor == 0L || !body.has_more || replacing) return applied && (replacing || prune != null)
+            check(high != null && high > cursor) { "消息分页游标没有前进" }
+            cursor = high
+            if (high >= base) expectedTail = rows.last { it.seq == high }
+            base = maxOf(base, high)
         }
-        return wasReset
     }
 
     /** Backfills one older page so scrolling up does not require the whole transcript up front. */
@@ -544,7 +500,7 @@ class SessionRepository @Inject constructor(
             ChatTrace.d("repo.older", "conv=$convId before=$oldest: no older page")
             return false
         }
-        db.messageDao().upsertAll(body.messages.map { it.toEntity(bridgeId, convId, sid) })
+        db.messageDao().insertMissing(withContext(Dispatchers.Default) { body.messages.map { it.toEntity(bridgeId, convId, sid) } })
         ChatTrace.i(
             "repo.older",
             "conv=$convId before=$oldest added=${body.messages.size} " +
@@ -1085,23 +1041,26 @@ class SessionRepository @Inject constructor(
         return resp.compact_session_resp ?: error("empty compact_session response")
     }
 
-    private val safeIdRegex = Regex("[^a-zA-Z0-9_-]")
-    private val mediaPathCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    // 同一设备同一附件的预览和下载复用一次传输。固定数量的锁避免历史越长锁越多。
+    private val fetchLocks = Array(64) { Mutex() }
+
+    private fun mediaKey(bridgeId: String, mediaId: String): String =
+        UUID.nameUUIDFromBytes("$bridgeId\u0000$mediaId".toByteArray()).toString()
 
     fun getCachedMediaPath(
+        bridgeId: String,
         mediaId: String,
         mimeType: String,
         filename: String,
         expectedSizeBytes: Long = 0L,
     ): String? {
         if (mediaId.isBlank()) return null
-        mediaPathCache[mediaId]?.let { return it }
-        val safeId = mediaId.replace(safeIdRegex, "_").ifBlank { "media" }
+        val safeId = mediaKey(bridgeId, mediaId)
         val ext = resolveMediaExtension(mimeType, filename)
         val cacheDir = File(context.cacheDir, "sidekick_media")
         val target = File(cacheDir, "$safeId.$ext")
         return if (target.exists() && target.length() > 0L && (expectedSizeBytes <= 0L || target.length() == expectedSizeBytes)) {
-            target.absolutePath.also { mediaPathCache[mediaId] = it }
+            target.absolutePath
         } else {
             null
         }
@@ -1115,14 +1074,23 @@ class SessionRepository @Inject constructor(
         expectedSizeBytes: Long = 0L,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): File = withContext(Dispatchers.IO) {
-        val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "media" }
+        val safeId = mediaKey(bridgeId, mediaId)
+        fetchLocks[safeId.hashCode() and 63].withLock {
+            fetchMediaLocked(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress, safeId)
+        }
+    }
+
+    private suspend fun fetchMediaLocked(
+        bridgeId: String, mediaId: String, mimeType: String, filename: String,
+        expectedSizeBytes: Long, onProgress: ((Long, Long) -> Unit)?, safeId: String,
+    ): File {
         val ext = resolveMediaExtension(mimeType, filename)
         val cacheDir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
         val target = File(cacheDir, "$safeId.$ext")
         val cachedLen = target.length()
         if (target.exists() && cachedLen > 0L && (expectedSizeBytes <= 0L || cachedLen == expectedSizeBytes)) {
             onProgress?.invoke(cachedLen, cachedLen)
-            return@withContext target
+            return target
         }
 
         val isLargeBinary = expectedSizeBytes >= 512L * 1024L ||
@@ -1131,8 +1099,10 @@ class SessionRepository @Inject constructor(
             !mimeType.startsWith("image/", ignoreCase = true)
         val chunkLimit = if (isLargeBinary) LARGE_MEDIA_CHUNK_BYTES else MEDIA_CHUNK_BYTES
 
-        val tmp = File(cacheDir, "$safeId.$ext.tmp.${UUID.randomUUID()}")
-        try {
+        val tmp = File(cacheDir, "$safeId.$ext.part")
+        val checkpoint = File(cacheDir, "$safeId.$ext.offsets")
+        var resumable = false
+        return try {
             val firstResp = socketManager.request(bridgeId) { id ->
                 Frame(
                     id = id,
@@ -1144,6 +1114,17 @@ class SessionRepository @Inject constructor(
             val totalSize = firstResp.total_size.takeIf { it > 0L } ?: firstBytes.size.toLong()
             val expectedSha = firstResp.sha256_plain.toByteArray().takeIf { it.isNotEmpty() }
 
+            check(totalSize > 0 && (expectedSizeBytes <= 0 || expectedSizeBytes == totalSize)) { "附件大小不符" }
+            check(firstBytes.size.toLong() == minOf(totalSize, chunkLimit.toLong())) { "附件首片不完整" }
+            val signature = expectedSha?.joinToString("") { "%02x".format(it) }
+            val version = "$signature:$totalSize:$chunkLimit"
+            val saved = if (signature != null && tmp.length() == totalSize && checkpoint.isFile) {
+                checkpoint.readLines()
+            } else emptyList()
+            val completed = if (saved.firstOrNull() == version) saved.drop(1).mapNotNull { it.toLongOrNull() }.toSet()
+                else emptySet()
+            if (signature != null && completed.isEmpty()) checkpoint.writeText(version + "\n")
+            resumable = signature != null
             RandomAccessFile(tmp, "rw").use { raf ->
                 if (totalSize > 0L) {
                     raf.setLength(totalSize)
@@ -1166,6 +1147,11 @@ class SessionRepository @Inject constructor(
                         remainingOffsets.map { chunkOff ->
                             async {
                                 sem.withPermit {
+                                    val expected = minOf(chunkStep, totalSize - chunkOff)
+                                    if (chunkOff in completed) {
+                                        onProgress?.invoke(downloaded.addAndGet(expected), totalSize)
+                                        return@withPermit
+                                    }
                                     val resp = socketManager.request(bridgeId) { id ->
                                         Frame(
                                             id = id,
@@ -1177,10 +1163,12 @@ class SessionRepository @Inject constructor(
                                         )
                                     }.media ?: error("empty media chunk at $chunkOff")
                                     val bytes = resp.data_.toByteArray()
+                                    check(bytes.size.toLong() == expected) { "附件分片不完整" }
                                     if (bytes.isNotEmpty()) {
                                         fileMutex.withLock {
                                             raf.seek(chunkOff)
                                             raf.write(bytes)
+                                            if (resumable) checkpoint.appendText("$chunkOff\n")
                                         }
                                         val done = downloaded.addAndGet(bytes.size.toLong())
                                         onProgress?.invoke(done.coerceAtMost(totalSize), totalSize)
@@ -1190,6 +1178,7 @@ class SessionRepository @Inject constructor(
                         }.awaitAll()
                     }
                 }
+                check(downloaded.get() == totalSize) { "附件未传输完整" }
                 raf.fd.sync()
             }
 
@@ -1204,15 +1193,19 @@ class SessionRepository @Inject constructor(
                     }
                 }
                 val actualSha = digest.digest()
-                require(actualSha.contentEquals(expectedSha)) { "media sha256 mismatch" }
+                if (!actualSha.contentEquals(expectedSha)) {
+                    resumable = false
+                    error("media sha256 mismatch")
+                }
             }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            check(tmp.renameTo(target)) { "缓存写入失败" }
+            checkpoint.delete()
             target
         } catch (t: Throwable) {
-            tmp.delete()
+            if (!resumable && t !is kotlinx.coroutines.CancellationException) {
+                tmp.delete()
+                checkpoint.delete()
+            }
             throw t
         }
     }
@@ -1224,6 +1217,7 @@ class SessionRepository @Inject constructor(
         mimeType: String,
         filename: String,
         uriString: String,
+        onProgress: (Int) -> Unit = {},
     ): String = withContext(Dispatchers.IO) {
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(MEDIA_CHUNK_BYTES)
@@ -1250,6 +1244,7 @@ class SessionRepository @Inject constructor(
 
         var offset = 0L
         var committedPath: String? = null
+        var lastUpdate = 0L
         openAttachmentStream(uriString).use { input ->
             while (offset < totalSize) {
                 val n = input.read(buf)
@@ -1278,6 +1273,11 @@ class SessionRepository @Inject constructor(
                     committedPath = resp.rel_path
                 }
                 offset = nextOffset
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (eof || now - lastUpdate >= 300L) {
+                    lastUpdate = now
+                    onProgress(((offset * 100) / totalSize).toInt().coerceIn(0, 100))
+                }
             }
         }
         committedPath ?: error("media upload incomplete")

@@ -77,6 +77,7 @@ private const val STALL_WARN_MS = 75_000L
 
 @Composable
 internal fun AssistantTimeline(
+    attachmentTargets: Map<String, String> = emptyMap(),
     steps: List<TurnWorkStep>,
     liveDraft: StreamingMessageState?,
     lastEventMs: Long,
@@ -174,6 +175,7 @@ internal fun AssistantTimeline(
             when (step) {
                 is TurnWorkStep.Prose -> MarkdownContent(
                     md = step.text,
+                    attachmentTargets = attachmentTargets,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
                 )

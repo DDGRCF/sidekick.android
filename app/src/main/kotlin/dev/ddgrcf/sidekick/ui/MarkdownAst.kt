@@ -32,6 +32,7 @@ internal data class MdSpan(
     val code: Boolean = false,
     val highlight: Boolean = false,
     val linkUrl: String? = null,
+    val attachmentEmbed: Boolean = false,
 )
 
 internal sealed interface MdBlock {
@@ -365,15 +366,18 @@ private fun collectInlineNode(node: ASTNode, text: CharSequence, style: MdStyle,
             if (label != null) collectLinkLabel(label, text, style, out)
         }
         type == MarkdownElementTypes.IMAGE -> {
-            val destination = node.children
-                .firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
-                ?.getTextInNode(text)?.toString()?.trim()?.trim('<', '>')
-            val label = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
-            val alt = label?.children?.joinToString("") { it.getTextInNode(text) }
-                ?.trim('[', ']', ' ')
-                ?.takeIf { it.isNotBlank() }
-                ?: "图片"
-            add(out, "[$alt]", style.copy(italic = true, linkUrl = destination?.takeIf { it.isNotBlank() }))
+            val link = node.children.firstOrNull { it.type == MarkdownElementTypes.INLINE_LINK } ?: node
+            val destination = link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
+                ?.getTextInNode(text)?.toString()?.trim()?.trim('<', '>')?.takeIf { it.isNotBlank() }
+            val alt = link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
+                ?.getTextInNode(text)?.toString()?.removeSurrounding("[", "]")?.trim().orEmpty()
+            val local = destination?.takeIf { it.startsWith("file://") || it.startsWith("/") }
+            if (local != null) {
+                val url = if (local.startsWith("/")) "file://$local" else local
+                out += MdSpan(alt.ifBlank { pathBasename(normalizeMediaKey(url)) }, linkUrl = url, attachmentEmbed = true)
+            } else {
+                add(out, "[${alt.ifBlank { "图片" }}]", style.copy(italic = true, linkUrl = destination))
+            }
         }
         type == MarkdownElementTypes.AUTOLINK || type == GFMTokenTypes.GFM_AUTOLINK -> {
             val target = node.children
@@ -446,6 +450,7 @@ private fun add(out: MutableList<MdSpan>, text: String, style: MdStyle) {
         linkUrl = style.linkUrl,
     )
     if (last != null &&
+        !last.attachmentEmbed &&
         last.bold == next.bold &&
         last.italic == next.italic &&
         last.strike == next.strike &&
@@ -496,4 +501,17 @@ internal fun MdBlock.plainText(): String = when (this) {
     }
     MdBlock.Divider -> "---"
     is MdBlock.Html -> raw
+}
+
+internal fun List<MdBlock>.withoutAttachmentMarkers(targets: Map<String, String>): List<MdBlock> {
+    if (targets.isEmpty()) return this
+    return mapNotNull { block ->
+        if (block !is MdBlock.Paragraph || block.spans.none { it.attachmentEmbed }) return@mapNotNull block
+        val remaining = block.spans.filterNot { span ->
+            if (!span.attachmentEmbed || span.linkUrl == null) return@filterNot false
+            val key = normalizeMediaKey(span.linkUrl)
+            key in targets || pathBasename(key) in targets
+        }
+        if (remaining.all { it.text.isBlank() }) null else MdBlock.Paragraph(remaining)
+    }
 }

@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import kotlinx.coroutines.sync.withPermit
+
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -71,6 +73,7 @@ private const val PTY_BUSY_WINDOW_MS = 3_000L
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SessionViewModel @Inject constructor(
+    val downloads: dev.ddgrcf.sidekick.ui.Downloads,
     private val repo: SessionRepository,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
     private val localAi: LocalAiCoordinator,
@@ -329,17 +332,6 @@ class SessionViewModel @Inject constructor(
     private val _fileViewer = MutableStateFlow(WorkspaceFileViewerUi())
     val fileViewer: StateFlow<WorkspaceFileViewerUi> = _fileViewer.asStateFlow()
 
-    private val _fileDownloads = MutableStateFlow<Map<String, FileDownloadUi>>(emptyMap())
-    val fileDownloads: StateFlow<Map<String, FileDownloadUi>> = _fileDownloads.asStateFlow()
-    private val fileDownloadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
-
-    private fun updateFileDownload(relPath: String, transform: (FileDownloadUi) -> FileDownloadUi) {
-        _fileDownloads.update { current ->
-            val entry = current[relPath] ?: FileDownloadUi(relPath = relPath)
-            current + (relPath to transform(entry))
-        }
-    }
-
     private var fileBrowserJob: Job? = null
     private var fileViewerJob: Job? = null
 
@@ -430,7 +422,10 @@ class SessionViewModel @Inject constructor(
     private val incomingMu = Any()
     private val incomingBuffer = ArrayList<dev.ddgrcf.sidekick.proto.v1.Message>()
     private var incomingBufferCid: String = ""
-    private var incomingBatchStartMs: Long = 0L
+    private val incomingWriter = kotlinx.coroutines.sync.Mutex()
+    private var historyCheck: Job? = null
+    private var gapJob: Job? = null
+    private var gapPending = false
     private var incomingFlushJob: Job? = null
     private val detachedFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var lastDraftEmitMs: Long = 0L
@@ -764,29 +759,48 @@ class SessionViewModel @Inject constructor(
                         "seqs=${incomingBuffer.map { it.seq }}",
                 )
             }
-            val now = System.currentTimeMillis()
-            if (incomingBuffer.isEmpty()) {
-                incomingBatchStartMs = now
-            }
             incomingBufferCid = targetCid
             incomingBuffer.add(msg)
-            val elapsed = (now - incomingBatchStartMs).coerceAtLeast(0L)
-            val remainingCap = (200L - elapsed).coerceAtLeast(0L)
-            if (incomingFlushJob?.isActive != true || elapsed < 200L) {
-                incomingFlushJob?.cancel()
-                val waitMs = minOf(45L, remainingCap)
+            // 固定时间窗口。持续到来的消息不会反复取消计时器而拖延首条消息。
+            if (incomingFlushJob?.isActive != true) {
                 incomingFlushJob = viewModelScope.launch {
-                    if (waitMs > 0L) delay(waitMs)
+                    delay(32L)
                     flushIncomingBuffer()
                 }
             }
         }
     }
 
+    private suspend fun persistBatch(
+        bid: String, cid: String, session: String, batch: List<dev.ddgrcf.sidekick.proto.v1.Message>,
+    ) {
+        incomingWriter.lock()
+        try {
+            repeat(3) { attempt ->
+                try {
+                    repo.saveIncomingMessages(bid, cid, session, batch)
+                    return
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    ChatTrace.w("vm.incoming", "write failed conv=$cid attempt=${attempt + 1}", e)
+                    if (attempt < 2) delay(100L shl attempt)
+                }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (bridgeId == bid && sid == session && _activeConvId.value == cid) {
+                    _toast.value = "消息保存失败，正在重新同步"
+                    resyncAfterGap()
+                }
+            }
+        } finally {
+            incomingWriter.unlock()
+        }
+    }
+
     private suspend fun flushIncomingBuffer() {
         val (cid, batch) = synchronized(incomingMu) {
             incomingFlushJob = null
-            incomingBatchStartMs = 0L
             if (incomingBuffer.isEmpty()) return
             val c = incomingBufferCid
             val b = incomingBuffer.toList()
@@ -794,8 +808,10 @@ class SessionViewModel @Inject constructor(
             c to b
         }
         ChatTrace.d("vm.incoming", "flush n=${batch.size} conv=$cid seqs=${batch.map { it.seq }}")
-        withContext(NonCancellable) {
-            repo.saveIncomingMessages(bridgeId, cid, sid, batch)
+        val targetBridge = bridgeId
+        val targetSession = sid
+        withContext(NonCancellable + Dispatchers.IO) {
+            persistBatch(targetBridge, cid, targetSession, batch)
         }
     }
 
@@ -803,7 +819,6 @@ class SessionViewModel @Inject constructor(
         synchronized(incomingMu) {
             incomingFlushJob?.cancel()
             incomingFlushJob = null
-            incomingBatchStartMs = 0L
             incomingBuffer.clear()
             incomingBufferCid = ""
         }
@@ -815,7 +830,6 @@ class SessionViewModel @Inject constructor(
         val (cid, batch) = synchronized(incomingMu) {
             incomingFlushJob?.cancel()
             incomingFlushJob = null
-            incomingBatchStartMs = 0L
             if (incomingBuffer.isEmpty() || bid.isBlank()) {
                 incomingBuffer.clear()
                 incomingBufferCid = ""
@@ -828,7 +842,7 @@ class SessionViewModel @Inject constructor(
         }
         if (cid.isNotBlank()) {
             detachedFlushScope.launch {
-                runCatching { repo.saveIncomingMessages(bid, cid, s, batch) }
+                persistBatch(bid, cid, s, batch)
             }
         }
     }
@@ -848,7 +862,7 @@ class SessionViewModel @Inject constructor(
             "attach bridge=$bridgeId sid=$sid convId='$convId' structured=$structuredHistory pendingResume=$pendingResume " +
                 "currentBridge=${this.bridgeId} currentSid=${this.sid} currentConv=${this.convId}",
         )
-        if (this.bridgeId == bridgeId && (this.sid == sid || this.routeSid == sid)) {
+        if (activeJob?.isActive == true && this.bridgeId == bridgeId && (this.sid == sid || this.routeSid == sid)) {
             if (convId.isNotBlank() && _activeConvId.value.startsWith("_pending_")) {
                 android.util.Log.i("SidekickAttach", "attach late-binding convId='$convId' on active sid=$sid")
                 ChatTrace.i("vm.attach", "late-bind convId=$convId sid=$sid (was ${_activeConvId.value})")
@@ -868,24 +882,16 @@ class SessionViewModel @Inject constructor(
                         desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
                         convId,
                     )
-                    _syncingHistory.value = true
-                    viewModelScope.launch {
-                        try {
-                            runCatching {
-                                repo.rebindConversation(bridgeId, sid, "_pending_$sid", convId)
-                                repo.fetchMessages(bridgeId, tool, convId, sid = sid)
-                            }.onFailure { ChatTrace.w("vm.attach", "late-bind rebind/fetch failed", it) }
-                        } finally {
-                            _syncingHistory.value = false
-                            maybeTriggerSmartTitle()
+                    activeJob?.let { parent ->
+                        kotlinx.coroutines.CoroutineScope(viewModelScope.coroutineContext + parent).launch {
+                            runCatchingNonCancel { repo.rebindConversation(bridgeId, sid, "_pending_$sid", convId) }
+                                .onFailure { ChatTrace.w("vm.attach", "late-bind rebind failed", it) }
+                            if (_activeConvId.value == convId) checkHistory(convId)
                         }
                     }
                 }
             } else {
-                android.util.Log.i(
-                    "SidekickAttach",
-                    "attach EARLY-RETURN (same sid) sid=$sid pendingResume=$pendingResume convId='$convId' active='${_activeConvId.value}'",
-                )
+                recoverForeground()
             }
             return
         }
@@ -902,6 +908,9 @@ class SessionViewModel @Inject constructor(
         pendingDraftJob = null
         pendingDraftArgs = null
         lastDraftEmitMs = 0L
+        historyCheck?.cancel()
+        gapJob?.cancel()
+        gapPending = false
         flushIncomingBufferDetached()
         val previousBridgeId = this.bridgeId
         val previousSid = this.sid
@@ -910,15 +919,16 @@ class SessionViewModel @Inject constructor(
             if (!_nvimHandover.value.active) {
                 coordinator.clearContentDemand(previousBridgeId, previousSid)
             }
+            sendingAttachments?.cancel()
+            _sentAttachmentText.value = null
+            _sendingFiles.value = false
             _pendingAttachments.value = emptyList()
             mediaFetchJobs.values.forEach { it.cancel() }
             mediaFetchJobs.clear()
             _loadingMediaIds.value = emptySet()
+            _fetchedMediaPaths.value = emptyMap()
             _mediaDownloadProgress.value.keys.forEach {
                 dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:$it")
-            }
-            _fileDownloads.value.keys.forEach {
-                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$it")
             }
             mediaNotifyPercents.clear()
             mediaNotifyBytes.clear()
@@ -928,9 +938,6 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadSpeed.value = emptyMap()
             mediaSpeedSamples.clear()
             lastMediaById.clear()
-            fileDownloadJobs.values.forEach { it.cancel() }
-            fileDownloadJobs.clear()
-            _fileDownloads.value = emptyMap()
         }
         this.bridgeId = bridgeId
         this.sid = sid
@@ -1126,21 +1133,10 @@ class SessionViewModel @Inject constructor(
                             desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
                             knownConv,
                         )
-                        _syncingHistory.value = true
-                        launch {
-                            try {
-                                runCatching {
-                                    // Re-home the rows cached under the pending key so the switch to the
-                                    // real conversation does not blank the screen for a frame.
-                                    repo.rebindConversation(bridgeId, sid, prevPending, knownConv)
-                                    repo.fetchMessages(bridgeId, tool, knownConv, sid = sid)
-                                }.onFailure {
-                                    ChatTrace.w("vm.conv", "late conv rebind/fetch failed", it)
-                                }
-                            } finally {
-                                _syncingHistory.value = false
-                                maybeTriggerSmartTitle()
-                            }
+                        if (structuredHistory) launch {
+                            runCatchingNonCancel { repo.rebindConversation(bridgeId, sid, prevPending, knownConv) }
+                                .onFailure { ChatTrace.w("vm.conv", "late conv rebind failed", it) }
+                            if (_activeConvId.value == knownConv) checkHistory(knownConv)
                         }
                     }
                 }
@@ -1172,6 +1168,7 @@ class SessionViewModel @Inject constructor(
                             repo.observeMessages(bridgeId, cid)
                         }
                     }
+                    .distinctUntilChanged()
                     .collect { msgs ->
                         // A throw inside this collector used to kill the Room subscription for the
                         // rest of the screen's life: rows kept arriving in the database while the
@@ -1228,6 +1225,7 @@ class SessionViewModel @Inject constructor(
                         lastProbeMs = nowMs
                         ChatTrace.i("vm.watchdog", "no event for ${silentMs}ms while running; refreshing config sid=$sid")
                         refreshSessionConfig(false)
+                        if (structuredHistory) resyncAfterGap()
                     }
                 }
                 repo.events.collect { ev ->
@@ -1331,16 +1329,7 @@ class SessionViewModel @Inject constructor(
                                         desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
                                         updatedCid,
                                     )
-                                    _syncingHistory.value = true
-                                    launch {
-                                        try {
-                                            runCatching { repo.fetchMessages(bridgeId, tool, updatedCid, sid = sid) }
-                                                .onFailure { ChatTrace.w("vm.conv", "updated fetchMessages failed", it) }
-                                        } finally {
-                                            _syncingHistory.value = false
-                                            maybeTriggerSmartTitle()
-                                        }
-                                    }
+                                    checkHistory(updatedCid)
                                 }
                             }
                         }
@@ -1380,8 +1369,7 @@ class SessionViewModel @Inject constructor(
                             val turnSeq = d.turn_id.toLongOrNull()
                             if (turnSeq != null && turnSeq > 0) {
                                 val latestUserSeq = _messages.value
-                                    .filter { it.role.contains("USER", ignoreCase = true) }
-                                    .maxOfOrNull { it.seq } ?: 0L
+                                    .lastOrNull { it.role.contains("USER", ignoreCase = true) }?.seq ?: 0L
                                 if (turnSeq < latestUserSeq) {
                                     ChatTrace.w(
                                         "vm.draft",
@@ -1539,7 +1527,7 @@ class SessionViewModel @Inject constructor(
                             enqueueIncomingMessage(targetCid, msg)
                         }
                         se.reset == true && structuredHistory -> {
-                            clearIncomingBuffer()
+                            flushIncomingBuffer()
                             // The bridge keeps counting event_seq across a reset but starts a
                             // fresh turn, so the draft revision baseline resets with it.
                             lastDraftTurnId = ""
@@ -1547,12 +1535,17 @@ class SessionViewModel @Inject constructor(
                             reanchorOptimisticAfterReset()
                             val realCid = this@SessionViewModel.convId
                             if (realCid.isNotBlank()) {
-                                repo.resetMessages(bridgeId, realCid)
-                                _toast.value = "历史已刷新"
                                 _syncingHistory.value = true
                                 try {
-                                    runCatchingNonCancel { repo.fetchMessages(bridgeId, tool, realCid, sid = sid) }
-                                        .onFailure { android.util.Log.w("SidekickAttach", "reset fetchMessages failed", it) }
+                                    runCatchingNonCancel {
+                                        repo.fetchMessages(bridgeId, tool, realCid, sid = activeSid, replaceTail = true)
+                                    }.onSuccess {
+                                        _toast.value = "历史已刷新"
+                                    }.onFailure {
+                                        ChatTrace.w("vm.event", "reset fetch failed", it)
+                                        _toast.value = "刷新失败，已保留本地消息"
+                                        resyncAfterGap(replaceTail = true)
+                                    }
                                 } finally {
                                     _syncingHistory.value = false
                                     maybeTriggerSmartTitle()
@@ -1650,56 +1643,17 @@ class SessionViewModel @Inject constructor(
                         runPendingResume(attempt = 2)
                     }
                 }
-                if (structuredHistory && resolvedConvId.isNotBlank()) {
-                    launch {
-                        _syncingHistory.value = true
-                        val reset = try {
-                            runCatching { repo.fetchMessages(bridgeId, tool, resolvedConvId, sid = this@SessionViewModel.sid) }
-                                .onFailure { android.util.Log.w("SidekickAttach", "fetchMessages failed", it) }
-                                .getOrDefault(false)
-                        } finally {
-                            _syncingHistory.value = false
-                            maybeTriggerSmartTitle()
-                        }
-                        if (reset) {
-                            reanchorOptimisticAfterReset()
-                            _toast.value = "历史已刷新"
-                        }
-                    }
-                }
+                if (structuredHistory && resolvedConvId.isNotBlank()) checkHistory(resolvedConvId)
             } else if (structuredHistory && resolvedConvId.isNotBlank()) {
                 val hasCached = repo.hasCachedMessages(bridgeId, resolvedConvId)
-                if (hasCached) {
+                fun subscribe() {
                     coordinator.setContentDemand(
-                        bridgeId,
-                        sid,
-                        desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
-                        resolvedConvId,
+                        bridgeId, sid, desiredStreams(structuredHistory, _livePtyStreamEnabled.value), resolvedConvId,
                     )
                 }
-                launch {
-                    _syncingHistory.value = true
-                    val reset = try {
-                        runCatchingNonCancel { repo.fetchMessages(bridgeId, tool, resolvedConvId, sid = sid) }
-                            .onFailure { android.util.Log.w("SidekickAttach", "fetchMessages failed", it) }
-                            .getOrDefault(false)
-                    } finally {
-                        _syncingHistory.value = false
-                        maybeTriggerSmartTitle()
-                    }
-                    if (reset) {
-                        reanchorOptimisticAfterReset()
-                        _toast.value = "历史已刷新"
-                    }
-                    if (!hasCached) {
-                        coordinator.setContentDemand(
-                            bridgeId,
-                            sid,
-                            desiredStreams(structuredHistory, _livePtyStreamEnabled.value),
-                            resolvedConvId,
-                        )
-                    }
-                }
+                val subscribeNow = hasCached || connectionState.value != ConnectionState.CONNECTED
+                if (subscribeNow) subscribe()
+                checkHistory(resolvedConvId) { if (!subscribeNow) subscribe() }
                 launch { refreshCommands() }
                 launch { refreshWorkspaceContext(includeDiff = false) }
             } else {
@@ -1710,6 +1664,7 @@ class SessionViewModel @Inject constructor(
                     resolvedConvId,
                 )
                 if (structuredHistory) {
+                    checkHistory(_activeConvId.value)
                     launch {
                         delay(3_500L)
                         _pendingConvAwaiting.value = false
@@ -1751,7 +1706,9 @@ class SessionViewModel @Inject constructor(
                             hadConnectedOnce = true
                             return@collect
                         }
-                        val currentCid = this@SessionViewModel.convId
+                        if (structuredHistory && hadConnectedOnce) {
+                            recoverForeground()
+                        }
                         runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
                             val ui = cfg.toUi()
                             applyServerConfig(ui)
@@ -1761,20 +1718,6 @@ class SessionViewModel @Inject constructor(
                         }
                         if (hadConnectedOnce) {
                             refreshWorkspaceContext(includeDiff = false)
-                            if (structuredHistory && currentCid.isNotBlank()) {
-                                _syncingHistory.value = true
-                                try {
-                                    val wasReset = runCatchingNonCancel {
-                                        repo.fetchMessages(bridgeId, tool, currentCid, sid = activeSid)
-                                    }.getOrDefault(false)
-                                    if (wasReset) {
-                                        reanchorOptimisticAfterReset()
-                                    }
-                                } finally {
-                                    _syncingHistory.value = false
-                                    maybeTriggerSmartTitle()
-                                }
-                            }
                         }
                         hadConnectedOnce = true
                     }
@@ -1867,7 +1810,17 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun sendWithAttachments(text: String, submit: Boolean) {
+    private val uploadSlots = kotlinx.coroutines.sync.Semaphore(3)
+    private var sendingAttachments: kotlinx.coroutines.Job? = null
+    private val _sendingFiles = MutableStateFlow(false)
+    val sendingFiles = _sendingFiles.asStateFlow()
+    private val _sentAttachmentText = MutableStateFlow<String?>(null)
+    val sentAttachmentText = _sentAttachmentText.asStateFlow()
+    fun consumeAttachmentReceipt() { _sentAttachmentText.value = null }
+
+
+    fun sendWithAttachments(text: String) {
+        val submit = true
         if (guardHandedOff()) return
         val atts = _pendingAttachments.value
         if (atts.isEmpty()) {
@@ -1880,7 +1833,9 @@ class SessionViewModel @Inject constructor(
             _toast.value = "当前会话未连接，无法上传附件"
             return
         }
-        viewModelScope.launch {
+        if (sendingAttachments?.isActive == true) return
+        _sendingFiles.value = true
+        val job = viewModelScope.launch {
             val resolvedSid = awaitResumeReady() ?: return@launch
             _toast.value = "正在加密上传 ${atts.size} 个附件…"
             val uploadedResults = coroutineScope {
@@ -1890,7 +1845,14 @@ class SessionViewModel @Inject constructor(
                         if (!cached.isNullOrBlank()) {
                             return@async att to Result.success(cached)
                         }
-                        val res = runCatching {
+                        fun updateProgress(value: Int?, failed: Boolean = false) {
+                            _pendingAttachments.update { list ->
+                                list.map { if (it.id == att.id) it.copy(uploadPercent = value, uploadFailed = failed) else it }
+                            }
+                        }
+                        updateProgress(0)
+                        val res = runCatchingNonCancel {
+                            uploadSlots.withPermit {
                             repo.uploadMedia(
                                 bridgeId = currentBridgeId,
                                 sid = resolvedSid,
@@ -1898,16 +1860,24 @@ class SessionViewModel @Inject constructor(
                                 mimeType = att.mimeType,
                                 filename = att.name,
                                 uriString = att.uri,
+                                onProgress = { updateProgress(it) },
                             )
+                            }
                         }
+                        if (res.isFailure) updateProgress(null, failed = true)
                         res.getOrNull()?.let { relPath ->
                             _pendingAttachments.update { list ->
-                                list.map { cur -> if (cur.id == att.id) cur.copy(uploadedRelPath = relPath) else cur }
+                                list.map { cur -> if (cur.id == att.id) cur.copy(uploadedRelPath = relPath, uploadPercent = null) else cur }
                             }
                         }
                         att to res
                     }
                 }.awaitAll()
+            }
+            if (bridgeId != currentBridgeId || sid != resolvedSid ||
+                atts.any { original -> _pendingAttachments.value.none { it.id == original.id } }) {
+                _toast.value = "附件或会话已变化，未发送消息"
+                return@launch
             }
             val firstFailure = uploadedResults.firstOrNull { it.second.isFailure }
             if (firstFailure != null) {
@@ -1929,8 +1899,11 @@ class SessionViewModel @Inject constructor(
             }
             val uploadedIds = atts.mapTo(HashSet()) { it.id }
             _pendingAttachments.update { list -> list.filterNot { it.id in uploadedIds } }
-            _toast.value = "已加密上传 ${uploadedPaths.size} 个附件"
+            _sentAttachmentText.value = text
+            _toast.value = "已发送 ${uploadedPaths.size} 个附件"
         }
+        sendingAttachments = job
+        job.invokeOnCompletion { if (sendingAttachments === job) _sendingFiles.value = false }
     }
 
     private fun isInteractiveSlashCommand(text: String): Boolean {
@@ -2228,23 +2201,35 @@ class SessionViewModel @Inject constructor(
             .joinToString("\n") { it.text }
             .trim()
 
-    /**
-     * Re-pulls the transcript tail after a detected event gap. Idempotent: the
-     * fetch only asks for what the cache is missing.
-     */
-    private fun resyncAfterGap() {
+    // 同一会话的连续缺帧合并处理。补拉过程中再次发现缺口时，再检查一次尾部。
+    private fun resyncAfterGap(replaceTail: Boolean = false) {
         val cid = _activeConvId.value
-        if (bridgeId.isBlank()) return
-        if (cid.isBlank() || cid.startsWith("_pending_")) {
-            // Nothing to re-pull yet: the conversation id only arrives with the `updated` event,
-            // and that event itself carries the transcript tail. Log it so a frozen screen is
-            // distinguishable from a silent no-op.
-            ChatTrace.w("vm.event", "gap resync skipped: conv not resolved yet (conv='$cid') sid=$sid")
+        val bid = bridgeId
+        val session = sid
+        val backend = tool
+        if (bid.isBlank() || cid.isBlank() || cid.startsWith("_pending_")) return
+        if (!replaceTail && gapJob?.isActive == true) {
+            gapPending = true
             return
         }
-        viewModelScope.launch {
-            runCatching { repo.fetchMessages(bridgeId, tool, cid, sid = sid) }
-                .onFailure { ChatTrace.w("vm.event", "gap resync failed", it) }
+        gapJob?.cancel()
+        gapJob = viewModelScope.launch {
+            var reset = replaceTail
+            do {
+                gapPending = false
+                for (attempt in 0..2) {
+                    if (attempt > 0) delay(400L shl (attempt - 1))
+                    if (bridgeId != bid || sid != session || _activeConvId.value != cid) return@launch
+                    val result = runCatchingNonCancel {
+                        repo.fetchMessages(bid, backend, cid, sid = session, forceTailRefresh = true, replaceTail = reset)
+                    }
+                    if (result.isSuccess) {
+                        reset = false
+                        break
+                    }
+                    ChatTrace.w("vm.event", "gap sync failed conv=$cid attempt=${attempt + 1}", result.exceptionOrNull()!!)
+                }
+            } while (gapPending)
         }
     }
 
@@ -3066,43 +3051,46 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun refreshMessages() {
-        if (!structured || bridgeId.isBlank()) return
-        if (_syncingHistory.value) return
-        _historyExhausted.value = false
-        viewModelScope.launch {
-            _syncingHistory.value = true
+    // A warm entry only requests rows after the cached cursor. The repository also repairs
+    // gaps and unsettled tool rows. Never hold the live subscription behind a retry delay.
+    private fun checkHistory(cid: String, afterFirstAttempt: () -> Unit = {}) {
+        historyCheck?.cancel()
+        val bid = bridgeId
+        val backend = tool
+        val route = routeSid
+        historyCheck = viewModelScope.launch {
+            val pending = cid.isBlank() || cid.startsWith("_pending_")
+            fun current() = bridgeId == bid && routeSid == route && _activeConvId.value == cid
+            if (!pending) _syncingHistory.value = true
             try {
-                var targetCid = convId
-                if (targetCid.isBlank() && sid.isNotBlank()) {
-                    val sessions = runCatching { repo.refreshSessions(bridgeId) }.getOrNull().orEmpty()
-                    val matched = sessions.firstOrNull { it.id == sid }?.conversation?.id.orEmpty()
-                    if (matched.isNotBlank()) {
-                        val prevCid = _activeConvId.value
-                        convId = matched
-                        _pendingConvAwaiting.value = false
-                        if (prevCid.startsWith("_pending_") && prevCid != matched) {
-                            repo.migratePendingConvMessages(bridgeId, prevCid, matched)
-                        }
-                        _activeConvId.value = matched
-                        targetCid = matched
-                        OptimisticPromptCache.migrate(bridgeId, sid, matched)
-                        restoreOptimisticUserMessages(matched)
-                    }
+                val reset = syncHistoryOnEntry(
+                    connectionState, ::current, afterFirstAttempt,
+                    onFailure = { ChatTrace.w("vm.history", "sync failed conv=$cid", it) },
+                ) {
+                    if (pending) {
+                        // observeSessions binds the real conversation and starts its first fetch.
+                        repo.refreshSessions(bid)
+                        false
+                    } else repo.fetchMessages(bid, backend, cid, sid = sid)
                 }
-                coordinator.reconcileNow()
-                if (targetCid.isBlank()) {
-                    _toast.value = "当前会话暂无可同步的历史记录"
-                    return@launch
+                if (reset == true) {
+                    _historyExhausted.value = false
+                    reanchorOptimisticAfterReset()
                 }
-                val reset = repo.fetchMessages(bridgeId, tool, targetCid, sid = sid, forceTailRefresh = true)
-                _toast.value = if (reset) "历史已刷新" else "历史已同步"
-            } catch (t: Throwable) {
-                _toast.value = t.message ?: "刷新失败"
             } finally {
-                _syncingHistory.value = false
-                maybeTriggerSmartTitle()
+                if (!pending && current()) {
+                    _syncingHistory.value = false
+                    maybeTriggerSmartTitle()
+                }
             }
+        }
+    }
+
+    fun recoverForeground() {
+        if (!structured || bridgeId.isBlank() || activeJob?.isActive != true) return
+        coordinator.reconcileNow()
+        if (!_syncingHistory.value && historyCheck?.isActive != true && gapJob?.isActive != true) {
+            checkHistory(_activeConvId.value)
         }
     }
 
@@ -3137,7 +3125,7 @@ class SessionViewModel @Inject constructor(
     fun cachedMediaPath(media: UiPart.Media): String? {
         val known = _fetchedMediaPaths.value[media.mediaId]
         if (!known.isNullOrBlank() && File(known).exists()) return known
-        val disk = repo.getCachedMediaPath(media.mediaId, media.mimeType, media.name, media.sizeBytes)
+        val disk = repo.getCachedMediaPath(bridgeId, media.mediaId, media.mimeType, media.name, media.sizeBytes)
         if (disk != null) {
             _fetchedMediaPaths.value = _fetchedMediaPaths.value + (media.mediaId to disk)
         }
@@ -3313,7 +3301,7 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    private fun fileBrowseCwd(): String =
+    internal fun fileBrowseCwd(): String =
         sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
 
     /** Loads the workspace root once; re-entering the files tab keeps the expanded tree. */
@@ -3465,7 +3453,7 @@ class SessionViewModel @Inject constructor(
         val s = sid
         if (bid.isBlank() || relPath.isBlank()) return
         val cwd = fileBrowseCwd()
-        val pullWholeFile = isImageRelPath(relPath)
+        val pullWholeFile = isImageRelPath(relPath) || dev.ddgrcf.sidekick.ui.documentType(relPath) != null
         fileViewerJob?.cancel()
         _fileViewer.value = WorkspaceFileViewerUi(
             visible = true,
@@ -3520,156 +3508,22 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Pulls a whole workspace file to the phone cache and hands it to the system opener.
-     *
-     * Inline preview stops at 2 MiB, which made large APK/PDF links fail silently. The bridge
-     * lifts its cap when the request carries [DOWNLOAD_FILE_LIMIT], so this pages the file at
-     * 1 MiB and never holds more than one chunk in memory.
-     */
-    fun downloadAndOpenFile(relPath: String) {
-        val bid = bridgeId
-        val s = sid
-        if (bid.isBlank() || relPath.isBlank()) return
-        if (fileDownloadJobs[relPath]?.isActive == true) return
-        val cwd = fileBrowseCwd()
-        val name = relPath.substringAfterLast('/').ifBlank { "download.bin" }
-        val safeName = name.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
-        _toast.value = "正在下载 $name…"
-        _fileDownloads.update { it + (relPath to FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L, relPath = relPath)) }
-        fileDownloadJobs[relPath] = viewModelScope.launch {
-            runCatching {
-                // Only cache/sidekick_media/ is exposed by the FileProvider, so a download written
-                // anywhere else fails with "无法生成安全文件访问地址".
-                val dir = java.io.File(appContext.cacheDir, "sidekick_media").apply { mkdirs() }
-                val out = java.io.File(dir, "workspace_$safeName")
-                var offset = 0L
-                var total = 0L
-                var written = 0L
-                var first = true
-                var effectiveName = name
-                var isBinary = false
-                var lastPercent = -1
-                val speedSamples = ArrayDeque<Pair<Long, Long>>()
-                java.io.FileOutputStream(out).use { sink ->
-                    while (true) {
-                        val resp = repo.readFile(
-                            bridgeId = bid,
-                            sid = s,
-                            relPath = relPath,
-                            offset = offset,
-                            limit = DOWNLOAD_FILE_LIMIT,
-                            cwd = cwd,
-                        )
-                        if (first) {
-                            total = resp.total_size
-                            isBinary = resp.is_binary
-                            effectiveName = resp.rel_path.substringAfterLast('/').ifBlank { name }
-                            first = false
-                            _fileDownloads.update {
-                                it + (relPath to FileDownloadUi(
-                                    active = true,
-                                    name = effectiveName,
-                                    bytes = 0L,
-                                    total = total,
-                                    relPath = relPath,
-                                ))
-                            }
-                        }
-                        val chunk = resp.data_.toByteArray()
-                        if (chunk.isNotEmpty()) {
-                            sink.write(chunk)
-                            written += chunk.size
-                            val sampleNowMs = System.currentTimeMillis()
-                            speedSamples.addLast(sampleNowMs to written)
-                            while (speedSamples.isNotEmpty() && speedSamples.first().first < sampleNowMs - 2_000L) {
-                                speedSamples.removeFirst()
-                            }
-                            val percent = if (total > 0L) ((written * 100) / total).toInt() else 0
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                val speedNow = dev.ddgrcf.sidekick.ui.transferRatePerSec(speedSamples.toList(), sampleNowMs)
-                                _fileDownloads.update {
-                                    it + (relPath to FileDownloadUi(
-                                        active = true,
-                                        name = effectiveName,
-                                        bytes = written,
-                                        total = total,
-                                        relPath = relPath,
-                                        bytesPerSec = speedNow,
-                                    ))
-                                }
-                                dev.ddgrcf.sidekick.ui.notifyTransferProgress(
-                                    appContext, "ws:$relPath", effectiveName, written, total, speedNow,
-                                )
-                            }
-                        }
-                        if (resp.truncated && written < total) {
-                            error("服务端只返回了 $written / $total 字节，请重启 sidekick-bridge 后重试")
-                        }
-                        if (resp.eof || resp.next_offset <= offset) break
-                        offset = resp.next_offset
-                    }
-                }
-                updateFileDownload(relPath) {
-                    it.copy(
-                        active = false,
-                        bytes = written,
-                        total = if (total > 0L) total else written,
-                        localPath = out.absolutePath,
-                    )
-                }
-                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
-                if (out.length() <= 0L) error("文件内容为空")
-                if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
-                val err = dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
-                    appContext,
-                    out,
-                    if (isBinary) "" else "text/plain",
-                    effectiveName,
-                )
-                if (err == null) {
-                    _toast.value = "已下载 $effectiveName"
-                } else {
-                    _snackbarAction.value = SnackbarActionUi(
-                        message = "已下载到应用内缓存：$effectiveName",
-                        actionLabel = "打开",
-                        localPath = out.absolutePath,
-                        mimeType = if (isBinary) "" else "text/plain",
-                        fileName = effectiveName,
-                    )
-                }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) {
-                    updateFileDownload(relPath) { it.copy(active = false, error = null) }
-                    fileDownloadJobs.remove(relPath)
-                    dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
-                    throw err
-                }
-                android.util.Log.e("SidekickFile", "download failed for $relPath", err)
-                val detail = dev.ddgrcf.sidekick.ui.humanizeTransferError(
-                    err.message?.takeIf { it.isNotBlank() } ?: err::class.simpleName.orEmpty(),
-                )
-                // Keep name/relPath/bytes so the originating turn and file page can show the
-                // failure in place and offer retry, instead of vanishing back to idle.
-                updateFileDownload(relPath) { it.copy(active = false, error = detail) }
-                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "ws:$relPath")
-                _toast.value = "下载失败：$detail"
-            }
-            fileDownloadJobs.remove(relPath)
-        }
+    fun downloadWorkspaceFile(relPath: String) {
+        val name = relPath.substringAfterLast('/')
+        if (name.isBlank() || name == "." || name == "..") return
+        downloads.start(dev.ddgrcf.sidekick.ui.DownloadRequest(
+            bridgeId, routeSid, name, path = relPath, cwd = fileBrowseCwd(), remoteSid = sid,
+        ))
     }
 
     fun cancelFileDownload(relPath: String) {
-        fileDownloadJobs.remove(relPath)?.cancel()
+        downloads.rows.value.firstOrNull {
+            it.request.bridge == bridgeId && it.request.session == routeSid &&
+                it.request.cwd == fileBrowseCwd() && it.request.path == relPath
+        }?.let(downloads::remove)
     }
 
-    fun dismissFileDownloadError(relPath: String) {
-        val entry = _fileDownloads.value[relPath] ?: return
-        if (!entry.active) {
-            updateFileDownload(relPath) { it.copy(error = null) }
-        }
-    }
+    fun dismissFileDownloadError(relPath: String) = cancelFileDownload(relPath)
 
     fun dismissMediaDownloadError(mediaId: String) {
         _mediaDownloadError.value = _mediaDownloadError.value - mediaId
@@ -3910,6 +3764,9 @@ class SessionViewModel @Inject constructor(
     fun detach(expectedBridgeId: String = bridgeId, expectedSid: String = sid) {
         if (expectedBridgeId.isBlank() || expectedSid.isBlank()) return
         if (bridgeId != expectedBridgeId || (sid != expectedSid && routeSid != expectedSid)) return
+        historyCheck?.cancel()
+        gapJob?.cancel()
+        gapPending = false
         flushIncomingBufferDetached()
         summaryJob?.cancel()
         nvimHandoverJob?.cancel()
@@ -3935,6 +3792,9 @@ class SessionViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        historyCheck?.cancel()
+        gapJob?.cancel()
+        gapPending = false
         flushIncomingBufferDetached()
         summaryJob?.cancel()
         btwJob?.cancel()

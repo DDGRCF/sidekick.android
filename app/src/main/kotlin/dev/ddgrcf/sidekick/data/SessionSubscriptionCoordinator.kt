@@ -101,6 +101,26 @@ class SessionSubscriptionCoordinator @Inject constructor(
     private val helloLocks = ConcurrentHashMap<String, Mutex>()
     private val sessionLocks = ConcurrentHashMap<String, Mutex>()
     private var wasConnected = false
+    private val retrying = ConcurrentHashMap.newKeySet<ContentDemand>()
+
+    // 前台订阅失败时独立重试，避免等待设备发现周期。切换会话后原任务自行失效。
+    private fun retryForeground(demand: ContentDemand?) {
+        if (demand == null || !retrying.add(demand)) return
+        scope.launch {
+            val k = key(demand.bridgeId, demand.sid)
+            try {
+                for (wait in listOf(500L, 1500L, 4000L)) {
+                    kotlinx.coroutines.delay(wait)
+                    if (contentDemands.value[k] != demand || socketManager.connectionState.value != ConnectionState.CONNECTED) break
+                    if (synchronized(mu) { demand.bridgeId in offlineBridges ||
+                            !shouldApplySubscription(applied[k], demand.streams, demand.convId, demand.generation) }) break
+                    applySubscription(k, demand)
+                }
+            } finally {
+                retrying.remove(demand)
+            }
+        }
+    }
 
     private fun lockFor(key: String): Mutex = sessionLocks.getOrPut(key) { Mutex() }
 
@@ -320,6 +340,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
 
     private suspend fun applySubscription(key: String, demand: ContentDemand?, isBackgroundNotify: Boolean = false) {
         lockFor(key).withLock {
+            if (demand != null && contentDemands.value[key] != demand) return
             if (isBackgroundNotify && contentDemands.value.containsKey(key)) {
                 return
             }
@@ -338,16 +359,19 @@ class SessionSubscriptionCoordinator @Inject constructor(
             // before every (re)subscribe; if the handshake fails there is no subscription,
             // by design — a stream without identity fields mixes conversations.
             if (!ensureHello(bridgeId)) {
+                retryForeground(demand)
                 ChatTrace.w("sub", "hello failed for bridge=${bridgeId.take(8)}; not subscribing sid=$sid")
                 return
             }
             val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
                 val maxSeq = runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
+                val gap = runCatching { db.messageDao().firstTailGap(bridgeId, convId, maxSeq) }.getOrNull()
+                val cursor = gap ?: maxSeq
                 val pendingCompact = runCatching { db.messageDao().earliestPendingCompactSeq(bridgeId, convId) }.getOrNull()
                 if (pendingCompact != null && maxSeq > 0L && maxSeq - pendingCompact < 500L) {
-                    minOf(maxSeq, (pendingCompact - 1L).coerceAtLeast(0L))
+                    minOf(cursor, (pendingCompact - 1L).coerceAtLeast(0L))
                 } else {
-                    maxSeq
+                    cursor
                 }
             } else {
                 0L
@@ -366,11 +390,12 @@ class SessionSubscriptionCoordinator @Inject constructor(
                     "streams=$desired afterSeq=$afterSeq ok=$ok (was $current) background=$isBackgroundNotify",
             )
             if (!ok) {
+                retryForeground(demand)
                 ChatTrace.w("sub", "subscribe failed sid=$sid streams=$desired afterSeq=$afterSeq")
             }
             if (ok) {
                 synchronized(mu) { applied[key] = Applied(desired, convId, generation) }
-                _established.tryEmit(SubscriptionEstablished(bridgeId, sid, convId, desired))
+                _established.emit(SubscriptionEstablished(bridgeId, sid, convId, desired))
             }
         }
     }

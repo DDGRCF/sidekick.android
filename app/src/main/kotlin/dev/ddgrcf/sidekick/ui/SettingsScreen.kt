@@ -163,6 +163,7 @@ fun SettingsScreen(
     }
 
     SettingsContent(
+        pendingSavePaths = vm::pendingSavePaths,
         themeModeKey = prefs.themeMode,
         relayUrl = prefs.relayUrl,
         deviceId = prefs.deviceId,
@@ -221,6 +222,7 @@ fun SettingsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsContent(
+    pendingSavePaths: () -> Set<String> = { emptySet() },
     themeModeKey: String,
     relayUrl: String,
     deviceId: String,
@@ -364,6 +366,7 @@ fun SettingsContent(
         ) { page ->
             when (page) {
                 SettingsPage.HOME -> SettingsHomePage(
+                    pendingSavePaths = pendingSavePaths,
                     currentTheme = currentTheme,
                     onSetThemeMode = onSetThemeMode,
                     notificationSummary = buildNotificationSummary(
@@ -571,6 +574,7 @@ fun SettingsContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsHomePage(
+    pendingSavePaths: () -> Set<String>,
     currentTheme: ThemeMode,
     onSetThemeMode: (String) -> Unit,
     notificationSummary: String,
@@ -731,6 +735,7 @@ private fun SettingsHomePage(
             }
         }
 
+        item { DownloadSettings(pendingSavePaths) }
         item {
             Spacer(Modifier.height(24.dp))
             OutlinedButton(

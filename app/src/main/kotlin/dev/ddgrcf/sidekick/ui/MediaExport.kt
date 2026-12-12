@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -15,6 +16,10 @@ import java.io.File
  * (images) or Download/Sidekick (everything else) collections, or share through the system
  * chooser. Returns a user-facing message to toast (or null when there is nothing to report).
  */
+internal fun safeDisplayName(name: String): String =
+    name.substringAfterLast('/').substringAfterLast('\\').trim()
+        .filterNot { it.isISOControl() }.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "attachment"
+
 internal fun uniqueMediaFilename(desired: String, exists: (String) -> Boolean): String {
     if (!exists(desired)) return desired
     val ext = desired.substringAfterLast('.', "")
@@ -28,7 +33,7 @@ internal fun uniqueMediaFilename(desired: String, exists: (String) -> Boolean): 
 }
 
 internal fun inferMediaMime(name: String, fallback: String): String {
-    if (fallback.isNotBlank()) return fallback
+    if (fallback.isNotBlank() && fallback != "application/octet-stream") return fallback
     return when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
@@ -37,6 +42,14 @@ internal fun inferMediaMime(name: String, fallback: String): String {
         "bmp" -> "image/bmp"
         "heic" -> "image/heic"
         "heif" -> "image/heif"
+        "pdf" -> "application/pdf"
+        "apk" -> "application/vnd.android.package-archive"
+        "zip" -> "application/zip"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "wav" -> "audio/wav"
+        "m4a" -> "audio/mp4"
+        "ogg" -> "audio/ogg"
         "mp4" -> "video/mp4"
         "mp3" -> "audio/mpeg"
         else -> "application/octet-stream"
@@ -63,13 +76,12 @@ internal suspend fun saveMediaToPublicStorageResult(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         return@withContext "系统版本不支持直接保存，请使用分享保存" to null
     }
-    val isImage = mimeType.startsWith("image/")
-    val collection = if (isImage) {
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-    } else {
-        MediaStore.Downloads.EXTERNAL_CONTENT_URI
+    val (collection, relativePath) = when {
+        mimeType.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/Sidekick"
+        mimeType.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/Sidekick"
+        mimeType.startsWith("audio/") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Music/Sidekick"
+        else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/Sidekick"
     }
-    val relativePath = if (isImage) "Pictures/Sidekick" else "Download/Sidekick"
     val resolver = context.contentResolver
     val existing = mutableSetOf<String>()
     runCatching {
@@ -88,7 +100,7 @@ internal suspend fun saveMediaToPublicStorageResult(
             }
         }
     }
-    val uniqueName = uniqueMediaFilename(displayName, existing::contains)
+    val uniqueName = uniqueMediaFilename(safeDisplayName(displayName), existing::contains)
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueName)
         put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
@@ -99,15 +111,27 @@ internal suspend fun saveMediaToPublicStorageResult(
         ?: return@withContext "保存失败：无法创建文件" to null
     try {
         val copied = resolver.openOutputStream(uri)?.use { out ->
-            src.inputStream().use { input -> input.copyTo(out) }
+            src.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                var written = 0L
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    out.write(buffer, 0, count)
+                    written += count
+                }
+                written
+            }
         } ?: error("output stream unavailable")
-        check(copied > 0L) { "empty output" }
+        check(copied > 0L && copied == src.length()) { "empty output" }
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+        check(resolver.update(uri, values, null, null) == 1)
         "已保存到 $relativePath" to uri.toString()
     } catch (t: Throwable) {
         runCatching { resolver.delete(uri, null, null) }
+        if (t is kotlinx.coroutines.CancellationException) throw t
         "保存失败：${humanizeTransferError(t.message?.takeIf { it.isNotBlank() } ?: "未知错误")}" to null
     }
 }

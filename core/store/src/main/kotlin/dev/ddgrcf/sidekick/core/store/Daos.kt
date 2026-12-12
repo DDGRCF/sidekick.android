@@ -128,6 +128,34 @@ interface MessageDao {
     )
     suspend fun earliestPendingCompactSeq(bridgeId: String, convId: String): Long?
 
+    @androidx.room3.Insert(onConflict = androidx.room3.OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(items: List<MessageEntity>)
+
+    // 仅检查尾部，避免正常的历史分页边界被误判成丢失。
+    @Query(
+        "SELECT MIN(t.seq) FROM (SELECT seq FROM messages WHERE bridgeId = :bridgeId AND convId = :convId " +
+            "ORDER BY seq DESC LIMIT 500) t WHERE t.seq < :high AND NOT EXISTS " +
+            "(SELECT 1 FROM messages m WHERE m.bridgeId = :bridgeId AND m.convId = :convId AND m.seq = t.seq + 1)",
+    )
+    suspend fun firstTailGap(bridgeId: String, convId: String, high: Long): Long?
+
+    @androidx.room3.Transaction
+    suspend fun mergeHistoryPage(
+        bridgeId: String, convId: String, expectedMax: Long, items: List<MessageEntity>,
+        reset: Boolean, pruneAfter: Long?, expectedTail: MessageEntity? = null,
+    ): Boolean {
+        val current = latestMessages(bridgeId, convId, 1).firstOrNull()
+        if ((current?.seq ?: 0L) != expectedMax || (expectedTail != null && current != expectedTail)) {
+            // 请求发出后推送已落库。迟到的历史页只补空位，不能覆盖或删除新消息。
+            if (!reset && items.isNotEmpty()) insertMissing(items)
+            return false
+        }
+        if (reset) resetMessages(bridgeId, convId)
+        if (items.isNotEmpty()) upsertAll(items)
+        if (pruneAfter != null) deleteMessagesAfterSeq(bridgeId, convId, pruneAfter)
+        return true
+    }
+
     @Upsert
     suspend fun upsertAll(items: List<MessageEntity>)
 

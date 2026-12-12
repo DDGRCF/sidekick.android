@@ -122,4 +122,24 @@ class DatabaseTest {
         aiDao.deleteByBridge("b1")
         assertEquals(0, aiDao.listByBridge("b1").size)
     }
+
+    @Test
+    fun historyCannotOverwriteLiveTailAndGapsIgnoreOlderPages() = runTest {
+        val dao = db.messageDao()
+        fun row(seq: Long, text: String = "live") = MessageEntity("b", "c", seq, "USER", text, 1, null)
+        dao.upsertAll(listOf(row(70), row(72), row(73)))
+        assertEquals(70L, dao.firstTailGap("b", "c", 73))
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 70, listOf(row(71), row(72, "stale")), false, 71))
+        assertEquals(null, dao.firstTailGap("b", "c", 73))
+        val rows = dao.observeMessages("b", "c").first()
+        assertEquals(listOf(70L, 71L, 72L, 73L), rows.map { it.seq })
+        assertEquals("live", rows.first { it.seq == 72L }.partsJson)
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 72, listOf(row(1)), true, null))
+        assertEquals(73L, dao.maxSeq("b", "c"))
+        dao.upsertAll(listOf(row(73, "completed")))
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 73, listOf(row(73, "running")), false, null, row(73)))
+        assertEquals("completed", dao.latestMessages("b", "c", 1).single().partsJson)
+        assertEquals(true, dao.mergeHistoryPage("b", "c", 73, listOf(row(1)), true, null))
+        assertEquals(listOf(1L), dao.observeMessages("b", "c").first().map { it.seq })
+    }
 }

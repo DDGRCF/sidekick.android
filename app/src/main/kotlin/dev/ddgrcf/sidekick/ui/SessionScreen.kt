@@ -183,7 +183,7 @@ fun SessionScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    LaunchedEffect(bridgeId, sid) {
+    LaunchedEffect(bridgeId, sid, convId) {
         vm.attach(
             bridgeId = bridgeId,
             sid = sid,
@@ -202,6 +202,22 @@ fun SessionScreen(
             }
         }
     }
+    val sessionOwner = LocalLifecycleOwner.current
+    DisposableEffect(sessionOwner, vm, bridgeId, sid) {
+        var wasStopped = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> wasStopped = true
+                Lifecycle.Event.ON_START -> {
+                    if (wasStopped) vm.recoverForeground()
+                    wasStopped = false
+                }
+                else -> Unit
+            }
+        }
+        sessionOwner.lifecycle.addObserver(observer)
+        onDispose { sessionOwner.lifecycle.removeObserver(observer) }
+    }
     val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
     val connState by vm.connectionState.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -211,6 +227,8 @@ fun SessionScreen(
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
     val screenRev by vm.screenRevision.collectAsStateWithLifecycle()
     val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
+    val sendingFiles by vm.sendingFiles.collectAsStateWithLifecycle()
+    val sentAttachmentText by vm.sentAttachmentText.collectAsStateWithLifecycle()
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
     val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
@@ -245,7 +263,14 @@ fun SessionScreen(
     val nativeTerminal by vm.nativeTerminal.collectAsStateWithLifecycle()
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
-    val fileDownloads by vm.fileDownloads.collectAsStateWithLifecycle()
+    val downloadRows = vm.downloads.rows.collectAsStateWithLifecycle()
+    val fileDownloads by remember(bridgeId, sid, vm, workspaceContext?.cwd) {
+        androidx.compose.runtime.derivedStateOf { downloadRows.value.filter {
+        it.request.path.isNotEmpty() && it.request.bridge == bridgeId && it.request.session == sid &&
+            it.request.cwd == vm.fileBrowseCwd()
+        }.asReversed().associate { it.request.path to it.progress } }
+    }
+    val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
     // Provider quota warmup is asynchronous on the bridge: after entering a session, re-ask twice so
     // an agy/omp/grok snapshot that finishes after the first answer still reaches the header.
     LaunchedEffect(sid) {
@@ -259,7 +284,7 @@ fun SessionScreen(
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
-            onOpenWorkspaceFile = { rel -> vm.openFile(rel, openedFromLink = true) },
+            onOpenWorkspaceFile = vm::downloadWorkspaceFile,
         )
     }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
@@ -270,50 +295,59 @@ fun SessionScreen(
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
-    var previewHtmlAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var previewTextAttachment by remember { mutableStateOf<WorkspaceFileViewerUi?>(null) }
+    var pdfAttachment by remember(bridgeId, sid) { mutableStateOf<Pair<File, UiPart.Media>?>(null) }
+    var previewHtmlAttachment by remember(bridgeId, sid) { mutableStateOf<Triple<UiPart.Media, String, String>?>(null) }
+    var previewTextAttachment by remember(bridgeId, sid) { mutableStateOf<Pair<UiPart.Media, WorkspaceFileViewerUi>?>(null) }
 
+    val previewScope = rememberCoroutineScope()
     fun openDownloadedMedia(media: UiPart.Media, file: File) {
-        val ext = media.name.substringAfterLast('.', "").lowercase()
-        val mime = media.mimeType.lowercase()
-        val isHtmlOrSvg = ext in setOf("html", "htm", "svg") ||
-            mime.contains("text/html") ||
-            mime.contains("image/svg+xml")
-        if (isHtmlOrSvg) {
-            val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-            if (!content.isNullOrBlank()) {
-                val lang = if (ext == "svg" || mime.contains("svg")) "svg" else "html"
-                previewHtmlAttachment = lang to content
-                return
+        previewScope.launch {
+            val ext = media.name.substringAfterLast('.', "").lowercase()
+            val mime = media.mimeType.lowercase()
+            if (ext == "pdf" || mime.substringBefore(';') == "application/pdf") {
+                pdfAttachment = file to media
+                return@launch
             }
-        }
-        val isInlineCodeOrText = mime.startsWith("text/") ||
-            mime in setOf("application/json", "application/xml") ||
-            ext in setOf(
-                "md", "txt", "log", "json", "csv", "xml", "yaml", "yml", "toml", "ini", "conf",
-                "kt", "kts", "java", "go", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs",
-                "lua", "rs", "sh", "zsh", "bash", "c", "h", "cpp", "hpp", "cc",
-                "css", "scss", "sql", "vue", "svelte", "proto", "gradle",
-            )
-        if (isInlineCodeOrText) {
-            val bytes = runCatching { file.readBytes() }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
-                previewTextAttachment = WorkspaceFileViewerUi(
-                    visible = true,
-                    relPath = media.name.ifBlank { file.name },
-                    loading = false,
-                    data = bytes,
-                    totalSize = bytes.size.toLong(),
-                    eof = true,
-                    isBinary = false,
+            val lang = documentType(media.name, media.mimeType)
+            if (lang != null) {
+                val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (file.length() in 1..2097152L) runCatching { file.readText() }.getOrNull() else null
+                }
+                if (!content.isNullOrBlank()) {
+                    previewHtmlAttachment = Triple(media, lang, content)
+                } else vm.showToast("预览仅支持 2 MiB 以内的非空文档，请下载后查看")
+                return@launch
+            }
+            val isInlineCodeOrText = mime.startsWith("text/") ||
+                mime in setOf("application/json", "application/xml") ||
+                ext in setOf(
+                    "md", "txt", "log", "json", "csv", "xml", "yaml", "yml", "toml", "ini", "conf",
+                    "kt", "kts", "java", "go", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs",
+                    "lua", "rs", "sh", "zsh", "bash", "c", "h", "cpp", "hpp", "cc",
+                    "css", "scss", "sql", "vue", "svelte", "proto", "gradle",
                 )
-                return
+            if (isInlineCodeOrText) {
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (file.length() in 1..2097152L) runCatching { file.readBytes() }.getOrNull() else null
+                }
+                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
+                    previewTextAttachment = media to WorkspaceFileViewerUi(
+                        visible = true,
+                        relPath = media.name.ifBlank { file.name },
+                        loading = false,
+                        data = bytes,
+                        totalSize = bytes.size.toLong(),
+                        eof = true,
+                        isBinary = false,
+                    )
+                    return@launch
+                }
             }
+            openOrInstallMediaFile(context, file, media.mimeType, media.name)?.let(vm::showToast)
         }
-        openOrInstallMediaFile(context, file, media.mimeType, media.name)?.let(vm::showToast)
     }
 
-    CompositionLocalProvider(LocalMarkdownLinkHandler provides markdownLinkHandler) {
+    CompositionLocalProvider(LocalDownloads provides sessionDownloads, LocalMarkdownLinkHandler provides markdownLinkHandler) {
         SessionContent(
             sessionId = sid,
             title = title,
@@ -389,7 +423,11 @@ fun SessionScreen(
             onSnackbarAction = vm::performSnackbarAction,
             onClearSnackbarAction = vm::clearSnackbarAction,
             onBack = onBack,
-            onSendInput = vm::sendWithAttachments,
+            onSendInput = vm::sendInput,
+            onSendAttachments = vm::sendWithAttachments,
+            sendingFiles = sendingFiles,
+            sentAttachmentText = sentAttachmentText,
+            consumeAttachmentReceipt = vm::consumeAttachmentReceipt,
             onSendKey = vm::sendKey,
             onSendKeys = vm::sendKeys,
             onSelectDialogOption = vm::selectDialogOption,
@@ -420,7 +458,7 @@ fun SessionScreen(
             onReloadFileBrowser = vm::reloadFileBrowser,
             onCollapseLastDir = vm::collapseLastExpanded,
             onOpenWorkspaceFile = vm::openFile,
-            onDownloadWorkspaceFile = vm::downloadAndOpenFile,
+            onDownloadWorkspaceFile = vm::downloadWorkspaceFile,
             fileDownloads = fileDownloads,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
@@ -434,9 +472,7 @@ fun SessionScreen(
             onSearchFiles = vm::searchWorkspaceFiles,
             onAddAttachment = vm::addAttachment,
             onRemoveAttachment = vm::removeAttachment,
-            onRefreshMessages = vm::refreshMessages,
             onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
-            onStopSession = { vm.stopSession(onBack) },
             onRequestMedia = vm::fetchMediaIfNeeded,
             onOpenFile = { media ->
                 val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
@@ -455,7 +491,7 @@ fun SessionScreen(
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
             onOpenDownloadedFile = vm::openDownloadedFile,
-            onRetryWorkspaceDownload = vm::downloadAndOpenFile,
+            onRetryWorkspaceDownload = vm::downloadWorkspaceFile,
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
             },
@@ -482,7 +518,7 @@ fun SessionScreen(
     // Everything that renders agent prose in this screen inherits a link handler that knows the
     // workspace root, so `file:///…` links open the bridge file viewer instead of throwing
     // FileUriExposedException out of a system Intent.
-    CompositionLocalProvider(LocalMarkdownLinkHandler provides markdownLinkHandler) {
+    CompositionLocalProvider(LocalDownloads provides sessionDownloads, LocalMarkdownLinkHandler provides markdownLinkHandler) {
         ConversationSummarySheet(
             visible = summarySheet.visible,
             tool = tool,
@@ -495,7 +531,8 @@ fun SessionScreen(
             onRefreshSummary = vm::refreshCurrentSummary,
             onOpenSettings = onOpenSettings,
         )
-        previewHtmlAttachment?.let { (lang, code) ->
+        pdfAttachment?.let { (file, media) -> PdfPreview(file, media) { pdfAttachment = null } }
+        previewHtmlAttachment?.let { (media, lang, code) ->
             val clipboard = LocalClipboardManager.current
             HtmlPreviewDialog(
                 lang = lang,
@@ -505,20 +542,23 @@ fun SessionScreen(
                     vm.showToast("已复制源码")
                 },
                 onDismiss = { previewHtmlAttachment = null },
+                attachment = media,
             )
         }
-        previewTextAttachment?.let { viewerState ->
+        previewTextAttachment?.let { (media, viewerState) ->
+            val req = remember(sessionDownloads, media) { sessionDownloads.request(media) }
+            val row = downloadRows.value.find { it.key == req.key }
             WorkspaceFileViewerDialog(
                 state = viewerState,
                 onClose = { previewTextAttachment = null },
                 onLoadMore = {},
                 onRetry = {},
-                onDownloadFull = vm::downloadAndOpenFile,
-                onCancelFileDownload = { vm.cancelFileDownload(viewerState.relPath) },
+                onDownloadFull = { vm.downloads.start(req) },
+                onCancelFileDownload = { if (row != null) vm.downloads.remove(row) },
                 onOpenDownloaded = vm::openDownloadedFile,
                 onMediaSaved = vm::onMediaSavedToPublic,
-                onDismissDownloadError = { vm.dismissFileDownloadError(viewerState.relPath) },
-                downloadState = fileDownloads[viewerState.relPath] ?: FileDownloadUi(),
+                onDismissDownloadError = { if (row != null) vm.downloads.remove(row) },
+                downloadState = row?.progress ?: FileDownloadUi(),
             )
         }
     }
@@ -544,6 +584,10 @@ fun SessionContent(
     onClearSnackbarAction: () -> Unit = {},
     onBack: () -> Unit,
     onSendInput: (String, Boolean) -> Unit,
+    onSendAttachments: ((String) -> Unit)? = null,
+    sendingFiles: Boolean = false,
+    sentAttachmentText: String? = null,
+    consumeAttachmentReceipt: () -> Unit = {},
     onSendKey: (Key) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     sessionId: String = "",
@@ -658,9 +702,7 @@ fun SessionContent(
     onSearchFiles: (String) -> Unit = {},
     onAddAttachment: (PendingAttachment) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
-    onRefreshMessages: () -> Unit = {},
     onToggleLivePtyStream: (Boolean) -> Unit = {},
-    onStopSession: () -> Unit = {},
     onRequestMedia: (UiPart.Media) -> Unit = {},
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
@@ -701,7 +743,6 @@ fun SessionContent(
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
     var showOverflow by remember { mutableStateOf(false) }
     var showAttachmentsSheet by rememberSaveable { mutableStateOf(false) }
-    var confirmStop by rememberSaveable { mutableStateOf(false) }
     var showHandoverSheet by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
@@ -941,7 +982,6 @@ fun SessionContent(
                 } else {
                     null
                 },
-                onRefreshMessages = onRefreshMessages,
                 onOpenModelPicker = if (live && structuredHistory && !isShellOnly && (sessionConfig == null || sessionConfig.availableModels.isEmpty())) {
                     if (!isRpcSession) {
                         {
@@ -969,7 +1009,6 @@ fun SessionContent(
                     clipboard.setText(AnnotatedString(sessionId))
                     notify("已复制会话 ID")
                 },
-                onRequestStopSession = { confirmStop = true },
                 onOpenBtw = { onOpenBtw(null, null) },
                 smartTitle = smartTitle,
                 onOpenSummary = onOpenSummary,
@@ -1037,6 +1076,10 @@ fun SessionContent(
                 onAddAttachment = onAddAttachment,
                 onRemoveAttachment = onRemoveAttachment,
                 onSendInput = onSendInput,
+                onSendAttachments = onSendAttachments,
+                sendingFiles = sendingFiles,
+                sentAttachmentText = sentAttachmentText,
+                consumeAttachmentReceipt = consumeAttachmentReceipt,
                 onSendKey = onSendKey,
                 onInterruptTurn = onInterruptTurn,
                 onToggleLivePtyStream = onToggleLivePtyStream,
@@ -1431,27 +1474,6 @@ fun SessionContent(
         }
     }
 
-    if (confirmStop) {
-        AlertDialog(
-            onDismissRequest = { confirmStop = false },
-            title = { Text("停止当前会话？") },
-            text = { Text("停止后远程与本地 mux 会话将被终止。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmStop = false
-                        onStopSession()
-                    },
-                ) {
-                    Text("停止会话", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmStop = false }) { Text("取消") }
-            },
-        )
-    }
-
     if (!lastResumeCommand.isNullOrBlank()) {
         AlertDialog(
             onDismissRequest = onDismissResumeCommand,
@@ -1499,12 +1521,24 @@ fun SessionContent(
     }
 
     lightboxMedia?.let { media ->
+        val gallery = remember(sessionAttachments) {
+            sessionAttachments.map { it.media }.filter { it.kind.equals("image", true) }.distinctBy { it.mediaId }
+        }
+        androidx.compose.runtime.key(media.mediaId) {
         MediaLightboxDialog(
+            onNavigate = { delta ->
+                val index = gallery.indexOfFirst { it.mediaId == media.mediaId }
+                if (index >= 0) gallery.getOrNull(index + delta)?.let {
+                    lightboxMedia = it
+                    onRequestMedia(it)
+                }
+            },
             media = media,
             resolvedPath = fetchedMediaPaths[media.mediaId],
             isLoading = loadingMediaIds.contains(media.mediaId),
             onDismiss = { lightboxMedia = null },
         )
+        }
     }
 
     videoPlayerMedia?.let { media ->
@@ -1651,7 +1685,7 @@ fun SessionContent(
             },
             onOpenMedia = { media ->
                 showAttachmentsSheet = false
-                when (media.kind.lowercase()) {
+                if (documentType(media.name, media.mimeType) != null) onOpenFile(media) else when (media.kind.lowercase()) {
                     "image" -> {
                         onRequestMedia(media)
                         lightboxMedia = media

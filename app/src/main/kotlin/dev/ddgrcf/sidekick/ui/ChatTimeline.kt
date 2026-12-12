@@ -46,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -741,11 +742,6 @@ internal fun ChatView(
         }.groupBy({ it.first }, { it.second })
     }
 
-    // Prose paths matching any media anywhere in the conversation jump to that card,
-    // not just to a card in the same turn; names used by several files stay plain links.
-    val globalMediaLinkTargets = remember(chatItems) {
-        mediaLinkTargetsFor(chatItems.flatMap { turnMediaParts(it) })
-    }
 
     LaunchedEffect(jumpToQuotedTurnRequest) {
         val (_, targetKey) = jumpToQuotedTurnRequest ?: return@LaunchedEffect
@@ -783,13 +779,6 @@ internal fun ChatView(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (syncingHistory) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                )
-            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -884,7 +873,6 @@ internal fun ChatView(
                                             onMediaSavedToPublic = onMediaSavedToPublic,
                                             workspaceCwd = workspaceCwd,
                                             onLinkClick = turnLinkClick,
-                                            mediaLinkTargets = globalMediaLinkTargets,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
                                             onQuote = { author, excerpt, thumb -> onQuoteMessage(author, excerpt, thumb) },
@@ -958,7 +946,7 @@ internal fun ChatView(
             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.85f, animationSpec = tween(160)),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomCenter)
                 .padding(12.dp),
         ) {
             ScrollToBottomButton(
@@ -1170,7 +1158,6 @@ private fun ModernAssistantTurn(
     onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
     workspaceCwd: String = "",
     onLinkClick: ((String) -> Unit)? = null,
-    mediaLinkTargets: Map<String, String> = emptyMap(),
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String, String?) -> Unit,
@@ -1299,8 +1286,10 @@ private fun ModernAssistantTurn(
             }
         }
 
+        val attachmentTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) }
         if (hasWorkLog) {
             AssistantTimeline(
+                attachmentTargets = attachmentTargets,
                 steps = turn.timeline,
                 liveDraft = activeDraft,
                 lastEventMs = effectiveLastEventMs,
@@ -1375,9 +1364,9 @@ private fun ModernAssistantTurn(
             } else {
                 MarkdownContent(
                     md = mergedMd,
+                    attachmentTargets = attachmentTargets,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
-                    mediaLinkTargets = mediaLinkTargets,
                     workspaceCwd = workspaceCwd,
                     onLinkClick = onLinkClick,
                 )
@@ -1390,7 +1379,6 @@ private fun ModernAssistantTurn(
                 md = renderedMd,
                 textColor = MaterialTheme.colorScheme.onBackground,
                 onCopyCode = { code -> onCopyText(code, "代码") },
-                mediaLinkTargets = mediaLinkTargets,
                 workspaceCwd = workspaceCwd,
                 onLinkClick = onLinkClick,
             )
@@ -1441,6 +1429,7 @@ private fun ModernAssistantTurn(
 
         if (liveDraft == null && plainText.isNotBlank()) {
             MessageActionRow(
+                shareText = plainText,
                 copyContentDescription = "复制回复",
                 quoteContentDescription = "引用回复",
                 onCopy = { onCopyText(plainText, "回复") },
@@ -2282,6 +2271,7 @@ private fun UserPromptTurn(
 
 @Composable
 private fun MessageActionRow(
+    shareText: String,
     copyContentDescription: String,
     quoteContentDescription: String,
     onCopy: () -> Unit,
@@ -2315,6 +2305,18 @@ private fun MessageActionRow(
             contentDescription = quoteContentDescription,
             highlighted = false,
             onClick = onQuote,
+        )
+        val context = androidx.compose.ui.platform.LocalContext.current
+        MessageActionItem(
+            icon = Icons.Rounded.Share, label = "分享", contentDescription = "分享回复", highlighted = false,
+            onClick = {
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                }
+                runCatching { context.startActivity(android.content.Intent.createChooser(intent, "分享回复")) }
+                    .onFailure { toastShort(context, "无法分享，请复制后发送") }
+            },
         )
     }
 }
@@ -2745,15 +2747,6 @@ private fun BtwAsideCard(
             }
         }
     }
-}
-
-private fun turnMediaParts(item: ChatItem): List<UiPart.Media> = when (item) {
-    is ChatItem.Turn -> when (val turn = item.turn) {
-        is ChatTurn.User -> turn.mediaParts
-        is ChatTurn.Assistant -> turn.mediaParts
-        is ChatTurn.SystemEvent -> emptyList()
-    }
-    is ChatItem.Optimistic -> emptyList()
 }
 
 private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
