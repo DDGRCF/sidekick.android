@@ -615,6 +615,7 @@ fun WorkspaceFileViewerDialog(
     downloadState: FileDownloadUi = FileDownloadUi(),
     onCancelFileDownload: () -> Unit = {},
     onOpenDownloaded: (String) -> Unit = {},
+    onDismissDownloadError: () -> Unit = {},
 ) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -856,6 +857,7 @@ fun WorkspaceFileViewerDialog(
                             downloadState = downloadState,
                             onCancelDownload = onCancelFileDownload,
                             onOpenDownloaded = onOpenDownloaded,
+                            onDismissDownloadError = onDismissDownloadError,
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -1000,6 +1002,7 @@ private fun WorkspaceBinaryNotice(
     downloadState: FileDownloadUi = FileDownloadUi(),
     onCancelDownload: () -> Unit = {},
     onOpenDownloaded: (String) -> Unit = {},
+    onDismissDownloadError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val mine = (downloadState.relPath.isNotBlank() && downloadState.relPath == relPath) ||
@@ -1044,6 +1047,7 @@ private fun WorkspaceBinaryNotice(
                 total = downloadState.total,
                 error = downloadState.error,
                 onRetry = onDownloadFull,
+                onDismiss = onDismissDownloadError,
                 modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )
         } else if (completed) {

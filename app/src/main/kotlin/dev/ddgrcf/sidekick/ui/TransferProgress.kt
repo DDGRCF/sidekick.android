@@ -14,8 +14,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +78,7 @@ internal fun TransferProgressRow(
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
     title: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -102,6 +107,9 @@ internal fun TransferProgressRow(
                 if (onRetry != null) {
                     TextButton(onClick = onRetry) { Text("重试") }
                 }
+                if (onDismiss != null) {
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
             }
         } else {
             Row(
@@ -119,7 +127,26 @@ internal fun TransferProgressRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (onCancel != null) {
-                    TextButton(onClick = onCancel) { Text("取消") }
+                    var showCancelConfirm by remember { mutableStateOf(false) }
+                    TextButton(
+                        onClick = {
+                            if (shouldConfirmTransferCancel(bytes, total)) {
+                                showCancelConfirm = true
+                            } else {
+                                onCancel()
+                            }
+                        },
+                    ) { Text("取消") }
+                    if (showCancelConfirm) {
+                        ConfirmCancelTransferDialog(
+                            bytes = bytes,
+                            onDismiss = { showCancelConfirm = false },
+                            onConfirm = {
+                                showCancelConfirm = false
+                                onCancel()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -191,6 +218,50 @@ internal fun TransferStatusBar(
             }
         }
     }
+}
+
+/**
+ * Turns a raw transport/runtime error into a one-line user-facing reason. Messages that are
+ * already human (CJK) pass through; known English transport failures map to plain wording
+ * and anything unrecognized long becomes a generic retry prompt (the raw error stays in logcat).
+ */
+internal fun humanizeTransferError(raw: String): String {
+    val msg = raw.trim()
+    if (msg.isEmpty()) return "下载失败，请重试"
+    if (msg.any { it.code in 0x4E00..0x9FFF }) return msg
+    val lower = msg.lowercase()
+    return when {
+        lower.contains("48 mib") || lower.contains("too large") -> "文件过大，请在电脑上下载"
+        lower.contains("no such file") || lower.contains("not found") || lower.contains("404") -> "文件不存在或已被删除"
+        lower.contains("unable to resolve host") || lower.contains("unknownhost") -> "无法连接电脑端，请检查网络"
+        lower.contains("timeout") || lower.contains("deadline") || lower.contains("timed out") -> "连接超时，请重试"
+        lower.contains("eof") || lower.contains("connection reset") || lower.contains("broken pipe") -> "连接中断"
+        lower.contains("no space") || lower.contains("space left") -> "手机存储空间不足"
+        msg.length <= 40 -> msg
+        else -> "网络或服务端错误，请重试"
+    }
+}
+
+internal fun shouldConfirmTransferCancel(bytes: Long, total: Long): Boolean =
+    bytes >= 10L * 1024 * 1024 || (total >= 10L * 1024 * 1024 && bytes * 2 >= total)
+
+@Composable
+internal fun ConfirmCancelTransferDialog(
+    bytes: Long,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("取消下载？") },
+        text = { Text("已下载 ${formatByteSize(bytes)}，取消后需要重新下载。") },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("取消下载") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("继续下载") }
+        },
+    )
 }
 
 internal fun transferProgressLabel(bytes: Long, total: Long): String =

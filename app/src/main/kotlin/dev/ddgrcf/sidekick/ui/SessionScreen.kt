@@ -447,7 +447,9 @@ fun SessionScreen(
                 }
             },
             onCancelFileDownload = vm::cancelMediaFetch,
+            onDismissMediaDownloadError = vm::dismissMediaDownloadError,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
+            onDismissFileDownloadError = vm::dismissFileDownloadError,
             onRetryWorkspaceDownload = vm::downloadAndOpenFile,
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
@@ -509,6 +511,7 @@ fun SessionScreen(
                 onDownloadFull = vm::downloadAndOpenFile,
                 onCancelFileDownload = vm::cancelFileDownload,
                 onOpenDownloaded = vm::openDownloadedFile,
+                onDismissDownloadError = vm::dismissFileDownloadError,
                 downloadState = fileDownload,
             )
         }
@@ -654,7 +657,9 @@ fun SessionContent(
     onRequestMedia: (UiPart.Media) -> Unit = {},
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
+    onDismissMediaDownloadError: (String) -> Unit = {},
     onCancelWorkspaceDownload: () -> Unit = {},
+    onDismissFileDownloadError: () -> Unit = {},
     onRetryWorkspaceDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
     precomputedTurns: List<ChatTurn>? = null,
@@ -1272,7 +1277,9 @@ fun SessionContent(
                     },
                     onOpenFile = onOpenFile,
                     onCancelFileDownload = onCancelFileDownload,
+                    onDismissMediaDownloadError = onDismissMediaDownloadError,
                     onCancelWorkspaceDownload = onCancelWorkspaceDownload,
+                    onDismissFileDownloadError = onDismissFileDownloadError,
                     onRetryWorkspaceDownload = onRetryWorkspaceDownload,
                     scrollToBottomSignal = jumpToPendingSignal,
                     precomputedTurns = turns,

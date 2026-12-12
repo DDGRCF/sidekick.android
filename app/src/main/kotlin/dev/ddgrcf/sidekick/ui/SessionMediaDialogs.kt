@@ -127,6 +127,7 @@ internal fun MediaPartCard(
     resolvedPath: String?,
     downloadProgress: Pair<Long, Long>? = null,
     downloadError: String? = null,
+    onDismissDownloadError: () -> Unit = {},
     onAutoFetch: () -> Unit,
     onOpenImage: () -> Unit,
     onOpenVideo: () -> Unit,
@@ -605,6 +606,7 @@ internal fun MediaPartCard(
             } else {
                 0
             }
+            var showCancelConfirm by remember { mutableStateOf(false) }
             val isCached = !resolvedPath.isNullOrBlank()
 
             Surface(
@@ -671,7 +673,13 @@ internal fun MediaPartCard(
                         }
                         if (isDownloading) {
                             TextButton(
-                                onClick = onCancelFileDownload,
+                                onClick = {
+                                    if (shouldConfirmTransferCancel(downloadedBytes, totalBytes)) {
+                                        showCancelConfirm = true
+                                    } else {
+                                        onCancelFileDownload()
+                                    }
+                                },
                                 modifier = Modifier.testTag("media_file_cancel"),
                             ) {
                                 Text("取消")
@@ -709,7 +717,18 @@ internal fun MediaPartCard(
                             total = media.sizeBytes,
                             error = downloadError,
                             onRetry = onOpenFile,
+                            onDismiss = onDismissDownloadError,
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (showCancelConfirm) {
+                        ConfirmCancelTransferDialog(
+                            bytes = downloadedBytes,
+                            onDismiss = { showCancelConfirm = false },
+                            onConfirm = {
+                                showCancelConfirm = false
+                                onCancelFileDownload()
+                            },
                         )
                     }
                 }

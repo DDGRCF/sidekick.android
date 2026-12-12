@@ -3164,7 +3164,9 @@ class SessionViewModel @Inject constructor(
                 throw ce
             } catch (t: Throwable) {
                 _mediaDownloadError.update {
-                    it + (media.mediaId to (t.message?.takeIf { msg -> msg.isNotBlank() } ?: "加载文件失败"))
+                    it + (media.mediaId to dev.ddgrcf.sidekick.ui.humanizeTransferError(
+                        t.message?.takeIf { msg -> msg.isNotBlank() } ?: "加载文件失败",
+                    ))
                 }
                 _toast.value = t.message ?: "加载文件失败"
             } finally {
@@ -3563,7 +3565,9 @@ class SessionViewModel @Inject constructor(
                     throw err
                 }
                 android.util.Log.e("SidekickFile", "download failed for $relPath", err)
-                val detail = err.message?.takeIf { it.isNotBlank() } ?: err::class.simpleName.orEmpty()
+                val detail = dev.ddgrcf.sidekick.ui.humanizeTransferError(
+                    err.message?.takeIf { it.isNotBlank() } ?: err::class.simpleName.orEmpty(),
+                )
                 // Keep name/relPath/bytes so the originating turn and file page can show the
                 // failure in place and offer retry, instead of vanishing back to idle.
                 _fileDownload.value = _fileDownload.value.copy(active = false, error = detail)
@@ -3575,6 +3579,16 @@ class SessionViewModel @Inject constructor(
     fun cancelFileDownload() {
         fileDownloadJob?.cancel()
         fileDownloadJob = null
+    }
+
+    fun dismissFileDownloadError() {
+        if (!_fileDownload.value.active) {
+            _fileDownload.value = _fileDownload.value.copy(error = null)
+        }
+    }
+
+    fun dismissMediaDownloadError(mediaId: String) {
+        _mediaDownloadError.value = _mediaDownloadError.value - mediaId
     }
 
     fun clearSnackbarAction() {

@@ -329,8 +329,10 @@ internal fun ChatView(
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    onDismissMediaDownloadError: (String) -> Unit = {},
     fileDownload: FileDownloadUi = FileDownloadUi(),
     onCancelWorkspaceDownload: () -> Unit = {},
+    onDismissFileDownloadError: () -> Unit = {},
     onRetryWorkspaceDownload: (String) -> Unit = {},
     workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
@@ -833,6 +835,7 @@ internal fun ChatView(
                                         fetchedMediaPaths = fetchedMediaPaths,
                                         mediaDownloadProgress = mediaDownloadProgress,
                                         mediaDownloadErrors = mediaDownloadErrors,
+                                        onDismissMediaDownloadError = onDismissMediaDownloadError,
                                         highlightedMediaId = highlightedMediaId,
                                         onLongPressText = { text -> bubbleMenuText = text },
                                         onJumpToQuote = jumpToQuote,
@@ -864,6 +867,7 @@ internal fun ChatView(
                                             fetchedMediaPaths = fetchedMediaPaths,
                                             mediaDownloadProgress = mediaDownloadProgress,
                                             mediaDownloadErrors = mediaDownloadErrors,
+                                            onDismissMediaDownloadError = onDismissMediaDownloadError,
                                             workspaceCwd = workspaceCwd,
                                             onLinkClick = turnLinkClick,
                                             highlightedMediaId = highlightedMediaId,
@@ -888,6 +892,7 @@ internal fun ChatView(
                                     fetchedMediaPaths = fetchedMediaPaths,
                                     mediaDownloadProgress = mediaDownloadProgress,
                                     mediaDownloadErrors = mediaDownloadErrors,
+                                    onDismissMediaDownloadError = onDismissMediaDownloadError,
                                     onLongPressText = { text -> bubbleMenuText = text },
                                     onJumpToQuote = jumpToQuote,
                                     onAutoFetchMedia = onAutoFetchMedia,
@@ -904,6 +909,7 @@ internal fun ChatView(
                             ownerTurnKey = downloadOwnerTurnKey,
                             onCancel = onCancelWorkspaceDownload,
                             onRetry = onRetryWorkspaceDownload,
+                            onDismissError = onDismissFileDownloadError,
                         )
                     }
                 }
@@ -1142,6 +1148,7 @@ private fun ModernAssistantTurn(
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    onDismissMediaDownloadError: (String) -> Unit = {},
     workspaceCwd: String = "",
     onLinkClick: ((String) -> Unit)? = null,
     highlightedMediaId: String? = null,
@@ -1320,6 +1327,7 @@ private fun ModernAssistantTurn(
                             resolvedPath = fetchedMediaPaths[media.mediaId],
                             downloadProgress = mediaDownloadProgress[media.mediaId],
                             downloadError = mediaDownloadErrors[media.mediaId],
+                            onDismissDownloadError = { onDismissMediaDownloadError(media.mediaId) },
                             onAutoFetch = { onAutoFetchMedia(media) },
                             onOpenImage = { onOpenImage(media) },
                             onOpenVideo = { onOpenVideo(media) },
@@ -1398,6 +1406,7 @@ private fun ModernAssistantTurn(
                         resolvedPath = fetchedMediaPaths[media.mediaId],
                         downloadProgress = mediaDownloadProgress[media.mediaId],
                         downloadError = mediaDownloadErrors[media.mediaId],
+                        onDismissDownloadError = { onDismissMediaDownloadError(media.mediaId) },
                         onAutoFetch = { onAutoFetchMedia(media) },
                         onOpenImage = { onOpenImage(media) },
                         onOpenVideo = { onOpenVideo(media) },
@@ -2145,6 +2154,7 @@ private fun UserPromptTurn(
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    onDismissMediaDownloadError: (String) -> Unit = {},
     highlightedMediaId: String? = null,
     onLongPressText: (String) -> Unit,
     onJumpToQuote: ((ParsedQuotedPrompt) -> Boolean)? = null,
@@ -2189,6 +2199,7 @@ private fun UserPromptTurn(
                     resolvedPath = fetchedMediaPaths[media.mediaId],
                     downloadProgress = mediaDownloadProgress[media.mediaId],
                     downloadError = mediaDownloadErrors[media.mediaId],
+                    onDismissDownloadError = { onDismissMediaDownloadError(media.mediaId) },
                     onAutoFetch = { onAutoFetchMedia(media) },
                     onOpenImage = { onOpenImage(media) },
                     onOpenVideo = { onOpenVideo(media) },
@@ -2739,6 +2750,7 @@ private fun DownloadProgressUnderTurn(
     ownerTurnKey: String? = null,
     onCancel: () -> Unit = {},
     onRetry: (String) -> Unit = {},
+    onDismissError: () -> Unit = {},
 ) {
     // Only the first matching turn renders the row, so a file mentioned by several
     // turns does not grow a progress bar under every one of them.
@@ -2755,6 +2767,7 @@ private fun DownloadProgressUnderTurn(
             null
         },
         onCancel = if (fileDownload.active) onCancel else null,
+        onDismiss = if (fileDownload.error != null) onDismissError else null,
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
