@@ -99,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -331,6 +332,7 @@ internal fun ChatView(
     fileDownload: FileDownloadUi = FileDownloadUi(),
     onCancelWorkspaceDownload: () -> Unit = {},
     onRetryWorkspaceDownload: (String) -> Unit = {},
+    workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String) -> Unit,
     onBtwQuoteMessage: (String, String) -> Unit = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -678,6 +680,7 @@ internal fun ChatView(
     var highlightedTurnKey by remember { mutableStateOf<String?>(null) }
     var jumpToQuotedTurnSeq by remember { mutableIntStateOf(0) }
     var jumpToQuotedTurnRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var mediaLinkJumpMediaId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(jumpToAttachmentRequest) {
         val req = jumpToAttachmentRequest ?: return@LaunchedEffect
@@ -695,6 +698,41 @@ internal fun ChatView(
                 highlightedMediaId = null
             }
         }
+    }
+
+    LaunchedEffect(mediaLinkJumpMediaId) {
+        val mediaId = mediaLinkJumpMediaId ?: return@LaunchedEffect
+        val targetIndex = chatItems.indexOfFirst { item ->
+            item is ChatItem.Turn && turnMediaIds(item.turn).contains(mediaId)
+        }
+        if (targetIndex >= 0) {
+            followBottom = false
+            listState.animateScrollToItem(targetIndex)
+            highlightedMediaId = mediaId
+            delay(2_000L)
+            if (highlightedMediaId == mediaId) {
+                highlightedMediaId = null
+            }
+        }
+        mediaLinkJumpMediaId = null
+    }
+
+    val linkContext = LocalContext.current
+    val outerLinkHandler = LocalMarkdownLinkHandler.current ?: DefaultMarkdownLinkHandler
+    val turnLinkClick: (String) -> Unit = remember(outerLinkHandler) {
+        { url ->
+            if (url.startsWith("sidekick-media://")) {
+                mediaLinkJumpMediaId = url.removePrefix("sidekick-media://").substringBefore('/').trim()
+            } else {
+                outerLinkHandler.open(linkContext, url)
+            }
+        }
+    }
+    val downloadOwnerTurnKey = remember(chatItems, fileDownload) {
+        chatItems.firstOrNull { item ->
+            val (text, names) = turnTextAndMediaNames(item)
+            fileDownloadMatchesTurn(fileDownload, text, names)
+        }?.key
     }
 
     LaunchedEffect(jumpToQuotedTurnRequest) {
@@ -826,6 +864,8 @@ internal fun ChatView(
                                             fetchedMediaPaths = fetchedMediaPaths,
                                             mediaDownloadProgress = mediaDownloadProgress,
                                             mediaDownloadErrors = mediaDownloadErrors,
+                                            workspaceCwd = workspaceCwd,
+                                            onLinkClick = turnLinkClick,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
                                             onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -861,6 +901,7 @@ internal fun ChatView(
                         DownloadProgressUnderTurn(
                             item = item,
                             fileDownload = fileDownload,
+                            ownerTurnKey = downloadOwnerTurnKey,
                             onCancel = onCancelWorkspaceDownload,
                             onRetry = onRetryWorkspaceDownload,
                         )
@@ -1101,6 +1142,8 @@ private fun ModernAssistantTurn(
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    workspaceCwd: String = "",
+    onLinkClick: ((String) -> Unit)? = null,
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String) -> Unit,
@@ -1304,6 +1347,9 @@ private fun ModernAssistantTurn(
                     md = mergedMd,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
+                    mediaLinkTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) },
+                    workspaceCwd = workspaceCwd,
+                    onLinkClick = onLinkClick,
                 )
             }
         }
@@ -1314,6 +1360,9 @@ private fun ModernAssistantTurn(
                 md = renderedMd,
                 textColor = MaterialTheme.colorScheme.onBackground,
                 onCopyCode = { code -> onCopyText(code, "代码") },
+                mediaLinkTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) },
+                workspaceCwd = workspaceCwd,
+                onLinkClick = onLinkClick,
             )
         }
 
@@ -2663,6 +2712,21 @@ private fun BtwAsideCard(
     }
 }
 
+private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
+    is ChatTurn.User -> turn.mediaParts.map { it.mediaId }
+    is ChatTurn.Assistant -> turn.mediaParts.map { it.mediaId }
+    is ChatTurn.SystemEvent -> emptyList()
+}
+
+private fun turnTextAndMediaNames(item: ChatItem): Pair<String, List<String>> = when (item) {
+    is ChatItem.Turn -> when (val turn = item.turn) {
+        is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text } to turn.mediaParts.map { it.name }
+        is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n") to turn.mediaParts.map { it.name }
+        is ChatTurn.SystemEvent -> turn.detail to emptyList()
+    }
+    is ChatItem.Optimistic -> item.message.text to emptyList()
+}
+
 /**
  * Shows the file transfer under the turn that owns it, so leaving the file page does not hide
  * the transfer. Binding is by workspace relPath (see [fileDownloadMatchesTurn]), and the row
@@ -2672,31 +2736,14 @@ private fun BtwAsideCard(
 private fun DownloadProgressUnderTurn(
     item: ChatItem,
     fileDownload: FileDownloadUi,
+    ownerTurnKey: String? = null,
     onCancel: () -> Unit = {},
     onRetry: (String) -> Unit = {},
 ) {
-    val turnText: String
-    val turnMediaNames: List<String>
-    when (item) {
-        is ChatItem.Turn -> when (val turn = item.turn) {
-            is ChatTurn.User -> {
-                turnText = turn.textParts.joinToString("\n") { it.text }
-                turnMediaNames = turn.mediaParts.map { it.name }
-            }
-            is ChatTurn.Assistant -> {
-                turnText = turn.textBlocks.joinToString("\n")
-                turnMediaNames = turn.mediaParts.map { it.name }
-            }
-            is ChatTurn.SystemEvent -> {
-                turnText = turn.detail
-                turnMediaNames = emptyList()
-            }
-        }
-        is ChatItem.Optimistic -> {
-            turnText = item.message.text
-            turnMediaNames = emptyList()
-        }
-    }
+    // Only the first matching turn renders the row, so a file mentioned by several
+    // turns does not grow a progress bar under every one of them.
+    if (ownerTurnKey != null && item.key != ownerTurnKey) return
+    val (turnText, turnMediaNames) = turnTextAndMediaNames(item)
     if (!fileDownloadMatchesTurn(fileDownload, turnText, turnMediaNames)) return
     TransferProgressRow(
         bytes = fileDownload.bytes,

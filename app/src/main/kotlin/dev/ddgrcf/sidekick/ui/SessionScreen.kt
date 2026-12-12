@@ -368,6 +368,7 @@ fun SessionScreen(
             loadingMediaIds = loadingMediaIds,
             mediaDownloadProgress = mediaDownloadProgress,
             mediaDownloadErrors = mediaDownloadErrors,
+            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
             fileSuggestions = fileSuggestions,
             slashCommands = slashCommands,
             availableTools = availableTools,
@@ -566,6 +567,7 @@ fun SessionContent(
     loadingMediaIds: Set<String> = emptySet(),
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    workspaceCwd: String = "",
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
     slashCommands: List<SlashCommandSuggestion> = remember(tool) { coreBuiltinSlashCommands(tool) },
     availableTools: List<ToolInfo> = emptyList(),
@@ -1203,6 +1205,7 @@ fun SessionContent(
                     fetchedMediaPaths = fetchedMediaPaths,
                     mediaDownloadProgress = mediaDownloadProgress,
                     mediaDownloadErrors = mediaDownloadErrors,
+                    workspaceCwd = workspaceCwd,
                     fileDownload = fileDownload,
                     onCopyText = { txt, label ->
                         SidekickHaptics.tick(view)

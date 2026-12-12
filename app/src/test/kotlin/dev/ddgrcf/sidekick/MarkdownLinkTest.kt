@@ -118,4 +118,16 @@ class MarkdownLinkTest {
         assertEquals("https://example.com/docs", intent?.data?.toString())
         assertTrue(intent!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
+
+    @Test
+    fun `an internal media link jumps instead of opening an intent`() {
+        val jumped = mutableListOf<String>()
+        val handler = MarkdownLinkHandler(
+            workspaceCwd = "/repo",
+            onOpenMediaLink = { jumped += it },
+        )
+        handler.open(context, "sidekick-media://m-42")
+        assertEquals(listOf("m-42"), jumped)
+        assertNull(nextStartedActivity())
+    }
 }

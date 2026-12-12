@@ -73,8 +73,13 @@ internal fun MarkdownContent(
     onCopyCode: (String) -> Unit,
     selectionEnabled: Boolean = true,
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
+    workspaceCwd: String = "",
 ) {
     val blocks = remember(md) { RenderCaches.getOrParseMarkdown(md) }
+    // First occurrence of a media-backed path per message becomes the jump link; repeats
+    // render as plain text so one file never shows as two competing entry points.
+    val linkedMediaKeys = remember(md) { mutableSetOf<String>() }
     // Every link must go through [MarkdownLinkHandler]: the default Compose UriHandler would turn
     // an agent-written `file:///…` into a system Intent and crash the app.
     val context = LocalContext.current
@@ -93,6 +98,9 @@ internal fun MarkdownContent(
                 onCopyCode = onCopyCode,
                 selectionEnabled = false,
                 onLinkClick = click,
+                mediaLinkTargets = mediaLinkTargets,
+                linkedMediaKeys = linkedMediaKeys,
+                workspaceCwd = workspaceCwd,
             )
         }
     } else {
@@ -102,6 +110,9 @@ internal fun MarkdownContent(
             onCopyCode = onCopyCode,
             selectionEnabled = false,
             onLinkClick = click,
+            mediaLinkTargets = mediaLinkTargets,
+            linkedMediaKeys = linkedMediaKeys,
+            workspaceCwd = workspaceCwd,
         )
     }
 }
@@ -133,6 +144,9 @@ private fun MarkdownBlocks(
     nested: Boolean = false,
     selectionEnabled: Boolean = true,
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
+    linkedMediaKeys: MutableSet<String>? = null,
+    workspaceCwd: String = "",
 ) {
     val extras = SidekickThemeExtras.colors
     val codeBg = extras.codeBg
@@ -143,8 +157,13 @@ private fun MarkdownBlocks(
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Paragraph -> {
-                    val styled = remember(block.spans, codeBg, codeFg, linkColor, highlightBg) {
-                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
+                    val styled = remember(block.spans, codeBg, codeFg, linkColor, highlightBg, mediaLinkTargets, workspaceCwd) {
+                        spansToAnnotatedString(
+                            block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick,
+                            mediaLinkTargets = mediaLinkTargets,
+                            linkedMediaKeys = linkedMediaKeys,
+                            workspaceCwd = workspaceCwd,
+                        )
                     }
                     MaybeSelection(enabled = selectionEnabled) {
                         Text(
@@ -159,8 +178,13 @@ private fun MarkdownBlocks(
                     }
                 }
                 is MdBlock.Heading -> {
-                    val styled = remember(block.spans, block.level, codeBg, codeFg, linkColor, highlightBg) {
-                        spansToAnnotatedString(block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
+                    val styled = remember(block.spans, block.level, codeBg, codeFg, linkColor, highlightBg, mediaLinkTargets, workspaceCwd) {
+                        spansToAnnotatedString(
+                            block.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick,
+                            mediaLinkTargets = mediaLinkTargets,
+                            linkedMediaKeys = linkedMediaKeys,
+                            workspaceCwd = workspaceCwd,
+                        )
                     }
                     val fontSize = when (block.level) {
                         1 -> 23.sp
@@ -208,12 +232,20 @@ private fun MarkdownBlocks(
                         nested = true,
                         selectionEnabled = selectionEnabled,
                         onLinkClick = onLinkClick,
+                        mediaLinkTargets = mediaLinkTargets,
+                        linkedMediaKeys = linkedMediaKeys,
+                        workspaceCwd = workspaceCwd,
                     )
                 }
                 is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     block.items.forEach { item ->
-                        val styled = remember(item.spans, codeBg, codeFg, linkColor, highlightBg) {
-                            spansToAnnotatedString(item.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick)
+                        val styled = remember(item.spans, codeBg, codeFg, linkColor, highlightBg, mediaLinkTargets, workspaceCwd) {
+                            spansToAnnotatedString(
+                                item.spans, codeBg, codeFg, linkColor, highlightBg, onLinkClick,
+                                mediaLinkTargets = mediaLinkTargets,
+                                linkedMediaKeys = linkedMediaKeys,
+                                workspaceCwd = workspaceCwd,
+                            )
                         }
                         Row(
                             modifier = Modifier
@@ -258,6 +290,9 @@ private fun MarkdownBlocks(
                     highlightBg = highlightBg,
                     selectionEnabled = selectionEnabled,
                     onLinkClick = onLinkClick,
+                    mediaLinkTargets = mediaLinkTargets,
+                    linkedMediaKeys = linkedMediaKeys,
+                    workspaceCwd = workspaceCwd,
                 )
                 MdBlock.Divider -> HairlineDivider()
                 is MdBlock.Html -> MaybeSelection(enabled = selectionEnabled) {
@@ -285,6 +320,9 @@ private fun MarkdownTableBlock(
     highlightBg: Color,
     selectionEnabled: Boolean = true,
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
+    linkedMediaKeys: MutableSet<String>? = null,
+    workspaceCwd: String = "",
 ) {
     val extras = SidekickThemeExtras.colors
     val colCount = table.header.size.coerceAtLeast(1)
@@ -319,6 +357,9 @@ private fun MarkdownTableBlock(
                             columnWidth = columnWidth,
                             header = true,
                             onLinkClick = onLinkClick,
+                            mediaLinkTargets = mediaLinkTargets,
+                            linkedMediaKeys = linkedMediaKeys,
+                            workspaceCwd = workspaceCwd,
                         )
                     }
                 }
@@ -335,6 +376,9 @@ private fun MarkdownTableBlock(
                                 columnWidth = columnWidth,
                                 header = false,
                                 onLinkClick = onLinkClick,
+                                mediaLinkTargets = mediaLinkTargets,
+                                linkedMediaKeys = linkedMediaKeys,
+                                workspaceCwd = workspaceCwd,
                             )
                         }
                     }
@@ -354,9 +398,17 @@ private fun TableCell(
     columnWidth: Dp,
     header: Boolean,
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
+    linkedMediaKeys: MutableSet<String>? = null,
+    workspaceCwd: String = "",
 ) {
-    val styled = remember(spans, codeBg, codeText, linkColor, highlightBg) {
-        spansToAnnotatedString(spans, codeBg, codeText, linkColor, highlightBg, onLinkClick)
+    val styled = remember(spans, codeBg, codeText, linkColor, highlightBg, mediaLinkTargets, workspaceCwd) {
+        spansToAnnotatedString(
+            spans, codeBg, codeText, linkColor, highlightBg, onLinkClick,
+            mediaLinkTargets = mediaLinkTargets,
+            linkedMediaKeys = linkedMediaKeys,
+            workspaceCwd = workspaceCwd,
+        )
     }
     Text(
         text = styled,
@@ -383,6 +435,9 @@ private fun spansToAnnotatedString(
     linkColor: Color,
     highlightBg: Color,
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
+    linkedMediaKeys: MutableSet<String>? = null,
+    workspaceCwd: String = "",
 ): AnnotatedString = buildAnnotatedString {
     spans.forEach { span ->
         if (span.text.isEmpty()) return@forEach
@@ -411,16 +466,54 @@ private fun spansToAnnotatedString(
         if (url == null) {
             withStyle(style) { append(span.text) }
         } else {
-            withLink(
-                LinkAnnotation.Url(
-                    url = url,
-                    styles = TextLinkStyles(style = style),
-                    linkInteractionListener = onLinkClick?.let { cb ->
-                        androidx.compose.ui.text.LinkInteractionListener { cb(url) }
-                    },
-                ),
+            // A path the turn already renders as a media card must not become a second
+            // entry point: first mention jumps to the card, repeats render as plain text.
+            // Unresolvable local paths render muted instead of dead links. Long path
+            // link text collapses to the basename.
+            val linkKind = classifyLink(url, workspaceCwd)
+            val targetKey = normalizeMediaKey(url)
+            val mediaTarget = mediaLinkTargets[pathBasename(targetKey)]
+            val displayText = if (
+                (span.text == url || span.text == fileLinkPath(url)) &&
+                (linkKind is LinkKind.WorkspaceFile || linkKind is LinkKind.AbsoluteFile)
             ) {
-                withStyle(style) { append(span.text) }
+                pathBasename(targetKey)
+            } else {
+                span.text
+            }
+            when {
+                mediaTarget != null && linkedMediaKeys?.add(targetKey) == true -> {
+                    withLink(
+                        LinkAnnotation.Url(
+                            url = "sidekick-media://$mediaTarget",
+                            styles = TextLinkStyles(style = style),
+                            linkInteractionListener = onLinkClick?.let { cb ->
+                                androidx.compose.ui.text.LinkInteractionListener { cb("sidekick-media://$mediaTarget") }
+                            },
+                        ),
+                    ) {
+                        withStyle(style) { append(displayText) }
+                    }
+                }
+                mediaTarget != null -> {
+                    withStyle(style.copy(textDecoration = null, color = Color.Unspecified)) { append(displayText) }
+                }
+                linkKind is LinkKind.UnresolvableLocal -> {
+                    withStyle(style.copy(textDecoration = null, color = codeFg.copy(alpha = 0.65f))) { append(displayText) }
+                }
+                else -> {
+                    withLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(style = style),
+                            linkInteractionListener = onLinkClick?.let { cb ->
+                                androidx.compose.ui.text.LinkInteractionListener { cb(url) }
+                            },
+                        ),
+                    ) {
+                        withStyle(style) { append(displayText) }
+                    }
+                }
             }
         }
     }

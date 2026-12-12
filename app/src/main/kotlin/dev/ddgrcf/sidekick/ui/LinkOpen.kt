@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.ddgrcf.sidekick.data.UiPart
 import java.net.URI
 
 /**
@@ -63,19 +64,86 @@ internal fun toastShort(context: Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
+/** Classification of a prose link, decided at render time so dead ends never become links. */
+internal sealed interface LinkKind {
+    data object Web : LinkKind
+    data class WorkspaceFile(val relPath: String) : LinkKind
+    data class AbsoluteFile(val absPath: String) : LinkKind
+    data object UnresolvableLocal : LinkKind
+    data class InternalMedia(val mediaId: String) : LinkKind
+    data object Other : LinkKind
+}
+
+internal fun classifyLink(rawUrl: String, workspaceCwd: String): LinkKind {
+    val url = rawUrl.trim()
+    if (url.isEmpty()) return LinkKind.Other
+    return when (linkScheme(url)) {
+        "sidekick-media" -> {
+            val id = url.removePrefix("sidekick-media://").substringBefore('/').trim()
+            if (id.isEmpty()) LinkKind.Other else LinkKind.InternalMedia(id)
+        }
+        "http", "https", "mailto", "tel" -> LinkKind.Web
+        "file" -> {
+            val rel = workspaceRelativeLinkPath(url, workspaceCwd)
+            if (rel != null) {
+                LinkKind.WorkspaceFile(rel)
+            } else {
+                val abs = fileLinkPath(url).trim()
+                if (abs.isEmpty()) LinkKind.UnresolvableLocal else LinkKind.AbsoluteFile(abs)
+            }
+        }
+        null -> {
+            // Scheme-less Windows paths can never resolve on the phone.
+            val decoded = runCatching { URI(url).path }.getOrNull() ?: url
+            if (Regex("^[A-Za-z]:\\\\").containsMatchIn(decoded) || decoded.startsWith("\\\\")) {
+                LinkKind.UnresolvableLocal
+            } else {
+                LinkKind.Other
+            }
+        }
+        else -> LinkKind.Other
+    }
+}
+
+/** Canonical key for comparing a link target with a file the turn already renders. */
+internal fun normalizeMediaKey(raw: String): String =
+    fileLinkPath(raw).replace('\\', '/').trim().trimEnd('/')
+
+internal fun pathBasename(path: String): String =
+    path.replace('\\', '/').trimEnd('/').substringAfterLast('/')
+
+/**
+ * basename -> mediaId for the turn's media parts whose name is unique within the turn.
+ * Same-named parts are excluded: guessing which file a path means would misroute the jump.
+ */
+internal fun mediaLinkTargetsFor(mediaParts: List<UiPart.Media>): Map<String, String> =
+    mediaParts.groupBy { it.name }
+        .entries
+        .filter { (name, parts) -> name.isNotBlank() && parts.size == 1 }
+        .associate { (name, parts) -> name to parts.single().mediaId }
+
 /**
  * Opens a link found in agent prose: workspace files through the bridge file viewer, http(s) and
- * mail/tel through another app, nothing else.
+ * mail/tel through another app, `sidekick-media://` through [onOpenMediaLink], nothing else.
  */
 internal class MarkdownLinkHandler(
     private val workspaceCwd: String = "",
     private val onOpenWorkspaceFile: ((relPath: String) -> Unit)? = null,
+    private val onOpenMediaLink: ((mediaId: String) -> Unit)? = null,
 ) {
     fun open(context: Context, rawUrl: String) {
         val url = rawUrl.trim()
         if (url.isEmpty()) return
         when (val scheme = linkScheme(url)) {
             null -> openExternal(context, url)
+            "sidekick-media" -> {
+                val mediaId = url.removePrefix("sidekick-media://").substringBefore('/').trim()
+                if (mediaId.isEmpty() || onOpenMediaLink == null) {
+                    toastShort(context, "无法定位该文件")
+                } else {
+                    onOpenMediaLink(mediaId)
+                }
+            }
             "file" -> openWorkspaceFile(context, url)
             else ->
                 if (isExternalLinkScheme(scheme)) {
