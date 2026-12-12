@@ -246,17 +246,22 @@ internal fun MediaPartCard(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(8.dp),
+                                .padding(6.dp),
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = Color.Black.copy(alpha = 0.45f),
+                                modifier = Modifier.size(36.dp),
                             ) {
-                                IconButton(onClick = { showImageMenu = true }) {
+                                IconButton(
+                                    onClick = { showImageMenu = true },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
                                         contentDescription = "更多操作",
                                         tint = Color.White,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
