@@ -244,7 +244,7 @@ fun SessionScreen(
     val nativeTerminal by vm.nativeTerminal.collectAsStateWithLifecycle()
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
-    val fileDownload by vm.fileDownload.collectAsStateWithLifecycle()
+    val fileDownloads by vm.fileDownloads.collectAsStateWithLifecycle()
     // Provider quota warmup is asynchronous on the bridge: after entering a session, re-ask twice so
     // an agy/omp/grok snapshot that finishes after the first answer still reaches the header.
     LaunchedEffect(sid) {
@@ -419,7 +419,7 @@ fun SessionScreen(
             onCollapseLastDir = vm::collapseLastExpanded,
             onOpenWorkspaceFile = vm::openFile,
             onDownloadWorkspaceFile = vm::downloadAndOpenFile,
-            fileDownload = fileDownload,
+            fileDownloads = fileDownloads,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
@@ -450,6 +450,7 @@ fun SessionScreen(
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
+            onOpenDownloadedFile = vm::openDownloadedFile,
             onRetryWorkspaceDownload = vm::downloadAndOpenFile,
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
@@ -509,10 +510,10 @@ fun SessionScreen(
                 onLoadMore = {},
                 onRetry = {},
                 onDownloadFull = vm::downloadAndOpenFile,
-                onCancelFileDownload = vm::cancelFileDownload,
+                onCancelFileDownload = { vm.cancelFileDownload(viewerState.relPath) },
                 onOpenDownloaded = vm::openDownloadedFile,
-                onDismissDownloadError = vm::dismissFileDownloadError,
-                downloadState = fileDownload,
+                onDismissDownloadError = { vm.dismissFileDownloadError(viewerState.relPath) },
+                downloadState = fileDownloads[viewerState.relPath] ?: FileDownloadUi(),
             )
         }
     }
@@ -642,7 +643,7 @@ fun SessionContent(
     onCollapseLastDir: () -> Boolean = { false },
     onOpenWorkspaceFile: (String) -> Unit = {},
     onDownloadWorkspaceFile: (String) -> Unit = {},
-    fileDownload: FileDownloadUi = FileDownloadUi(),
+    fileDownloads: Map<String, FileDownloadUi> = emptyMap(),
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismissResumeCommand: () -> Unit = {},
@@ -658,8 +659,9 @@ fun SessionContent(
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
     onDismissMediaDownloadError: (String) -> Unit = {},
-    onCancelWorkspaceDownload: () -> Unit = {},
-    onDismissFileDownloadError: () -> Unit = {},
+    onCancelWorkspaceDownload: (String) -> Unit = {},
+    onDismissFileDownloadError: (String) -> Unit = {},
+    onOpenDownloadedFile: (String) -> Unit = {},
     onRetryWorkspaceDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
     precomputedTurns: List<ChatTurn>? = null,
@@ -989,7 +991,7 @@ fun SessionContent(
             if (viewMode != SessionViewMode.TERMINAL) {
             Column {
             TransferStatusBar(
-                fileDownload = fileDownload,
+                fileDownloads = fileDownloads,
                 mediaProgress = mediaDownloadProgress,
                 mediaNames = mediaDownloadNames,
                 onCancelWorkspace = onCancelWorkspaceDownload,
@@ -1248,7 +1250,7 @@ fun SessionContent(
                     mediaDownloadProgress = mediaDownloadProgress,
                     mediaDownloadErrors = mediaDownloadErrors,
                     workspaceCwd = workspaceCwd,
-                    fileDownload = fileDownload,
+                    fileDownloads = fileDownloads,
                     onCopyText = { txt, label ->
                         SidekickHaptics.tick(view)
                         clipboard.setText(AnnotatedString(txt))
@@ -1594,7 +1596,10 @@ fun SessionContent(
             onCollapseLastDir = onCollapseLastDir,
             onOpenFile = onOpenWorkspaceFile,
             onDownloadFile = onDownloadWorkspaceFile,
-            fileDownload = fileDownload,
+            fileDownloads = fileDownloads,
+            onCancelFileDownload = onCancelWorkspaceDownload,
+            onOpenDownloadedFile = onOpenDownloadedFile,
+            onDismissFileDownloadError = onDismissFileDownloadError,
             onLoadMoreFile = onLoadMoreFile,
             onCloseFileViewer = onCloseFileViewer,
             onDismiss = { showWorkspaceSheet = false },
@@ -1608,7 +1613,10 @@ fun SessionContent(
             onLoadMore = onLoadMoreFile,
             onRetry = { onOpenWorkspaceFile(fileViewer.relPath) },
             onDownloadFull = onDownloadWorkspaceFile,
-            downloadState = fileDownload,
+            downloadState = fileDownloads[fileViewer.relPath] ?: FileDownloadUi(),
+            onCancelFileDownload = { onCancelWorkspaceDownload(fileViewer.relPath) },
+            onOpenDownloaded = onOpenDownloadedFile,
+            onDismissDownloadError = { onDismissFileDownloadError(fileViewer.relPath) },
         )
     }
 

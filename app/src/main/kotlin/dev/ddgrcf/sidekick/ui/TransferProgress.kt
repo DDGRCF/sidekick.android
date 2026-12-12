@@ -161,15 +161,17 @@ internal fun TransferProgressRow(
  */
 @Composable
 internal fun TransferStatusBar(
-    fileDownload: FileDownloadUi,
+    fileDownloads: Map<String, FileDownloadUi>,
     mediaProgress: Map<String, Pair<Long, Long>>,
     mediaNames: Map<String, String>,
-    onCancelWorkspace: () -> Unit,
+    onCancelWorkspace: (String) -> Unit,
     onCancelMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val workspaceEntries = fileDownloads.values.filter { it.active }.sortedBy { it.relPath }
+    val workspace = workspaceEntries.firstOrNull()
     val mediaEntry = mediaProgress.entries.firstOrNull()
-    if (!fileDownload.active && mediaEntry == null) return
+    if (workspace == null && mediaEntry == null) return
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 1.dp,
@@ -181,21 +183,29 @@ internal fun TransferStatusBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (fileDownload.active) {
+            if (workspace != null) {
                 TransferProgressRow(
-                    bytes = fileDownload.bytes,
-                    total = fileDownload.total,
-                    onCancel = onCancelWorkspace,
-                    title = fileDownload.name.ifBlank { null },
+                    bytes = workspace.bytes,
+                    total = workspace.total,
+                    onCancel = { onCancelWorkspace(workspace.relPath) },
+                    title = workspace.name.ifBlank { null },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (mediaEntry != null) {
+                val extraText = buildList {
+                    if (workspaceEntries.size > 1) add("+${workspaceEntries.size - 1} 个文件下载中")
+                    if (mediaEntry != null) {
+                        add(
+                            if (mediaProgress.size == 1) {
+                                mediaNames[mediaEntry.key].orEmpty().ifBlank { "附件下载中" }
+                            } else {
+                                "${mediaProgress.size} 个附件下载中"
+                            },
+                        )
+                    }
+                }.joinToString(" · ")
+                if (extraText.isNotBlank()) {
                     Text(
-                        text = if (mediaProgress.size == 1) {
-                            mediaNames[mediaEntry.key].orEmpty().ifBlank { "附件下载中" }
-                        } else {
-                            "${mediaProgress.size} 个附件下载中"
-                        },
+                        text = extraText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

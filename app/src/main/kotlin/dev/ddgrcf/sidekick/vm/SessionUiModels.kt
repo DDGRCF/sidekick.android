@@ -418,6 +418,8 @@ data class FileDownloadUi(
     val error: String? = null,
     /** Downloaded cache path once complete; lets the file page reopen without re-downloading. */
     val localPath: String = "",
+    /** Smoothed transfer rate over the last ~2s window; 0 when unknown. */
+    val bytesPerSec: Long = 0L,
 ) {
     val percent: Int
         get() = when {

@@ -2834,7 +2834,10 @@ fun WorkspaceContextSheet(
     onCollapseLastDir: () -> Boolean = { false },
     onOpenFile: (String) -> Unit = {},
     onDownloadFile: (String) -> Unit = {},
-    fileDownload: FileDownloadUi = FileDownloadUi(),
+    fileDownloads: Map<String, FileDownloadUi> = emptyMap(),
+    onCancelFileDownload: (String) -> Unit = {},
+    onOpenDownloadedFile: (String) -> Unit = {},
+    onDismissFileDownloadError: (String) -> Unit = {},
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -2990,7 +2993,10 @@ fun WorkspaceContextSheet(
         onLoadMore = onLoadMoreFile,
         onRetry = { onOpenFile(fileViewer.relPath) },
         onDownloadFull = onDownloadFile,
-        downloadState = fileDownload,
+        downloadState = fileDownloads[fileViewer.relPath] ?: FileDownloadUi(),
+        onCancelFileDownload = { onCancelFileDownload(fileViewer.relPath) },
+        onOpenDownloaded = onOpenDownloadedFile,
+        onDismissDownloadError = { onDismissFileDownloadError(fileViewer.relPath) },
     )
 }
 

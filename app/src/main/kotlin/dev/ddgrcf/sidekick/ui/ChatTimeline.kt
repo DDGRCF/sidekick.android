@@ -330,9 +330,9 @@ internal fun ChatView(
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
     onDismissMediaDownloadError: (String) -> Unit = {},
-    fileDownload: FileDownloadUi = FileDownloadUi(),
-    onCancelWorkspaceDownload: () -> Unit = {},
-    onDismissFileDownloadError: () -> Unit = {},
+    fileDownloads: Map<String, FileDownloadUi> = emptyMap(),
+    onCancelWorkspaceDownload: (String) -> Unit = {},
+    onDismissFileDownloadError: (String) -> Unit = {},
     onRetryWorkspaceDownload: (String) -> Unit = {},
     workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
@@ -730,11 +730,13 @@ internal fun ChatView(
             }
         }
     }
-    val downloadOwnerTurnKey = remember(chatItems, fileDownload) {
-        chatItems.firstOrNull { item ->
-            val (text, names) = turnTextAndMediaNames(item)
-            fileDownloadMatchesTurn(fileDownload, text, names)
-        }?.key
+    val downloadsByTurnKey = remember(chatItems, fileDownloads) {
+        fileDownloads.values.mapNotNull { download ->
+            chatItems.firstOrNull { item ->
+                val (text, names) = turnTextAndMediaNames(item)
+                fileDownloadMatchesTurn(download, text, names)
+            }?.let { it.key to download }
+        }.groupBy({ it.first }, { it.second })
     }
 
     // Prose paths matching any media anywhere in the conversation jump to that card,
@@ -912,8 +914,7 @@ internal fun ChatView(
                         }
                         DownloadProgressUnderTurn(
                             item = item,
-                            fileDownload = fileDownload,
-                            ownerTurnKey = downloadOwnerTurnKey,
+                            downloads = downloadsByTurnKey[item.key].orEmpty(),
                             onCancel = onCancelWorkspaceDownload,
                             onRetry = onRetryWorkspaceDownload,
                             onDismissError = onDismissFileDownloadError,
@@ -2763,32 +2764,34 @@ private fun turnTextAndMediaNames(item: ChatItem): Pair<String, List<String>> = 
 @Composable
 private fun DownloadProgressUnderTurn(
     item: ChatItem,
-    fileDownload: FileDownloadUi,
-    ownerTurnKey: String? = null,
-    onCancel: () -> Unit = {},
+    downloads: List<FileDownloadUi>,
+    onCancel: (String) -> Unit = {},
     onRetry: (String) -> Unit = {},
-    onDismissError: () -> Unit = {},
+    onDismissError: (String) -> Unit = {},
 ) {
-    // Only the first matching turn renders the row, so a file mentioned by several
-    // turns does not grow a progress bar under every one of them.
-    if (ownerTurnKey != null && item.key != ownerTurnKey) return
-    val (turnText, turnMediaNames) = turnTextAndMediaNames(item)
-    if (!fileDownloadMatchesTurn(fileDownload, turnText, turnMediaNames)) return
-    TransferProgressRow(
-        bytes = fileDownload.bytes,
-        total = fileDownload.total,
-        error = fileDownload.error,
-        onRetry = if (fileDownload.error != null && fileDownload.relPath.isNotBlank()) {
-            ({ onRetry(fileDownload.relPath) })
-        } else {
-            null
-        },
-        onCancel = if (fileDownload.active) onCancel else null,
-        onDismiss = if (fileDownload.error != null) onDismissError else null,
+    if (downloads.isEmpty()) return
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-    )
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        downloads.forEach { download ->
+            TransferProgressRow(
+                bytes = download.bytes,
+                total = download.total,
+                error = download.error,
+                onRetry = if (download.error != null && download.relPath.isNotBlank()) {
+                    ({ onRetry(download.relPath) })
+                } else {
+                    null
+                },
+                onCancel = if (download.active) ({ onCancel(download.relPath) }) else null,
+                onDismiss = if (download.error != null) ({ onDismissError(download.relPath) }) else null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
 @Composable

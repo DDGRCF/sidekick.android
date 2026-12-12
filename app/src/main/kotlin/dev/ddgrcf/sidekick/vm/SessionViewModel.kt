@@ -323,9 +323,16 @@ class SessionViewModel @Inject constructor(
     private val _fileViewer = MutableStateFlow(WorkspaceFileViewerUi())
     val fileViewer: StateFlow<WorkspaceFileViewerUi> = _fileViewer.asStateFlow()
 
-    private val _fileDownload = MutableStateFlow(FileDownloadUi())
-    val fileDownload: StateFlow<FileDownloadUi> = _fileDownload.asStateFlow()
-    private var fileDownloadJob: kotlinx.coroutines.Job? = null
+    private val _fileDownloads = MutableStateFlow<Map<String, FileDownloadUi>>(emptyMap())
+    val fileDownloads: StateFlow<Map<String, FileDownloadUi>> = _fileDownloads.asStateFlow()
+    private val fileDownloadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+
+    private fun updateFileDownload(relPath: String, transform: (FileDownloadUi) -> FileDownloadUi) {
+        _fileDownloads.update { current ->
+            val entry = current[relPath] ?: FileDownloadUi(relPath = relPath)
+            current + (relPath to transform(entry))
+        }
+    }
 
     private var fileBrowserJob: Job? = null
     private var fileViewerJob: Job? = null
@@ -904,6 +911,9 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadProgress.value = emptyMap()
             _mediaDownloadError.value = emptyMap()
             _mediaDownloadNames.value = emptyMap()
+            fileDownloadJobs.values.forEach { it.cancel() }
+            fileDownloadJobs.clear()
+            _fileDownloads.value = emptyMap()
         }
         this.bridgeId = bridgeId
         this.sid = sid
@@ -3470,12 +3480,13 @@ class SessionViewModel @Inject constructor(
         val bid = bridgeId
         val s = sid
         if (bid.isBlank() || relPath.isBlank()) return
+        if (fileDownloadJobs[relPath]?.isActive == true) return
         val cwd = fileBrowseCwd()
         val name = relPath.substringAfterLast('/').ifBlank { "download.bin" }
         val safeName = name.replace(Regex("""[^A-Za-z0-9._\-\u4e00-\u9fff]"""), "_")
         _toast.value = "正在下载 $name…"
-        _fileDownload.value = FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L, relPath = relPath)
-        fileDownloadJob = viewModelScope.launch {
+        _fileDownloads.update { it + (relPath to FileDownloadUi(active = true, name = name, bytes = 0L, total = 0L, relPath = relPath)) }
+        fileDownloadJobs[relPath] = viewModelScope.launch {
             runCatching {
                 // Only cache/sidekick_media/ is exposed by the FileProvider, so a download written
                 // anywhere else fails with "无法生成安全文件访问地址".
@@ -3503,13 +3514,15 @@ class SessionViewModel @Inject constructor(
                             isBinary = resp.is_binary
                             effectiveName = resp.rel_path.substringAfterLast('/').ifBlank { name }
                             first = false
-                            _fileDownload.value = FileDownloadUi(
-                                active = true,
-                                name = effectiveName,
-                                bytes = 0L,
-                                total = total,
-                                relPath = relPath,
-                            )
+                            _fileDownloads.update {
+                                it + (relPath to FileDownloadUi(
+                                    active = true,
+                                    name = effectiveName,
+                                    bytes = 0L,
+                                    total = total,
+                                    relPath = relPath,
+                                ))
+                            }
                         }
                         val chunk = resp.data_.toByteArray()
                         if (chunk.isNotEmpty()) {
@@ -3518,13 +3531,15 @@ class SessionViewModel @Inject constructor(
                             val percent = if (total > 0L) ((written * 100) / total).toInt() else 0
                             if (percent != lastPercent) {
                                 lastPercent = percent
-                                _fileDownload.value = FileDownloadUi(
-                                    active = true,
-                                    name = effectiveName,
-                                    bytes = written,
-                                    total = total,
-                                    relPath = relPath,
-                                )
+                                _fileDownloads.update {
+                                    it + (relPath to FileDownloadUi(
+                                        active = true,
+                                        name = effectiveName,
+                                        bytes = written,
+                                        total = total,
+                                        relPath = relPath,
+                                    ))
+                                }
                             }
                         }
                         if (resp.truncated && written < total) {
@@ -3534,12 +3549,14 @@ class SessionViewModel @Inject constructor(
                         offset = resp.next_offset
                     }
                 }
-                _fileDownload.value = _fileDownload.value.copy(
-                    active = false,
-                    bytes = written,
-                    total = if (total > 0L) total else written,
-                    localPath = out.absolutePath,
-                )
+                updateFileDownload(relPath) {
+                    it.copy(
+                        active = false,
+                        bytes = written,
+                        total = if (total > 0L) total else written,
+                        localPath = out.absolutePath,
+                    )
+                }
                 if (out.length() <= 0L) error("文件内容为空")
                 if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
                 val err = dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
@@ -3561,7 +3578,8 @@ class SessionViewModel @Inject constructor(
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) {
-                    _fileDownload.value = _fileDownload.value.copy(active = false, error = null)
+                    updateFileDownload(relPath) { it.copy(active = false, error = null) }
+                    fileDownloadJobs.remove(relPath)
                     throw err
                 }
                 android.util.Log.e("SidekickFile", "download failed for $relPath", err)
@@ -3570,20 +3588,21 @@ class SessionViewModel @Inject constructor(
                 )
                 // Keep name/relPath/bytes so the originating turn and file page can show the
                 // failure in place and offer retry, instead of vanishing back to idle.
-                _fileDownload.value = _fileDownload.value.copy(active = false, error = detail)
+                updateFileDownload(relPath) { it.copy(active = false, error = detail) }
                 _toast.value = "下载失败：$detail"
             }
+            fileDownloadJobs.remove(relPath)
         }
     }
 
-    fun cancelFileDownload() {
-        fileDownloadJob?.cancel()
-        fileDownloadJob = null
+    fun cancelFileDownload(relPath: String) {
+        fileDownloadJobs.remove(relPath)?.cancel()
     }
 
-    fun dismissFileDownloadError() {
-        if (!_fileDownload.value.active) {
-            _fileDownload.value = _fileDownload.value.copy(error = null)
+    fun dismissFileDownloadError(relPath: String) {
+        val entry = _fileDownloads.value[relPath] ?: return
+        if (!entry.active) {
+            updateFileDownload(relPath) { it.copy(error = null) }
         }
     }
 
