@@ -1,5 +1,9 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+
 import android.graphics.BitmapFactory
 import java.io.File
 import androidx.activity.compose.BackHandler
@@ -616,6 +620,7 @@ fun WorkspaceFileViewerDialog(
     onCancelFileDownload: () -> Unit = {},
     onOpenDownloaded: (String) -> Unit = {},
     onDismissDownloadError: () -> Unit = {},
+    onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -857,6 +862,7 @@ fun WorkspaceFileViewerDialog(
                             downloadState = downloadState,
                             onCancelDownload = onCancelFileDownload,
                             onOpenDownloaded = onOpenDownloaded,
+                            onMediaSaved = onMediaSaved,
                             onDismissDownloadError = onDismissDownloadError,
                             modifier = Modifier.align(Alignment.Center),
                         )
@@ -1003,6 +1009,7 @@ private fun WorkspaceBinaryNotice(
     onCancelDownload: () -> Unit = {},
     onOpenDownloaded: (String) -> Unit = {},
     onDismissDownloadError: () -> Unit = {},
+    onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val mine = (downloadState.relPath.isNotBlank() && downloadState.relPath == relPath) ||
@@ -1053,7 +1060,7 @@ private fun WorkspaceBinaryNotice(
             )
         } else if (completed) {
             Text(
-                text = "已下载到应用缓存",
+                text = "已下载",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1062,6 +1069,30 @@ private fun WorkspaceBinaryNotice(
                     Text("打开")
                 }
                 TextButton(onClick = onDownloadFull) { Text("重新下载") }
+                val exportContext = LocalContext.current
+                val exportScope = rememberCoroutineScope()
+                TextButton(
+                    onClick = {
+                        val mime = inferMediaMime(fileName, "")
+                        exportScope.launch {
+                            val (msg, uri) = saveMediaToPublicStorageResult(
+                                exportContext, File(downloadState.localPath), mime, fileName,
+                            )
+                            if (uri != null) {
+                                onMediaSaved(msg, uri, mime)
+                            } else {
+                                toastShort(exportContext, msg)
+                            }
+                        }
+                    },
+                ) { Text("保存到手机") }
+                TextButton(
+                    onClick = {
+                        shareMediaFile(
+                            exportContext, File(downloadState.localPath), inferMediaMime(fileName, ""), fileName,
+                        )?.let { toastShort(exportContext, it) }
+                    },
+                ) { Text("分享") }
             }
         } else {
             Button(

@@ -469,7 +469,7 @@ private fun spansToAnnotatedString(
                     withLink(
                         LinkAnnotation.Url(
                             url = "sidekick-media://$mediaTarget",
-                            styles = TextLinkStyles(style = style),
+                            styles = TextLinkStyles(style = style.copy(fontWeight = FontWeight.SemiBold)),
                             linkInteractionListener = onLinkClick?.let { cb ->
                                 androidx.compose.ui.text.LinkInteractionListener { cb("sidekick-media://$mediaTarget") }
                             },

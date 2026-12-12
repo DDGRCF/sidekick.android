@@ -3691,11 +3691,35 @@ class SessionViewModel @Inject constructor(
     fun performSnackbarAction() {
         val action = _snackbarAction.value ?: return
         _snackbarAction.value = null
+        val uriString = action.contentUri
+        if (uriString != null) {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(android.net.Uri.parse(uriString), action.mimeType.ifBlank { "*/*" })
+                addFlags(
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            }
+            runCatching { appContext.startActivity(intent) }
+                .onFailure { _toast.value = "无法打开保存的文件" }
+            return
+        }
         val file = java.io.File(action.localPath)
         if (!file.exists()) return
         dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
             appContext, file, action.mimeType, action.fileName,
         )?.let { _toast.value = it }
+    }
+
+    fun onMediaSavedToPublic(message: String, contentUri: String, mimeType: String) {
+        _snackbarAction.value = SnackbarActionUi(
+            message = message,
+            actionLabel = "查看",
+            localPath = "",
+            mimeType = mimeType,
+            fileName = "",
+            contentUri = contentUri,
+        )
     }
 
     fun openDownloadedFile(localPath: String) {

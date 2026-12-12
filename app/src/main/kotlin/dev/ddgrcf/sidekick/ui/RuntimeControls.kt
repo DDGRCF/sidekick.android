@@ -2838,6 +2838,7 @@ fun WorkspaceContextSheet(
     onCancelFileDownload: (String) -> Unit = {},
     onOpenDownloadedFile: (String) -> Unit = {},
     onDismissFileDownloadError: (String) -> Unit = {},
+    onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -2997,6 +2998,7 @@ fun WorkspaceContextSheet(
         onCancelFileDownload = { onCancelFileDownload(fileViewer.relPath) },
         onOpenDownloaded = onOpenDownloadedFile,
         onDismissDownloadError = { onDismissFileDownloadError(fileViewer.relPath) },
+        onMediaSaved = onMediaSavedToPublic,
     )
 }
 

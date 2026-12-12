@@ -450,6 +450,7 @@ fun SessionScreen(
             },
             onCancelFileDownload = vm::cancelMediaFetch,
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
+            onMediaSavedToPublic = vm::onMediaSavedToPublic,
             onRetryMediaDownload = vm::retryMediaDownload,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
@@ -515,6 +516,7 @@ fun SessionScreen(
                 onDownloadFull = vm::downloadAndOpenFile,
                 onCancelFileDownload = { vm.cancelFileDownload(viewerState.relPath) },
                 onOpenDownloaded = vm::openDownloadedFile,
+                onMediaSaved = vm::onMediaSavedToPublic,
                 onDismissDownloadError = { vm.dismissFileDownloadError(viewerState.relPath) },
                 downloadState = fileDownloads[viewerState.relPath] ?: FileDownloadUi(),
             )
@@ -663,6 +665,7 @@ fun SessionContent(
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
     onDismissMediaDownloadError: (String) -> Unit = {},
+    onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
     onRetryMediaDownload: (String) -> Unit = {},
     onCancelWorkspaceDownload: (String) -> Unit = {},
     onDismissFileDownloadError: (String) -> Unit = {},
@@ -1292,6 +1295,7 @@ fun SessionContent(
                     onOpenFile = onOpenFile,
                     onCancelFileDownload = onCancelFileDownload,
                     onDismissMediaDownloadError = onDismissMediaDownloadError,
+                    onMediaSavedToPublic = onMediaSavedToPublic,
                     onCancelWorkspaceDownload = onCancelWorkspaceDownload,
                     onDismissFileDownloadError = onDismissFileDownloadError,
                     onRetryWorkspaceDownload = onRetryWorkspaceDownload,
@@ -1611,6 +1615,7 @@ fun SessionContent(
             fileDownloads = fileDownloads,
             onCancelFileDownload = onCancelWorkspaceDownload,
             onOpenDownloadedFile = onOpenDownloadedFile,
+            onMediaSavedToPublic = onMediaSavedToPublic,
             onDismissFileDownloadError = onDismissFileDownloadError,
             onLoadMoreFile = onLoadMoreFile,
             onCloseFileViewer = onCloseFileViewer,
@@ -1628,6 +1633,7 @@ fun SessionContent(
             downloadState = fileDownloads[fileViewer.relPath] ?: FileDownloadUi(),
             onCancelFileDownload = { onCancelWorkspaceDownload(fileViewer.relPath) },
             onOpenDownloaded = onOpenDownloadedFile,
+            onMediaSaved = onMediaSavedToPublic,
             onDismissDownloadError = { onDismissFileDownloadError(fileViewer.relPath) },
         )
     }

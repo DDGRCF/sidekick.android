@@ -435,6 +435,8 @@ data class SnackbarActionUi(
     val localPath: String,
     val mimeType: String,
     val fileName: String,
+    /** Public-storage uri for saved media; when set, the action opens it instead of a cache file. */
+    val contentUri: String? = null,
 )
 
 /** State of the full-screen read-only file viewer, including paging over `Frame.read_file_resp`. */

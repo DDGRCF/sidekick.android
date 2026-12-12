@@ -129,6 +129,7 @@ internal fun MediaPartCard(
     downloadError: String? = null,
     downloadSpeed: Long = 0L,
     onDismissDownloadError: () -> Unit = {},
+    onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
     onAutoFetch: () -> Unit,
     onOpenImage: () -> Unit,
     onOpenVideo: () -> Unit,
@@ -169,6 +170,29 @@ internal fun MediaPartCard(
             val context = LocalContext.current
             val exportScope = rememberCoroutineScope()
             var showImageMenu by remember { mutableStateOf(false) }
+            var pendingExport by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(resolvedPath) {
+                val pending = pendingExport ?: return@LaunchedEffect
+                val path = resolvedPath ?: return@LaunchedEffect
+                if (!File(path).exists()) return@LaunchedEffect
+                pendingExport = null
+                val mime = inferMediaMime(media.name, media.mimeType)
+                if (pending == "save") {
+                    exportScope.launch {
+                        val (msg, uri) = saveMediaToPublicStorageResult(
+                            context, File(path), mime, media.name.ifBlank { "sidekick-image" },
+                        )
+                        if (uri != null) {
+                            onMediaSaved(msg, uri, mime)
+                        } else {
+                            toastShort(context, msg)
+                        }
+                    }
+                } else {
+                    shareMediaFile(context, File(path), mime, media.name.ifBlank { "分享图片" })
+                        ?.let { toastShort(context, it) }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (previewBmp != null) {
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -216,6 +240,21 @@ internal fun MediaPartCard(
                                 )
                             }
                         }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                        ) {
+                            IconButton(onClick = { showImageMenu = true }) {
+                                Text(
+                                    text = "⋮",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                            }
+                        }
                         DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                             DropdownMenuItem(
@@ -225,18 +264,20 @@ internal fun MediaPartCard(
                                     val path = resolvedPath
                                     if (path != null && File(path).exists()) {
                                         exportScope.launch {
-                                            toastShort(
-                                                context,
-                                                saveMediaToPublicStorage(
-                                                    context, File(path),
-                                                    inferMediaMime(media.name, media.mimeType),
-                                                    media.name.ifBlank { "sidekick-image" },
-                                                ),
+                                            val mime = inferMediaMime(media.name, media.mimeType)
+                                            val (msg, uri) = saveMediaToPublicStorageResult(
+                                                context, File(path), mime, media.name.ifBlank { "sidekick-image" },
                                             )
+                                            if (uri != null) {
+                                                onMediaSaved(msg, uri, mime)
+                                            } else {
+                                                toastShort(context, msg)
+                                            }
                                         }
                                     } else {
+                                        pendingExport = "save"
                                         onAutoFetch()
-                                        toastShort(context, "正在拉取原图，请稍后再试")
+                                        toastShort(context, "正在拉取原图，完成后自动保存")
                                     }
                                 },
                             )
@@ -253,8 +294,9 @@ internal fun MediaPartCard(
                                             media.name.ifBlank { "分享图片" },
                                         )?.let { toastShort(context, it) }
                                     } else {
+                                        pendingExport = "share"
                                         onAutoFetch()
-                                        toastShort(context, "正在拉取原图，请稍后再试")
+                                        toastShort(context, "正在拉取原图，完成后自动分享")
                                     }
                                 },
                             )
@@ -595,6 +637,8 @@ internal fun MediaPartCard(
             val isApk = remember(media.mimeType, media.name) {
                 isApkMedia(media.mimeType, media.name)
             }
+            val context = LocalContext.current
+            val fileScope = rememberCoroutineScope()
             val isDownloading = downloadProgress != null
             val downloadedBytes = downloadProgress?.first ?: 0L
             val totalBytes = downloadProgress?.second ?: media.sizeBytes
@@ -644,7 +688,7 @@ internal fun MediaPartCard(
                                 isDownloading -> transferProgressLabel(downloadedBytes, totalBytes, downloadSpeed)
                                 isCached -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                                    add(if (isApk) "已缓存（应用内）·点击安装" else "已缓存（应用内）·点击打开")
+                                    add(if (isApk) "已下载 · 点击安装" else "已下载 · 点击打开")
                                 }.joinToString(" · ")
                                 else -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
@@ -691,6 +735,40 @@ internal fun MediaPartCard(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
+                        }
+                    }
+                    if (isCached && !isDownloading && downloadError == null && !resolvedPath.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    val path = resolvedPath ?: return@TextButton
+                                    fileScope.launch {
+                                        val mime = inferMediaMime(media.name, media.mimeType)
+                                        val (msg, uri) = saveMediaToPublicStorageResult(
+                                            context, File(path), mime, media.name.ifBlank { "sidekick-file" },
+                                        )
+                                        if (uri != null) {
+                                            onMediaSaved(msg, uri, mime)
+                                        } else {
+                                            toastShort(context, msg)
+                                        }
+                                    }
+                                },
+                            ) { Text("保存到手机", style = MaterialTheme.typography.labelSmall) }
+                            TextButton(
+                                onClick = {
+                                    val path = resolvedPath ?: return@TextButton
+                                    shareMediaFile(
+                                        context, File(path),
+                                        inferMediaMime(media.name, media.mimeType),
+                                        media.name.ifBlank { "分享文件" },
+                                    )?.let { toastShort(context, it) }
+                                },
+                            ) { Text("分享", style = MaterialTheme.typography.labelSmall) }
                         }
                     }
                     if (isDownloading) {
@@ -1559,6 +1637,7 @@ internal fun MediaLightboxDialog(
     resolvedPath: String?,
     isLoading: Boolean,
     onDismiss: () -> Unit,
+    onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1654,7 +1733,12 @@ internal fun MediaLightboxDialog(
                     if (pendingSave && path != null && !isLoading) {
                         pendingSave = false
                         scope.launch {
-                            toastShort(context, saveMediaToPublicStorage(context, File(path), exportMime, exportName))
+                            val (msg, uri) = saveMediaToPublicStorageResult(context, File(path), exportMime, exportName)
+                            if (uri != null) {
+                                onMediaSaved(msg, uri, exportMime)
+                            } else {
+                                toastShort(context, msg)
+                            }
                         }
                     }
                 }
@@ -1670,7 +1754,12 @@ internal fun MediaLightboxDialog(
                                 val file = exportFile
                                 if (file != null && canExport) {
                                     scope.launch {
-                                        toastShort(context, saveMediaToPublicStorage(context, file, exportMime, exportName))
+                                        val (msg, uri) = saveMediaToPublicStorageResult(context, file, exportMime, exportName)
+                                        if (uri != null) {
+                                            onMediaSaved(msg, uri, exportMime)
+                                        } else {
+                                            toastShort(context, msg)
+                                        }
                                     }
                                 } else {
                                     pendingSave = true
