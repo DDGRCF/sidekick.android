@@ -614,6 +614,7 @@ fun WorkspaceFileViewerDialog(
     onDownloadFull: (String) -> Unit = {},
     downloadState: FileDownloadUi = FileDownloadUi(),
     onCancelFileDownload: () -> Unit = {},
+    onOpenDownloaded: (String) -> Unit = {},
 ) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -854,6 +855,7 @@ fun WorkspaceFileViewerDialog(
                             onDownloadFull = { onDownloadFull(state.relPath) },
                             downloadState = downloadState,
                             onCancelDownload = onCancelFileDownload,
+                            onOpenDownloaded = onOpenDownloaded,
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -997,12 +999,14 @@ private fun WorkspaceBinaryNotice(
     onDownloadFull: () -> Unit,
     downloadState: FileDownloadUi = FileDownloadUi(),
     onCancelDownload: () -> Unit = {},
+    onOpenDownloaded: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val mine = (downloadState.relPath.isNotBlank() && downloadState.relPath == relPath) ||
         downloadState.name == fileName
     val downloading = mine && downloadState.active
     val failed = mine && !downloadState.active && downloadState.error != null
+    val completed = mine && !downloading && !failed && downloadState.localPath.isNotBlank()
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1042,6 +1046,18 @@ private fun WorkspaceBinaryNotice(
                 onRetry = onDownloadFull,
                 modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )
+        } else if (completed) {
+            Text(
+                text = "已下载到应用缓存",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onOpenDownloaded(downloadState.localPath) }) {
+                    Text("打开")
+                }
+                TextButton(onClick = onDownloadFull) { Text("重新下载") }
+            }
         } else {
             Button(
                 onClick = onDownloadFull,

@@ -1,5 +1,9 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import dev.ddgrcf.sidekick.vm.SnackbarActionUi
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -210,6 +214,7 @@ fun SessionScreen(
     val fetchedMediaPaths by vm.fetchedMediaPaths.collectAsStateWithLifecycle()
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
     val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
+    val mediaDownloadNames by vm.mediaDownloadNames.collectAsStateWithLifecycle()
     val mediaDownloadErrors by vm.mediaDownloadError.collectAsStateWithLifecycle()
     val fileSuggestions by vm.fileSuggestions.collectAsStateWithLifecycle()
     val slashCommands by vm.slashCommands.collectAsStateWithLifecycle()
@@ -263,6 +268,7 @@ fun SessionScreen(
     val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
+    val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
     var previewHtmlAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
     var previewTextAttachment by remember { mutableStateOf<WorkspaceFileViewerUi?>(null) }
 
@@ -368,6 +374,7 @@ fun SessionScreen(
             loadingMediaIds = loadingMediaIds,
             mediaDownloadProgress = mediaDownloadProgress,
             mediaDownloadErrors = mediaDownloadErrors,
+            mediaDownloadNames = mediaDownloadNames,
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
             fileSuggestions = fileSuggestions,
             slashCommands = slashCommands,
@@ -376,6 +383,9 @@ fun SessionScreen(
             handoverBusy = handoverBusy,
             toast = toast,
             onClearToast = vm::clearToast,
+            snackbarAction = snackbarAction,
+            onSnackbarAction = vm::performSnackbarAction,
+            onClearSnackbarAction = vm::clearSnackbarAction,
             onBack = onBack,
             onSendInput = vm::sendWithAttachments,
             onSendKey = vm::sendKey,
@@ -498,6 +508,7 @@ fun SessionScreen(
                 onRetry = {},
                 onDownloadFull = vm::downloadAndOpenFile,
                 onCancelFileDownload = vm::cancelFileDownload,
+                onOpenDownloaded = vm::openDownloadedFile,
                 downloadState = fileDownload,
             )
         }
@@ -519,6 +530,9 @@ fun SessionContent(
     screenRevision: Long,
     toast: String?,
     onClearToast: () -> Unit,
+    snackbarAction: SnackbarActionUi? = null,
+    onSnackbarAction: () -> Unit = {},
+    onClearSnackbarAction: () -> Unit = {},
     onBack: () -> Unit,
     onSendInput: (String, Boolean) -> Unit,
     onSendKey: (Key) -> Unit,
@@ -567,6 +581,7 @@ fun SessionContent(
     loadingMediaIds: Set<String> = emptySet(),
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
+    mediaDownloadNames: Map<String, String> = emptyMap(),
     workspaceCwd: String = "",
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
     slashCommands: List<SlashCommandSuggestion> = remember(tool) { coreBuiltinSlashCommands(tool) },
@@ -719,6 +734,19 @@ fun SessionContent(
             snackbarHostState.showSnackbar(toast)
             onClearToast()
         }
+    }
+
+    LaunchedEffect(snackbarAction) {
+        val action = snackbarAction ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = action.message,
+            actionLabel = action.actionLabel,
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            onSnackbarAction()
+        }
+        onClearSnackbarAction()
     }
 
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
@@ -954,6 +982,14 @@ fun SessionContent(
         },
         bottomBar = {
             if (viewMode != SessionViewMode.TERMINAL) {
+            Column {
+            TransferStatusBar(
+                fileDownload = fileDownload,
+                mediaProgress = mediaDownloadProgress,
+                mediaNames = mediaDownloadNames,
+                onCancelWorkspace = onCancelWorkspaceDownload,
+                onCancelMedia = onCancelFileDownload,
+            )
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
@@ -997,6 +1033,7 @@ fun SessionContent(
                     onFocusChanged(focused)
                 },
             )
+            }
             }
         },
     ) { padding ->

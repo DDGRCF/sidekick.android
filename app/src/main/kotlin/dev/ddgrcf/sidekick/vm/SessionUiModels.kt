@@ -416,6 +416,8 @@ data class FileDownloadUi(
     val relPath: String = "",
     /** Failure reason while inactive; kept (with relPath) so the UI can offer retry. */
     val error: String? = null,
+    /** Downloaded cache path once complete; lets the file page reopen without re-downloading. */
+    val localPath: String = "",
 ) {
     val percent: Int
         get() = when {
@@ -423,6 +425,15 @@ data class FileDownloadUi(
             else -> 0
         }
 }
+
+/** One-shot snackbar with an action (used when a finished download could not auto-open). */
+data class SnackbarActionUi(
+    val message: String,
+    val actionLabel: String,
+    val localPath: String,
+    val mimeType: String,
+    val fileName: String,
+)
 
 /** State of the full-screen read-only file viewer, including paging over `Frame.read_file_resp`. */
 data class WorkspaceFileViewerUi(

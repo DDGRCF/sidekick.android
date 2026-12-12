@@ -654,7 +654,7 @@ internal fun MediaPartCard(
                                 }
                                 isCached -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                                    add(if (isApk) "已缓存，点击安装" else "已缓存，点击打开")
+                                    add(if (isApk) "已缓存（应用内）·点击安装" else "已缓存（应用内）·点击打开")
                                 }.joinToString(" · ")
                                 else -> buildList {
                                     if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))

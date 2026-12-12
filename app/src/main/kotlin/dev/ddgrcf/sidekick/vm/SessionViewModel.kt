@@ -223,6 +223,10 @@ class SessionViewModel @Inject constructor(
     val mediaDownloadProgress: StateFlow<Map<String, Pair<Long, Long>>> = _mediaDownloadProgress.asStateFlow()
     private val _mediaDownloadError = MutableStateFlow<Map<String, String>>(emptyMap())
     val mediaDownloadError: StateFlow<Map<String, String>> = _mediaDownloadError.asStateFlow()
+    private val _mediaDownloadNames = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mediaDownloadNames: StateFlow<Map<String, String>> = _mediaDownloadNames.asStateFlow()
+    private val _snackbarAction = MutableStateFlow<SnackbarActionUi?>(null)
+    val snackbarAction: StateFlow<SnackbarActionUi?> = _snackbarAction.asStateFlow()
 
     private val mediaFetchJobs = mutableMapOf<String, Job>()
 
@@ -899,6 +903,7 @@ class SessionViewModel @Inject constructor(
             _loadingMediaIds.value = emptySet()
             _mediaDownloadProgress.value = emptyMap()
             _mediaDownloadError.value = emptyMap()
+            _mediaDownloadNames.value = emptyMap()
         }
         this.bridgeId = bridgeId
         this.sid = sid
@@ -3117,6 +3122,7 @@ class SessionViewModel @Inject constructor(
         _loadingMediaIds.value = _loadingMediaIds.value - mediaId
         _mediaDownloadProgress.value = _mediaDownloadProgress.value - mediaId
         _mediaDownloadError.value = _mediaDownloadError.value - mediaId
+        _mediaDownloadNames.value = _mediaDownloadNames.value - mediaId
     }
 
     fun fetchMediaIfNeeded(media: UiPart.Media) {
@@ -3140,6 +3146,7 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes)) }
         }
         _mediaDownloadError.update { it - media.mediaId }
+        _mediaDownloadNames.update { it + (media.mediaId to media.name) }
         val job = viewModelScope.launch {
             try {
                 val file = repo.fetchMedia(
@@ -3164,6 +3171,7 @@ class SessionViewModel @Inject constructor(
                 mediaFetchJobs.remove(media.mediaId)
                 _loadingMediaIds.update { it - media.mediaId }
                 _mediaDownloadProgress.update { it - media.mediaId }
+                _mediaDownloadNames.update { it - media.mediaId }
             }
         }
         mediaFetchJobs[media.mediaId] = job
@@ -3528,6 +3536,7 @@ class SessionViewModel @Inject constructor(
                     active = false,
                     bytes = written,
                     total = if (total > 0L) total else written,
+                    localPath = out.absolutePath,
                 )
                 if (out.length() <= 0L) error("文件内容为空")
                 if (total > MAX_DOWNLOAD_BYTES) error("文件超过 48 MiB，请在电脑上下载")
@@ -3537,7 +3546,17 @@ class SessionViewModel @Inject constructor(
                     if (isBinary) "" else "text/plain",
                     effectiveName,
                 )
-                _toast.value = err ?: "已下载 $effectiveName"
+                if (err == null) {
+                    _toast.value = "已下载 $effectiveName"
+                } else {
+                    _snackbarAction.value = SnackbarActionUi(
+                        message = "已下载到应用内缓存：$effectiveName",
+                        actionLabel = "打开",
+                        localPath = out.absolutePath,
+                        mimeType = if (isBinary) "" else "text/plain",
+                        fileName = effectiveName,
+                    )
+                }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) {
                     _fileDownload.value = _fileDownload.value.copy(active = false, error = null)
@@ -3556,6 +3575,31 @@ class SessionViewModel @Inject constructor(
     fun cancelFileDownload() {
         fileDownloadJob?.cancel()
         fileDownloadJob = null
+    }
+
+    fun clearSnackbarAction() {
+        _snackbarAction.value = null
+    }
+
+    fun performSnackbarAction() {
+        val action = _snackbarAction.value ?: return
+        _snackbarAction.value = null
+        val file = java.io.File(action.localPath)
+        if (!file.exists()) return
+        dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
+            appContext, file, action.mimeType, action.fileName,
+        )?.let { _toast.value = it }
+    }
+
+    fun openDownloadedFile(localPath: String) {
+        val file = java.io.File(localPath)
+        if (!file.exists() || file.length() <= 0L) {
+            _toast.value = "文件尚未就绪，请重新下载"
+            return
+        }
+        dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(
+            appContext, file, dev.ddgrcf.sidekick.ui.inferMediaMime(file.name, ""), file.name,
+        )?.let { _toast.value = it }
     }
 
     fun loadMoreFile() {

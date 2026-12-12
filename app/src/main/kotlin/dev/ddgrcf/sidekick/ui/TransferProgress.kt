@@ -3,10 +3,14 @@ package dev.ddgrcf.sidekick.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,43 +74,121 @@ internal fun TransferProgressRow(
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
+    title: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (error != null) {
-        Row(
-            modifier = modifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    Column(modifier = modifier) {
+        if (!title.isNullOrBlank()) {
             Text(
-                text = "下载失败：$error",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.weight(1f),
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 4.dp),
             )
-            if (onRetry != null) {
-                TextButton(onClick = onRetry) { Text("重试") }
+        }
+        if (error != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "下载失败：$error",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRetry != null) {
+                    TextButton(onClick = onRetry) { Text("重试") }
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TransferProgressBar(
+                    bytes = bytes,
+                    total = total,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = transferProgressLabel(bytes, total),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onCancel != null) {
+                    TextButton(onClick = onCancel) { Text("取消") }
+                }
             }
         }
-        return
     }
-    Row(
+}
+
+/**
+ * Slim transfer strip pinned above the composer so an in-flight download stays visible (and
+ * cancellable) while the user reads the bottom of the chat, instead of only existing on the
+ * turn that started it. Workspace downloads take precedence; extra attachment downloads
+ * collapse into a count line.
+ */
+@Composable
+internal fun TransferStatusBar(
+    fileDownload: FileDownloadUi,
+    mediaProgress: Map<String, Pair<Long, Long>>,
+    mediaNames: Map<String, String>,
+    onCancelWorkspace: () -> Unit,
+    onCancelMedia: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val mediaEntry = mediaProgress.entries.firstOrNull()
+    if (!fileDownload.active && mediaEntry == null) return
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 1.dp,
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TransferProgressBar(
-            bytes = bytes,
-            total = total,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = transferProgressLabel(bytes, total),
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (onCancel != null) {
-            TextButton(onClick = onCancel) { Text("取消") }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (fileDownload.active) {
+                TransferProgressRow(
+                    bytes = fileDownload.bytes,
+                    total = fileDownload.total,
+                    onCancel = onCancelWorkspace,
+                    title = fileDownload.name.ifBlank { null },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (mediaEntry != null) {
+                    Text(
+                        text = if (mediaProgress.size == 1) {
+                            mediaNames[mediaEntry.key].orEmpty().ifBlank { "附件下载中" }
+                        } else {
+                            "${mediaProgress.size} 个附件下载中"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (mediaEntry != null) {
+                TransferProgressRow(
+                    bytes = mediaEntry.value.first,
+                    total = mediaEntry.value.second,
+                    onCancel = { onCancelMedia(mediaEntry.key) },
+                    title = mediaNames[mediaEntry.key]?.ifBlank { null } ?: "附件",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (mediaProgress.size > 1) {
+                    Text(
+                        text = "+${mediaProgress.size - 1} 个附件下载中",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
