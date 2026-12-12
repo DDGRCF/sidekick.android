@@ -455,7 +455,7 @@ private fun spansToAnnotatedString(
             // link text collapses to the basename.
             val linkKind = classifyLink(url, workspaceCwd)
             val targetKey = normalizeMediaKey(url)
-            val mediaTarget = mediaLinkTargets[pathBasename(targetKey)]
+            val mediaTarget = mediaLinkTargets[targetKey] ?: mediaLinkTargets[pathBasename(targetKey)]
             val displayText = if (
                 (span.text == url || span.text == fileLinkPath(url)) &&
                 (linkKind is LinkKind.WorkspaceFile || linkKind is LinkKind.AbsoluteFile)

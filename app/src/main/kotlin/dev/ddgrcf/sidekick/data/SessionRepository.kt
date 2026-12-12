@@ -140,6 +140,8 @@ sealed interface UiPart {
         val localUri: String? = null,
         val thumbnailB64: String? = null,
         val sha256Hex: String = "",
+        /** Absolute path on the bridge host (empty from older bridges); enables path-exact link matching. */
+        val path: String = "",
     ) : UiPart
 }
 
@@ -1397,6 +1399,7 @@ class SessionRepository @Inject constructor(
                         durationMs = mp.duration_ms,
                         thumbnailB64 = thumbB64,
                         sha256Hex = shaHex,
+                        path = mp.path,
                     )
                 }
                 else -> null

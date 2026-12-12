@@ -60,12 +60,26 @@ class LinkClassifyTest {
         assertEquals(LinkKind.Other, classifyLink("relative/path.png", cwd))
     }
 
-    private fun media(id: String, name: String) = UiPart.Media(
+    private fun media(id: String, name: String, path: String = "") = UiPart.Media(
         mediaId = id,
         kind = "image",
         mimeType = "image/png",
         name = name,
+        path = path,
     )
+
+    @Test
+    fun `media targets key full paths even when basenames collide`() {
+        val targets = mediaLinkTargetsFor(
+            listOf(
+                media("m1", "a.png", path = "/home/x/out/a.png"),
+                media("m2", "a.png", path = "/home/x/docs/a.png"),
+            ),
+        )
+        assertEquals("m1", targets["/home/x/out/a.png"])
+        assertEquals("m2", targets["/home/x/docs/a.png"])
+        assertEquals(null, targets["a.png"])
+    }
 
     @Test
     fun `media targets keep only uniquely named parts`() {

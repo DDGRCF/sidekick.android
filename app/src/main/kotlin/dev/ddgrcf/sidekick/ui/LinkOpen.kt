@@ -116,11 +116,21 @@ internal fun pathBasename(path: String): String =
  * basename -> mediaId for the turn's media parts whose name is unique within the turn.
  * Same-named parts are excluded: guessing which file a path means would misroute the jump.
  */
-internal fun mediaLinkTargetsFor(mediaParts: List<UiPart.Media>): Map<String, String> =
-    mediaParts.groupBy { it.name }
-        .entries
-        .filter { (name, parts) -> name.isNotBlank() && parts.size == 1 }
-        .associate { (name, parts) -> name to parts.single().mediaId }
+internal fun mediaLinkTargetsFor(mediaParts: List<UiPart.Media>): Map<String, String> {
+    val targets = mutableMapOf<String, String>()
+    // Full bridge paths match prose links exactly, even when basenames collide.
+    for (part in mediaParts) {
+        val full = part.path.trim()
+        if (full.isNotBlank()) targets[normalizeMediaKey(full)] = part.mediaId
+    }
+    // Basename fallback only for names unique across the conversation.
+    for ((name, parts) in mediaParts.groupBy { it.name }) {
+        if (name.isNotBlank() && parts.size == 1 && name !in targets) {
+            targets[name] = parts.single().mediaId
+        }
+    }
+    return targets
+}
 
 /**
  * Opens a link found in agent prose: workspace files through the bridge file viewer, http(s) and
