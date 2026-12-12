@@ -3013,8 +3013,9 @@ class AppUiTest {
 
         progressState.value = mapOf("apk-sha-1" to (1_782_579L to 3_565_158L))
         composeRule.waitForIdle()
-        // The composer transfer bar shows the same percentage; scope this to the card itself.
-        composeRule.onAllNodesWithText("50%", substring = true).assertCountEquals(2)
+        // Media progress lives on the card only (the composer transfer bar no longer
+        // mirrors media downloads), so exactly one 50% exists.
+        composeRule.onAllNodesWithText("50%", substring = true).assertCountEquals(1)
         composeRule
             .onNode(hasParent(hasTestTag("media_file_card")) and hasText("50%", substring = true), useUnmergedTree = true)
             .assertExists()

@@ -1000,12 +1000,14 @@ fun SessionContent(
             Column {
             TransferStatusBar(
                 fileDownloads = fileDownloads,
-                mediaProgress = mediaDownloadProgress,
+                // Media downloads show progress and failures on their cards only;
+                // the bar remains for workspace downloads and their failures.
+                mediaProgress = emptyMap(),
                 mediaNames = mediaDownloadNames,
                 mediaSpeed = mediaDownloadSpeed,
                 onCancelWorkspace = onCancelWorkspaceDownload,
                 onCancelMedia = onCancelFileDownload,
-                mediaErrors = mediaDownloadErrors,
+                mediaErrors = emptyMap(),
                 onRetryWorkspace = onRetryWorkspaceDownload,
                 onRetryMedia = onRetryMediaDownload,
                 onDismissWorkspaceError = onDismissFileDownloadError,
