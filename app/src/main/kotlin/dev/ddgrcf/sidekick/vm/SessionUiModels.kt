@@ -121,7 +121,15 @@ data class QuotaInfoUi(
     val windows: List<QuotaWindowUi> = emptyList(),
     val summary: String = "",
     val updatedUnixMs: Long = 0L,
-)
+) {
+    /**
+     * The window compact surfaces (start-session list, session header) show. Picking by
+     * consumption instead of list order keeps a nearly-idle short window from masking an
+     * exhausted long one — e.g. Claude 5h at 0% must not hide a 7d window at 90%.
+     */
+    val bindingWindow: QuotaWindowUi?
+        get() = windows.maxByOrNull { it.usedPercent }
+}
 
 data class AgentDefaultUi(
     val tool: String = "",

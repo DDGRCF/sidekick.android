@@ -462,7 +462,7 @@ internal fun SessionTitleDetailsOverlay(
                                 softWrap = false,
                             )
                         }
-                        val primaryQuota = sessionConfig?.quota?.windows?.firstOrNull()
+                        val primaryQuota = sessionConfig?.quota?.bindingWindow
                         if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(

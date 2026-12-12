@@ -1290,7 +1290,7 @@ private fun StartSessionSheet(
                             modifier = Modifier.weight(1f),
                         )
                         val normTool = t.name.trim().lowercase().let { if (it == "agy") "antigravity" else it }
-                        val primaryQuota = toolQuotas[normTool]?.windows?.firstOrNull()
+                        val primaryQuota = toolQuotas[normTool]?.bindingWindow
                         if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
