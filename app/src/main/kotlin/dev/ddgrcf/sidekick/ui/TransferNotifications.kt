@@ -29,29 +29,6 @@ private fun transferNotifId(transferId: String): Int =
  * backgrounded; cancelled as soon as the transfer settles. No-ops without the notifications
  * permission or a notification manager, matching the foreground service's framework style.
  */
-/**
- * Whether any app Activity is currently resumed. Progress notifications are for the moment
- * the user has left the app; posting them while the transfer is already visible on screen
- * produced a second, competing progress surface (status-bar notification + in-app rows).
- */
-internal object AppForeground {
-    private val started = java.util.concurrent.atomic.AtomicInteger(0)
-
-    val isForeground: Boolean get() = started.get() > 0
-
-    fun install(app: android.app.Application) {
-        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityStarted(activity: android.app.Activity) { started.incrementAndGet() }
-            override fun onActivityStopped(activity: android.app.Activity) { started.decrementAndGet() }
-            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
-            override fun onActivityResumed(activity: android.app.Activity) = Unit
-            override fun onActivityPaused(activity: android.app.Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
-            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
-        })
-    }
-}
-
 internal fun notifyTransferProgress(
     context: Context,
     transferId: String,
@@ -60,7 +37,6 @@ internal fun notifyTransferProgress(
     total: Long,
     speedPerSec: Long = 0L,
 ) {
-    if (AppForeground.isForeground) return
     if (Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED

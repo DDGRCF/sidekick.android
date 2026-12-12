@@ -36,8 +36,6 @@ class SidekickApp : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashRecorder()
-        // Foreground tracker: transfer progress notifications are for the background only.
-        dev.ddgrcf.sidekick.ui.AppForeground.install(this)
         // Warm up Tink/KeyStore and DataStore off the main thread so the first UI frame
         // does not stall waiting on SecretStore initialization.
         appScope.launch {
