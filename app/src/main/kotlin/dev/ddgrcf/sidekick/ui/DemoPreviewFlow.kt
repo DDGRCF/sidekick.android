@@ -346,7 +346,7 @@ fun DemoPreviewFlow(
                 toast = demoToast,
                 onClearToast = { demoToast = null },
                 onBack = { page = DemoPage.Bridge(DemoSampleData.bridges.first().name) },
-                onAddAttachment = { att -> pendingAttachments += att },
+                onAddAttachments = { att -> pendingAttachments += att },
                 onRemoveAttachment = { id -> pendingAttachments.removeAll { it.id == id } },
                 onSendInput = { text, _ ->
                     val atts = pendingAttachments.toList()

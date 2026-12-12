@@ -11,22 +11,37 @@ import dev.ddgrcf.sidekick.data.UiPart
  * thumbnails instantaneously without re-decoding or re-parsing on the main thread.
  */
 object RenderCaches {
+    // Estimate retained strings and parsed objects from source length, with a floor
+    // per entry so thousands of tiny rows cannot crowd out the rest of the heap.
+    private class TextCache<V : Any>(budgetKiB: Int, val minKiB: Int) : LruCache<String, V>(budgetKiB) {
+        override fun sizeOf(key: String, value: V): Int =
+            ((key.length * 6 + 1023) / 1024).coerceAtLeast(minKiB)
+    }
+
     private val partsLock = Any()
-    private val partsCache = LruCache<String, List<UiPart>>(1024)
+    private val partsCache = TextCache<List<UiPart>>(4096, 4)
 
     private val mdLock = Any()
-    private val markdownCache = LruCache<String, List<MdBlock>>(256)
+    private val markdownCache = TextCache<List<MdBlock>>(2048, 8)
 
     private val codeLock = Any()
-    private val codeHighlightCache = LruCache<String, AnnotatedString>(256)
+    private val codeHighlightCache = TextCache<AnnotatedString>(1024, 4)
 
     private val bitmapLock = Any()
     // 依据解码后的像素预算，避免按张数缓存几十张原图。
-    private val bitmapBudgetKiB = (Runtime.getRuntime().maxMemory() / 1024 / 8)
-        .coerceIn(4096L, 49152L).toInt()
+    private val bitmapBudgetKiB = (Runtime.getRuntime().maxMemory() / 1024 / 10)
+        .coerceIn(4096L, 32768L).toInt()
     private val bitmapCache = object : LruCache<String, ImageBitmap>(bitmapBudgetKiB) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             ((value.width.toLong() * value.height * 4 + 1023) / 1024).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun trim(backgroundOnly: Boolean) {
+        // LruCache is synchronized internally. Shrink contents without changing future capacity.
+        bitmapCache.trimToSize(if (backgroundOnly) bitmapBudgetKiB / 8 else 0)
+        partsCache.trimToSize(if (backgroundOnly) 1024 else 0)
+        markdownCache.trimToSize(if (backgroundOnly) 512 else 0)
+        codeHighlightCache.trimToSize(if (backgroundOnly) 256 else 0)
     }
 
     fun clearImages() = synchronized(bitmapLock) { bitmapCache.evictAll() }

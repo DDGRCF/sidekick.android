@@ -23,17 +23,15 @@ interface SessionDao {
     suspend fun replaceByBridge(bridgeId: String, items: List<SessionEntity>) {
         val current = listByBridge(bridgeId)
         val curNormalized = current.associate { it.sid to it.copy(updatedMs = 0L) }
-        val nextNormalized = items.associate { it.sid to it.copy(updatedMs = 0L) }
-        if (curNormalized == nextNormalized) return
-        val nextIds = nextNormalized.keys
+        val next = items.associateBy { it.sid }
+        val nextIds = next.keys
         for (old in current) {
             if (old.sid !in nextIds) {
                 deleteBySid(bridgeId, old.sid)
             }
         }
-        if (items.isNotEmpty()) {
-            upsertAll(items)
-        }
+        val changed = next.values.filter { curNormalized[it.sid] != it.copy(updatedMs = 0L) }
+        if (changed.isNotEmpty()) upsertAll(changed)
     }
 
     @Query("UPDATE sessions SET live = 0 WHERE bridgeId = :bridgeId AND sid = :sid")
@@ -82,6 +80,14 @@ interface MessageDao {
             ") ORDER BY seq ASC",
     )
     fun observeMessagesBySid(bridgeId: String, sid: String): Flow<List<MessageEntity>>
+
+    @Query(
+        "SELECT * FROM messages WHERE bridgeId = :bridgeId AND sid = :sid AND convId = (" +
+            "SELECT convId FROM messages WHERE bridgeId = :bridgeId AND sid = :sid " +
+            "GROUP BY convId ORDER BY MAX(createdMs) DESC, MAX(seq) DESC LIMIT 1" +
+            ") ORDER BY seq DESC LIMIT :limit",
+    )
+    suspend fun latestMessagesBySid(bridgeId: String, sid: String, limit: Int): List<MessageEntity>
 
     /** Conversation ids that hold rows for one session. More than one means an unfinished rebind. */
     @Query("SELECT DISTINCT convId FROM messages WHERE bridgeId = :bridgeId AND sid = :sid")
@@ -139,6 +145,23 @@ interface MessageDao {
     )
     suspend fun firstTailGap(bridgeId: String, convId: String, high: Long): Long?
 
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND seq IN (:seqs)")
+    suspend fun rowsAt(bridgeId: String, convId: String, seqs: List<Long>): List<MessageEntity>
+
+    // History and live replay can overlap. Avoid invalidating the whole transcript on identical rows.
+    @androidx.room3.Transaction
+    suspend fun saveChanged(bridgeId: String, convId: String, items: List<MessageEntity>): Int {
+        val latest = items.associateBy { it.seq }
+        val changed = latest.toMutableMap()
+        for (keys in latest.keys.chunked(500)) {
+            for (row in rowsAt(bridgeId, convId, keys)) {
+                if (latest[row.seq] == row) changed.remove(row.seq)
+            }
+        }
+        if (changed.isNotEmpty()) upsertAll(changed.values.toList())
+        return changed.size
+    }
+
     @androidx.room3.Transaction
     suspend fun mergeHistoryPage(
         bridgeId: String, convId: String, expectedMax: Long, items: List<MessageEntity>,
@@ -151,7 +174,10 @@ interface MessageDao {
             return false
         }
         if (reset) resetMessages(bridgeId, convId)
-        if (items.isNotEmpty()) upsertAll(items)
+        if (items.isNotEmpty()) {
+            if (reset || items.all { it.seq > expectedMax }) upsertAll(items)
+            else saveChanged(bridgeId, convId, items)
+        }
         if (pruneAfter != null) deleteMessagesAfterSeq(bridgeId, convId, pruneAfter)
         return true
     }
@@ -193,13 +219,16 @@ interface HistoryDao {
 
     @androidx.room3.Transaction
     suspend fun replaceByBridge(bridgeId: String, items: List<HistoryEntity>) {
-        val current = listByBridge(bridgeId)
-        if (current.associateBy { it.convId } == items.associateBy { it.convId }) return
-        deleteByBridge(bridgeId)
-        if (items.isNotEmpty()) {
-            upsertAll(items)
-        }
+        val current = listByBridge(bridgeId).associateBy { it.convId }
+        val next = items.associateBy { it.convId }
+        val removed = current.keys - next.keys
+        for (ids in removed.chunked(500)) deleteHistoryRows(bridgeId, ids)
+        val changed = next.values.filter { current[it.convId] != it }
+        if (changed.isNotEmpty()) upsertAll(changed)
     }
+
+    @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId IN (:ids)")
+    suspend fun deleteHistoryRows(bridgeId: String, ids: List<String>)
 
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun deleteByConvId(bridgeId: String, convId: String)

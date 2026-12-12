@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -107,7 +109,7 @@ class SessionViewModel @Inject constructor(
                 groupMessagesIntoChatTurns(msgs, repo::decodeParts)
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2_000L, 30_000L), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val sessionAttachments: StateFlow<List<SessionAttachmentEntry>> = turns
@@ -117,7 +119,7 @@ class SessionViewModel @Inject constructor(
                 collectSessionAttachments(list, ToolVisuals.label(tool))
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2_000L, 30_000L), emptyList())
 
     private val _streamingDraft = MutableStateFlow(StreamingMessageState())
     val streamingDraft: StateFlow<StreamingMessageState> = _streamingDraft.asStateFlow()
@@ -130,6 +132,7 @@ class SessionViewModel @Inject constructor(
     private val _interactiveDialog = MutableStateFlow<InteractiveDialogState?>(null)
     val interactiveDialog: StateFlow<InteractiveDialogState?> = _interactiveDialog.asStateFlow()
 
+    private var latestToolQuota: QuotaInfoUi? = null
     private val _sessionConfig = MutableStateFlow<SessionConfigUi?>(null)
     val sessionConfig: StateFlow<SessionConfigUi?> = _sessionConfig.asStateFlow()
 
@@ -311,7 +314,8 @@ class SessionViewModel @Inject constructor(
     val nativeTerminal: StateFlow<NativeTerminalState> = _nativeTerminal.asStateFlow()
 
     private val _ptyOutputEvents = MutableSharedFlow<PtyOutputChunk>(
-        replay = 0,
+        // The initial snapshot may arrive before Compose mounts the terminal.
+        replay = 16,
         extraBufferCapacity = 256,
         onBufferOverflow = BufferOverflow.SUSPEND,
     )
@@ -518,7 +522,7 @@ class SessionViewModel @Inject constructor(
             if (pending != null) pendingThinkingLevel = null
             incoming
         }
-        _sessionConfig.value = adjusted
+        _sessionConfig.value = adjusted.withLatestQuota(_sessionConfig.value?.quota).withLatestQuota(latestToolQuota)
         if (adjusted.isRunning && !_streamingDraft.value.active && !_compactingInFlight.value && !isCompactingTail()) {
             val fallbackModel = _messages.value
                 .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
@@ -602,6 +606,7 @@ class SessionViewModel @Inject constructor(
             mode
         }
         if (_viewMode.value == effective) return
+        _ptyOutputEvents.resetReplayCache()
         _viewMode.value = effective
         if (effective == SessionViewMode.TERMINAL) {
             lastSentPtyResize = null
@@ -992,6 +997,7 @@ class SessionViewModel @Inject constructor(
         _optimisticUserMessages.value = OptimisticPromptCache.get(bridgeId, convId, sid)
         _streamingDraft.value = StreamingMessageState()
         _interactiveDialog.value = null
+        latestToolQuota = null
         _sessionConfig.value = null
         _pendingRuntimeRequests.value = emptyList()
         clearAllAnsweredRuntimeRequests()
@@ -1037,6 +1043,7 @@ class SessionViewModel @Inject constructor(
         } else {
             SessionViewMode.CHAT
         }
+        _ptyOutputEvents.resetReplayCache()
         _nativeTerminal.value = NativeTerminalState()
         lastSentPtyResize = null
         clearIncomingBuffer()
@@ -1056,6 +1063,13 @@ class SessionViewModel @Inject constructor(
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
+            launch {
+                val key = tool.trim().lowercase().let { if (it == "agy") "antigravity" else it }
+                repo.observeToolQuotas(bridgeId).map { it[key] }.distinctUntilChanged().collect { q ->
+                    latestToolQuota = q?.toUi()
+                    _sessionConfig.update { it?.withLatestQuota(latestToolQuota) }
+                }
+            }
             val resolvedConvId = convId.ifBlank {
                 repo.getCachedSession(bridgeId, sid)?.convId.orEmpty()
             }
@@ -1184,6 +1198,8 @@ class SessionViewModel @Inject constructor(
                         }
                     }
                     .distinctUntilChanged()
+                    .flowOn(Dispatchers.Default)
+                    .conflate() // Room emits complete snapshots. Live events are persisted separately.
                     .collect { msgs ->
                         // A throw inside this collector used to kill the Room subscription for the
                         // rest of the screen's life: rows kept arriving in the database while the
@@ -1231,6 +1247,10 @@ class SessionViewModel @Inject constructor(
                 launch {
                     var lastProbeMs = 0L
                     while (true) {
+                        if (!_streamingDraft.value.active && _sessionConfig.value?.isRunning != true) {
+                            combine(isStreamingActive, _sessionConfig) { active, cfg -> active || cfg?.isRunning == true }
+                                .first { it }
+                        }
                         delay(RUNNING_WATCHDOG_TICK_MS)
                         val running = _streamingDraft.value.active || _sessionConfig.value?.isRunning == true
                         if (!running || _sessionConfigRefreshing.value) continue
@@ -1301,6 +1321,7 @@ class SessionViewModel @Inject constructor(
                             }
                             val bytes = po.data_.toByteArray()
                             if (bytes.isNotEmpty() || po.reset) {
+                                if (po.reset) _ptyOutputEvents.resetReplayCache()
                                 _ptyOutputEvents.emit(
                                     PtyOutputChunk(
                                         data = bytes,
@@ -1398,6 +1419,7 @@ class SessionViewModel @Inject constructor(
                         }
                         se.config_updated != null -> {
                             val cfg = se.config_updated!!.toUi()
+                            se.config_updated!!.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
                             val nowMs = System.currentTimeMillis()
                             if (cfg.isRunning) {
                                 if (_compactingInFlight.value) {
@@ -1660,13 +1682,14 @@ class SessionViewModel @Inject constructor(
                 }
                 if (structuredHistory && resolvedConvId.isNotBlank()) checkHistory(resolvedConvId)
             } else if (structuredHistory && resolvedConvId.isNotBlank()) {
-                val hasCached = repo.hasCachedMessages(bridgeId, resolvedConvId)
+                val terminal = _viewMode.value == SessionViewMode.TERMINAL
+                val hasCached = !terminal && repo.hasCachedMessages(bridgeId, resolvedConvId)
                 fun subscribe() {
                     coordinator.setContentDemand(
                         bridgeId, sid, desiredStreams(structuredHistory, _livePtyStreamEnabled.value), resolvedConvId,
                     )
                 }
-                val subscribeNow = hasCached || connectionState.value != ConnectionState.CONNECTED
+                val subscribeNow = terminal || hasCached || connectionState.value != ConnectionState.CONNECTED
                 if (subscribeNow) subscribe()
                 checkHistory(resolvedConvId) { if (!subscribeNow) subscribe() }
                 launch { refreshCommands() }
@@ -1796,8 +1819,8 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun addAttachment(att: PendingAttachment) {
-        _pendingAttachments.value = _pendingAttachments.value + att
+    fun addAttachments(files: List<PendingAttachment>) {
+        _pendingAttachments.update { pending -> (pending + files).distinctBy { it.uri } }
     }
 
     fun removeAttachment(id: String) {
@@ -3057,13 +3080,11 @@ class SessionViewModel @Inject constructor(
      * Re-asks the bridge for provider quota snapshots. Quota warmup there is asynchronous, so the
      * first answer after entering a session can still be empty; the caller retries a few times.
      */
-    fun refreshToolQuotas() {
+    suspend fun refreshToolQuotas() {
         val bid = bridgeId
         if (bid.isBlank()) return
-        viewModelScope.launch {
-            runCatching { repo.refreshToolQuotas(bid) }
-                .onFailure { ChatTrace.w("vm.quota", "refreshToolQuotas failed: ${it.message}") }
-        }
+        runCatchingNonCancel { repo.refreshToolQuotas(bid) }
+            .onFailure { ChatTrace.w("vm.quota", "refreshToolQuotas failed: ${it.message}") }
     }
 
     // A warm entry only requests rows after the cached cursor. The repository also repairs
@@ -3204,11 +3225,11 @@ class SessionViewModel @Inject constructor(
                     _mediaDownloadSpeed.update { it + (media.mediaId to speedNow) }
                     val pct = if (total > 0L) ((done * 100) / total).toInt() else -1
                     val lastNotifiedBytes = mediaNotifyBytes[media.mediaId] ?: 0L
-                    if (mediaNotifyPercents[media.mediaId] != pct || done - lastNotifiedBytes >= 1_048_576L) {
+                    if (onReady != null && (mediaNotifyPercents[media.mediaId] != pct || done - lastNotifiedBytes >= 1_048_576L)) {
                         mediaNotifyPercents[media.mediaId] = pct
                         mediaNotifyBytes[media.mediaId] = done
                         dev.ddgrcf.sidekick.ui.notifyTransferProgress(
-                            appContext, "media:${media.mediaId}", media.name, done, total, speedNow,
+                            appContext, "media:${media.mediaId}", media.name, done, total, speedNow, bridgeId, sid,
                         )
                     }
                 }

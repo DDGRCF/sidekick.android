@@ -83,7 +83,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -242,15 +242,15 @@ class SessionRepository @Inject constructor(
     fun observeToolQuotas(bridgeId: String): Flow<Map<String, QuotaInfo>> =
         _toolQuotasByBridge.map { it[bridgeId].orEmpty() }
 
-    private fun mergeToolQuotas(bridgeId: String, incoming: Map<String, QuotaInfo>) {
+    internal fun mergeToolQuotas(bridgeId: String, incoming: Map<String, QuotaInfo>) {
         if (incoming.isEmpty()) return
-        _toolQuotasByBridge.value = _toolQuotasByBridge.value.toMutableMap().apply {
-            val cur = this[bridgeId].orEmpty().toMutableMap()
+        _toolQuotasByBridge.update { previous ->
+            val cur = previous[bridgeId].orEmpty().toMutableMap()
             incoming.forEach { (k, v) ->
                 val norm = k.trim().lowercase().let { if (it == "agy") "antigravity" else it }
-                if (norm.isNotEmpty()) cur[norm] = v
+                if (norm.isNotEmpty() && v.updated_unix_ms >= (cur[norm]?.updated_unix_ms ?: 0L)) cur[norm] = v
             }
-            this[bridgeId] = cur
+            previous + (bridgeId to cur)
         }
     }
 
@@ -302,7 +302,7 @@ class SessionRepository @Inject constructor(
      */
     suspend fun refreshToolQuotas(bridgeId: String) {
         val resp = socketManager.request(bridgeId) { id ->
-            Frame(id = id, list_sessions = ListSessionsRequest())
+            Frame(id = id, list_sessions = ListSessionsRequest(quotas_only = true))
         }
         resp.sessions?.tool_quotas?.let { mergeToolQuotas(bridgeId, it) }
     }
@@ -521,7 +521,9 @@ class SessionRepository @Inject constructor(
                     "seqs=${msgs.map { it.seq }}",
             )
         }
-        db.messageDao().upsertAll(msgs.map { it.toEntity(bridgeId, convId, sid) })
+        val rows = msgs.map { it.toEntity(bridgeId, convId, sid) }
+        if (rows.size > 1 && owners.isNotEmpty()) db.messageDao().saveChanged(bridgeId, convId, rows)
+        else db.messageDao().upsertAll(rows)
         ChatTrace.i(
             "repo.incoming",
             "bridge=${bridgeId.take(8)} sid=$sid conv=$convId n=${msgs.size} " +

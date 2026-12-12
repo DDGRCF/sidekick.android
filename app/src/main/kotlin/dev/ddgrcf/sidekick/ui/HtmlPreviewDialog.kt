@@ -239,6 +239,10 @@ internal fun HtmlPreviewDialog(
                     }
                 }
             }
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxSize().navigationBarsPadding(),
+                contentAlignment = Alignment.BottomCenter,
+            ) { DownloadReceipt() }
         }
     }
 }

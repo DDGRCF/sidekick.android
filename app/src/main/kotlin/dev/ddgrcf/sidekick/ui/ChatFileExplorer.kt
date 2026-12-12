@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,8 +69,10 @@ import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.MediaKind
 import dev.ddgrcf.sidekick.vm.PendingAttachment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -205,50 +209,81 @@ fun buildSafInitialUri(source: ChatFileSource): Uri {
     return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", rel)
 }
 
-private fun scanSafTree(
+private val childColumns = arrayOf(
+    Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+    Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
+)
+
+private data class GrantedFolder(val id: String, val name: String, val depth: Int)
+
+// Read names, types, sizes and timestamps together. DocumentFile getters each issue
+// a separate provider query, including for files we will eventually filter out.
+internal suspend fun scanSafTree(
     context: Context,
-    root: androidx.documentfile.provider.DocumentFile,
-    depth: Int,
+    tree: Uri,
     maxBytes: Long,
     out: LinkedHashMap<String, DiscoveredChatFile>,
+    onDirectory: suspend () -> Unit,
 ) {
-    if (depth > 3) return
-    val children = runCatching { root.listFiles() }.getOrNull() ?: return
-    for (child in children) {
-        val name = child.name ?: continue
-        if (name.startsWith(".")) continue
-        if (child.isDirectory) {
-            scanSafTree(context, child, depth + 1, maxBytes, out)
+    val rootId = DocumentsContract.getTreeDocumentId(tree)
+    val queue = ArrayDeque<GrantedFolder>()
+    queue.add(GrantedFolder(rootId, rootId.substringAfterLast('/').substringAfterLast(':'), 0))
+    val visited = mutableSetOf<String>()
+    val job = currentCoroutineContext()
+    while (queue.isNotEmpty()) {
+        job.ensureActive()
+        val folder = queue.removeFirst()
+        if (!visited.add(folder.id)) continue
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id)
+        try {
+            context.contentResolver.query(children, childColumns, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+                val typeCol = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndexOrThrow(Document.COLUMN_SIZE)
+                val timeCol = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
+                while (cursor.moveToNext()) {
+                    job.ensureActive()
+                    val name = cursor.getString(nameCol) ?: continue
+                    if (name.isBlank() || name.startsWith(".")) continue
+                    val id = cursor.getString(idCol) ?: continue
+                    val type = cursor.getString(typeCol).orEmpty()
+                    if (type == Document.MIME_TYPE_DIR) {
+                        if (folder.depth < 3) queue.add(GrantedFolder(id, name, folder.depth + 1))
+                        continue
+                    }
+                    val size = cursor.getLong(sizeCol)
+                    if (size !in 1..maxBytes) continue
+                    val key = "${name.lowercase(Locale.ROOT)}::$size"
+                    if (key in out) continue
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
+                    val mime = type.ifBlank { inferMimeTypeFromName(name) }
+                    val src = classifyChatFileSource("/$id/$name")
+                    out[key] = DiscoveredChatFile(
+                        id = uri, name = name, uri = uri, sizeBytes = size,
+                        lastModifiedMs = if (timeCol >= 0) cursor.getLong(timeCol) else 0L,
+                        mimeType = mime, kind = inferMediaKind(mime, name), source = src,
+                        dirHint = folder.name.ifBlank { src.label },
+                    )
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            // One missing or revoked child directory need not hide the other grants.
             continue
         }
-        if (!child.isFile) continue
-        val size = child.length()
-        if (size <= 0L || size > maxBytes) continue
-        val uriStr = child.uri.toString()
-        if (out.values.any { it.uri == uriStr }) continue
-        val mime = child.type?.takeIf { it.isNotBlank() } ?: inferMimeTypeFromName(name)
-        val dedupKey = "${name.lowercase(Locale.ROOT)}::$size"
-        if (dedupKey in out) continue
-        val src = classifyChatFileSource(uriStr + "/" + name)
-        out[dedupKey] = DiscoveredChatFile(
-            id = uriStr,
-            name = name,
-            uri = uriStr,
-            sizeBytes = size,
-            lastModifiedMs = child.lastModified(),
-            mimeType = mime,
-            kind = inferMediaKind(mime, name),
-            source = src,
-            dirHint = root.name ?: src.label,
-        )
+        onDirectory()
     }
 }
 
 suspend fun scanChatAppFiles(
     context: Context,
     maxBytes: Long = 16L * 1024 * 1024,
+    onFirstPage: suspend (ChatFileScanResult) -> Unit = {},
 ): ChatFileScanResult = withContext(Dispatchers.IO) {
     val results = LinkedHashMap<String, DiscoveredChatFile>()
+    val job = currentCoroutineContext()
 
     // 1. MediaStore: files the IM apps exported into shared storage (Download/WeiXin,
     //    Pictures/QQ, ...). Needs no permissions on the Downloads collection and is
@@ -281,7 +316,8 @@ suspend fun scanChatAppFiles(
             val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
             val relIdx = cursor.getColumnIndex(relCol)
             var count = 0
-            while (cursor.moveToNext() && count < 250) {
+            while (count < 250 && cursor.moveToNext()) {
+                job.ensureActive()
                 count++
                 val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
                 if (name.isBlank() || name.startsWith(".")) continue
@@ -311,21 +347,21 @@ suspend fun scanChatAppFiles(
         }
     }
 
-    // 2. SAF tree grants: directories the user explicitly granted (one directory at
-    //    a time, persisted). This replaces the old MANAGE_EXTERNAL_STORAGE scanning.
-    for (treeStr in SafTreeGrants.list(context)) {
-        runCatching {
-            val tree = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, Uri.parse(treeStr))
-            if (tree != null && tree.canRead()) {
-                scanSafTree(context, tree, 0, maxBytes, results)
-            }
-        }
+    job.ensureActive()
+    fun page() = ChatFileScanResult(results.values.sortedByDescending { it.lastModifiedMs }.take(200))
+    var published = false
+    suspend fun publishOnce() {
+        if (published || results.isEmpty()) return
+        published = true
+        onFirstPage(page())
     }
-
-    val sorted = results.values
-        .sortedByDescending { it.lastModifiedMs }
-        .take(200)
-    ChatFileScanResult(files = sorted)
+    val grants = SafTreeGrants.list(context)
+    if (grants.isNotEmpty()) publishOnce()
+    for (treeStr in grants) {
+        val tree = Uri.parse(treeStr)
+        if (DocumentsContract.isTreeUri(tree)) scanSafTree(context, tree, maxBytes, results, ::publishOnce)
+    }
+    page()
 }
 
 fun DiscoveredChatFile.toPendingAttachment(): PendingAttachment = PendingAttachment(
@@ -341,12 +377,13 @@ fun DiscoveredChatFile.toPendingAttachment(): PendingAttachment = PendingAttachm
 @Composable
 fun ChatAppFileExplorerSheet(
     onDismiss: () -> Unit,
-    onSelectFile: (PendingAttachment) -> Unit,
+    onSelectFiles: (List<PendingAttachment>) -> Unit,
     onOpenSystemPicker: () -> Unit,
     initialFilesForTest: ChatFileScanResult? = null,
 ) {
     val context = LocalContext.current
     val extras = SidekickThemeExtras.colors
+    var selected by remember { mutableStateOf(emptyMap<String, DiscoveredChatFile>()) }
     var selectedSource by rememberSaveable { mutableStateOf(ChatFileSource.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var refreshNonce by remember { mutableIntStateOf(0) }
@@ -357,12 +394,15 @@ fun ChatAppFileExplorerSheet(
 
     // Directory-scoped SAF grant picker, handled inside the sheet: the granted tree
     // is persisted and the scan refreshes, so the user never leaves the explorer.
+    val scope = rememberCoroutineScope()
     val treePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
         if (treeUri != null) {
-            SafTreeGrants.add(context, treeUri)
-            refreshNonce++
+            scope.launch {
+                withContext(Dispatchers.IO) { SafTreeGrants.add(context, treeUri) }
+                refreshNonce++
+            }
         }
     }
 
@@ -379,7 +419,11 @@ fun ChatAppFileExplorerSheet(
             return@LaunchedEffect
         }
         loading = true
-        scanResult = scanChatAppFiles(context)
+        scanResult = scanChatAppFiles(context) { first ->
+            withContext(Dispatchers.Main.immediate) {
+                if (scanResult.files.isEmpty()) scanResult = first
+            }
+        }
         loading = false
     }
 
@@ -417,7 +461,13 @@ fun ChatAppFileExplorerSheet(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { refreshNonce++ }) {
+                if (selected.isNotEmpty()) {
+                    Button(onClick = { onSelectFiles(selected.values.map { it.toPendingAttachment() }) }) {
+                        Text("添加 (${selected.size})")
+                    }
+                } else if (loading && scanResult.files.isNotEmpty()) {
+                    CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                } else IconButton(onClick = { refreshNonce++ }, enabled = !loading) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "刷新文件列表",
@@ -489,7 +539,7 @@ fun ChatAppFileExplorerSheet(
                 }
             }
 
-            if (loading) {
+            if (loading && filtered.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -531,6 +581,7 @@ fun ChatAppFileExplorerSheet(
                         }
                         OutlinedButton(
                             onClick = onOpenSystemPicker,
+                            enabled = selected.isEmpty(),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text("系统文件选择器")
@@ -553,7 +604,9 @@ fun ChatAppFileExplorerSheet(
                             MediaKind.FILE -> Icons.Rounded.Description
                         }
                         Surface(
-                            onClick = { onSelectFile(file.toPendingAttachment()) },
+                            onClick = {
+                                selected = if (file.uri in selected) selected - file.uri else selected + (file.uri to file)
+                            },
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -607,12 +660,13 @@ fun ChatAppFileExplorerSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                androidx.compose.material3.Checkbox(checked = file.uri in selected, onCheckedChange = null)
                             }
                         }
                         HairlineDivider(Modifier.padding(start = 34.dp))
                     }
                 }
-                Row(
+                if (selected.isEmpty()) Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {

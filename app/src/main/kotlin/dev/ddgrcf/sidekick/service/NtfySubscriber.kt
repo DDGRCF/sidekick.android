@@ -11,6 +11,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -46,8 +48,6 @@ class NtfySubscriber @Inject constructor(
     private val notifier: AgentEventNotifier,
     private val socketManager: RelaySocketManager,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     private val client = OkHttpClient.Builder()
         // The stream never ends on its own; ntfy emits a keepalive within ~45s.
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -84,6 +84,9 @@ class NtfySubscriber @Inject constructor(
                     ""
                 }
             }
+            .combine(socketManager.connectionState) { endpoint, state ->
+                if (state == ConnectionState.CONNECTED) "" else endpoint
+            }
             .distinctUntilChanged()
             .collectLatest { endpoint ->
                 activeCall?.cancel()
@@ -97,16 +100,8 @@ class NtfySubscriber @Inject constructor(
         var cursor = initialCursor
         var backoffMs = QUICK_RETRY_MS
         while (running && currentCoroutineContext().isActive) {
-            // Defer to the tunnel: relay stops pushing while a WSS is live.
-            if (socketManager.connectionState.value == ConnectionState.CONNECTED) {
-                delay(TUNNEL_PARK_MS)
-                continue
-            }
             val outcome = runStream(endpoint, cursor)
-            if (outcome.lastId.isNotBlank() && outcome.lastId != cursor) {
-                cursor = outcome.lastId
-                runCatching { secretStore.updatePushPrefs(pushNtfyLastId = cursor) }
-            }
+            cursor = outcome.lastId
             backoffMs = if (outcome.reachedServer) {
                 QUICK_RETRY_MS
             } else {
@@ -131,7 +126,7 @@ class NtfySubscriber @Inject constructor(
         var lastId = cursor
         var reachedServer = false
         var lastError: IOException? = null
-        callbackFlow<Unit> {
+        callbackFlow<String> {
             val call = client.newCall(request)
             activeCall = call
             call.enqueue(object : okhttp3.Callback {
@@ -161,7 +156,7 @@ class NtfySubscriber @Inject constructor(
                             while (!source.exhausted()) {
                                 val line = source.readUtf8Line() ?: break
                                 if (line.isBlank()) continue
-                                handleLine(line)?.let { lastId = it }
+                                if (trySendBlocking(line).isFailure) break
                             }
                         } catch (e: IOException) {
                             if (!call.isCanceled()) {
@@ -177,13 +172,22 @@ class NtfySubscriber @Inject constructor(
                 activeCall = null
                 runCatching { call.cancel() }
             }
-        }.collect { }
+        }.collect { line ->
+            val delivered = parseNtfyLine(line) ?: return@collect
+            if (delivered.id.isNotBlank() && delivered.id == lastId) return@collect
+            deliver(delivered)
+            if (delivered.id.isNotBlank()) {
+                lastId = delivered.id
+                // The tunnel may return before this HTTP stream ends.
+                if (secretStore.current().pushEndpoint.trim() == endpoint) {
+                    runCatching { secretStore.updatePushPrefs(pushNtfyLastId = lastId) }
+                }
+            }
+        }
         return StreamOutcome(lastId, reachedServer, lastError)
     }
 
-    /** Returns the message id when the line advanced the cursor, else null. */
-    private fun handleLine(line: String): String? {
-        val delivered = parseNtfyLine(line) ?: return null
+    private suspend fun deliver(delivered: NtfyMessage) {
         notifier.postOfflinePushWakeup(
             kind = delivered.payload.kind,
             bridgeId = delivered.payload.bridge_id,
@@ -191,7 +195,6 @@ class NtfySubscriber @Inject constructor(
             sid = delivered.payload.sid,
             tool = delivered.payload.tool,
         )
-        return delivered.id
     }
 
     private data class StreamOutcome(
@@ -204,7 +207,6 @@ class NtfySubscriber @Inject constructor(
         private const val TAG = "NtfySubscriber"
         private const val QUICK_RETRY_MS = 2_000L
         private const val BACKOFF_MAX_MS = 60_000L
-        private const val TUNNEL_PARK_MS = 30_000L
 
         private val lineJson = Json { ignoreUnknownKeys = true }
 

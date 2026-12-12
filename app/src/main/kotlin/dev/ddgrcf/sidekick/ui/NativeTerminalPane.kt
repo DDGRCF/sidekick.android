@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -217,7 +218,10 @@ internal fun NativeTerminalPane(
     var hasMeasuredPhoneSize by remember(sessionId) { mutableStateOf(false) }
     val suppressEmulatorResize = remember(sessionId) { AtomicBoolean(false) }
     var fontSizeSp by remember(sessionId, initialFontSize) { mutableFloatStateOf(initialFontSize) }
-    val terminalTypeface = remember(fontId) { TerminalFonts.typeface(context, fontId) }
+    val terminalTypeface by produceState(android.graphics.Typeface.MONOSPACE, fontId) {
+        value = if (fontId.isBlank()) android.graphics.Typeface.MONOSPACE else
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TerminalFonts.typeface(context, fontId) }
+    }
     var fontSizeApplyGen by remember(sessionId) { mutableIntStateOf(0) }
 
     val useDesktopFixedSize = terminalState.attachedLocally &&

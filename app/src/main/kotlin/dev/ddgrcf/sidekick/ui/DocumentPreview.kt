@@ -47,16 +47,33 @@ internal fun documentType(name: String, mime: String = ""): String? = when {
 internal fun offlineDocument(html: String): String {
     val policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'">"""
     val start = Regex("""^\s*<!doctype\s+html\s*>""", RegexOption.IGNORE_CASE).find(html)?.range?.last?.plus(1) ?: 0
-    return html.substring(0, start) + policy + html.substring(start)
+    // A transparent root lets Chromium propagate the body's gradient to the viewport.
+    // Keep it on the body layer in both capture and interactive WebViews. Author CSS wins.
+    val backdrop = if (html.contains("gradient(", ignoreCase = true)) {
+        "<style>:where(html){background-color:Canvas}:where(body){min-height:100vh}</style>"
+    } else ""
+    return html.substring(0, start) + policy + backdrop + html.substring(start)
 }
 
-// TODO(sidekick): fullscreen previews intermittently lose the page body background
-// (white canvas under pale text) while static thumbnails render correctly.
-// Ruled out by on-device experiment: load timing (post-attach load), forced repaint
-// on page finish, hardware vs software layer, page backdrop-filter CSS, and cache.
-// A solid body background color masks the bug (the color still paints); a
-// gradient-only body exposes it. Next suspects: hosting the WebView in a Dialog
-// window (try a fullscreen Activity) and loadDataWithBaseURL + overview viewport.
+// Some Android compositors drop the background image even when the computed CSS is
+// correct. Only back a single fully opaque gradient with its first opaque color.
+// Never flatten transparent gradients, photos or layered author backgrounds.
+internal const val GRADIENT_FALLBACK = """
+    (() => {
+        const body = document.body;
+        if (!body) return;
+        const style = getComputedStyle(body);
+        if (style.backgroundColor !== 'rgba(0, 0, 0, 0)') return;
+        const image = style.backgroundImage;
+        if (!/^(linear|radial|conic)-gradient[(]/.test(image)) return;
+        const colors = image.match(/rgb[(][0-9., ]+[)]/g);
+        if (!colors || colors.length < 2 || /[a-z(]/i.test(
+            image.slice(image.indexOf('(')+1).replace(/rgb[(][0-9., ]+[)]|deg|px/g, '')
+        )) return;
+        body.style.backgroundColor = colors[0];
+    })()
+"""
+
 @Suppress("SetJavaScriptEnabled")
 internal fun offlineWebView(context: Context, interactive: Boolean, dark: Boolean, ready: () -> Unit = {}): WebView =
     WebView(context).apply {
@@ -75,7 +92,10 @@ internal fun offlineWebView(context: Context, interactive: Boolean, dark: Boolea
         }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = true
-            override fun onPageFinished(view: WebView?, url: String?) { ready() }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (interactive) view?.evaluateJavascript(GRADIENT_FALLBACK, null)
+                ready()
+            }
         }
     }
 

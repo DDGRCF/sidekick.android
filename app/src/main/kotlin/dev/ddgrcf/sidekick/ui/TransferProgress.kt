@@ -15,6 +15,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +109,7 @@ internal fun TransferProgressRow(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
-                if (onRetry != null) {
+                if (onRetry != null && !isWorkspaceDenial(error)) {
                     TextButton(onClick = onRetry) { Text("重试") }
                 }
                 if (onDismiss != null) {
@@ -156,144 +160,40 @@ internal fun TransferProgressRow(
     }
 }
 
-/**
- * Slim transfer strip pinned above the composer so an in-flight download stays visible (and
- * cancellable) while the user reads the bottom of the chat, instead of only existing on the
- * turn that started it. Workspace downloads take precedence; extra attachment downloads
- * collapse into a count line.
- */
+internal const val OUTSIDE_WORKSPACE = "文件不在授权工作区内"
+
+internal fun isWorkspaceDenial(raw: String): Boolean =
+    raw.contains("path is outside configured workspaces", ignoreCase = true) ||
+        raw.contains("path escapes workspace", ignoreCase = true) || raw == OUTSIDE_WORKSPACE
+
+/** One failure at a time above the composer. Active progress stays on the source message. */
 @Composable
-internal fun TransferStatusBar(
-    fileDownloads: Map<String, FileDownloadUi>,
-    mediaProgress: Map<String, Pair<Long, Long>>,
-    mediaNames: Map<String, String>,
-    mediaSpeed: Map<String, Long> = emptyMap(),
-    mediaErrors: Map<String, String> = emptyMap(),
-    onCancelWorkspace: (String) -> Unit,
-    onCancelMedia: (String) -> Unit,
-    onRetryWorkspace: (String) -> Unit = {},
-    onRetryMedia: (String) -> Unit = {},
-    onDismissWorkspaceError: (String) -> Unit = {},
-    onDismissMediaError: (String) -> Unit = {},
-    modifier: Modifier = Modifier,
+internal fun WorkspaceDownloadFailure(
+    download: FileDownloadUi,
+    onRetry: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+    onRequestResend: (String) -> Unit,
 ) {
-    val workspaceFailed = fileDownloads.values.filter { !it.active && it.error != null }.sortedBy { it.relPath }
-    val workspaceActive = fileDownloads.values.filter { it.active }.sortedBy { it.relPath }
-    val mediaFailed = mediaErrors.entries.toList()
-    val mediaActive = mediaProgress.entries.toList()
-    val primaryWsFailed = workspaceFailed.firstOrNull()
-    val primaryMediaFailed = mediaFailed.firstOrNull()
-    val primaryWsActive = workspaceActive.firstOrNull()
-    val primaryMediaActive = mediaActive.firstOrNull()
-    if (primaryWsFailed == null && primaryMediaFailed == null && primaryWsActive == null && primaryMediaActive == null) {
-        return
-    }
-    val primaryKey = when {
-        primaryWsFailed != null -> "ws:" + primaryWsFailed.relPath
-        primaryMediaFailed != null -> "media:" + primaryMediaFailed.key
-        primaryWsActive != null -> "ws:" + primaryWsActive.relPath
-        primaryMediaActive != null -> "media:" + primaryMediaActive.key
-        else -> ""
-    }
-    val totalCount = workspaceFailed.size + workspaceActive.size + mediaFailed.size + mediaActive.size
-    var expanded by remember { mutableStateOf(false) }
-    Surface(
-        onClick = { expanded = !expanded },
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp,
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    val reason = humanizeTransferError(download.error ?: return)
+    val blocked = isWorkspaceDenial(reason)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            when {
-                primaryWsFailed != null -> TransferProgressRow(
-                    bytes = primaryWsFailed.bytes,
-                    total = primaryWsFailed.total,
-                    error = primaryWsFailed.error,
-                    onRetry = { onRetryWorkspace(primaryWsFailed.relPath) },
-                    onDismiss = { onDismissWorkspaceError(primaryWsFailed.relPath) },
-                    title = primaryWsFailed.name.ifBlank { null },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                primaryMediaFailed != null -> TransferProgressRow(
-                    bytes = 0L,
-                    total = 0L,
-                    error = primaryMediaFailed.value,
-                    onRetry = { onRetryMedia(primaryMediaFailed.key) },
-                    onDismiss = { onDismissMediaError(primaryMediaFailed.key) },
-                    title = mediaNames[primaryMediaFailed.key]?.ifBlank { null } ?: "附件",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                primaryWsActive != null -> TransferProgressRow(
-                    bytes = primaryWsActive.bytes,
-                    total = primaryWsActive.total,
-                    speedPerSec = primaryWsActive.bytesPerSec,
-                    onCancel = { onCancelWorkspace(primaryWsActive.relPath) },
-                    title = primaryWsActive.name.ifBlank { null },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                primaryMediaActive != null -> TransferProgressRow(
-                    bytes = primaryMediaActive.value.first,
-                    total = primaryMediaActive.value.second,
-                    speedPerSec = mediaSpeed[primaryMediaActive.key] ?: 0L,
-                    onCancel = { onCancelMedia(primaryMediaActive.key) },
-                    title = mediaNames[primaryMediaActive.key]?.ifBlank { null } ?: "附件",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            Column(Modifier.weight(1f)) {
+                Text(download.name, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            if (expanded) {
-                workspaceFailed.filter { "ws:${it.relPath}" != primaryKey }.forEach { dl ->
-                    TransferProgressRow(
-                        bytes = dl.bytes,
-                        total = dl.total,
-                        error = dl.error,
-                        onRetry = { onRetryWorkspace(dl.relPath) },
-                        onDismiss = { onDismissWorkspaceError(dl.relPath) },
-                        title = dl.name.ifBlank { null },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                mediaFailed.filter { "media:${it.key}" != primaryKey }.forEach { entry ->
-                    TransferProgressRow(
-                        bytes = 0L,
-                        total = 0L,
-                        error = entry.value,
-                        onRetry = { onRetryMedia(entry.key) },
-                        onDismiss = { onDismissMediaError(entry.key) },
-                        title = mediaNames[entry.key]?.ifBlank { null } ?: "附件",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                workspaceActive.filter { "ws:${it.relPath}" != primaryKey }.forEach { dl ->
-                    TransferProgressRow(
-                        bytes = dl.bytes,
-                        total = dl.total,
-                        speedPerSec = dl.bytesPerSec,
-                        onCancel = { onCancelWorkspace(dl.relPath) },
-                        title = dl.name.ifBlank { null },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                mediaActive.filter { "media:${it.key}" != primaryKey }.forEach { entry ->
-                    TransferProgressRow(
-                        bytes = entry.value.first,
-                        total = entry.value.second,
-                        speedPerSec = mediaSpeed[entry.key] ?: 0L,
-                        onCancel = { onCancelMedia(entry.key) },
-                        title = mediaNames[entry.key]?.ifBlank { null } ?: "附件",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else if (totalCount > 1) {
-                Text(
-                    text = "+${totalCount - 1} 个进行中/失败 · 点展开",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            TextButton(onClick = {
+                if (blocked) {
+                    onRequestResend("请把「${download.name}」放到当前工作区内，以附件卡片重新发送。")
+                    onDismiss(download.relPath)
+                } else onRetry(download.relPath)
+            }) { Text(if (blocked) "请重发" else "重试") }
+            IconButton(onClick = { onDismiss(download.relPath) }) {
+                Icon(Icons.Rounded.Close, "关闭下载提示", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -306,6 +206,7 @@ internal fun TransferStatusBar(
  */
 internal fun humanizeTransferError(raw: String): String {
     val msg = raw.trim()
+    if (isWorkspaceDenial(msg)) return OUTSIDE_WORKSPACE
     if (msg.isEmpty()) return "下载失败，请重试"
     if (msg.any { it.code in 0x4E00..0x9FFF }) return msg
     val lower = msg.lowercase()

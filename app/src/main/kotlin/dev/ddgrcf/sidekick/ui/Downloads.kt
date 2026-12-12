@@ -34,6 +34,7 @@ data class DownloadRequest(
 data class DownloadRecord(
     val request: DownloadRequest, val uri: String = "", val message: String = "",
     val cache: String = "",
+    val outsideWorkspace: Boolean = false,
 ) {
     val key get() = request.key
 }
@@ -54,6 +55,22 @@ class Downloads @Inject constructor(
     private val jobs = mutableMapOf<String, Job>()
     private val state = MutableStateFlow<List<DownloadRow>>(emptyList())
     val rows = state.asStateFlow()
+    private val receipt = MutableStateFlow<DownloadRow?>(null)
+    val latestSave = receipt.asStateFlow()
+    private var hideReceipt: Job? = null
+
+    private fun showReceipt(key: String) {
+        hideReceipt?.cancel()
+        receipt.value = state.value.find { it.key == key } ?: return
+        hideReceipt = scope.launch {
+            delay(4_000L)
+            receipt.value = null
+        }
+    }
+
+    fun dismissReceipt(row: DownloadRow) {
+        receipt.compareAndSet(row, null)
+    }
 
     private val writes = Channel<List<DownloadRow>>(Channel.CONFLATED)
     private var restored = false
@@ -72,8 +89,9 @@ class Downloads @Inject constructor(
                 }.getOrDefault(emptyList())
                 records.map { r ->
                     DownloadRow(r, FileDownloadUi(name = r.request.name, relPath = r.request.path,
+                        error = if (r.outsideWorkspace) OUTSIDE_WORKSPACE else null,
                         localPath = r.cache.takeIf { File(it).isFile }.orEmpty()),
-                        if (r.uri.isEmpty()) "已暂停" else r.message)
+                        if (r.outsideWorkspace) OUTSIDE_WORKSPACE else if (r.uri.isEmpty()) "已暂停" else r.message)
                 }
             }
             if (!cleared) state.update { current -> (current + history).distinctBy { it.key } }
@@ -84,6 +102,7 @@ class Downloads @Inject constructor(
 
     fun clearAccount() {
         cleared = true
+        receipt.value = null
         jobs.keys.toList().forEach { key ->
             jobs.remove(key)?.cancel()
             cancelTransferNotification(context, key)
@@ -131,11 +150,13 @@ class Downloads @Inject constructor(
     }
 
     fun clearCompleted(keys: Set<String>) {
+        receipt.value?.takeIf { it.key in keys }?.let(::dismissReceipt)
         state.update { rows -> rows.filterNot { it.key in keys && it.record.uri.isNotEmpty() && !it.progress.active } }
         persist()
     }
 
     fun remove(row: DownloadRow) {
+        dismissReceipt(row)
         jobs.remove(row.key)?.cancel()
         cancelTransferNotification(context, row.key)
         state.update { list -> list.filterNot { it.key == row.key } }
@@ -170,7 +191,7 @@ class Downloads @Inject constructor(
                                 previous = done
                                 last = now
                                 replace(key) { it.copy(status = "下载中", progress = initial.copy(bytes = done, total = total, bytesPerSec = rate)) }
-                                if (context.downloadOptions().getBoolean("notify", true)) notifyTransferProgress(context, key, req.name, done, total, rate)
+                                notifyTransferProgress(context, key, req.name, done, total, rate, req.bridge, req.session)
                             }
                         }
                     }
@@ -186,6 +207,7 @@ class Downloads @Inject constructor(
                                     else workspace(req, progress)
                                 }
                             } catch (e: Exception) {
+                                if (isWorkspaceDenial(e.message.orEmpty())) throw e
                                 if (e !is IOException && e !is dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException) throw e
                                 if (++retries > 3) throw e
                                 replace(key) { it.copy(status = "等待重试 $retries/3") }
@@ -227,13 +249,16 @@ class Downloads @Inject constructor(
                     replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path),
                         status = msg, progress = it.progress.copy(active = false, localPath = file.path)) }
                     persist()
-                    toastShort(context, msg)
+                    showReceipt(key)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
                 val error = humanizeTransferError(e.message ?: "下载失败")
-                replace(key) { it.copy(status = error, progress = it.progress.copy(active = false, error = error)) }
+                val blocked = isWorkspaceDenial(error)
+                replace(key) { it.copy(record = it.record.copy(outsideWorkspace = blocked),
+                    status = error, progress = it.progress.copy(active = false, error = error)) }
+                if (blocked) persist()
             } finally {
                 if (jobs[key] === owner) {
                     jobs.remove(key)

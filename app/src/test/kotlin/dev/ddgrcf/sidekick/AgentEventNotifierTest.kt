@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.SidekickApp
+import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
@@ -13,6 +16,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentEventNotifierTest {
+    @Test
+    fun confirmedTurnSurvivesDraftEndAndMetadataButOnlyCompletesOnce() {
+        val registry = LiveSessionActivityRegistry()
+        val key = "b:s"
+        registry.onConfigUpdated(key, true)
+        registry.onDraft(key, true, "执行中")
+        registry.onDraft(key, false, "")
+        assertFalse(registry.onSessionUpdated(key, Session(id = "s", title = "标题")))
+        assertTrue(registry.onConfigUpdated(key, false))
+        assertFalse(registry.onSessionUpdated(key, Session(id = "s", activity = SessionActivity.SESSION_ACTIVITY_IDLE)))
+    }
+
+    @Test
+    fun offlinePreferencesAndWorkLockFollowState() {
+        val prefs = SecretPrefs(notifyTurnSilent = true, notifyApprovals = false)
+        assertEquals(SidekickApp.CHANNEL_AGENT_TURN_SILENT, prefs.offlineChannel("turn_completed"))
+        assertEquals(SidekickApp.CHANNEL_AGENT_ERROR, prefs.offlineChannel("error"))
+        assertNull(prefs.offlineChannel("question"))
+        assertNull(prefs.offlineChannel("approval"))
+        assertNull(prefs.copy(notifyErrors = false).offlineChannel("error"))
+        assertNull(prefs.copy(notifyTurnCompleted = false).offlineChannel("turn_completed"))
+        assertFalse(needsWorkLock(ConnectionState.CONNECTED, 0))
+        assertFalse(needsWorkLock(ConnectionState.OFFLINE, 2))
+        assertTrue(needsWorkLock(ConnectionState.CONNECTED, 1))
+    }
+
+    @Test
+    fun foregroundCountsAndStaleApprovalsStayScopedToBridge() {
+        val registry = LiveSessionActivityRegistry()
+        registry.onConfigUpdated("b2:s", true)
+        registry.onConfigUpdated("b1:s", true)
+        registry.onRuntimeRequest("b1:s", RuntimeRequest(request_id = "r", kind = RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL))
+        registry.registerApprovalNotif("b1:s", "r", 42, "edit")
+        assertEquals("1 待审批 · 1 运行中", registry.liveWorkSummary().countLabel())
+        assertEquals(listOf(42), registry.seedFromSessions("b1", emptyList())["b1:s"])
+        assertEquals("b2:s", registry.liveWorkSummary().primarySession?.key)
+    }
+
     @Test
     fun sessionUpdatedIdleClearsStuckRunningState() {
         val registry = LiveSessionActivityRegistry()

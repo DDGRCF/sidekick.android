@@ -11,10 +11,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import dev.ddgrcf.sidekick.MainActivity
+import dev.ddgrcf.sidekick.R
 
 private const val TRANSFER_CHANNEL_ID = "transfers"
 
 private val transferNotifIds = mutableMapOf<String, Int>()
+private val lastPosted = mutableMapOf<String, Long>()
 private val nextTransferNotifId = java.util.concurrent.atomic.AtomicInteger(10_000)
 
 /** Stable per-transfer notification id (hash collisions would merge distinct transfers). */
@@ -36,12 +38,21 @@ internal fun notifyTransferProgress(
     bytes: Long,
     total: Long,
     speedPerSec: Long = 0L,
+    bridge: String,
+    session: String,
 ) {
     if (Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED
     ) {
         return
+    }
+    if (!context.downloadOptions().getBoolean("notify", true)) return
+    val now = android.os.SystemClock.elapsedRealtime()
+    synchronized(transferNotifIds) {
+        val last = lastPosted[transferId]
+        if (last != null && now - last < 1000L) return
+        lastPosted[transferId] = now
     }
     val nm = context.getSystemService(NotificationManager::class.java) ?: return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -56,12 +67,20 @@ internal fun notifyTransferProgress(
     val openApp = PendingIntent.getActivity(
         context,
         transferNotifId(transferId),
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (bridge.isNotBlank() && session.isNotBlank()) {
+                putExtra(MainActivity.EXTRA_NAV_BRIDGE_ID, bridge)
+                putExtra(MainActivity.EXTRA_NAV_SESSION_ID, session)
+            }
+        },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val builder = Notification.Builder(context, TRANSFER_CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.stat_sys_download)
-        .setContentTitle(title.ifBlank { "文件下载" })
+        .setSmallIcon(R.drawable.ic_stat_sidekick)
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setSubText("正在下载")
+        .setContentTitle(title.ifBlank { "附件" })
         .setContentText(transferProgressLabel(bytes, total, speedPerSec))
         .setOngoing(true)
         .setOnlyAlertOnce(true)
@@ -76,8 +95,11 @@ internal fun notifyTransferProgress(
 }
 
 internal fun cancelTransferNotification(context: Context, transferId: String) {
-    val id = synchronized(transferNotifIds) { transferNotifIds.remove(transferId) }
+    val id = synchronized(transferNotifIds) {
+        lastPosted.remove(transferId)
+        transferNotifIds.remove(transferId)
+    } ?: return
     runCatching {
-        context.getSystemService(NotificationManager::class.java)?.cancel(id ?: transferId.hashCode())
+        context.getSystemService(NotificationManager::class.java)?.cancel(id)
     }
 }

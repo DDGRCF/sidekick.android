@@ -423,7 +423,7 @@ class TranscriptCompactorTest {
         )
         val md = TranscriptCompactor.renderBriefingRows(rows)
         assertTrue(md.indexOf("需优先处理") < md.indexOf("进行中"))
-        assertTrue(md.indexOf("进行中") < md.indexOf("近期已完成"))
+        assertTrue(md.indexOf("进行中") < md.indexOf("空闲会话"))
         rows.forEach { assertTrue(md.contains(it.title)) }
         assertTrue(md.contains("等确认删除"))
         // 空行：只写标题，不留冒号尾巴
@@ -438,6 +438,16 @@ class TranscriptCompactorTest {
         assertTrue(TranscriptCompactor.needsBriefingRewrite(entry, previous))
         assertFalse(TranscriptCompactor.needsBriefingRewrite(entry.copy(lastSeq = 20L), previous))
         assertTrue(TranscriptCompactor.needsBriefingRewrite(entry.copy(lastSeq = 20L, stateLabel = "空闲"), previous))
+    }
+
+    @Test
+    fun briefingCannotReuseReboundConversationOrRewoundCursor() {
+        val old = BriefingRow("sid", "旧标题", "工作中", "旧内容", 20L, 10L, "old")
+        val fresh = BriefingSessionDigest("b", "sid", "pi", "新标题", "工作中", "/", "", "", 20L, "new")
+        assertEquals(listOf(old), TranscriptCompactor.decodeBriefingRows(TranscriptCompactor.encodeBriefingRows(listOf(old))))
+        assertTrue(TranscriptCompactor.needsBriefingRewrite(fresh, old))
+        assertTrue(TranscriptCompactor.needsBriefingRewrite(fresh.copy(conversation = "old", lastSeq = 2L), old))
+        assertTrue(TranscriptCompactor.mergeBriefingRows(listOf(fresh), listOf(old), emptyMap()).isEmpty())
     }
 
     @Test

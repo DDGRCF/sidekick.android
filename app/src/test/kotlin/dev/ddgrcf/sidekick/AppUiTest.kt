@@ -37,6 +37,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -448,6 +449,35 @@ class AppUiTest {
         composeRule.onNodeWithText("表格三").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("___", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("|", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun outsideWorkspaceShowsOneActionableErrorAndDraftOnly() {
+        val path = "/tmp/pelican-bike.html"
+        var dismissed = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "workspace", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, null)),
+                    decodeParts = { listOf(UiPart.Text("[网页](file://$path)")) },
+                    screenLines = emptyList(), screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> error("must not automatically send") }, onSendKey = {}, onFocusChanged = {},
+                    fileDownloads = mapOf(path to dev.ddgrcf.sidekick.vm.FileDownloadUi(
+                        relPath = path, name = "pelican-bike.html", error = "path is outside configured workspaces",
+                    )),
+                    onDismissFileDownloadError = { dismissed = it },
+                )
+            }
+        }
+        composeRule.onAllNodesWithText("文件不在授权工作区内").assertCountEquals(1)
+        composeRule.onNodeWithText("path is outside", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextInput("原文")
+        composeRule.onNodeWithText("请重发").performClick()
+        composeRule.onNode(hasSetTextAction()).assertTextContains("原文\n请把「pelican-bike.html」放到当前工作区内，以附件卡片重新发送。")
+        assertEquals(path, dismissed)
     }
 
     @Test
@@ -1786,6 +1816,45 @@ class AppUiTest {
     }
 
     @Test
+    fun attachmentMenuLaunchesEachPickerOnceAndRecoversAfterCancel() {
+        val launched = mutableListOf<android.content.Intent>()
+        val owner = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                    input: I, options: androidx.core.app.ActivityOptionsCompat?,
+                ) {
+                    launched.add(contract.createIntent(org.robolectric.RuntimeEnvironment.getApplication(), input))
+                    dispatchResult(requestCode, android.app.Activity.RESULT_CANCELED, null)
+                }
+            }
+        }
+        composeRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides owner,
+            ) {
+                SidekickTheme(darkTheme = false) {
+                    SessionContent(
+                        title = "附件", tool = "codex", sessionId = "picker-launch",
+                        structuredHistory = true, live = true, connectionState = ConnectionState.CONNECTED,
+                        messages = emptyList(), decodeParts = { emptyList() }, screenLines = emptyList(),
+                        screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
+                        onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("保留草稿")
+        for (label in listOf("图片", "视频", "音频", "本地文件")) {
+            composeRule.onNodeWithContentDescription("添加附件").performClick()
+            composeRule.onNodeWithText(label).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("保留草稿").assertIsDisplayed()
+        }
+        assertEquals(listOf("image/*", "video/*", "audio/*", "*/*"), launched.map { it.type })
+    }
+
+    @Test
     fun sessionComposerClearsFocusAfterSendingMessage() {
         var sentPayload = ""
         val focusChanges = mutableListOf<Boolean>()
@@ -2724,7 +2793,7 @@ class AppUiTest {
         assertEquals(dev.ddgrcf.sidekick.ui.ChatFileSource.FEISHU, dev.ddgrcf.sidekick.ui.classifyChatFileSource("/storage/emulated/0/Download/Lark/design.md"))
         assertEquals(MediaKind.FILE, dev.ddgrcf.sidekick.ui.inferMediaKind("application/pdf", "需求.pdf"))
 
-        var picked: PendingAttachment? = null
+        var picked = emptyList<PendingAttachment>()
         val scanResult = dev.ddgrcf.sidekick.ui.ChatFileScanResult(
             files = listOf(
                 dev.ddgrcf.sidekick.ui.DiscoveredChatFile(
@@ -2755,21 +2824,24 @@ class AppUiTest {
             SidekickTheme(darkTheme = false) {
                 dev.ddgrcf.sidekick.ui.ChatAppFileExplorerSheet(
                     onDismiss = {},
-                    onSelectFile = { picked = it },
+                    onSelectFiles = { picked = it },
                     onOpenSystemPicker = {},
                     initialFilesForTest = scanResult,
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("微信方案.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("微信方案.pdf").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("飞书周报.md").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_file_source_feishu").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("微信方案.pdf").assertDoesNotExist()
         composeRule.onNodeWithText("飞书周报.md").assertIsDisplayed().performClick()
-        assertEquals("飞书周报.md", picked?.name)
-        assertEquals(MediaKind.FILE, picked?.kind)
+        assertEquals(0, picked.size)
+        composeRule.onNodeWithText("添加 (2)").performClick()
+        assertEquals(setOf("飞书周报.md", "微信方案.pdf"), picked.map { it.name }.toSet())
+        assertEquals(2, picked.size)
+        assertEquals(MediaKind.FILE, picked.first().kind)
     }
 
     @Test
@@ -4505,6 +4577,74 @@ class AppUiTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals(2, interruptClicks)
+    }
+
+    @Test
+    fun chatRestoresByTurnAcrossPrependNewMessagesAndReentry() {
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        val bridge = androidx.compose.runtime.mutableStateOf("reading-bridge")
+        val range = androidx.compose.runtime.mutableStateOf(10..45)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                if (open.value) {
+                    val rows = range.value.map { n ->
+                        MessageEntity(bridge.value, "reading-chat", n.toLong(), "ROLE_USER",
+                            "第 ${n} 条记录", n.toLong(), null)
+                    }
+                    SessionContent(
+                        title = "阅读位置", tool = "codex", structuredHistory = true,
+                        connectionState = ConnectionState.CONNECTED, messages = rows,
+                        decodeParts = { listOf(UiPart.Text(it)) }, screenLines = emptyList(),
+                        screenRevision = 1L, toast = null, onClearToast = {}, onBack = {},
+                        onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                    )
+                }
+            }
+        }
+        fun reopen() {
+            open.value = false
+            composeRule.waitForIdle()
+            open.value = true
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("第 45 条记录").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(5)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_list").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.ScrollBy,
+        ) { it(0f, 16f) }
+        composeRule.waitForIdle()
+        fun anchorY() = composeRule.onNodeWithText("第 15 条记录").assertIsDisplayed()
+            .fetchSemanticsNode().positionInRoot.y
+        val top = anchorY()
+        open.value = false
+        composeRule.waitForIdle()
+        range.value = 1..47
+        open.value = true
+        composeRule.waitForIdle()
+        assertEquals(top, anchorY(), 1f)
+        range.value = 1..48
+        composeRule.waitForIdle()
+        assertEquals(top, anchorY(), 1f)
+        bridge.value = "other-bridge"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("第 48 条记录").assertIsDisplayed()
+        bridge.value = "reading-bridge"
+        composeRule.waitForIdle()
+        assertEquals(top, anchorY(), 1f)
+        composeRule.onNodeWithTag("scroll_to_bottom_button").performClick()
+        composeRule.mainClock.advanceTimeBy(1500L)
+        composeRule.waitForIdle()
+        reopen()
+        composeRule.onNodeWithText("第 48 条记录").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(3)
+        composeRule.waitForIdle()
+        open.value = false
+        composeRule.waitForIdle()
+        range.value = 20..50
+        open.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("第 50 条记录").assertIsDisplayed()
     }
 
     @Test

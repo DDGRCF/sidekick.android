@@ -29,6 +29,20 @@ class DatabaseTest {
     }
 
     @Test
+    fun historyRefreshAppliesOnlyCurrentBridgeSnapshot() = runTest {
+        val dao = db.historyDao()
+        val one = HistoryEntity("b", "1", "pi", "/", "first", null, 1L, null)
+        val other = one.copy(bridgeId = "other")
+        dao.upsertAll(listOf(one, other, one.copy(convId = "2")))
+        val changed = one.copy(title = "updated")
+        dao.replaceByBridge("b", listOf(changed))
+        assertEquals(listOf(changed), dao.listByBridge("b"))
+        dao.replaceByBridge("b", emptyList())
+        assertEquals(emptyList<HistoryEntity>(), dao.listByBridge("b"))
+        assertEquals(listOf(other), dao.listByBridge("other"))
+    }
+
+    @Test
     fun messagesResetClearsConversationAtomically() = runTest {
         val dao = db.messageDao()
         dao.upsertAll(
@@ -59,6 +73,13 @@ class DatabaseTest {
         )
         assertEquals(2, dao.observeMessagesBySid("b1", "s1").first().size)
 
+        val tail = dao.latestMessagesBySid("b1", "s1", 1)
+        assertEquals(listOf(2L), tail.map { it.seq })
+        assertEquals(0, dao.saveChanged("b1", "_pending_s1", tail))
+        val revised = tail.single().copy(partsJson = "updated")
+        assertEquals(1, dao.saveChanged("b1", "_pending_s1", tail + revised))
+        assertEquals(revised, dao.latestMessagesBySid("b1", "s1", 1).single())
+
         // Once the real id arrives the cached rows move with it, so nothing is fetched twice.
         dao.rebindConversation("b1", "s1", "_pending_s1", "conv-real")
         assertEquals(2, dao.observeMessages("b1", "conv-real").first().size)
@@ -85,6 +106,8 @@ class DatabaseTest {
 
         // Removing stale sessions and adding a new one swaps atomically.
         val s2 = SessionEntity("b1", "s2", "claude", "/repo", "T2", "c2", true, 200L, 20L)
+        sessDao.replaceByBridge("b1", listOf(s1.copy(updatedMs = 999L), s2))
+        assertEquals(10L, sessDao.getOne("b1", "s1")?.updatedMs)
         sessDao.replaceByBridge("b1", listOf(s2))
         val afterSess = sessDao.listByBridge("b1")
         assertEquals(listOf("s2"), afterSess.map { it.sid })

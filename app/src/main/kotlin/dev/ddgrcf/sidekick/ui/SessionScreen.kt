@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
@@ -136,17 +137,6 @@ internal const val SILENCE_WARN_MS = 75_000L
 internal const val STALL_NOTICE_MS = 75_000L
 
 internal val COMPOSER_AT_MENTION_REGEX = Regex("(?:^|\\s)@([^\\s]*)$")
-
-internal data class ChatListScrollSnap(
-    val idx: Int,
-    val off: Int,
-    val scrolling: Boolean,
-    val lastIdx: Int,
-    val lastSize: Int,
-    val itemCount: Int,
-    val gap: Int,
-    val atBottom: Boolean,
-)
 
 internal object SessionDraftCache {
     private const val MAX_ENTRIES = 40
@@ -235,7 +225,6 @@ fun SessionScreen(
     val loadingMediaIds by vm.loadingMediaIds.collectAsStateWithLifecycle()
     val mediaDownloadProgress by vm.mediaDownloadProgress.collectAsStateWithLifecycle()
     val mediaDownloadSpeed by vm.mediaDownloadSpeed.collectAsStateWithLifecycle()
-    val mediaDownloadNames by vm.mediaDownloadNames.collectAsStateWithLifecycle()
     val mediaDownloadErrors by vm.mediaDownloadError.collectAsStateWithLifecycle()
     val fileSuggestions by vm.fileSuggestions.collectAsStateWithLifecycle()
     val slashCommands by vm.slashCommands.collectAsStateWithLifecycle()
@@ -273,15 +262,18 @@ fun SessionScreen(
         }.asReversed().associate { it.request.path to it.progress } }
     }
     val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
-    // Provider quota warmup is asynchronous on the bridge: after entering a session, re-ask twice so
-    // an agy/omp/grok snapshot that finishes after the first answer still reaches the header.
-    LaunchedEffect(sid) {
-        if (sid.isBlank()) return@LaunchedEffect
-        vm.refreshToolQuotas()
-        delay(2_500L)
-        vm.refreshToolQuotas()
-        delay(4_000L)
-        vm.refreshToolQuotas()
+    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool) {
+        if (sid.isBlank() || tool.equals("shell", true) || connState != ConnectionState.CONNECTED) return@LaunchedEffect
+        sessionOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Leave the first network round trip to the subscription and config request.
+            delay(1_500L)
+            vm.refreshToolQuotas()
+            delay(5_000L)
+            while (true) {
+                vm.refreshToolQuotas()
+                delay(45_000L)
+            }
+        }
     }
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
         MarkdownLinkHandler(
@@ -415,7 +407,6 @@ fun SessionScreen(
             mediaDownloadProgress = mediaDownloadProgress,
             mediaDownloadErrors = mediaDownloadErrors,
             mediaDownloadSpeed = mediaDownloadSpeed,
-            mediaDownloadNames = mediaDownloadNames,
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
             fileSuggestions = fileSuggestions,
             slashCommands = slashCommands,
@@ -475,7 +466,7 @@ fun SessionScreen(
             },
             onFocusChanged = vm::onFocusChanged,
             onSearchFiles = vm::searchWorkspaceFiles,
-            onAddAttachment = vm::addAttachment,
+            onAddAttachments = vm::addAttachments,
             onRemoveAttachment = vm::removeAttachment,
             onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
             onRequestMedia = vm::fetchMediaIfNeeded,
@@ -492,7 +483,6 @@ fun SessionScreen(
             onCancelFileDownload = vm::cancelMediaFetch,
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
             onMediaSavedToPublic = vm::onMediaSavedToPublic,
-            onRetryMediaDownload = vm::retryMediaDownload,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
             onOpenDownloadedFile = vm::openDownloadedFile,
@@ -643,7 +633,6 @@ fun SessionContent(
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
     mediaDownloadErrors: Map<String, String> = emptyMap(),
     mediaDownloadSpeed: Map<String, Long> = emptyMap(),
-    mediaDownloadNames: Map<String, String> = emptyMap(),
     workspaceCwd: String = "",
     fileSuggestions: List<WorkspaceFileSuggestion> = emptyList(),
     slashCommands: List<SlashCommandSuggestion> = remember(tool) { coreBuiltinSlashCommands(tool) },
@@ -708,7 +697,7 @@ fun SessionContent(
     nvimHandover: NvimHandoverState = NvimHandoverState(),
     onTakeOverAsRpc: (() -> Unit)? = null,
     onSearchFiles: (String) -> Unit = {},
-    onAddAttachment: (PendingAttachment) -> Unit = {},
+    onAddAttachments: (List<PendingAttachment>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onToggleLivePtyStream: (Boolean) -> Unit = {},
     onRequestMedia: (UiPart.Media) -> Unit = {},
@@ -716,7 +705,6 @@ fun SessionContent(
     onCancelFileDownload: (String) -> Unit = {},
     onDismissMediaDownloadError: (String) -> Unit = {},
     onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
-    onRetryMediaDownload: (String) -> Unit = {},
     onCancelWorkspaceDownload: (String) -> Unit = {},
     onDismissFileDownloadError: (String) -> Unit = {},
     onOpenDownloadedFile: (String) -> Unit = {},
@@ -755,7 +743,7 @@ fun SessionContent(
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
     var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
-    var jumpToAttachmentRequest by remember { mutableStateOf<Triple<Int, Int, String>?>(null) }
+    var jumpToAttachmentRequest by remember(sessionId, viewMode) { mutableStateOf<Triple<Int, Int, String>?>(null) }
     val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
     }
@@ -841,6 +829,7 @@ fun SessionContent(
         wasRunningForHaptic = isRunning
     }
     var jumpToPendingSignal by remember { mutableIntStateOf(0) }
+    var jumpToLatest by remember(sessionId) { mutableIntStateOf(0) }
     val topPendingReqId = pendingRuntimeRequests.firstOrNull()?.requestId
     LaunchedEffect(topPendingReqId) {
         if (!topPendingReqId.isNullOrBlank()) {
@@ -953,7 +942,12 @@ fun SessionContent(
     val useImmersiveTerminal = viewMode == SessionViewMode.TERMINAL && !isRpcSession
     Scaffold(
         containerColor = if (useImmersiveTerminal) TerminalCanvasBg else MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            Column {
+                SnackbarHost(snackbarHostState)
+                if (fullPreviewCount.intValue == 0) DownloadReceipt()
+            }
+        },
         topBar = {
             SessionAdaptiveHeader(
                 tool = tool,
@@ -1045,21 +1039,16 @@ fun SessionContent(
         bottomBar = {
             if (viewMode != SessionViewMode.TERMINAL) {
             Column {
-            TransferStatusBar(
-                // Failures only: active workspace progress lives under its turn (and
-                // in the file dialog while open); media progress lives on its card.
-                fileDownloads = fileDownloads.filterValues { it.error != null },
-                mediaProgress = emptyMap(),
-                mediaNames = mediaDownloadNames,
-                mediaSpeed = mediaDownloadSpeed,
-                onCancelWorkspace = onCancelWorkspaceDownload,
-                onCancelMedia = onCancelFileDownload,
-                mediaErrors = emptyMap(),
-                onRetryWorkspace = onRetryWorkspaceDownload,
-                onRetryMedia = onRetryMediaDownload,
-                onDismissWorkspaceError = onDismissFileDownloadError,
-                onDismissMediaError = onDismissMediaDownloadError,
-            )
+            fileDownloads.values.lastOrNull { !it.active && it.error != null }?.let { failure ->
+                WorkspaceDownloadFailure(
+                    download = failure,
+                    onRetry = onRetryWorkspaceDownload,
+                    onDismiss = onDismissFileDownloadError,
+                    onRequestResend = { request ->
+                        pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to request
+                    },
+                )
+            }
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
@@ -1081,10 +1070,18 @@ fun SessionContent(
                 onPopupVisibleChanged = { hasComposerPopup = it },
                 onSearchFiles = onSearchFiles,
                 onClearQuote = { quotedMessage = null },
-                onAddAttachment = onAddAttachment,
+                onAddAttachments = onAddAttachments,
                 onRemoveAttachment = onRemoveAttachment,
-                onSendInput = onSendInput,
-                onSendAttachments = onSendAttachments,
+                onSendInput = { input, submit ->
+                    onSendInput(input, submit)
+                    if (submit) jumpToLatest++
+                },
+                onSendAttachments = onSendAttachments?.let { send ->
+                    { text ->
+                        send(text)
+                        jumpToLatest++
+                    }
+                },
                 sendingFiles = sendingFiles,
                 sentAttachmentText = sentAttachmentText,
                 consumeAttachmentReceipt = consumeAttachmentReceipt,
@@ -1231,7 +1228,10 @@ fun SessionContent(
                     "待回答提问 · ${topPendingReq.title.ifBlank { "等待你的选择" }}"
                 }
                 Surface(
-                    onClick = { jumpToPendingSignal++ },
+                    onClick = {
+                        jumpToPendingSignal++
+                        jumpToLatest++
+                    },
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1350,9 +1350,7 @@ fun SessionContent(
                     onDismissMediaDownloadError = onDismissMediaDownloadError,
                     onMediaSavedToPublic = onMediaSavedToPublic,
                     onCancelWorkspaceDownload = onCancelWorkspaceDownload,
-                    onDismissFileDownloadError = onDismissFileDownloadError,
-                    onRetryWorkspaceDownload = onRetryWorkspaceDownload,
-                    scrollToBottomSignal = jumpToPendingSignal,
+                    scrollToBottomSignal = jumpToLatest,
                     precomputedTurns = turns,
                     jumpToAttachmentRequest = jumpToAttachmentRequest,
                     loadingOlder = loadingOlder,

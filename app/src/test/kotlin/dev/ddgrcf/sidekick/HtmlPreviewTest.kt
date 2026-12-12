@@ -12,6 +12,15 @@ import org.junit.Assert.assertEquals
 
 class HtmlPreviewTest {
     @Test
+    fun gradientUsesBodyLayerWithoutOverridingAuthorStyles() {
+        val css = "<style>body{background:linear-gradient(#123,#456);color:white}</style>"
+        val doc = offlineDocument("<!doctype html><html><head>$css</head><body>ok</body></html>")
+        assertTrue(doc.indexOf("connect-src") < doc.indexOf(":where(html)"))
+        assertTrue(doc.indexOf(":where(html)") in 0 until doc.indexOf(css))
+        assertFalse(offlineDocument("<body>plain</body>").contains(":where(html)"))
+    }
+
+    @Test
     fun documentDetectionAndOfflinePolicy() {
         assertEquals("md", documentType("README.MD"))
         assertEquals("svg", documentType("drawing", "image/svg+xml; charset=utf-8"))

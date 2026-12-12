@@ -176,6 +176,11 @@ class BridgeViewModel @Inject constructor(
         }
     }
 
+    suspend fun refreshPickerQuotas() {
+        val bid = _bridgeId.value
+        if (bid.isNotBlank()) runCatchingNonCancel { repo.refreshToolQuotas(bid) }
+    }
+
     fun refreshSessionsQuietly(bridgeId: String = _bridgeId.value) {
         if (bridgeId.isBlank()) return
         quietRefreshJob?.cancel()
@@ -193,6 +198,14 @@ class BridgeViewModel @Inject constructor(
 
     fun load(bridgeId: String) {
         if (_bridgeId.value == bridgeId) return
+        briefingJob?.cancel()
+        followUpJob?.cancel()
+        _briefingSheet.value = BriefingSheetHostState()
+        quietRefreshJob?.cancel()
+        _sessions.value = emptyList()
+        _history.value = emptyList()
+        _tools.value = emptyList()
+        _workspaces.value = emptyList()
         _bridgeId.value = bridgeId
         browseDirJob?.cancel()
         _workspacePicker.value = WorkspacePickerUiState()

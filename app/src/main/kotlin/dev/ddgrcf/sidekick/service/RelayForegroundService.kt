@@ -42,9 +42,21 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal fun LiveWorkSummary.countLabel(): String = buildList {
+    if (approvalCount > 0) add("$approvalCount 待审批")
+    if (inputCount > 0) add("$inputCount 待回答")
+    if (errorCount > 0) add("$errorCount 异常")
+    if (workingCount > 0) add("$workingCount 运行中")
+}.joinToString(" · ")
+
+internal fun needsWorkLock(connection: ConnectionState, working: Int): Boolean =
+    connection == ConnectionState.CONNECTED && working > 0
 
 @AndroidEntryPoint
 class RelayForegroundService : Service() {
@@ -73,34 +85,45 @@ class RelayForegroundService : Service() {
     @Volatile
     private var activeDefaultNetwork: Network? = null
     private val initialNetworkSeen = AtomicBoolean(false)
-    private var wakeLock: PowerManager.WakeLock? = null
+    private val foregroundStarted = AtomicBoolean(false)
     private val discoveryStarted = AtomicBoolean(false)
     private val liveUpdaterStarted = AtomicBoolean(false)
     @Volatile
     private var lastForegroundSig: String = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(FOREGROUND_NOTIF_ID, buildStaticTunnelNotification())
+        if (foregroundStarted.compareAndSet(false, true)) {
+            startForeground(FOREGROUND_NOTIF_ID, buildStaticTunnelNotification(starting = true))
+            startWorkLock()
+        }
         coordinator.start()
         notifier.start()
         startSessionDiscovery()
         startForegroundLiveUpdater()
 
-        // Partial wake lock with a timeout, re-acquired on every service (re)start.
-        // Without it the CPU can sleep with the screen off even though the foreground
-        // service keeps the process alive, and the WSS connection silently stalls —
-        // which reads exactly like "connection keeps dropping" on the phone.
-        val pm = getSystemService(PowerManager::class.java)
-        if (pm != null && wakeLock?.isHeld != true) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sidekick:relay").apply {
-                acquire(WAKE_LOCK_TIMEOUT_MS)
-            }
-        }
-
         registerNetworkObserver()
         socketManager.start(scope)
         ntfySubscriber.start(scope)
         return START_STICKY
+    }
+
+    private fun startWorkLock() {
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        scope.launch {
+            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sidekick:relay").apply {
+                setReferenceCounted(false)
+            }
+            try {
+                combine(socketManager.connectionState, notifier.liveActivities) { conn, activities ->
+                    needsWorkLock(conn, activities.values.count { it.state == SessionActivityState.WORKING })
+                }.distinctUntilChanged().collect { needed ->
+                    if (needed) lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+                    else if (lock.isHeld) lock.release()
+                }
+            } finally {
+                if (lock.isHeld) lock.release()
+            }
+        }
     }
 
     // Android 15+ gives timed foreground service types (dataSync, mediaProcessing) a runtime
@@ -132,10 +155,10 @@ class RelayForegroundService : Service() {
         )
     }
 
-    private fun buildStaticTunnelNotification(subText: String = ""): Notification {
+    private fun buildStaticTunnelNotification(subText: String = "", starting: Boolean = false): Notification {
         val builder = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
             .setContentTitle("Sidekick 远程工作台")
-            .setContentText("加密通道运行中")
+            .setContentText(if (starting) "正在检查连接…" else "加密通道运行中")
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
             .setOngoing(true)
@@ -155,16 +178,18 @@ class RelayForegroundService : Service() {
                 notifier.liveActivities,
                 secretStore.prefs,
             ) { connState, _, prefs ->
-                Triple(connState, prefs, notifier.liveWorkSummary())
+                Triple(connState, prefs, if (prefs.notifyLiveStatus) notifier.liveWorkSummary() else LiveWorkSummary())
             }
+                .distinctUntilChanged()
                 .conflate()
                 .collect { (connState, prefs, summary) ->
                     val (sig, notif) = buildLiveForegroundNotification(connState, prefs, summary)
                     if (sig != lastForegroundSig) {
-                        lastForegroundSig = sig
-                        logPromotionDiagnostics()
-                        getSystemService(NotificationManager::class.java)
-                            ?.notify(FOREGROUND_NOTIF_ID, notif)
+                        if (lastForegroundSig.isEmpty()) logPromotionDiagnostics()
+                        runCatching {
+                            getSystemService(NotificationManager::class.java)?.notify(FOREGROUND_NOTIF_ID, notif)
+                        }.onSuccess { lastForegroundSig = sig }
+                            .onFailure { Log.w(TAG, "常驻通知更新失败", it) }
                     }
                     delay(400L)
                 }
@@ -225,11 +250,11 @@ class RelayForegroundService : Service() {
             }
             val sig = "conn:${connState.name}:$hostLabel"
             val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-                .setContentTitle("Sidekick · 连接中")
+                .setContentTitle(if (connState == ConnectionState.OFFLINE) "Sidekick · 离线" else "Sidekick · 连接中")
                 .setContentText(statusLabel)
                 .setSmallIcon(R.drawable.ic_stat_sidekick)
                 .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
-                .setProgress(0, 0, true)
+                .apply { if (connState == ConnectionState.CONNECTING) setProgress(0, 0, true) }
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openMainPendingIntent())
@@ -267,25 +292,24 @@ class RelayForegroundService : Service() {
 
         val toolDisplay = NotificationVisuals.displayToolName(primary.tool)
         val bridgeName = prefs.bridgeNames[primary.bridgeId].orEmpty()
-        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, primary.cwd)
-        val pendingCount = summary.approvalCount + summary.inputCount
-        val (title, text, colorInt, chipText, promoteLive) = when (primary.state) {
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, primary.cwd.takeIf { prefs.notifyPreview }.orEmpty())
+        val (headline, detail, colorInt, chipText, promoteLive) = when (primary.state) {
             SessionActivityState.APPROVAL -> Quintuple(
-                "等待审批 · $toolDisplay" + if (pendingCount > 1) " (+${pendingCount - 1})" else "",
+                "等待审批 · $toolDisplay",
                 primary.statusText.ifBlank { "需要确认工具执行权限" },
                 NotificationVisuals.COLOR_APPROVAL_AMBER,
                 "待审批",
                 true,
             )
             SessionActivityState.INPUT -> Quintuple(
-                "等你回答 · $toolDisplay" + if (pendingCount > 1) " (+${pendingCount - 1})" else "",
+                "等你回答 · $toolDisplay",
                 primary.statusText.ifBlank { "等待你的选择" },
                 NotificationVisuals.COLOR_INPUT_INDIGO,
                 "等你回",
                 true,
             )
             SessionActivityState.WORKING -> Quintuple(
-                "$toolDisplay 工作中" + if (summary.workingCount > 1) " (+${summary.workingCount - 1})" else "",
+                "$toolDisplay 工作中",
                 primary.statusText.ifBlank { primary.title.ifBlank { "正在处理…" } },
                 NotificationVisuals.COLOR_WORKING_BLUE,
                 "工作中",
@@ -307,6 +331,14 @@ class RelayForegroundService : Service() {
             )
         }
 
+        val counts = summary.countLabel()
+        val multiple = summary.approvalCount + summary.inputCount + summary.errorCount + summary.workingCount > 1
+        val title = if (multiple) counts else headline
+        val text = if (prefs.notifyPreview) {
+            listOfNotNull(headline.takeIf { multiple }, primary.title, detail)
+                .filter { it.isNotBlank() }.distinct().joinToString(" · ").take(240)
+        } else if (multiple) headline else "点按查看会话"
+
         val targetIntent = if (primary.bridgeId.isNotBlank() && primary.sid.isNotBlank()) {
             notifier.buildDeepLinkPendingIntent(primary.bridgeId, primary.sid)
         } else {
@@ -321,7 +353,11 @@ class RelayForegroundService : Service() {
             .setColor(colorInt)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(targetIntent)
+        if (Build.VERSION.SDK_INT < 36 || !promoteLive) {
+            builder.setStyle(Notification.BigTextStyle().bigText(text))
+        }
 
         if (subText.isNotBlank()) {
             builder.setSubText(subText)
@@ -350,12 +386,10 @@ class RelayForegroundService : Service() {
             // `setRequestPromotedOngoing` only exists from API 36.1. Calling it
             // directly on an API 36 device throws NoSuchMethodError; reflect so the
             // request is skipped there instead of killing the whole builder chain.
-            if (requestPromotedOngoing(builder)) {
-                Log.i(TAG, "已请求提升为 Live Update（chip=$chipText）")
-            }
+            requestPromotedOngoing(builder)
         }
 
-        val sig = "${primary.state}|$title|$text|$subText|${primary.sinceMs}|${Build.VERSION.SDK_INT >= 36}"
+        val sig = "${primary.key}|${primary.tool}|${primary.state}|$title|$text|$subText|${primary.sinceMs}|${Build.VERSION.SDK_INT >= 36}"
         return sig to builder.build()
     }
 
@@ -410,46 +444,41 @@ class RelayForegroundService : Service() {
         scope.launch {
             // Re-discover immediately on every (re)connect: bridge state may have
             // changed while the tunnel was down, and subscriptions died with it.
-            socketManager.connectionState.collect { state ->
-                if (state == ConnectionState.CONNECTED) {
+            socketManager.connectionState.collectLatest { state ->
+                if (state != ConnectionState.CONNECTED) return@collectLatest
+                while (isActive) {
                     discoverSessions()
+                    delay(DISCOVERY_INTERVAL_MS)
                 }
             }
         }
         scope.launch {
-            // Bridge offline/online transitions invalidate server-side subscription
-            // state independently of the tunnel; online also accelerates discovery
-            // of whatever sessions started while the bridge was away.
             socketManager.peerStatus.collect { (bridgeId, online) ->
                 coordinator.onPeerStatus(bridgeId, online)
                 if (online && socketManager.connectionState.value == ConnectionState.CONNECTED) {
-                    discoverSessions()
-                }
-            }
-        }
-        scope.launch {
-            while (isActive) {
-                delay(DISCOVERY_INTERVAL_MS)
-                if (socketManager.connectionState.value == ConnectionState.CONNECTED) {
-                    discoverSessions()
+                    launch { discoverSessions(bridgeId) }
                 }
             }
         }
     }
 
-    private suspend fun discoverSessions() {
+    private val discovering = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private suspend fun discoverSessions(only: String? = null) {
         val bridgeIds = secretStore.current().peerPins.keys
         coroutineScope {
             for (bridgeId in bridgeIds) {
+                if (only != null && only != bridgeId) continue
                 launch {
-                    val sessions = withTimeoutOrNull(10_000L) {
-                        runCatching { repository.refreshSessions(bridgeId) }.getOrNull()
-                    } ?: return@launch
-                    val liveIds = sessions
-                        .filter { it.live }
-                        .map { it.id }
-                        .toSet()
-                    coordinator.setNotifyDemands(bridgeId, liveIds)
+                    if (!discovering.add(bridgeId)) return@launch
+                    try {
+                        val sessions = withTimeoutOrNull(10_000L) {
+                            runCatching { repository.refreshSessions(bridgeId) }.getOrNull()
+                        } ?: return@launch
+                        coordinator.setNotifyDemands(bridgeId, sessions.filter { it.live }.map { it.id }.toSet())
+                    } finally {
+                        discovering.remove(bridgeId)
+                    }
                 }
             }
         }
@@ -471,8 +500,6 @@ class RelayForegroundService : Service() {
         callbackRegistered.set(false)
         ntfySubscriber.stop()
         socketManager.stop()
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
         scope.cancel()
         super.onDestroy()
     }
@@ -484,8 +511,7 @@ class RelayForegroundService : Service() {
 
         private const val FOREGROUND_NOTIF_ID = 101
 
-        // Timed release per remote-sync-android.md §8; the periodic ReconnectWorker
-        // and foreground usage re-acquire it through onStartCommand.
+        // Each continuous working period has a hard cap. Idle and offline release immediately.
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
 
         // How often live sessions are rediscovered in the background. Sessions

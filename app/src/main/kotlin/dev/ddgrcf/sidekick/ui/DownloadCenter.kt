@@ -50,16 +50,66 @@ internal fun DownloadAction(media: UiPart.Media) {
             else -> Icon(Icons.Rounded.Download, "下载到手机", tint = MaterialTheme.colorScheme.primary)
         }
     }
-    if (show && item != null) AlertDialog(
-        onDismissRequest = { show = false },
-        title = { Text(req.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = { DownloadControls(store, item) },
-        confirmButton = { TextButton({ show = false }) { Text("关闭") } },
-    )
+    if (show && item != null) DownloadSheet(store, item) { show = false }
 }
 
 @Composable
-private fun DownloadControls(store: Downloads, item: DownloadRow) {
+internal fun DownloadReceipt() {
+    val session = LocalDownloads.current ?: return
+    val store = session.store
+    val latest by store.latestSave.collectAsState()
+    var details by remember(session) { mutableStateOf<DownloadRow?>(null) }
+    details?.let { DownloadSheet(store, it) { details = null } }
+    val item = latest ?: return
+    if (item.request.bridge != session.bridge || item.request.session != session.session) return
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 3.dp,
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.inversePrimary)
+            Text("已保存", style = MaterialTheme.typography.labelLarge)
+            Text(safeDisplayName(item.request.name), Modifier.weight(1f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = {
+                store.dismissReceipt(item)
+                details = item
+            }) { Text("查看", color = MaterialTheme.colorScheme.inversePrimary) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DownloadSheet(store: Downloads, item: DownloadRow, dismiss: () -> Unit) {
+    val req = item.request
+    val saved = item.record.uri.isNotEmpty()
+    LaunchedEffect(item.key, saved) { if (saved) store.dismissReceipt(item) }
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Download, null, Modifier.padding(10.dp))
+                }
+                Text(req.name, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            DownloadControls(store, item, expanded = true)
+        }
+    }
+}
+
+@Composable
+private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Boolean = false) {
     val context = LocalContext.current
     val p = item.progress
     val req = item.request
@@ -84,6 +134,17 @@ private fun DownloadControls(store: Downloads, item: DownloadRow) {
             style = MaterialTheme.typography.bodySmall,
             color = if (p.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if (p.active) TransferProgressBar(p.bytes, p.total, modifier = Modifier.fillMaxWidth())
+        if (expanded && item.record.uri.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Button({ launch(false) }, Modifier.fillMaxWidth()) {
+                Text(if (isApkMedia(mime, req.name)) "安装" else "打开文件")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton({ launch(true) }, Modifier.weight(1f)) { Text("分享") }
+                OutlinedButton({ saveCopy.launch(safeDisplayName(req.name)) }, Modifier.weight(1f)) { Text("另存为") }
+            }
+            return@Column
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             when {
                 p.active -> {
@@ -101,7 +162,9 @@ private fun DownloadControls(store: Downloads, item: DownloadRow) {
                     TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("选择保存位置") }
                 }
                 else -> {
-                    TextButton({ store.start(req) }) { Text(if (p.error == null) "继续" else "重试") }
+                    if (!item.record.outsideWorkspace) {
+                        TextButton({ store.start(req) }) { Text(if (p.error == null) "继续" else "重试") }
+                    }
                     TextButton({ store.remove(item) }) { Text("移除") }
                 }
             }
@@ -132,7 +195,7 @@ internal fun ColumnScope.DownloadList() {
         }
     }
     val pausable = visible.filter { it.progress.active && it.status != "正在保存" }
-    val resumable = visible.filter { !it.progress.active && it.record.uri.isEmpty() && it.progress.localPath.isBlank() }
+    val resumable = visible.filter { !it.record.outsideWorkspace && !it.progress.active && it.record.uri.isEmpty() && it.progress.localPath.isBlank() }
     val completed = visible.filter { it.record.uri.isNotEmpty() }
     if (pausable.size > 1 || resumable.size > 1 || completed.isNotEmpty()) {
         LazyRow {

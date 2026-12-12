@@ -849,7 +849,7 @@ private fun NotificationSettingsPage(
                 SettingsRowDivider()
                 SettingsSwitchRow(
                     title = "常驻实时工作台",
-                    subtitle = "状态栏/实况条实时显示运行阶段与耗时计时器",
+                    subtitle = "汇总待审批、待回答、异常和运行中的会话，点按进入优先会话",
                     checked = notifyLiveStatus,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
                 )
@@ -860,8 +860,8 @@ private fun NotificationSettingsPage(
             SettingsSectionTitle(title = "隐私与免打扰")
             SettingsGroupCard {
                 SettingsSwitchRow(
-                    title = "通知内显示回复摘要",
-                    subtitle = "隐藏时仅提示“已完成本轮任务”，保护隐私",
+                    title = "通知内显示进度与回复摘要",
+                    subtitle = "关闭后隐藏常驻通知中的任务详情和完成提醒中的回复正文",
                     checked = notifyPreview,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
                 )

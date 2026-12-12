@@ -159,6 +159,10 @@ class LocalAiCoordinator @Inject constructor(
 ) {
     val storage = LocalModelStorage(context)
     val engine = LocalLlmEngine(context, storage)
+    init {
+        // Trimming an app that never used local AI must not initialize the model subsystem.
+        (context as? dev.ddgrcf.sidekick.SidekickApp)?.releaseIdleModel = engine::unloadIfIdleAsync
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _installedModels = MutableStateFlow(storage.listInstalled())
@@ -203,15 +207,6 @@ class LocalAiCoordinator @Inject constructor(
         val fileName = installed?.file?.name ?: spec.filename
         val effectiveTokens = LocalModelCatalog.resolveEffectiveMaxTokens(spec, prefs.localLlmMaxTokens, fileName)
         return LocalContextBudget.forMaxTokens(effectiveTokens)
-    }
-
-    /** Briefing order: anything waiting on the user first, idle last. */
-    private fun briefingStatePriority(state: SessionActivityState): Int = when (state) {
-        SessionActivityState.APPROVAL -> 0
-        SessionActivityState.ERROR -> 1
-        SessionActivityState.INPUT -> 2
-        SessionActivityState.WORKING -> 3
-        SessionActivityState.IDLE -> 4
     }
 
     fun aiSessionKey(convId: String, sid: String): String =
@@ -443,8 +438,8 @@ class LocalAiCoordinator @Inject constructor(
             else -> db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
         }
         if (byConv.isNotEmpty() || sid.isBlank()) return byConv
-        val bySid = db.messageDao().observeMessagesBySid(bridgeId, sid).first()
-            .let { if (limit == null) it else it.takeLast(limit) }
+        val bySid = if (limit == null) db.messageDao().observeMessagesBySid(bridgeId, sid).first()
+            else db.messageDao().latestMessagesBySid(bridgeId, sid, limit).asReversed()
         return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
@@ -760,17 +755,22 @@ class LocalAiCoordinator @Inject constructor(
                 val installed = storage.resolveInstalled(prefs.localLlmModelId)
                 val budget = resolveBudgetForPrefs(prefs, installed)
                 val allSessions = db.sessionDao().listByBridge(bridgeId)
-                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.take(8) }
+                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.sortedByDescending { it.lastActivityMs }.take(8) }
                 val nowMs = System.currentTimeMillis()
                 val liveMap = notifier.liveActivities.value
                 val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId)
                     .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
                     .associateBy { it.sessionKey }
 
-                val built = ArrayList<Triple<SessionEntity, BriefingSessionDigest, SessionActivityState>>(candidates.size)
-
-                for (s in candidates) {
-                    val live = liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()
+                // Rank before touching transcripts. Counts still cover the entire workstation.
+                val ranked = candidates.map { it to (liveMap["$bridgeId:${it.sid}"] ?: it.toFallbackActivity()) }
+                    .sortedWith(compareBy({ it.second.state.attentionOrder }, { -it.first.lastActivityMs }))
+                val sessions = ranked.take(budget.briefingMaxSessions).map { it.first }
+                sessionsSnapshot = sessions
+                val digests = ArrayList<BriefingSessionDigest>(sessions.size)
+                val cachedOpen = mode == AiRefreshMode.OPEN && !existing?.summaryMarkdown.isNullOrBlank()
+                for ((index, pair) in ranked.withIndex()) {
+                    val (s, live) = pair
                     when (live.state) {
                         SessionActivityState.APPROVAL -> approvalCount++
                         SessionActivityState.INPUT -> inputCount++
@@ -778,6 +778,7 @@ class LocalAiCoordinator @Inject constructor(
                         SessionActivityState.WORKING -> workingCount++
                         SessionActivityState.IDLE -> idleCount++
                     }
+                    if (index >= sessions.size) continue
                     // One key only: a sid row holds an earlier chat's title and digest, so reading it
                     // after the conversation id is known puts month-old text in the briefing.
                     val meta = metaKeyFor(s.convId.orEmpty(), s.sid)?.let { aiMetas[it] }
@@ -792,18 +793,24 @@ class LocalAiCoordinator @Inject constructor(
                     val isRecentIdle = live.state == SessionActivityState.IDLE &&
                         s.lastActivityMs > 0L &&
                         (nowMs - s.lastActivityMs) <= 24L * 3_600_000L
-                    var digestRowsMaxSeq = maxOf(
-                        meta?.coveredMsgSeq ?: 0L,
-                        previousBySid[s.sid]?.coveredSeq ?: 0L,
-                    )
-                    val digestText = when (live.state) {
+                    val conversation = s.convId.orEmpty()
+                    val previous = previousBySid[s.sid]?.takeIf { it.conversation == conversation }
+                    val latest = if (conversation.isNotBlank() && !conversation.startsWith("_pending_")) {
+                        db.messageDao().maxSeq(bridgeId, conversation)
+                    } else {
+                        db.messageDao().latestMessagesBySid(bridgeId, s.sid, 1).firstOrNull()?.seq ?: 0L
+                    }
+                    var digestRowsMaxSeq = maxOf(latest, meta?.coveredMsgSeq ?: 0L)
+                    val unchanged = previous != null && previous.stateLabel == stateLabel &&
+                        previous.coveredSeq == digestRowsMaxSeq
+                    val digestText = if (cachedOpen || unchanged) "" else when (live.state) {
                         SessionActivityState.IDLE -> {
                             // Recent idle sessions (<=24h) contribute a compact outcome snippet so
-                            // "近期已完成" stays grounded in facts; older idle sessions stay title-only.
+                            // "空闲会话" stays grounded in facts; older idle sessions stay title-only.
                             if (!isRecentIdle) {
                                 ""
                             } else {
-                                meta?.shortDigest?.takeIf { it.isNotBlank() }?.take(budget.idleDigestMaxChars) ?: run {
+                                meta?.takeIf { it.coveredMsgSeq >= latest }?.shortDigest?.takeIf { it.isNotBlank() }?.take(budget.idleDigestMaxChars) ?: run {
                                     val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.idleRowLimit)
                                     digestRowsMaxSeq = maxOf(
                                         digestRowsMaxSeq,
@@ -854,34 +861,19 @@ class LocalAiCoordinator @Inject constructor(
                             liveDigest.ifBlank { meta?.shortDigest.orEmpty() }.ifBlank { live.statusText }
                         }
                     }
-                    built += Triple(
-                        s,
-                        BriefingSessionDigest(
-                            bridgeId = bridgeId,
-                            sid = s.sid,
-                            tool = s.tool,
-                            title = title,
-                            stateLabel = stateLabel,
-                            cwd = s.cwd,
-                            digest = digestText,
-                            sinceLabel = TranscriptCompactor.formatAgeLabel(nowMs, s.lastActivityMs),
-                            lastSeq = digestRowsMaxSeq,
-                        ),
-                        live.state,
+                    digests += BriefingSessionDigest(
+                        bridgeId = bridgeId,
+                        sid = s.sid,
+                        tool = s.tool,
+                        title = title,
+                        stateLabel = stateLabel,
+                        cwd = s.cwd,
+                        digest = digestText,
+                        sinceLabel = TranscriptCompactor.formatAgeLabel(nowMs, s.lastActivityMs),
+                        lastSeq = digestRowsMaxSeq,
+                        conversation = conversation,
                     )
                 }
-
-                // 按紧急度排序，与正文小节和下方「快速直达会话」按钮顺序一致。
-                val ordered = built
-                    .sortedWith(
-                        compareBy<Triple<SessionEntity, BriefingSessionDigest, SessionActivityState>> {
-                            briefingStatePriority(it.third)
-                        }.thenByDescending { it.first.lastActivityMs },
-                    )
-                    .take(budget.briefingMaxSessions)
-                val sessions = ordered.map { it.first }
-                val digests = ordered.map { it.second }
-                sessionsSnapshot = sessions
                 // 上一步存下来的行与游标：只有游标之后有新消息、状态变了、或者根本没有旧行的
                 // 会话才交给模型改写，其余行原样保留。合并由代码完成，模型看不到整篇简报。
                 val activeSids = digests.mapTo(HashSet()) { it.sid }
@@ -890,13 +882,22 @@ class LocalAiCoordinator @Inject constructor(
                 }
                 val hasPending = needRewrite.isNotEmpty() || previousRows.any { it.sid !in activeSids }
 
+                // A sid may be rebound to another conversation. Never display the previous
+                // conversation's text under the new title while awaiting incremental refresh.
+                val cachedMarkdown = if (previousRows.isEmpty()) existing?.summaryMarkdown.orEmpty() else {
+                    TranscriptCompactor.renderBriefingRows(digests.map { d ->
+                        previousBySid[d.sid]?.takeIf { it.conversation == d.conversation && it.stateLabel == d.stateLabel }
+                            ?.copy(title = d.title)
+                            ?: BriefingRow(d.sid, d.title, d.stateLabel, d.stateLabel, 0L, 0L, d.conversation)
+                    })
+                }
                 if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
                     send(
                         BriefingStreamState(
                             cachedUsed = true,
                             hasPendingUpdates = hasPending,
                             cachedUpdatedMs = existing.updatedMs,
-                            markdown = existing.summaryMarkdown,
+                            markdown = cachedMarkdown,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -916,7 +917,7 @@ class LocalAiCoordinator @Inject constructor(
                         BriefingStreamState(
                             cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
                             cachedUpdatedMs = existing?.updatedMs ?: 0L,
-                            markdown = existing?.summaryMarkdown.orEmpty(),
+                            markdown = cachedMarkdown,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -988,7 +989,7 @@ class LocalAiCoordinator @Inject constructor(
                             ),
                         )
                         val previousLines = batch
-                            .mapNotNull { d -> previousBySid[d.sid]?.line?.takeIf { it.isNotBlank() }?.let { d.sid to it } }
+                            .mapNotNull { d -> previousBySid[d.sid]?.takeIf { it.conversation == d.conversation }?.line?.takeIf { it.isNotBlank() }?.let { d.sid to it } }
                             .toMap()
                         val res = generateLocalAnswer(
                             installed = installed,
@@ -1016,6 +1017,7 @@ class LocalAiCoordinator @Inject constructor(
                                 line = parsed[d.sid] ?: TranscriptCompactor.fallbackBriefingLine(d),
                                 coveredSeq = d.lastSeq,
                                 updatedMs = rowSavedAt,
+                                conversation = d.conversation,
                             )
                         }
                     }
@@ -1108,7 +1110,7 @@ class LocalAiCoordinator @Inject constructor(
                     compareByDescending<SessionEntity> { it.live }
                         .thenBy { s ->
                             val st = (liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()).state
-                            briefingStatePriority(st)
+                            st.attentionOrder
                         }
                         .thenByDescending { it.lastActivityMs },
                 )
@@ -1152,11 +1154,7 @@ class LocalAiCoordinator @Inject constructor(
                     modelId = installed.spec.id,
                     backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
                     idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                    systemPrompt = "你是工作站简报的本地下钻助手。如果简报里细节不足以回答，可调用只读工具查询具体会话详情、报错或改动文件（只读工具最多 4 次，同样的调用重复一次不会带来新信息），只基于查到的真实内容用简明中文作答。" +
-                        "被问到「这件事该交给哪个会话」时，先调用 listSessionsWithState，再回答「建议：会话标题 — 一句理由」，不要自己发消息。" +
-                        "提及会话时直接写会话标题，绝不输出 sid 或内部编号。" +
-                        "只有用户明确要求「把这段话发给某个会话」时才调用 requestSendToSession；它只会生成待确认卡片，不会发送。" +
-                        "绝不能声称消息已发送、已提交或已转达，只能说已生成待确认请求、等待用户确认。",
+                    systemPrompt = TranscriptCompactor.WORKSTATION_FOLLOW_UP_PROMPT,
                     userPrompt = contextPrompt,
                     priority = LlmTaskPriority.FOREGROUND,
                     toolSets = listOf(tools),
@@ -1291,11 +1289,10 @@ class LocalAiCoordinator @Inject constructor(
         }
 
         /** The newest [limit] cached rows of a session, oldest first. */
-        private suspend fun recentRows(sess: SessionEntity, rawRef: String, limit: Int): List<MessageEntity> {
-            val conv = sess.convId?.takeIf { it.isNotBlank() } ?: rawRef.trim()
-            val byConv = db.messageDao().latestMessages(bridgeId, conv, limit)
-            if (byConv.isNotEmpty()) return byConv.asReversed()
-            return db.messageDao().observeMessagesBySid(bridgeId, sess.sid).first().takeLast(limit)
+        private suspend fun recentRows(sess: SessionEntity, limit: Int): List<MessageEntity> {
+            val conv = sess.convId?.takeUnless { it.isBlank() || it.startsWith("_pending_") }
+            return if (conv != null) db.messageDao().latestMessages(bridgeId, conv, limit).asReversed()
+            else db.messageDao().latestMessagesBySid(bridgeId, sess.sid, limit).asReversed()
         }
 
         /** Runs one read tool under the read budget; an identical repeat answers from the cache. */
@@ -1315,31 +1312,26 @@ class LocalAiCoordinator @Inject constructor(
                 val sessions = allSessions()
                 if (sessions.isEmpty()) return@readTool "当前工作站没有会话。"
                 val lines = sessions.map { sess ->
-                    val conv = sess.convId?.takeIf { it.isNotBlank() } ?: sess.sid
-                    // Only the tail matters for state, last user turn and recent files; reading
-                    // every full transcript made this the slowest tool of the agent.
-                    val rows = db.messageDao().latestMessages(bridgeId, conv, LIST_ROW_LIMIT)
-                        .ifEmpty { db.messageDao().observeMessagesBySid(bridgeId, sess.sid).first().takeLast(LIST_ROW_LIMIT) }
-                    val compact = rows.sortedBy { it.seq }.map { r ->
-                    val parts = decodeParts(r.partsJson)
-                    CompactMessage(
-                        seq = r.seq,
-                        role = r.role,
-                        textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
-                        toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
-                            it.name to extractToolTargetSummary(it.name, it.inputJson)
-                        },
-                    )
-                }
-                val files = TranscriptCompactor.extractTouchedFiles(compact, limit = 6)
-                val lastUser = compact.lastOrNull { it.isUser }
-                    ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
-                buildString {
-                    append(labelOf(sess))
-                    append(" · tool=${sess.tool} · cwd=${sess.cwd}")
-                    sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
-                    if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
-                    if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
+                    val compact = recentRows(sess, LIST_ROW_LIMIT).map { r ->
+                        val parts = decodeParts(r.partsJson)
+                        CompactMessage(
+                            seq = r.seq,
+                            role = r.role,
+                            textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
+                            toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
+                                it.name to extractToolTargetSummary(it.name, it.inputJson)
+                            },
+                        )
+                    }
+                    val files = TranscriptCompactor.extractTouchedFiles(compact, limit = 6)
+                    val lastUser = compact.lastOrNull { it.isUser }
+                        ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
+                    buildString {
+                        append(labelOf(sess))
+                        append(" · tool=${sess.tool} · cwd=${sess.cwd}")
+                        sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
+                        if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
+                        if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
                     }
                 }
                 TranscriptCompactor.compactToolOutputForChat(lines.joinToString("\n"), maxChars = toolListMaxChars)
@@ -1388,7 +1380,7 @@ class LocalAiCoordinator @Inject constructor(
             val q = sessionRef.trim()
             readTool("读取会话 $q 最近细节", "getSessionDetail|$q") {
                 val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, q, DETAIL_ROW_LIMIT)
+                val rows = recentRows(sess, DETAIL_ROW_LIMIT)
                 if (rows.isEmpty()) return@readTool "未找到会话 $q 的本地缓存消息。"
                 val tail = rows.sortedBy { it.seq }.takeLast(DETAIL_ROW_LIMIT).mapNotNull { row ->
                     val txt = decodeParts(row.partsJson)
@@ -1408,7 +1400,7 @@ class LocalAiCoordinator @Inject constructor(
             val q = sessionRef.trim()
             readTool("排查会话 $q 报错日志", "getSessionErrors|$q") {
                 val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, q, ERROR_ROW_LIMIT)
+                val rows = recentRows(sess, ERROR_ROW_LIMIT)
                 val errs = ArrayList<String>()
                 for (r in rows.sortedBy { it.seq }.takeLast(ERROR_ROW_LIMIT)) {
                     for (p in decodeParts(r.partsJson)) {
@@ -1429,7 +1421,7 @@ class LocalAiCoordinator @Inject constructor(
             val q = sessionRef.trim()
             readTool("提取会话 $q 涉及文件", "getSessionFiles|$q") {
                 val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, q, FILES_ROW_LIMIT)
+                val rows = recentRows(sess, FILES_ROW_LIMIT)
                 val compactMsgs = rows.sortedBy { it.seq }.map { r ->
                     val parts = decodeParts(r.partsJson)
                     CompactMessage(

@@ -72,7 +72,7 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun handleIncomingPush(appCtx: Context, raw: String) {
+    private suspend fun handleIncomingPush(appCtx: Context, raw: String) {
         val payload = parseOfflinePushPayload(raw)
 
         notifier.postOfflinePushWakeup(

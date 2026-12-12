@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick
 
+import dev.ddgrcf.sidekick.ui.chatReadingPositions
 import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
@@ -12,7 +13,7 @@ import android.os.Build
 import android.util.Log
 import dagger.hilt.android.HiltAndroidApp
 import dev.ddgrcf.sidekick.core.store.SecretStore
-import dev.ddgrcf.sidekick.data.LocalAiCoordinator
+import dev.ddgrcf.sidekick.ui.RenderCaches
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,8 +29,8 @@ class SidekickApp : Application() {
     @Inject
     lateinit var secretStoreProvider: dagger.Lazy<SecretStore>
 
-    @Inject
-    lateinit var localAiProvider: dagger.Lazy<LocalAiCoordinator>
+    @Volatile
+    internal var releaseIdleModel: (() -> Unit)? = null
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -39,6 +40,7 @@ class SidekickApp : Application() {
         // Warm up Tink/KeyStore and DataStore off the main thread so the first UI frame
         // does not stall waiting on SecretStore initialization.
         appScope.launch {
+            chatReadingPositions()
             runCatching { secretStoreProvider.get().current() }
         }
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -108,7 +110,8 @@ class SidekickApp : Application() {
         super.onTrimMemory(level)
         // Release an idle resident on-device LLM before Android's LMK kills the whole process.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            runCatching { localAiProvider.get().engine.unloadIfIdleAsync() }
+            RenderCaches.trim(backgroundOnly = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            releaseIdleModel?.invoke()
         }
     }
 

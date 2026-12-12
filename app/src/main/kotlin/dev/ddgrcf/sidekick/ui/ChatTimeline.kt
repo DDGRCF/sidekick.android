@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -175,25 +174,16 @@ internal fun buildChatItems(turns: List<ChatTurn>, optimistic: List<OptimisticUs
     return out
 }
 
-internal suspend fun scrollToListEnd(listState: LazyListState, lastIndex: Int) {
-    if (lastIndex < 0) return
-    val alreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == lastIndex }
-    if (!alreadyVisible) {
-        listState.scrollToItem(lastIndex)
-    }
-    repeat(3) {
-        if (!listState.canScrollForward) return
-        val updated = listState.layoutInfo
-        val lastInfo = updated.visibleItemsInfo.lastOrNull() ?: return
-        if (lastInfo.index != lastIndex) {
-            listState.scrollToItem(lastIndex)
-            return@repeat
-        }
-        val gap = (lastInfo.offset + lastInfo.size + updated.afterContentPadding) - updated.viewportEndOffset
-        if (gap <= 1) return
-        listState.scrollBy(gap.toFloat())
-    }
-}
+private data class ChatLayout(
+    val index: Int,
+    val offset: Int,
+    val scrolling: Boolean,
+    val count: Int,
+    val viewport: Int,
+    val last: Int,
+    val height: Int,
+    val gap: Int,
+)
 
 internal suspend fun smoothScrollToListEnd(listState: LazyListState, lastIndex: Int) {
     if (lastIndex < 0) return
@@ -335,8 +325,6 @@ internal fun ChatView(
     onMediaSavedToPublic: (String, String, String) -> Unit = { _, _, _ -> },
     fileDownloads: Map<String, FileDownloadUi> = emptyMap(),
     onCancelWorkspaceDownload: (String) -> Unit = {},
-    onDismissFileDownloadError: (String) -> Unit = {},
-    onRetryWorkspaceDownload: (String) -> Unit = {},
     workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
     onQuoteMessage: (String, String, String?) -> Unit,
@@ -481,170 +469,74 @@ internal fun ChatView(
     val chatItems = remember(turns, optimisticUserMessages) { buildChatItems(turns, optimisticUserMessages) }
     val totalItems = chatItems.size + (if (showStandaloneStreaming) 1 else 0) + (if (showAwaitingLine) 1 else 0)
 
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = (totalItems - 1).coerceAtLeast(0),
-        initialFirstVisibleItemScrollOffset = if (totalItems > 0) 1_000_000 else 0,
-    )
+    // Restore before measurement. A saved LazyColumn index would point at another turn
+    // after history was prepended or optimistic bubbles were replaced.
+    val context = LocalContext.current
+    val record = if (turns.isEmpty()) null else messages.firstOrNull()
+    val readingKey = remember(record?.bridgeId, record?.convId) {
+        record?.let { chatReadingKey(it.bridgeId, it.convId) }
+    }
+    val start = remember(readingKey) {
+        chatStart(chatItems, totalItems, readingKey?.let { context.chatReadingPositions().getString(it, null) })
+    }
+    val listState = remember(readingKey) { LazyListState(start.index, start.offset) }
     val scope = rememberCoroutineScope()
-    var followBottom by remember { mutableStateOf(true) }
-    var initialBottomAnchored by remember { mutableStateOf(false) }
-    val showJumpToBottom by remember {
+    var followBottom by remember(listState) { mutableStateOf(start.follow) }
+    SaveChatPosition(readingKey, listState) { followBottom }
+    val showJumpToBottom by remember(listState) {
         derivedStateOf { !followBottom && listState.canScrollForward }
     }
-    var programmaticScrolling by remember { mutableStateOf(false) }
-    var programmaticScrollJob by remember { mutableStateOf<Job?>(null) }
+    var programmaticScrolling by remember(listState) { mutableStateOf(false) }
+    var programmaticScrollJob by remember(listState) { mutableStateOf<Job?>(null) }
+    var allowBackfill by remember(listState) { mutableStateOf(false) }
 
-    fun bottomGapPx(): Int {
-        val info = listState.layoutInfo
-        if (info.totalItemsCount <= 0) return 0
-        val last = info.visibleItemsInfo.lastOrNull() ?: return 0
-        if (last.index < info.totalItemsCount - 1) return Int.MAX_VALUE
-        return ((last.offset + last.size + info.afterContentPadding) - info.viewportEndOffset).coerceAtLeast(0)
-    }
-
-    fun isAtBottomPx(): Boolean = bottomGapPx() <= 48
-
-    val lastTurnGrowthKey = remember(turns) {
-        when (val last = turns.lastOrNull()) {
-            is ChatTurn.Assistant -> {
-                val timelineChars = last.timeline.sumOf { step ->
-                    when (step) {
-                        is TurnWorkStep.Prose -> step.text.length
-                        is TurnWorkStep.Thinking -> step.text.length
-                        is TurnWorkStep.Note -> step.text.length
-                        is TurnWorkStep.Activity -> step.activity.detailOutput.length +
-                            step.activity.detailDiff.length +
-                            step.activity.statusLabel.length +
-                            if (step.activity.isRunning) 1 else 0
-                        is TurnWorkStep.Question -> step.prompt.question.length +
-                            if (step.prompt.answered) 1 else 0
-                        is TurnWorkStep.Media -> 1
-                    }
-                }
-                Triple(
-                    last.key,
-                    last.timeline.size * 31 + last.activities.size * 7 + last.mediaParts.size + last.questions.size,
-                    timelineChars + last.textBlocks.sumOf { it.length } + last.thinkingBlocks.sumOf { it.length },
-                )
-            }
-            is ChatTurn.User -> Triple(
-                last.key,
-                last.mediaParts.size,
-                last.textParts.sumOf { it.text.length },
-            )
-            is ChatTurn.SystemEvent -> Triple(
-                last.key,
-                last.kind,
-                last.detail,
-            )
-            null -> null
-        }
-    }
-    val isStreamingActive by rememberUpdatedState(liveStreaming)
-
+    // Use measured bounds as the single source of truth. Draft text, image decode, keyboard
+    // and header changes all affect the viewport without necessarily changing the turn list.
     LaunchedEffect(listState) {
-        val initialInfo = listState.layoutInfo
-        val initialFirst = initialInfo.visibleItemsInfo.firstOrNull()
-        val initialLast = initialInfo.visibleItemsInfo.lastOrNull()
-        var prevIndex = initialFirst?.index ?: listState.firstVisibleItemIndex
-        var prevOffset = initialFirst?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
-        var prevLastIdx = initialLast?.index ?: -1
-        var prevLastSize = initialLast?.size ?: 0
+        var previous: ChatLayout? = null
         snapshotFlow {
             val info = listState.layoutInfo
-            val firstVisible = info.visibleItemsInfo.firstOrNull()
-            val idx = firstVisible?.index ?: listState.firstVisibleItemIndex
-            val off = firstVisible?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
-            val scrolling = listState.isScrollInProgress
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            val lastIdx = lastVisible?.index ?: -1
-            val lastSize = lastVisible?.size ?: 0
-            val itemCount = info.totalItemsCount
-            val gap = bottomGapPx()
-            val atBottom = gap <= 48
-            ChatListScrollSnap(idx, off, scrolling, lastIdx, lastSize, itemCount, gap, atBottom)
-        }.collect { snap ->
-            val idx = snap.idx
-            val off = snap.off
-            val scrolling = snap.scrolling
-            val lastIdx = snap.lastIdx
-            val lastSize = snap.lastSize
-            val itemCount = snap.itemCount
-            val gap = snap.gap
-            val atBottom = snap.atBottom
-            val scrolledUp = idx < prevIndex || (idx == prevIndex && off < prevOffset - 4)
-            val lastItemGrew = itemCount > 0 && lastIdx == itemCount - 1 && prevLastIdx == itemCount - 1 && lastSize > prevLastSize
-            prevIndex = idx
-            prevOffset = off
-            prevLastIdx = lastIdx
-            prevLastSize = lastSize
-            if (programmaticScrolling) return@collect
-
-            if ((scrolling || scrolledUp) && !atBottom) {
-                initialBottomAnchored = true
-                followBottom = false
-                return@collect
+            val last = info.visibleItemsInfo.lastOrNull()
+            val gap = when {
+                last == null -> 0
+                last.index != info.totalItemsCount - 1 -> Int.MAX_VALUE
+                else -> last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
             }
-            if (!scrolling && atBottom) {
-                followBottom = true
+            ChatLayout(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress, info.totalItemsCount, info.viewportEndOffset,
+                last?.index ?: -1, last?.size ?: 0, gap)
+        }.collect { now ->
+            val prev = previous
+            previous = now
+            if (now.last < 0 || programmaticScrolling) return@collect
+            // Accessibility scroll-to-index can start and finish in the same frame.
+            val movedUp = prev != null && now.count == prev.count && now.viewport == prev.viewport &&
+                (now.last < prev.last || (now.last == prev.last && now.height == prev.height)) &&
+                (now.index < prev.index || (now.index == prev.index && now.offset < prev.offset))
+            if (now.scrolling || prev?.scrolling == true || movedUp) {
+                allowBackfill = true
+                followBottom = now.gap <= 2
             }
-            if (isStreamingActive && followBottom && !scrolling && !scrolledUp && lastItemGrew && gap > 2) {
-                programmaticScrolling = true
-                try {
-                    scrollToListEnd(listState, itemCount - 1)
-                    withFrameNanos {}
-                    val latestInfo = listState.layoutInfo
-                    val latestFirst = latestInfo.visibleItemsInfo.firstOrNull()
-                    val latestLast = latestInfo.visibleItemsInfo.lastOrNull()
-                    prevIndex = latestFirst?.index ?: listState.firstVisibleItemIndex
-                    prevOffset = latestFirst?.let { -it.offset } ?: listState.firstVisibleItemScrollOffset
-                    prevLastIdx = latestLast?.index ?: -1
-                    prevLastSize = latestLast?.size ?: 0
-                } finally {
-                    programmaticScrolling = false
+            if (followBottom && !now.scrolling && now.gap > 1) {
+                if (now.last != now.count - 1) {
+                    listState.requestScrollToItem(now.count - 1, CHAT_END_OFFSET)
+                } else {
+                    listState.scrollBy(now.gap.toFloat())
                 }
             }
         }
     }
 
-    // Auto-follow newly added items or in-turn content growth while anchored at bottom,
-    // and force-jump when the user submits a new prompt even if they had scrolled up earlier.
-    val currentTailKey = chatItems.lastOrNull()?.key
-    var lastTailKey by remember { mutableStateOf(currentTailKey) }
-    LaunchedEffect(
-        totalItems,
-        lastTurnGrowthKey,
-        resolvedDraft.active,
-        resolvedDraft.status,
-        resolvedDraft.text.length / 40 + resolvedDraft.thinking.length / 80,
-    ) {
-        if (totalItems <= 0) return@LaunchedEffect
-        val tailChanged = currentTailKey != null && currentTailKey != lastTailKey
-        lastTailKey = currentTailKey
-        val appendedUserTurn = tailChanged && when (val tail = chatItems.lastOrNull()) {
-            is ChatItem.Optimistic -> true
-            is ChatItem.Turn -> tail.turn is ChatTurn.User
-            null -> false
-        }
-        if (appendedUserTurn) {
+    // Only local submissions should override a saved reading position. A history refresh
+    // can end in a user turn too, including one sent from a different device.
+    var previousSignal by remember(listState) { mutableIntStateOf(scrollToBottomSignal) }
+    LaunchedEffect(listState, scrollToBottomSignal) {
+        if (previousSignal == scrollToBottomSignal) return@LaunchedEffect
+        previousSignal = scrollToBottomSignal
+        if (!followBottom && totalItems > 0) {
             programmaticScrollJob?.cancel()
             followBottom = true
-        }
-        if (appendedUserTurn || (followBottom && !listState.isScrollInProgress)) {
-            programmaticScrolling = true
-            try {
-                scrollToListEnd(listState, totalItems - 1)
-                withFrameNanos {}
-                if (followBottom && !listState.isScrollInProgress && bottomGapPx() > 2) {
-                    scrollToListEnd(listState, totalItems - 1)
-                    withFrameNanos {}
-                }
-            } finally {
-                initialBottomAnchored = true
-                programmaticScrolling = false
-            }
-        } else {
-            initialBottomAnchored = true
+            listState.requestScrollToItem(totalItems - 1, CHAT_END_OFFSET)
         }
     }
 
@@ -657,26 +549,12 @@ internal fun ChatView(
         snapshotFlow {
             Triple(
                 listState.firstVisibleItemIndex,
-                initialBottomAnchored && !programmaticScrolling && !followBottom,
+                allowBackfill && !programmaticScrolling && !followBottom,
                 currentLoadingOlder,
             )
         }.collect { (first, canTriggerBackfill, isLoading) ->
             if (canTriggerBackfill && first <= 1 && !isLoading) {
                 currentOnLoadOlder()
-            }
-        }
-    }
-
-    LaunchedEffect(scrollToBottomSignal) {
-        if (scrollToBottomSignal > 0 && totalItems > 0) {
-            programmaticScrollJob?.cancel()
-            followBottom = true
-            programmaticScrolling = true
-            try {
-                scrollToListEnd(listState, totalItems - 1)
-                withFrameNanos {}
-            } finally {
-                programmaticScrolling = false
             }
         }
     }
@@ -735,7 +613,8 @@ internal fun ChatView(
     }
     val downloadsByTurnKey = remember(chatItems, fileDownloads) {
         fileDownloads.values.mapNotNull { download ->
-            chatItems.firstOrNull { item ->
+            if (!download.active) return@mapNotNull null
+            chatItems.lastOrNull { item ->
                 val (text, names) = turnTextAndMediaNames(item)
                 fileDownloadMatchesTurn(download, text, names)
             }?.let { it.key to download }
@@ -909,11 +788,8 @@ internal fun ChatView(
                             }
                         }
                         DownloadProgressUnderTurn(
-                            item = item,
                             downloads = downloadsByTurnKey[item.key].orEmpty(),
                             onCancel = onCancelWorkspaceDownload,
-                            onRetry = onRetryWorkspaceDownload,
-                            onDismissError = onDismissFileDownloadError,
                         )
                     }
                 }
@@ -2764,44 +2640,19 @@ private fun turnTextAndMediaNames(item: ChatItem): Pair<String, List<String>> = 
     is ChatItem.Optimistic -> item.message.text to emptyList()
 }
 
-/**
- * Shows the file transfer under the turn that owns it, so leaving the file page does not hide
- * the transfer. Binding is by workspace relPath (see [fileDownloadMatchesTurn]), and the row
- * stays visible after a failure so the user can retry from the chat itself.
- */
 @Composable
 private fun DownloadProgressUnderTurn(
-    item: ChatItem,
     downloads: List<FileDownloadUi>,
-    onCancel: (String) -> Unit = {},
-    onRetry: (String) -> Unit = {},
-    onDismissError: (String) -> Unit = {},
+    onCancel: (String) -> Unit,
 ) {
-    // Home surface for workspace (inline-link) downloads: progress stays under the
-    // turn that mentioned the file. Media progress lives on its card instead.
-    if (downloads.isEmpty()) return
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        downloads.forEach { download ->
-            TransferProgressRow(
-                bytes = download.bytes,
-                total = download.total,
-                speedPerSec = download.bytesPerSec,
-                error = download.error,
-                onRetry = if (download.error != null && download.relPath.isNotBlank()) {
-                    ({ onRetry(download.relPath) })
-                } else {
-                    null
-                },
-                onCancel = if (download.active) ({ onCancel(download.relPath) }) else null,
-                onDismiss = if (download.error != null) ({ onDismissError(download.relPath) }) else null,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+    for (download in downloads) {
+        TransferProgressRow(
+            bytes = download.bytes,
+            total = download.total,
+            speedPerSec = download.bytesPerSec,
+            onCancel = { onCancel(download.relPath) },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
     }
 }
 

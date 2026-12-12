@@ -131,6 +131,11 @@ data class QuotaInfoUi(
         get() = windows.maxByOrNull { it.usedPercent }
 }
 
+internal fun SessionConfigUi.withLatestQuota(snapshot: QuotaInfoUi?): SessionConfigUi =
+    if (snapshot != null && (quota == null || snapshot.updatedUnixMs > quota.updatedUnixMs)) {
+        copy(quota = snapshot)
+    } else this
+
 data class AgentDefaultUi(
     val tool: String = "",
     val model: String = "",

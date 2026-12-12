@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
@@ -156,6 +157,7 @@ fun BridgeScreen(
         tools = tools,
         workspaces = workspaces,
         toolQuotas = toolQuotas,
+        refreshPickerQuotas = vm::refreshPickerQuotas,
         loading = loading,
         syncingHistory = syncingHistory,
         pullRefreshing = pullRefreshing,
@@ -304,6 +306,7 @@ fun BridgeContent(
     workspaces: List<Workspace>,
     error: String?,
     toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
+    refreshPickerQuotas: suspend () -> Unit = {},
     sessionActivities: Map<String, SessionLiveActivity> = emptyMap(),
     loading: Boolean = false,
     syncingHistory: Boolean = false,
@@ -1002,6 +1005,17 @@ fun BridgeContent(
     }
 
     if (showStartSheet) {
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(owner) {
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                refreshPickerQuotas()
+                kotlinx.coroutines.delay(3_000L)
+                while (true) {
+                    refreshPickerQuotas()
+                    kotlinx.coroutines.delay(45_000L)
+                }
+            }
+        }
         StartSessionSheet(
             tools = tools,
             workspaces = workspaces,

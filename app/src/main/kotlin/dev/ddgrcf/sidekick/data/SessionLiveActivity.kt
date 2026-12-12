@@ -10,6 +10,16 @@ enum class SessionActivityState {
     IDLE,
 }
 
+/** Shared by the workstation briefing and the notification shade. Lower comes first. */
+internal val SessionActivityState.attentionOrder: Int
+    get() = when (this) {
+        SessionActivityState.APPROVAL -> 0
+        SessionActivityState.INPUT -> 1
+        SessionActivityState.ERROR -> 2
+        SessionActivityState.WORKING -> 3
+        SessionActivityState.IDLE -> 4
+    }
+
 data class SessionLiveActivity(
     val state: SessionActivityState,
     val statusText: String = "",

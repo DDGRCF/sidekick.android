@@ -1,11 +1,11 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -135,7 +135,10 @@ import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,7 +168,7 @@ internal fun SessionComposer(
     onPopupVisibleChanged: (Boolean) -> Unit = {},
     onSearchFiles: (String) -> Unit,
     onClearQuote: () -> Unit,
-    onAddAttachment: (PendingAttachment) -> Unit,
+    onAddAttachments: (List<PendingAttachment>) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSendInput: (String, Boolean) -> Unit,
     onSendAttachments: ((String) -> Unit)? = null,
@@ -291,36 +294,79 @@ internal fun SessionComposer(
         }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val att = withContext(Dispatchers.IO) { resolvePendingAttachment(context, uri, MediaKind.IMAGE, "image/*") }
-                onAddAttachment(att)
-            }
+    val visualIntents = remember(context) { mutableMapOf<MediaKind, Deferred<Intent>>() }
+    fun prepareVisual(kind: MediaKind) = visualIntents.getOrPut(kind) {
+        scope.async(Dispatchers.IO) { visualPickerIntent(context.applicationContext, kind) }
+    }
+    LaunchedEffect(showMediaSheet) {
+        if (showMediaSheet) {
+            prepareVisual(MediaKind.IMAGE)
+            prepareVisual(MediaKind.VIDEO)
         }
     }
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val att = withContext(Dispatchers.IO) { resolvePendingAttachment(context, uri, MediaKind.VIDEO, "video/*") }
-                onAddAttachment(att)
-            }
+    var picker by rememberSaveable(draftKey) { mutableStateOf<MediaKind?>(null) }
+    // Only an external activity already launched can deliver a result after recreation.
+    var preparing by remember { mutableStateOf<MediaKind?>(null) }
+    var resolving by remember { mutableStateOf(false) }
+    val busyPicker = preparing ?: picker
+    var pickerHint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(busyPicker, resolving) {
+        pickerHint = null
+        val hint = if (resolving) "正在读取附件…" else busyPicker?.let { "正在打开${it.label}选择器…" }
+        if (hint != null) {
+            kotlinx.coroutines.delay(250L)
+            pickerHint = hint
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
+    val pickerLauncher = rememberLauncherForActivityResult(remember { ActivityResultContracts.StartActivityForResult() }) { result ->
+        val kind = picker ?: return@rememberLauncherForActivityResult
+        val uris = ActivityResultContracts.OpenMultipleDocuments().parseResult(result.resultCode, result.data)
+        picker = null
+        if (uris.isNotEmpty()) {
+            resolving = true
             scope.launch {
-                val att = withContext(Dispatchers.IO) { resolvePendingAttachment(context, uri, MediaKind.AUDIO, "audio/*") }
-                onAddAttachment(att)
+                try {
+                    val picked = withContext(Dispatchers.IO) {
+                        uris.distinct().map { uri ->
+                            resolvePendingAttachment(context, uri, kind.takeUnless { it == MediaKind.FILE },
+                                if (kind == MediaKind.FILE) "application/octet-stream" else kind.pickerMime)
+                        }
+                    }
+                    onAddAttachments(picked)
+                } finally {
+                    resolving = false
+                }
             }
         }
     }
 
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val att = withContext(Dispatchers.IO) { resolvePendingAttachment(context, uri, null, "application/octet-stream") }
-                onAddAttachment(att)
+    fun openPicker(kind: MediaKind) {
+        if (picker != null || preparing != null || resolving) return
+        preparing = kind
+        fun launch(intent: Intent): Boolean = try {
+            pickerLauncher.launch(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+        // Start in the tap callback. A very early tap can join an unfinished lookup
+        // without blocking the UI or unexpectedly opening the file manager for photos.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val visual = kind == MediaKind.IMAGE || kind == MediaKind.VIDEO
+            val prepared = if (visual) prepareVisual(kind).await() else null
+            preparing = null
+            if (visual && !showMediaSheet) return@launch
+            picker = kind
+            val launched = (prepared != null && launch(Intent(prepared))) || launch(documentPickerIntent(kind))
+            if (launched) {
+                showMediaSheet = false
+                showChatFileExplorer = false
+            } else {
+                picker = null
+                visualIntents.remove(kind)
+                toastShort(context, "无法打开选择器，请检查系统文件应用")
             }
         }
     }
@@ -335,7 +381,7 @@ internal fun SessionComposer(
     }
 
     fun dispatchSend() {
-        if (sendingFiles || pendingAttachments.any { it.uploadPercent != null }) return
+        if (resolving || busyPicker != null || sendingFiles || pendingAttachments.any { it.uploadPercent != null }) return
         val trimmedRaw = text.trim()
         val lowerRaw = trimmedRaw.lowercase()
         if (lowerRaw == "/btw" || lowerRaw.startsWith("/btw ")) {
@@ -618,7 +664,7 @@ internal fun SessionComposer(
                         )
                     }
                 }
-                val hasPayloadNow = text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty()
+                val hasPayloadNow = !resolving && busyPicker == null && (text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty())
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -704,11 +750,18 @@ internal fun SessionComposer(
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = {
+                        IconButton(enabled = busyPicker == null && !resolving, onClick = {
                             SidekickHaptics.click(view)
+                            keyboardController?.hide()
                             showMediaSheet = true
                         }) {
-                            Icon(
+                            val hint = pickerHint
+                            if (hint != null) {
+                                CircularProgressIndicator(
+                                    Modifier.size(20.dp).semantics { contentDescription = hint },
+                                    strokeWidth = 2.dp,
+                                )
+                            } else Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "添加附件",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -760,7 +813,9 @@ internal fun SessionComposer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("添加到 ${ToolVisuals.label(tool)}", style = MaterialTheme.typography.titleLarge)
+                    Text(pickerHint ?: "添加到 ${ToolVisuals.label(tool)}",
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge)
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -791,18 +846,9 @@ internal fun SessionComposer(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     listOf(
-                        Triple(Icons.Rounded.Image, "图片") {
-                            showMediaSheet = false
-                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        Triple(Icons.Rounded.Videocam, "视频") {
-                            showMediaSheet = false
-                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        },
-                        Triple(Icons.Rounded.AudioFile, "音频") {
-                            showMediaSheet = false
-                            audioPicker.launch("audio/*")
-                        },
+                        Triple(Icons.Rounded.Image, "图片") { openPicker(MediaKind.IMAGE) },
+                        Triple(Icons.Rounded.Videocam, "视频") { openPicker(MediaKind.VIDEO) },
+                        Triple(Icons.Rounded.AudioFile, "音频") { openPicker(MediaKind.AUDIO) },
                         Triple(Icons.Rounded.ContentPaste, "剪贴板") {
                             showMediaSheet = false
                             val clip = clipboard.getText()?.text
@@ -864,8 +910,7 @@ internal fun SessionComposer(
                     subtitle = "PDF · 文档 · 代码 · 压缩包",
                     onClick = {
                         SidekickHaptics.tick(view)
-                        showMediaSheet = false
-                        filePicker.launch(arrayOf("*/*"))
+                        openPicker(MediaKind.FILE)
                     },
                 )
             }
@@ -875,14 +920,11 @@ internal fun SessionComposer(
     if (showChatFileExplorer) {
         ChatAppFileExplorerSheet(
             onDismiss = { showChatFileExplorer = false },
-            onSelectFile = { att ->
-                onAddAttachment(att)
+            onSelectFiles = { files ->
+                onAddAttachments(files)
                 showChatFileExplorer = false
             },
-            onOpenSystemPicker = {
-                showChatFileExplorer = false
-                filePicker.launch(arrayOf("*/*"))
-            },
+            onOpenSystemPicker = { openPicker(MediaKind.FILE) },
         )
     }
 }

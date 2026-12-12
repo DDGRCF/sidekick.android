@@ -363,15 +363,22 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 ChatTrace.w("sub", "hello failed for bridge=${bridgeId.take(8)}; not subscribing sid=$sid")
                 return
             }
+            var initialTail = 0
             val afterSeq = if (demand != null && convId.isNotBlank() && !convId.startsWith("_pending_")) {
-                val maxSeq = runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrDefault(0L).coerceAtLeast(0L)
-                val gap = runCatching { db.messageDao().firstTailGap(bridgeId, convId, maxSeq) }.getOrNull()
-                val cursor = gap ?: maxSeq
-                val pendingCompact = runCatching { db.messageDao().earliestPendingCompactSeq(bridgeId, convId) }.getOrNull()
-                if (pendingCompact != null && maxSeq > 0L && maxSeq - pendingCompact < 500L) {
-                    minOf(cursor, (pendingCompact - 1L).coerceAtLeast(0L))
-                } else {
-                    cursor
+                val cached = runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrNull()
+                val maxSeq = cached ?: 0L
+                if (cached == 0L && Stream.STREAM_MESSAGES in desired) {
+                    initialTail = SessionRepository.FIRST_PAGE_LIMIT
+                }
+                if (maxSeq == 0L) 0L else {
+                    val gap = runCatching { db.messageDao().firstTailGap(bridgeId, convId, maxSeq) }.getOrNull()
+                    val cursor = gap ?: maxSeq
+                    val pendingCompact = runCatching { db.messageDao().earliestPendingCompactSeq(bridgeId, convId) }.getOrNull()
+                    if (pendingCompact != null && maxSeq > 0L && maxSeq - pendingCompact < 500L) {
+                        minOf(cursor, (pendingCompact - 1L).coerceAtLeast(0L))
+                    } else {
+                        cursor
+                    }
                 }
             } else {
                 0L
@@ -380,7 +387,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
                     Frame(
                         id = id,
-                        subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq),
+                        subscribe = SubscribeRequest(session_id = sid, streams = desired, after_seq = afterSeq, initial_tail_limit = initialTail),
                     )
                 }
             }.isSuccess
