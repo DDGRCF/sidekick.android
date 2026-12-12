@@ -62,6 +62,10 @@ data class SecretPrefs(
     // 12h server-side cache, so reconnecting with `since=<id>` replays only what this
     // device missed instead of the whole topic.
     val pushNtfyLastId: String = "",
+    // Terminal display: "" means the system monospace face; otherwise the id of a user
+    // font installed under filesDir/terminal-fonts/.
+    val terminalFontId: String = "",
+    val terminalFontSize: Float = 11.5f,
 )
 
 object SecretPrefsSerializer : Serializer<SecretPrefs> {
@@ -119,6 +123,16 @@ class SecretStore(
 
     suspend fun updateLastBridgeId(bridgeId: String) {
         dataStore.updateData { it.copy(lastBridgeId = bridgeId) }
+    }
+
+    suspend fun updateTerminalFont(id: String? = null, fontSize: Float? = null) {
+        val normalizedSize = fontSize?.coerceIn(7.5f, 22f)
+        dataStore.updateData { cur ->
+            cur.copy(
+                terminalFontId = (id ?: cur.terminalFontId).trim(),
+                terminalFontSize = normalizedSize ?: cur.terminalFontSize,
+            )
+        }
     }
 
     suspend fun updateThemeMode(mode: String) {

@@ -161,6 +161,9 @@ internal fun NativeTerminalPane(
     onReturnToChat: (() -> Unit)? = null,
     onCopyToast: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    fontId: String = "",
+    initialFontSize: Float = 11.5f,
+    onFontSizeChange: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -213,7 +216,8 @@ internal fun NativeTerminalPane(
     var measuredPhoneRows by remember(sessionId) { mutableIntStateOf(28) }
     var hasMeasuredPhoneSize by remember(sessionId) { mutableStateOf(false) }
     val suppressEmulatorResize = remember(sessionId) { AtomicBoolean(false) }
-    var fontSizeSp by remember(sessionId) { mutableFloatStateOf(11.5f) }
+    var fontSizeSp by remember(sessionId, initialFontSize) { mutableFloatStateOf(initialFontSize) }
+    val terminalTypeface = remember(fontId) { TerminalFonts.typeface(context, fontId) }
     var fontSizeApplyGen by remember(sessionId) { mutableIntStateOf(0) }
 
     val useDesktopFixedSize = terminalState.attachedLocally &&
@@ -372,6 +376,7 @@ internal fun NativeTerminalPane(
                 SidekickHaptics.tick(view)
                 val next = (fontSizeSp - 1.0f).coerceIn(7.5f, 22f)
                 if (next != fontSizeSp) {
+                    onFontSizeChange(next)
                     fontSizeSp = next
                     fontSizeApplyGen++
                 }
@@ -380,6 +385,7 @@ internal fun NativeTerminalPane(
                 SidekickHaptics.tick(view)
                 val next = (fontSizeSp + 1.0f).coerceIn(7.5f, 22f)
                 if (next != fontSizeSp) {
+                    onFontSizeChange(next)
                     fontSizeSp = next
                     fontSizeApplyGen++
                 }
@@ -481,13 +487,13 @@ internal fun NativeTerminalPane(
                 },
         ) {
             if (emulator != null) {
-                key(fontSizeApplyGen) {
+                key(fontSizeApplyGen, fontId) {
                     Terminal(
                         terminalEmulator = emulator,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("native_terminal_canvas"),
-                        typeface = Typeface.MONOSPACE,
+                        typeface = terminalTypeface,
                         initialFontSize = fontSizeSp.sp,
                         minFontSize = 7.5.sp,
                         maxFontSize = 22.sp,

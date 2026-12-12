@@ -219,6 +219,8 @@ fun SessionScreen(
         onDispose { sessionOwner.lifecycle.removeObserver(observer) }
     }
     val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
+    val terminalFontId by vm.terminalFontId.collectAsStateWithLifecycle()
+    val terminalFontSize by vm.terminalFontSize.collectAsStateWithLifecycle()
     val connState by vm.connectionState.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
     val precomputedTurns by vm.turns.collectAsStateWithLifecycle()
@@ -349,6 +351,9 @@ fun SessionScreen(
 
     CompositionLocalProvider(LocalDownloads provides sessionDownloads, LocalMarkdownLinkHandler provides markdownLinkHandler) {
         SessionContent(
+            terminalFontId = terminalFontId,
+            terminalFontSize = terminalFontSize,
+            onTerminalFontSizeChange = vm::setTerminalFontSize,
             sessionId = sid,
             title = title,
             tool = tool,
@@ -577,6 +582,9 @@ fun SessionContent(
     decodeParts: (String) -> List<UiPart>,
     screenLines: List<AnsiLine>,
     screenRevision: Long,
+    terminalFontId: String = "",
+    terminalFontSize: Float = 11.5f,
+    onTerminalFontSizeChange: (Float) -> Unit = {},
     toast: String?,
     onClearToast: () -> Unit,
     snackbarAction: SnackbarActionUi? = null,
@@ -1453,6 +1461,9 @@ fun SessionContent(
                             },
                             onCopyToast = { notify(it) },
                             modifier = Modifier.fillMaxSize(),
+                            fontId = terminalFontId,
+                            initialFontSize = terminalFontSize,
+                            onFontSizeChange = onTerminalFontSizeChange,
                         )
                     }
                 }

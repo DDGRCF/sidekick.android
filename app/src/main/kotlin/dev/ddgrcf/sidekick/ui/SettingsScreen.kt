@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -136,6 +137,7 @@ private enum class SettingsPage(val title: String) {
     OFFLINE_PUSH("后台离线推送"),
     LOCAL_MODEL("端侧小模型"),
     DEVICES("已注册设备"),
+    TERMINAL_FONT("终端字体"),
 }
 
 @Composable
@@ -165,6 +167,10 @@ fun SettingsScreen(
     SettingsContent(
         pendingSavePaths = vm::pendingSavePaths,
         themeModeKey = prefs.themeMode,
+        terminalFontId = prefs.terminalFontId,
+        terminalFontSize = prefs.terminalFontSize,
+        onSetTerminalFont = vm::setTerminalFont,
+        onSetTerminalFontSize = vm::setTerminalFontSize,
         relayUrl = prefs.relayUrl,
         deviceId = prefs.deviceId,
         devices = devices,
@@ -224,6 +230,10 @@ fun SettingsScreen(
 fun SettingsContent(
     pendingSavePaths: () -> Set<String> = { emptySet() },
     themeModeKey: String,
+    terminalFontId: String = "",
+    terminalFontSize: Float = 11.5f,
+    onSetTerminalFont: (String) -> Unit = {},
+    onSetTerminalFontSize: (Float) -> Unit = {},
     relayUrl: String,
     deviceId: String,
     devices: List<RelayDevice>,
@@ -369,6 +379,8 @@ fun SettingsContent(
                     pendingSavePaths = pendingSavePaths,
                     currentTheme = currentTheme,
                     onSetThemeMode = onSetThemeMode,
+                    terminalFontId = terminalFontId,
+                    onOpenTerminalFont = { currentPage = SettingsPage.TERMINAL_FONT },
                     notificationSummary = buildNotificationSummary(
                         notifyTurnCompleted = notifyTurnCompleted,
                         notifyApprovals = notifyApprovals,
@@ -453,6 +465,12 @@ fun SettingsContent(
                     devices = devices,
                     selfDeviceId = deviceId,
                     onRevokeRequest = { deviceToRevoke = it },
+                )
+                SettingsPage.TERMINAL_FONT -> TerminalFontSettingsPage(
+                    selectedFontId = terminalFontId,
+                    fontSize = terminalFontSize,
+                    onSelectFont = onSetTerminalFont,
+                    onFontSizeChange = onSetTerminalFontSize,
                 )
             }
         }
@@ -577,6 +595,8 @@ private fun SettingsHomePage(
     pendingSavePaths: () -> Set<String>,
     currentTheme: ThemeMode,
     onSetThemeMode: (String) -> Unit,
+    terminalFontId: String,
+    onOpenTerminalFont: () -> Unit,
     notificationSummary: String,
     offlinePushSummary: String,
     offlinePushActive: Boolean,
@@ -639,6 +659,13 @@ private fun SettingsHomePage(
                         }
                     }
                 }
+                SettingsRowDivider(insetWithIcon = true)
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.FontDownload,
+                    title = "终端字体",
+                    subtitle = if (terminalFontId.isBlank()) "系统等宽（默认）" else "自定义字体",
+                    onClick = onOpenTerminalFont,
+                )
             }
         }
 

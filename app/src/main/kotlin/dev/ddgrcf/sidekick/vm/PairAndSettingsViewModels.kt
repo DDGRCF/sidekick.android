@@ -243,6 +243,14 @@ class SettingsViewModel @Inject constructor(
         _recoveryCodes.value = emptyList()
     }
 
+    fun setTerminalFont(id: String) {
+        viewModelScope.launch { secretStore.updateTerminalFont(id = id) }
+    }
+
+    fun setTerminalFontSize(size: Float) {
+        viewModelScope.launch { secretStore.updateTerminalFont(fontSize = size) }
+    }
+
     fun setThemeMode(mode: String) {
         viewModelScope.launch {
             secretStore.updateThemeMode(mode)

@@ -14,6 +14,7 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.AiRefreshMode
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
+import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.ChatTurn
@@ -77,9 +78,23 @@ class SessionViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
     private val localAi: LocalAiCoordinator,
+    private val secretStore: SecretStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     val connectionState: StateFlow<ConnectionState> = repo.connectionState
+
+    /** Terminal display preferences from settings; the terminal pane re-creates on change. */
+    val terminalFontId: StateFlow<String> = secretStore.prefs
+        .map { it.terminalFontId }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val terminalFontSize: StateFlow<Float> = secretStore.prefs
+        .map { it.terminalFontSize }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 11.5f)
+
+    fun setTerminalFontSize(size: Float) {
+        viewModelScope.launch { secretStore.updateTerminalFont(fontSize = size) }
+    }
 
     private val _messages = MutableStateFlow<List<MessageEntity>>(emptyList())
     val messages: StateFlow<List<MessageEntity>> = _messages.asStateFlow()
