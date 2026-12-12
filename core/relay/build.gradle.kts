@@ -15,6 +15,11 @@ android {
         minSdk = 26
     }
 
+    testOptions {
+        // RelaySocketManager logs via android.util.Log; JVM unit tests must not fail on the stub.
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21

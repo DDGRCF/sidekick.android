@@ -87,14 +87,16 @@ class MarkdownLinkTest {
     }
 
     @Test
-    fun `a file link outside the workspace is refused instead of exposed`() {
+    fun `an absolute file link outside the session root is passed through for the bridge to authorize`() {
+        // The bridge reads it only when the path is inside a configured workspace;
+        // anything else (e.g. /etc/passwd) is refused server-side, never exposed here.
         val opened = mutableListOf<String>()
         val handler = MarkdownLinkHandler(
             workspaceCwd = "/home/r/Scripts/sidekick.nvim",
             onOpenWorkspaceFile = { opened += it },
         )
         handler.open(context, "file:///etc/passwd")
-        assertTrue(opened.isEmpty())
+        assertEquals(listOf("/etc/passwd"), opened)
         assertNull(nextStartedActivity())
     }
 
