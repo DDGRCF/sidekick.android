@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
@@ -3010,7 +3013,11 @@ class AppUiTest {
 
         progressState.value = mapOf("apk-sha-1" to (1_782_579L to 3_565_158L))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("50%", substring = true).assertIsDisplayed()
+        // The composer transfer bar shows the same percentage; scope this to the card itself.
+        composeRule.onAllNodesWithText("50%", substring = true).assertCountEquals(2)
+        composeRule
+            .onNode(hasParent(hasTestTag("media_file_card")) and hasText("50%", substring = true), useUnmergedTree = true)
+            .assertExists()
         composeRule.onNodeWithTag("media_file_cancel").performClick()
         assertEquals("apk-sha-1", cancelledId)
 

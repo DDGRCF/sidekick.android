@@ -737,6 +737,12 @@ internal fun ChatView(
         }?.key
     }
 
+    // Prose paths matching any media anywhere in the conversation jump to that card,
+    // not just to a card in the same turn; names used by several files stay plain links.
+    val globalMediaLinkTargets = remember(chatItems) {
+        mediaLinkTargetsFor(chatItems.flatMap { turnMediaParts(it) })
+    }
+
     LaunchedEffect(jumpToQuotedTurnRequest) {
         val (_, targetKey) = jumpToQuotedTurnRequest ?: return@LaunchedEffect
         val targetIndex = chatItems.indexOfFirst { it.key == targetKey }
@@ -870,6 +876,7 @@ internal fun ChatView(
                                             onDismissMediaDownloadError = onDismissMediaDownloadError,
                                             workspaceCwd = workspaceCwd,
                                             onLinkClick = turnLinkClick,
+                                            mediaLinkTargets = globalMediaLinkTargets,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
                                             onQuote = { author, excerpt -> onQuoteMessage(author, excerpt) },
@@ -1151,6 +1158,7 @@ private fun ModernAssistantTurn(
     onDismissMediaDownloadError: (String) -> Unit = {},
     workspaceCwd: String = "",
     onLinkClick: ((String) -> Unit)? = null,
+    mediaLinkTargets: Map<String, String> = emptyMap(),
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
     onQuote: (String, String) -> Unit,
@@ -1355,7 +1363,7 @@ private fun ModernAssistantTurn(
                     md = mergedMd,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
-                    mediaLinkTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) },
+                    mediaLinkTargets = mediaLinkTargets,
                     workspaceCwd = workspaceCwd,
                     onLinkClick = onLinkClick,
                 )
@@ -1368,7 +1376,7 @@ private fun ModernAssistantTurn(
                 md = renderedMd,
                 textColor = MaterialTheme.colorScheme.onBackground,
                 onCopyCode = { code -> onCopyText(code, "代码") },
-                mediaLinkTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) },
+                mediaLinkTargets = mediaLinkTargets,
                 workspaceCwd = workspaceCwd,
                 onLinkClick = onLinkClick,
             )
@@ -2721,6 +2729,15 @@ private fun BtwAsideCard(
             }
         }
     }
+}
+
+private fun turnMediaParts(item: ChatItem): List<UiPart.Media> = when (item) {
+    is ChatItem.Turn -> when (val turn = item.turn) {
+        is ChatTurn.User -> turn.mediaParts
+        is ChatTurn.Assistant -> turn.mediaParts
+        is ChatTurn.SystemEvent -> emptyList()
+    }
+    is ChatItem.Optimistic -> emptyList()
 }
 
 private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
