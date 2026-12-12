@@ -126,6 +126,8 @@ internal fun TransferProgressRow(
                     text = transferProgressLabel(bytes, total, speedPerSec),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 if (onCancel != null) {
                     var showCancelConfirm by remember { mutableStateOf(false) }
@@ -166,15 +168,37 @@ internal fun TransferStatusBar(
     mediaProgress: Map<String, Pair<Long, Long>>,
     mediaNames: Map<String, String>,
     mediaSpeed: Map<String, Long> = emptyMap(),
+    mediaErrors: Map<String, String> = emptyMap(),
     onCancelWorkspace: (String) -> Unit,
     onCancelMedia: (String) -> Unit,
+    onRetryWorkspace: (String) -> Unit = {},
+    onRetryMedia: (String) -> Unit = {},
+    onDismissWorkspaceError: (String) -> Unit = {},
+    onDismissMediaError: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val workspaceEntries = fileDownloads.values.filter { it.active }.sortedBy { it.relPath }
-    val workspace = workspaceEntries.firstOrNull()
-    val mediaEntry = mediaProgress.entries.firstOrNull()
-    if (workspace == null && mediaEntry == null) return
+    val workspaceFailed = fileDownloads.values.filter { !it.active && it.error != null }.sortedBy { it.relPath }
+    val workspaceActive = fileDownloads.values.filter { it.active }.sortedBy { it.relPath }
+    val mediaFailed = mediaErrors.entries.toList()
+    val mediaActive = mediaProgress.entries.toList()
+    val primaryWsFailed = workspaceFailed.firstOrNull()
+    val primaryMediaFailed = mediaFailed.firstOrNull()
+    val primaryWsActive = workspaceActive.firstOrNull()
+    val primaryMediaActive = mediaActive.firstOrNull()
+    if (primaryWsFailed == null && primaryMediaFailed == null && primaryWsActive == null && primaryMediaActive == null) {
+        return
+    }
+    val primaryKey = when {
+        primaryWsFailed != null -> "ws:" + primaryWsFailed.relPath
+        primaryMediaFailed != null -> "media:" + primaryMediaFailed.key
+        primaryWsActive != null -> "ws:" + primaryWsActive.relPath
+        primaryMediaActive != null -> "media:" + primaryMediaActive.key
+        else -> ""
+    }
+    val totalCount = workspaceFailed.size + workspaceActive.size + mediaFailed.size + mediaActive.size
+    var expanded by remember { mutableStateOf(false) }
     Surface(
+        onClick = { expanded = !expanded },
         color = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 1.dp,
         modifier = modifier,
@@ -185,50 +209,91 @@ internal fun TransferStatusBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (workspace != null) {
-                TransferProgressRow(
-                    bytes = workspace.bytes,
-                    total = workspace.total,
-                    speedPerSec = workspace.bytesPerSec,
-                    onCancel = { onCancelWorkspace(workspace.relPath) },
-                    title = workspace.name.ifBlank { null },
+            when {
+                primaryWsFailed != null -> TransferProgressRow(
+                    bytes = primaryWsFailed.bytes,
+                    total = primaryWsFailed.total,
+                    error = primaryWsFailed.error,
+                    onRetry = { onRetryWorkspace(primaryWsFailed.relPath) },
+                    onDismiss = { onDismissWorkspaceError(primaryWsFailed.relPath) },
+                    title = primaryWsFailed.name.ifBlank { null },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                val extraText = buildList {
-                    if (workspaceEntries.size > 1) add("+${workspaceEntries.size - 1} 个文件下载中")
-                    if (mediaEntry != null) {
-                        add(
-                            if (mediaProgress.size == 1) {
-                                mediaNames[mediaEntry.key].orEmpty().ifBlank { "附件下载中" }
-                            } else {
-                                "${mediaProgress.size} 个附件下载中"
-                            },
-                        )
-                    }
-                }.joinToString(" · ")
-                if (extraText.isNotBlank()) {
-                    Text(
-                        text = extraText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (mediaEntry != null) {
-                TransferProgressRow(
-                    bytes = mediaEntry.value.first,
-                    total = mediaEntry.value.second,
-                    speedPerSec = mediaSpeed[mediaEntry.key] ?: 0L,
-                    onCancel = { onCancelMedia(mediaEntry.key) },
-                    title = mediaNames[mediaEntry.key]?.ifBlank { null } ?: "附件",
+                primaryMediaFailed != null -> TransferProgressRow(
+                    bytes = 0L,
+                    total = 0L,
+                    error = primaryMediaFailed.value,
+                    onRetry = { onRetryMedia(primaryMediaFailed.key) },
+                    onDismiss = { onDismissMediaError(primaryMediaFailed.key) },
+                    title = mediaNames[primaryMediaFailed.key]?.ifBlank { null } ?: "附件",
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (mediaProgress.size > 1) {
-                    Text(
-                        text = "+${mediaProgress.size - 1} 个附件下载中",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                primaryWsActive != null -> TransferProgressRow(
+                    bytes = primaryWsActive.bytes,
+                    total = primaryWsActive.total,
+                    speedPerSec = primaryWsActive.bytesPerSec,
+                    onCancel = { onCancelWorkspace(primaryWsActive.relPath) },
+                    title = primaryWsActive.name.ifBlank { null },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                primaryMediaActive != null -> TransferProgressRow(
+                    bytes = primaryMediaActive.value.first,
+                    total = primaryMediaActive.value.second,
+                    speedPerSec = mediaSpeed[primaryMediaActive.key] ?: 0L,
+                    onCancel = { onCancelMedia(primaryMediaActive.key) },
+                    title = mediaNames[primaryMediaActive.key]?.ifBlank { null } ?: "附件",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (expanded) {
+                workspaceFailed.filter { "ws:${it.relPath}" != primaryKey }.forEach { dl ->
+                    TransferProgressRow(
+                        bytes = dl.bytes,
+                        total = dl.total,
+                        error = dl.error,
+                        onRetry = { onRetryWorkspace(dl.relPath) },
+                        onDismiss = { onDismissWorkspaceError(dl.relPath) },
+                        title = dl.name.ifBlank { null },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                mediaFailed.filter { "media:${it.key}" != primaryKey }.forEach { entry ->
+                    TransferProgressRow(
+                        bytes = 0L,
+                        total = 0L,
+                        error = entry.value,
+                        onRetry = { onRetryMedia(entry.key) },
+                        onDismiss = { onDismissMediaError(entry.key) },
+                        title = mediaNames[entry.key]?.ifBlank { null } ?: "附件",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                workspaceActive.filter { "ws:${it.relPath}" != primaryKey }.forEach { dl ->
+                    TransferProgressRow(
+                        bytes = dl.bytes,
+                        total = dl.total,
+                        speedPerSec = dl.bytesPerSec,
+                        onCancel = { onCancelWorkspace(dl.relPath) },
+                        title = dl.name.ifBlank { null },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                mediaActive.filter { "media:${it.key}" != primaryKey }.forEach { entry ->
+                    TransferProgressRow(
+                        bytes = entry.value.first,
+                        total = entry.value.second,
+                        speedPerSec = mediaSpeed[entry.key] ?: 0L,
+                        onCancel = { onCancelMedia(entry.key) },
+                        title = mediaNames[entry.key]?.ifBlank { null } ?: "附件",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else if (totalCount > 1) {
+                Text(
+                    text = "+${totalCount - 1} 个进行中/失败 · 点展开",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -302,7 +367,9 @@ internal fun transferRatePerSec(samples: List<Pair<Long, Long>>, nowMs: Long): L
     val first = window.first()
     val last = window.last()
     val dtMs = last.first - first.first
-    if (dtMs <= 0L) return 0L
+    // Require a full second of samples before quoting a rate: shorter windows
+    // swing wildly between chunks and make the ETA jump around.
+    if (dtMs < 1000L) return 0L
     val deltaBytes = last.second - first.second
     return if (deltaBytes <= 0L) 0L else deltaBytes * 1000L / dtMs
 }

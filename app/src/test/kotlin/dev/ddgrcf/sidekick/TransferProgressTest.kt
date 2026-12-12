@@ -96,6 +96,8 @@ class TransferProgressTest {
         val samples = listOf(0L to 0L, 8_500L to 1_000L, 9_500L to 2_000L)
         assertEquals(1_000L, transferRatePerSec(samples, nowMs = 9_500))
         assertEquals(0L, transferRatePerSec(listOf(9_000L to 100L, 9_500L to 100L), nowMs = 9_500))
+        // Sub-second windows are too jumpy to quote a rate from.
+        assertEquals(0L, transferRatePerSec(listOf(9_200L to 100L, 9_500L to 900L), nowMs = 9_500))
     }
 
     @Test

@@ -217,6 +217,7 @@ internal fun MediaPartCard(
                             }
                         }
                         DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                             DropdownMenuItem(
                                 text = { Text("保存到相册") },
                                 onClick = {
@@ -239,6 +240,7 @@ internal fun MediaPartCard(
                                     }
                                 },
                             )
+                            }
                             DropdownMenuItem(
                                 text = { Text("分享") },
                                 onClick = {
@@ -282,13 +284,7 @@ internal fun MediaPartCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (media.sizeBytes > 0) {
-                            Text(
-                                text = formatByteSize(media.sizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+
                     }
                 } else {
                     Surface(
@@ -1652,19 +1648,36 @@ internal fun MediaLightboxDialog(
                 val canExport = exportFile != null && exportFile.exists() && !isLoading
                 val exportMime = inferMediaMime(media.name, media.mimeType)
                 val exportName = media.name.ifBlank { "sidekick-image" }
+                var pendingSave by remember { mutableStateOf(false) }
+                LaunchedEffect(resolvedPath, isLoading) {
+                    val path = resolvedPath
+                    if (pendingSave && path != null && !isLoading) {
+                        pendingSave = false
+                        scope.launch {
+                            toastShort(context, saveMediaToPublicStorage(context, File(path), exportMime, exportName))
+                        }
+                    }
+                }
+                val actionColor = if (canExport) Color.White else Color.White.copy(alpha = 0.38f)
                 Row(
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(
-                        enabled = canExport,
-                        onClick = {
-                            val file = exportFile ?: return@TextButton
-                            scope.launch {
-                                toastShort(context, saveMediaToPublicStorage(context, file, exportMime, exportName))
-                            }
-                        },
-                    ) { Text("保存", color = Color.White) }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        TextButton(
+                            enabled = canExport || isLoading,
+                            onClick = {
+                                val file = exportFile
+                                if (file != null && canExport) {
+                                    scope.launch {
+                                        toastShort(context, saveMediaToPublicStorage(context, file, exportMime, exportName))
+                                    }
+                                } else {
+                                    pendingSave = true
+                                }
+                            },
+                        ) { Text(if (pendingSave) "保存中…" else "保存", color = actionColor) }
+                    }
                     TextButton(
                         enabled = canExport,
                         onClick = {
@@ -1672,14 +1685,14 @@ internal fun MediaLightboxDialog(
                             shareMediaFile(context, file, exportMime, media.name.ifBlank { "分享图片" })
                                 ?.let { toastShort(context, it) }
                         },
-                    ) { Text("分享", color = Color.White) }
+                    ) { Text("分享", color = actionColor) }
                     TextButton(
                         enabled = canExport,
                         onClick = {
                             val file = exportFile ?: return@TextButton
                             openOrInstallMediaFile(context, file, exportMime, exportName)?.let { toastShort(context, it) }
                         },
-                    ) { Text("打开方式", color = Color.White) }
+                    ) { Text("打开方式", color = actionColor) }
                 }
             }
 

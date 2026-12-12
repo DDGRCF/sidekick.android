@@ -14,6 +14,15 @@ import dev.ddgrcf.sidekick.MainActivity
 
 private const val TRANSFER_CHANNEL_ID = "transfers"
 
+private val transferNotifIds = mutableMapOf<String, Int>()
+private val nextTransferNotifId = java.util.concurrent.atomic.AtomicInteger(10_000)
+
+/** Stable per-transfer notification id (hash collisions would merge distinct transfers). */
+private fun transferNotifId(transferId: String): Int =
+    synchronized(transferNotifIds) {
+        transferNotifIds.getOrPut(transferId) { nextTransferNotifId.incrementAndGet() }
+    }
+
 /**
  * Ongoing progress notification for a single transfer, keyed by [transferId]. Posted from the
  * download loops (throttled by the callers) so a transfer stays visible while the app is
@@ -46,7 +55,7 @@ internal fun notifyTransferProgress(
     }
     val openApp = PendingIntent.getActivity(
         context,
-        transferId.hashCode(),
+        transferNotifId(transferId),
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -63,11 +72,12 @@ internal fun notifyTransferProgress(
     } else {
         builder.setProgress(0, 0, true)
     }
-    runCatching { nm.notify(transferId.hashCode(), builder.build()) }
+    runCatching { nm.notify(transferNotifId(transferId), builder.build()) }
 }
 
 internal fun cancelTransferNotification(context: Context, transferId: String) {
+    val id = synchronized(transferNotifIds) { transferNotifIds.remove(transferId) }
     runCatching {
-        context.getSystemService(NotificationManager::class.java)?.cancel(transferId.hashCode())
+        context.getSystemService(NotificationManager::class.java)?.cancel(id ?: transferId.hashCode())
     }
 }

@@ -230,6 +230,7 @@ class SessionViewModel @Inject constructor(
     private val mediaSpeedSamples = mutableMapOf<String, ArrayDeque<Pair<Long, Long>>>()
     private val mediaNotifyPercents = mutableMapOf<String, Int>()
     private val mediaNotifyBytes = mutableMapOf<String, Long>()
+    private val lastMediaById = mutableMapOf<String, UiPart.Media>()
     private val _snackbarAction = MutableStateFlow<SnackbarActionUi?>(null)
     val snackbarAction: StateFlow<SnackbarActionUi?> = _snackbarAction.asStateFlow()
 
@@ -926,6 +927,7 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadNames.value = emptyMap()
             _mediaDownloadSpeed.value = emptyMap()
             mediaSpeedSamples.clear()
+            lastMediaById.clear()
             fileDownloadJobs.values.forEach { it.cancel() }
             fileDownloadJobs.clear()
             _fileDownloads.value = emptyMap()
@@ -3150,6 +3152,7 @@ class SessionViewModel @Inject constructor(
         _mediaDownloadNames.value = _mediaDownloadNames.value - mediaId
         _mediaDownloadSpeed.value = _mediaDownloadSpeed.value - mediaId
         mediaSpeedSamples.remove(mediaId)
+        lastMediaById.remove(mediaId)
         mediaNotifyPercents.remove(mediaId)
         mediaNotifyBytes.remove(mediaId)
         dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:$mediaId")
@@ -3176,6 +3179,7 @@ class SessionViewModel @Inject constructor(
             _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes)) }
         }
         _mediaDownloadError.update { it - media.mediaId }
+        lastMediaById[media.mediaId] = media
         _mediaDownloadNames.update { it + (media.mediaId to media.name) }
         val job = viewModelScope.launch {
             try {
@@ -3220,9 +3224,14 @@ class SessionViewModel @Inject constructor(
                 mediaFetchJobs.remove(media.mediaId)
                 _loadingMediaIds.update { it - media.mediaId }
                 _mediaDownloadProgress.update { it - media.mediaId }
-                _mediaDownloadNames.update { it - media.mediaId }
-                _mediaDownloadSpeed.update { it - media.mediaId }
-                mediaSpeedSamples.remove(media.mediaId)
+                if (!_mediaDownloadError.value.containsKey(media.mediaId)) {
+                    // Success/cancel forget the media; failure keeps name/speed/samples so the
+                    // transfer bar can show the failed row with retry until dismissed.
+                    _mediaDownloadNames.update { it - media.mediaId }
+                    _mediaDownloadSpeed.update { it - media.mediaId }
+                    mediaSpeedSamples.remove(media.mediaId)
+                    lastMediaById.remove(media.mediaId)
+                }
                 mediaNotifyPercents.remove(media.mediaId)
                 mediaNotifyBytes.remove(media.mediaId)
                 dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:${media.mediaId}")
@@ -3664,6 +3673,15 @@ class SessionViewModel @Inject constructor(
 
     fun dismissMediaDownloadError(mediaId: String) {
         _mediaDownloadError.value = _mediaDownloadError.value - mediaId
+        _mediaDownloadNames.value = _mediaDownloadNames.value - mediaId
+        _mediaDownloadSpeed.value = _mediaDownloadSpeed.value - mediaId
+        mediaSpeedSamples.remove(mediaId)
+        lastMediaById.remove(mediaId)
+    }
+
+    fun retryMediaDownload(mediaId: String) {
+        val media = lastMediaById[mediaId] ?: return
+        startMediaFetch(media, onReady = null)
     }
 
     fun clearSnackbarAction() {

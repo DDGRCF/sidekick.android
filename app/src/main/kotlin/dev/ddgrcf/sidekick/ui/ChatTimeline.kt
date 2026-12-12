@@ -1327,14 +1327,12 @@ private fun ModernAssistantTurn(
                 },
                 renderMedia = { media ->
                     val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+                    val highlightColor by animateColorAsState(
+                        targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                        label = "media-highlight",
+                    )
                     Box(
-                        modifier = if (isHighlighted) {
-                            Modifier
-                                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                                .padding(2.dp)
-                        } else {
-                            Modifier
-                        },
+                        modifier = Modifier.background(highlightColor, RoundedCornerShape(14.dp)),
                     ) {
                         MediaPartCard(
                             media = media,
@@ -1407,14 +1405,12 @@ private fun ModernAssistantTurn(
         if (!hasTimelineMedia) {
             turn.mediaParts.forEach { media ->
                 val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+                val highlightColor by animateColorAsState(
+                    targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    label = "media-highlight",
+                )
                 Box(
-                    modifier = if (isHighlighted) {
-                        Modifier
-                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                            .padding(2.dp)
-                    } else {
-                        Modifier
-                    },
+                    modifier = Modifier.background(highlightColor, RoundedCornerShape(14.dp)),
                 ) {
                     MediaPartCard(
                         media = media,
@@ -2198,18 +2194,14 @@ private fun UserPromptTurn(
     ) {
         mediaParts.forEach { media ->
             val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
+            val highlightColor by animateColorAsState(
+                targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                label = "media-highlight",
+            )
             Box(
                 modifier = Modifier
                     .widthIn(max = 280.dp)
-                    .then(
-                        if (isHighlighted) {
-                            Modifier
-                                .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                                .padding(2.dp)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .background(highlightColor, RoundedCornerShape(14.dp)),
             ) {
                 MediaPartCard(
                     media = media,
@@ -2778,14 +2770,17 @@ private fun DownloadProgressUnderTurn(
     onRetry: (String) -> Unit = {},
     onDismissError: (String) -> Unit = {},
 ) {
-    if (downloads.isEmpty()) return
+    // Active progress lives on the card and the composer transfer bar now; the under-turn
+    // row only remains for failures, which need their retry/dismiss in context.
+    val failedDownloads = downloads.filter { it.error != null }
+    if (failedDownloads.isEmpty()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        downloads.forEach { download ->
+        failedDownloads.forEach { download ->
             TransferProgressRow(
                 bytes = download.bytes,
                 total = download.total,

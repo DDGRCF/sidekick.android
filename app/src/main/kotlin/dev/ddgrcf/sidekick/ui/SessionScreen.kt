@@ -450,6 +450,7 @@ fun SessionScreen(
             },
             onCancelFileDownload = vm::cancelMediaFetch,
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
+            onRetryMediaDownload = vm::retryMediaDownload,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
             onOpenDownloadedFile = vm::openDownloadedFile,
@@ -662,6 +663,7 @@ fun SessionContent(
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
     onDismissMediaDownloadError: (String) -> Unit = {},
+    onRetryMediaDownload: (String) -> Unit = {},
     onCancelWorkspaceDownload: (String) -> Unit = {},
     onDismissFileDownloadError: (String) -> Unit = {},
     onOpenDownloadedFile: (String) -> Unit = {},
@@ -1000,6 +1002,11 @@ fun SessionContent(
                 mediaSpeed = mediaDownloadSpeed,
                 onCancelWorkspace = onCancelWorkspaceDownload,
                 onCancelMedia = onCancelFileDownload,
+                mediaErrors = mediaDownloadErrors,
+                onRetryWorkspace = onRetryWorkspaceDownload,
+                onRetryMedia = onRetryMediaDownload,
+                onDismissWorkspaceError = onDismissFileDownloadError,
+                onDismissMediaError = onDismissMediaDownloadError,
             )
             SessionComposer(
                 tool = tool,

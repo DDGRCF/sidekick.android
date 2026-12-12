@@ -48,12 +48,20 @@ internal suspend fun saveMediaToPublicStorage(
     src: File,
     mimeType: String,
     displayName: String,
-): String = withContext(Dispatchers.IO) {
+): String = saveMediaToPublicStorageResult(context, src, mimeType, displayName).first
+
+/** Like [saveMediaToPublicStorage] but also returns the public uri on success (for a View action). */
+internal suspend fun saveMediaToPublicStorageResult(
+    context: Context,
+    src: File,
+    mimeType: String,
+    displayName: String,
+): Pair<String, String?> = withContext(Dispatchers.IO) {
     if (!src.exists() || src.length() <= 0L) {
-        return@withContext "文件尚未就绪，请重新下载"
+        return@withContext "文件尚未就绪，请重新下载" to null
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        return@withContext "系统版本不支持直接保存，请使用分享保存"
+        return@withContext "系统版本不支持直接保存，请使用分享保存" to null
     }
     val isImage = mimeType.startsWith("image/")
     val collection = if (isImage) {
@@ -69,7 +77,9 @@ internal suspend fun saveMediaToPublicStorage(
             collection,
             arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
             "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
-            arrayOf(relativePath),
+            // MediaStore stores RELATIVE_PATH with a trailing slash; without it the
+            // existing-names query matches nothing and dedup never engages.
+            arrayOf("$relativePath/"),
             null,
         )?.use { cursor ->
             val idx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -86,7 +96,7 @@ internal suspend fun saveMediaToPublicStorage(
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
     val uri = runCatching { resolver.insert(collection, values) }.getOrNull()
-        ?: return@withContext "保存失败：无法创建文件"
+        ?: return@withContext "保存失败：无法创建文件" to null
     try {
         val copied = resolver.openOutputStream(uri)?.use { out ->
             src.inputStream().use { input -> input.copyTo(out) }
@@ -95,10 +105,10 @@ internal suspend fun saveMediaToPublicStorage(
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
-        "已保存到 $relativePath"
+        "已保存到 $relativePath" to uri.toString()
     } catch (t: Throwable) {
         runCatching { resolver.delete(uri, null, null) }
-        "保存失败：${t.message?.takeIf { it.isNotBlank() } ?: "未知错误"}"
+        "保存失败：${humanizeTransferError(t.message?.takeIf { it.isNotBlank() } ?: "未知错误")}" to null
     }
 }
 
