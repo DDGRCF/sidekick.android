@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -1298,13 +1299,25 @@ private fun StartSessionSheet(
                     ) {
                         ToolIcon(tool = t.name, size = 22.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = ToolVisuals.label(t.name),
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
                         val normTool = t.name.trim().lowercase().let { if (it == "agy") "antigravity" else it }
-                        val primaryQuota = toolQuotas[normTool]?.bindingWindow
+                        val quota = toolQuotas[normTool]
+                        Row(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = ToolVisuals.label(t.name),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            if (quota != null && quota.plan.isNotBlank()) {
+                                Text(
+                                    text = quota.planLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
+                        val primaryQuota = quota?.bindingWindow
                         if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(

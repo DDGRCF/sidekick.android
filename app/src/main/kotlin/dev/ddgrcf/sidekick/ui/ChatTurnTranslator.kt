@@ -167,7 +167,6 @@ fun groupMessagesIntoChatTurns(
     decodeParts: (String) -> List<UiPart>,
 ): List<ChatTurn> {
     val turns = mutableListOf<ChatTurn>()
-    var lastUserCreatedMs = 0L
 
     var pendingStartSeq: Long? = null
     var pendingLastSeq: Long = 0L
@@ -321,7 +320,7 @@ fun groupMessagesIntoChatTurns(
     }
 
     for (msg in messages) {
-        val role = msg.role.uppercase()
+        val role = msg.role
         val parts = decodeParts(msg.partsJson)
         val systemEvents = parts.filterIsInstance<UiPart.SystemEvent>()
         if (systemEvents.isNotEmpty()) {
@@ -338,57 +337,22 @@ fun groupMessagesIntoChatTurns(
             }
             continue
         }
-        if (role.contains("SYSTEM") || role.contains("DEVELOPER")) {
+        if (role != "ROLE_USER" && role != "ROLE_ASSISTANT" && role != "ROLE_TOOL") {
             continue
         }
         if (parts.isEmpty()) continue
 
-        if (role.contains("USER")) {
-            // Backward compatibility: some transcripts (e.g. older Claude logs) store
-            // tool_result blocks under ROLE_USER. Fold tool-result-only user records
-            // into the active Assistant turn instead of splitting or dropping them!
-            val toolResults = parts.filterIsInstance<UiPart.ToolResult>()
+        if (role == "ROLE_USER") {
             val cleanedTexts = parts.filterIsInstance<UiPart.Text>()
                 .mapNotNull { tp ->
                     val cleaned = cleanUserPromptText(tp.text)
                     if (cleaned.isNotEmpty()) UiPart.Text(cleaned) else null
                 }
             val media = parts.filterIsInstance<UiPart.Media>()
-            if (toolResults.isNotEmpty() && cleanedTexts.isEmpty() && media.isEmpty()) {
-                if (pendingStartSeq == null) pendingStartSeq = msg.seq
-                pendingLastSeq = maxOf(pendingLastSeq, msg.seq)
-                for (tr in toolResults) {
-                    if (tr.callId.isNotBlank()) {
-                        pendingResultsById[tr.callId] = tr
-                        if (msg.createdMs > 0) resultMsByCallId[tr.callId] = msg.createdMs
-                    } else {
-                        orphanResults += tr
-                    }
-                }
-                continue
-            }
             if (cleanedTexts.isEmpty() && media.isEmpty()) {
                 continue
             }
             flushAssistant()
-            val prevTurn = turns.lastOrNull() as? ChatTurn.User
-            val sameAsPrevUser = prevTurn != null &&
-                prevTurn.textParts.map { it.text.trim() } == cleanedTexts.map { it.text.trim() } &&
-                prevTurn.mediaParts == media
-            val nearDuplicateWindow = prevTurn != null && (
-                lastUserCreatedMs <= 0L ||
-                    msg.createdMs <= 0L ||
-                    kotlin.math.abs(msg.createdMs - lastUserCreatedMs) <= 5_000L
-                )
-            if (sameAsPrevUser && nearDuplicateWindow) {
-                ChatTrace.w(
-                    "turn.user",
-                    "fold adjacent duplicate user turn seq=${msg.seq} into ${prevTurn!!.key}",
-                )
-                turns[turns.lastIndex] = prevTurn.copy(lastSeq = maxOf(prevTurn.lastSeq, msg.seq))
-                if (msg.createdMs > 0L) lastUserCreatedMs = msg.createdMs
-                continue
-            }
             ChatTrace.d(
                 "turn.user",
                 "user turn key=user-${msg.seq} seq=${msg.seq} texts=${cleanedTexts.size} media=${media.size}",
@@ -399,7 +363,6 @@ fun groupMessagesIntoChatTurns(
                 textParts = cleanedTexts,
                 mediaParts = media,
             )
-            lastUserCreatedMs = msg.createdMs
             continue
         }
 
@@ -671,8 +634,8 @@ private fun translateToolActivity(
     startedMs: Long = 0,
     endedMs: Long = 0,
 ): TranslatedToolActivity {
-    val normName = normalizeToolName(call.name)
     val obj = parseJsonObject(call.inputJson)
+    val normName = toolActionName(call.name, obj)
     val statusRaw = call.status.uppercase()
     val isRunning = !superseded && (statusRaw.contains("RUNNING") || statusRaw.contains("PENDING"))
     val isError = (!isRunning && result?.isError == true) || statusRaw.contains("ERROR") || statusRaw.contains("FAILED")
@@ -756,6 +719,19 @@ private fun translateOrphanToolResult(res: UiPart.ToolResult): TranslatedToolAct
     )
 }
 
+// Older OpenCode bridges sometimes stored the target filename as the tool title.
+private fun toolActionName(raw: String, obj: JsonObject?): String {
+    val path = (obj?.get("filePath") as? JsonPrimitive)?.contentOrNull
+    if (path != null && (raw == path || raw == path.substringAfterLast('/'))) {
+        return when {
+            "oldString" in obj || "newString" in obj -> "edit"
+            "content" in obj -> "write"
+            else -> "read"
+        }
+    }
+    return normalizeToolName(raw)
+}
+
 private fun normalizeToolName(raw: String): String {
     var name = raw.trim().lowercase()
     if (name.startsWith("mcp_")) {
@@ -811,9 +787,9 @@ private fun extractIntArg(obj: JsonObject?, vararg keys: String): Int? {
 }
 
 internal fun extractToolTargetSummary(toolName: String, inputJson: String): String {
-    val normName = normalizeToolName(toolName)
-    val kind = classifyToolKind(normName)
     val obj = parseJsonObject(inputJson)
+    val normName = toolActionName(toolName, obj)
+    val kind = classifyToolKind(normName)
     return extractToolTarget(kind, normName, obj, inputJson)
 }
 
@@ -826,7 +802,7 @@ private fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Jso
                 }
         }
         ToolActivityKind.READ -> {
-            val p = extractStringArg(obj, "path", "Path", "file_path", "AbsolutePath", "file")
+            val p = extractStringArg(obj, "path", "Path", "file_path", "filePath", "AbsolutePath", "file")
                 ?: (obj?.get("paths") as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
             val start = extractIntArg(obj, "StartLine", "start_line", "offset")
             val end = extractIntArg(obj, "EndLine", "end_line")
@@ -839,7 +815,7 @@ private fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Jso
             }
         }
         ToolActivityKind.EDIT -> {
-            val p = extractStringArg(obj, "path", "Path", "file_path", "TargetFile", "file")
+            val p = extractStringArg(obj, "path", "Path", "file_path", "filePath", "TargetFile", "file")
                 ?: (obj?.get("edits") as? JsonArray)?.mapNotNull { el ->
                     extractStringArg(el as? JsonObject, "path")?.substringAfterLast('/')
                 }?.distinct()?.take(2)?.joinToString(", ")
@@ -912,8 +888,8 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
         return Triple(patch.trim(), added, removed)
     }
 
-    val oldText = extractStringArg(obj, "Target", "old_string", "oldText", "TargetContent", "old_str")
-    val newText = extractStringArg(obj, "Replacement", "new_string", "newText", "ReplacementContent", "new_str")
+    val oldText = extractStringArg(obj, "Target", "old_string", "oldString", "oldText", "TargetContent", "old_str")
+    val newText = extractStringArg(obj, "Replacement", "new_string", "newString", "newText", "ReplacementContent", "new_str")
     if (oldText != null || newText != null) {
         val oldLines = oldText?.lines().orEmpty()
         val newLines = newText?.lines().orEmpty()
@@ -963,14 +939,14 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
                 hunks.forEach { hunkEl ->
                     val hunk = hunkEl as? JsonObject ?: return@forEach
                     appendDiffPair(
-                        extractStringArg(hunk, "target", "Target", "old_string", "oldText", "old_str").orEmpty(),
-                        extractStringArg(hunk, "replacement", "Replacement", "new_string", "newText", "new_str").orEmpty(),
+                        extractStringArg(hunk, "target", "Target", "old_string", "oldString", "oldText", "old_str").orEmpty(),
+                        extractStringArg(hunk, "replacement", "Replacement", "new_string", "newString", "newText", "new_str").orEmpty(),
                     )
                 }
             } else {
                 appendDiffPair(
-                    extractStringArg(editObj, "old_string", "oldText", "old_str", "target", "Target").orEmpty(),
-                    extractStringArg(editObj, "new_string", "newText", "new_str", "replacement", "Replacement").orEmpty(),
+                    extractStringArg(editObj, "old_string", "oldString", "oldText", "old_str", "target", "Target").orEmpty(),
+                    extractStringArg(editObj, "new_string", "newString", "newText", "new_str", "replacement", "Replacement").orEmpty(),
                 )
             }
             val created = extractStringArg(editObj, "create")

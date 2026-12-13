@@ -375,8 +375,6 @@ fun ConversationSummarySheet(
     }
 }
 
-private val legacySessionLinkRe = Regex("\\[((?:\\\\.|[^\\]\\n])+)\\]\\(sidekick://session/[^)\\s\\n]+\\)")
-
 /** The title shown on the deterministic "快速直达会话" jump buttons. */
 private fun sessionLabel(s: SessionEntity, aiTitlesByKey: Map<String, String>): String {
     val conv = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
@@ -385,19 +383,6 @@ private fun sessionLabel(s: SessionEntity, aiTitlesByKey: Map<String, String>): 
         ?: s.title?.takeIf { it.isNotBlank() }
         ?: s.sid
 }
-
-/** Strips any legacy persisted `[title](sidekick://session/...)` links back to plain text. */
-private fun stripLegacySessionLinks(md: String): String =
-    if (!md.contains("sidekick://session/")) {
-        md
-    } else {
-        legacySessionLinkRe.replace(md) { m ->
-            m.groupValues[1]
-                .replace("\\[", "[")
-                .replace("\\]", "]")
-                .replace("\\\\", "\\")
-        }
-    }
 
 /**
  * Bottom sheet that follows the finger and settles when it is released.
@@ -761,7 +746,7 @@ fun WorkstationBriefingSheet(
                             }
                             val line = remember(row) {
                                 val title = row.title.takeUnless { it.isBlank() || it == row.sid } ?: "未命名会话"
-                                if (row.line.isBlank()) title else "$title：${stripLegacySessionLinks(row.line)}"
+                                if (row.line.isBlank()) title else "$title：${row.line}"
                             }
                             if (row.sid == state.writingSid) {
                                 // Do not cache a Markdown tree for every prefix of the same line.
@@ -779,7 +764,7 @@ fun WorkstationBriefingSheet(
                 } else if (state.markdown.isNotBlank()) {
                     item {
                         MarkdownContent(
-                            md = remember(state.markdown) { stripLegacySessionLinks(state.markdown) },
+                            md = state.markdown,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                             selectionEnabled = !state.streaming,
@@ -883,9 +868,7 @@ fun WorkstationBriefingSheet(
                             ErrorBanner(turn.error)
                         } else if (turn.answerMarkdown.isNotBlank()) {
                             MarkdownContent(
-                                md = remember(turn.answerMarkdown) {
-                                    stripLegacySessionLinks(turn.answerMarkdown)
-                                },
+                                md = turn.answerMarkdown,
                                 textColor = MaterialTheme.colorScheme.onSurface,
                                 onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                                 selectionEnabled = !turn.running,

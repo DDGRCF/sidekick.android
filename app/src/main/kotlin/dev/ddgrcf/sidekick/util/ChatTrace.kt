@@ -18,8 +18,33 @@ import android.util.Log
 object ChatTrace {
     const val TAG = "SidekickChat"
 
+    // Only these metadata-only events are available for manual export. Never
+    // copy arbitrary logcat output, exceptions or message bodies into the buffer.
+    private val exportable = setOf(
+        "question.event", "question.card", "question.reply", "input.request", "input.ack", "input.failed", "vm.optimistic",
+        "history.reset", "history.merge", "ui.timeline", "repo.incoming", "vm.incoming", "event.sequence",
+    )
+    private val recent = ArrayDeque<Pair<Long, String>>()
+
+    private fun rememberEvent(area: String, message: String) {
+        if (area !in exportable) return
+        synchronized(recent) {
+            if (recent.size == 120) recent.removeFirst()
+            recent.addLast(System.currentTimeMillis() to "[$area] ${message.take(384).replace('\n', ' ')}")
+        }
+    }
+
+    fun snapshot(): String {
+        val events = synchronized(recent) { recent.toList() }
+        val clock = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS Z", java.util.Locale.ROOT)
+        return events.joinToString("\n") { (time, event) -> "${clock.format(java.util.Date(time))} $event" }
+    }
+
+    fun clear() = synchronized(recent) { recent.clear() }
+
     /** Always-on decision log. Use for anything that changes what the user sees. */
     fun i(area: String, message: String) {
+        rememberEvent(area, message)
         // Wrapped: chat grouping is pure logic that also runs under plain JVM unit tests, where
         // android.util.Log is an unimplemented stub.
         runCatching { Log.i(TAG, "[$area] $message") }
@@ -32,6 +57,7 @@ object ChatTrace {
 
     /** Something is inconsistent but the app recovered (wrong sid for a conv, duplicate convs). */
     fun w(area: String, message: String, error: Throwable? = null) {
+        rememberEvent(area, message)
         runCatching {
             if (error != null) Log.w(TAG, "[$area] $message", error) else Log.w(TAG, "[$area] $message")
         }
@@ -55,10 +81,4 @@ object ChatTrace {
     /** `sid=… conv=…` prefix shared by every line of one screen. */
     fun scope(bridgeId: String, sid: String, convId: String): String =
         "bridge=${bridgeId.take(8)} sid=$sid conv=$convId"
-
-    /** Short, stable preview of user text for matching logs (never log full prompts). */
-    fun preview(text: String, max: Int = 24): String {
-        val flat = text.replace('\n', ' ').trim()
-        return if (flat.length <= max) flat else flat.take(max) + "…"
-    }
 }

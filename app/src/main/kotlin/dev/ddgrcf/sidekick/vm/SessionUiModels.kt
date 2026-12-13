@@ -129,6 +129,9 @@ data class QuotaInfoUi(
      */
     val bindingWindow: QuotaWindowUi?
         get() = windows.maxByOrNull { it.usedPercent }
+
+    val planLabel: String get() = plan.trim().uppercase(java.util.Locale.ROOT)
+    val hasDetails: Boolean get() = plan.isNotBlank() || windows.isNotEmpty() || summary.isNotBlank()
 }
 
 internal fun SessionConfigUi.withLatestQuota(snapshot: QuotaInfoUi?): SessionConfigUi =
@@ -497,6 +500,39 @@ data class SlashCommandSuggestion(
     val argsHint: String = "",
     val source: SlashCommandSourceUi = SlashCommandSourceUi.BUILTIN,
 )
+
+internal val rpcSettingsCommands = setOf("model", "models", "thinking", "settings", "config", "context", "quota", "status", "approvals")
+
+internal fun rpcSlashCommands(commands: List<SlashCommandSuggestion>): List<SlashCommandSuggestion> {
+    val supported = commands.filter {
+        it.source != SlashCommandSourceUi.BUILTIN || it.name in rpcSettingsCommands ||
+            it.name in setOf("compact", "btw", "diff")
+    }
+    return (supported + listOf(
+        SlashCommandSuggestion("context", "查看上下文用量"),
+        SlashCommandSuggestion("quota", "查看可用额度"),
+        SlashCommandSuggestion("diff", "查看工作区改动"),
+    )).distinctBy { it.name.lowercase() }
+}
+
+internal fun rpcPrompt(tool: String, text: String, commands: List<SlashCommandSuggestion>): String {
+    if (!text.startsWith('/')) return text
+    val name = text.drop(1).takeWhile { !it.isWhitespace() }
+    val cmd = commands.firstOrNull { it.name == name } ?: return text
+    if (tool == "codex" && cmd.source == SlashCommandSourceUi.SKILL) return "$" + text.drop(1)
+    if (cmd.source != SlashCommandSourceUi.PLUGIN || !cmd.description.startsWith("Sidekick: ")) return text
+    val instruction = when (name) {
+        "changes" -> "请审查当前工作区改动。"
+        "diagnostics" -> "请检查并修复当前文件的诊断错误。"
+        "review" -> "请审查以下代码或目标，未指定时审查当前工作区改动。"
+        "fix" -> "请修复以下问题。"
+        "explain" -> "请解释以下代码。"
+        "tests" -> "请为以下代码编写测试。"
+        "optimize" -> "请优化以下代码。"
+        else -> return text
+    }
+    return listOf(instruction, text.drop(name.length + 1).trim()).filter { it.isNotBlank() }.joinToString("\n")
+}
 
 fun coreBuiltinSlashCommands(tool: String): List<SlashCommandSuggestion> {
     fun b(name: String, desc: String, args: String = "") = SlashCommandSuggestion(

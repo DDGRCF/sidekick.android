@@ -17,6 +17,20 @@ import org.junit.Test
 
 class ChatTurnTranslatorTest {
     @Test
+    fun openCodeEditKeepsItsActionAndTargetAfterFilenameUpdate() {
+        for (title in listOf("edit", "Main.kt", "/src/Main.kt")) {
+            val raw = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", 1L, null))
+            val turns = groupMessagesIntoChatTurns(raw) {
+                listOf(UiPart.ToolCall("id", title, """{"filePath":"/src/Main.kt","oldString":"old","newString":"new"}""", "TOOL_CALL_STATUS_COMPLETED"))
+            }
+            val edit = (turns.single() as ChatTurn.Assistant).activities.single()
+            assertEquals("修改文件", edit.verb)
+            assertEquals("Main.kt", edit.target)
+            assertEquals("- old\n+ new", edit.detailDiff)
+        }
+    }
+
+    @Test
     fun stripsSystemAndHarnessEnvelopesAndMergesMultiStepAssistantTurn() {
         val partsByKey = mapOf(
             "sys" to listOf(UiPart.Text("You are Codex...")),
@@ -132,7 +146,6 @@ class ChatTurnTranslatorTest {
                 UiPart.Text("我先查看现有消息分组逻辑。"),
                 UiPart.ToolCall("c1", "Read", """{"file_path":"/repo/ChatTurnTranslator.kt"}""", "TOOL_CALL_STATUS_COMPLETED"),
             ),
-            // Legacy Claude JSONL format where tool_result arrived under ROLE_USER:
             "t1" to listOf(UiPart.ToolResult("c1", "fun groupMessagesIntoChatTurns...", isError = false, truncated = false)),
             "a2" to listOf(
                 UiPart.Thinking("再修改 SessionScreen.kt 合并实时草稿"),
@@ -144,7 +157,7 @@ class ChatTurnTranslatorTest {
         val raw = listOf(
             MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", 1L, null),
             MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", 2L, "claude-sonnet-4"),
-            MessageEntity("b1", "conv1", 3, "ROLE_USER", "t1", 3L, null),
+            MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", 3L, null),
             MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", 4L, "claude-sonnet-4"),
             MessageEntity("b1", "conv1", 5, "ROLE_TOOL", "t2", 5L, null),
             MessageEntity("b1", "conv1", 6, "ROLE_ASSISTANT", "a3", 6L, "claude-sonnet-4"),
@@ -312,9 +325,7 @@ class PulseAndCurrentActionTest {
     }
 
     @Test
-    fun userRoleToolResultsAlsoCarryTimestamps() {
-        // Older Claude transcripts store tool_result blocks under ROLE_USER rows;
-        // durations must survive that compatibility path too.
+    fun toolRoleResultsCarryTimestamps() {
         val partsByKey = mapOf(
             "a1" to listOf(UiPart.ToolCall("c1", "bash", """{"command":"make deploy"}""", "TOOL_CALL_STATUS_COMPLETED")),
             "u1" to listOf(UiPart.ToolResult("c1", "done", isError = false, truncated = false)),
@@ -322,7 +333,7 @@ class PulseAndCurrentActionTest {
         val turns = groupMessagesIntoChatTurns(
             listOf(
                 MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 2000L, null),
-                MessageEntity("b1", "conv1", 2, "ROLE_USER", "u1", 9000L, null),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "u1", 9000L, null),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -679,28 +690,16 @@ class PulseAndCurrentActionTest {
     }
 
     @Test
-    fun foldsAdjacentDuplicateUserMessagesFromCrashRestartButKeepsIntentionalRepeats() {
+    fun differentSequencesAreDistinctEvenWhenTextAndTimeAreClose() {
         val partsByKey = mapOf(
             "u" to listOf(UiPart.Text("帮我修一下这个 bug")),
             "u_again" to listOf(UiPart.Text("帮我修一下这个 bug")),
         )
-        // Two adjacent identical user rows within 2s (e.g. crash/restart seq shift) -> folded.
-        val duplicated = listOf(
+        val messages = listOf(
             MessageEntity("b1", "c1", 10, "ROLE_USER", "u", 10_000L, null),
             MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", 11_500L, null),
         )
-        val folded = groupMessagesIntoChatTurns(duplicated) { partsByKey[it].orEmpty() }
-        assertEquals(1, folded.size)
-        val merged = folded.single() as ChatTurn.User
-        assertEquals(10L, merged.seq)
-        assertEquals(11L, merged.lastSeq)
-
-        // Two intentional identical prompts sent 20 seconds apart -> preserved.
-        val separate = listOf(
-            MessageEntity("b1", "c1", 10, "ROLE_USER", "u", 10_000L, null),
-            MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", 30_000L, null),
-        )
-        val preserved = groupMessagesIntoChatTurns(separate) { partsByKey[it].orEmpty() }
-        assertEquals(2, preserved.size)
+        val turns = groupMessagesIntoChatTurns(messages) { partsByKey[it].orEmpty() }
+        assertEquals(listOf(10L, 11L), turns.map { (it as ChatTurn.User).seq })
     }
 }

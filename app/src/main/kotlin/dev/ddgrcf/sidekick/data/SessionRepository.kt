@@ -151,6 +151,12 @@ const val CHAT_IDENTITY_CAP = "chat_identity_v2"
 /** Capability announced by bridge/phone when native live VT100 PTY streaming is supported. */
 const val NATIVE_PTY_CAP = "native_pty_v1"
 
+// A restarted runner can reuse a sequence for a different message, even
+// when its new high-water mark is greater than the phone's cached maximum.
+internal fun historyAnchorChanged(cached: MessageEntity, remote: MessageEntity): Boolean =
+    cached.seq == remote.seq && (cached.role != remote.role ||
+        (cached.createdMs > 0 && remote.createdMs > 0 && cached.createdMs != remote.createdMs))
+
 @Singleton
 class SessionRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -411,7 +417,8 @@ class SessionRepository @Inject constructor(
         val snapshot = db.messageDao().latestMessages(bridgeId, convId, 1).firstOrNull()
         val cachedMax = snapshot?.seq ?: 0L
         val tailPage = cachedMax == 0L || replaceTail
-        var after = if (tailPage) 0L else cachedMax
+        // Overlap one record in the existing request. Zero would switch to a tail page.
+        var after = if (tailPage) 0L else (cachedMax - 1L).coerceAtLeast(1L)
         var pendingCompactSeq: Long? = null
         if (!tailPage) {
             val gap = db.messageDao().firstTailGap(bridgeId, convId, cachedMax)
@@ -447,6 +454,7 @@ class SessionRepository @Inject constructor(
                 ))
             }.messages ?: error("缺少消息历史响应")
             if (body.reset) {
+                ChatTrace.w("history.reset", "conv=$convId reason=server cached=$cachedMax cursor=$cursor")
                 check(!replacing) { "主机历史正在重建" }
                 replacing = true
                 cursor = 0
@@ -454,6 +462,19 @@ class SessionRepository @Inject constructor(
             }
             val rows = withContext(Dispatchers.Default) {
                 body.messages.map { it.toEntity(bridgeId, convId, sid) }
+            }
+            if (!replacing && snapshot != null && cursor in 1 until cachedMax) {
+                val anchor = rows.firstOrNull { it.seq == cachedMax }
+                if ((anchor != null && historyAnchorChanged(snapshot, anchor)) ||
+                    (anchor == null && !body.has_more && pendingCompactSeq == null)
+                ) {
+                    ChatTrace.w("history.reset", "conv=$convId reason=anchor cached=$cachedMax cursor=$cursor remote=${rows.lastOrNull()?.seq}")
+                    // Fetch a valid tail before replacing anything. mergeHistoryPage
+                    // rejects this replacement if a live push won the race.
+                    replacing = true
+                    cursor = 0
+                    continue
+                }
             }
             val high = rows.maxOfOrNull { it.seq }
             val prune = when {
@@ -463,6 +484,9 @@ class SessionRepository @Inject constructor(
                 else -> null
             }
             val applied = dao.mergeHistoryPage(bridgeId, convId, base, rows, replacing, prune, expectedTail)
+            if (replacing || !applied || rows.any { it.seq > base }) {
+                ChatTrace.i("history.merge", "conv=$convId cursor=$cursor first=${rows.firstOrNull()?.seq} last=$high reset=$replacing applied=$applied")
+            }
             check(!replacing || applied) { "新消息已到达，请重新同步历史" }
             ChatTrace.d("repo.fetch", "conv=$convId after=$cursor rows=${rows.size} reset=$replacing more=${body.has_more} applied=$applied")
             // after_seq=0 返回最新一页，has_more 指向更早历史。正向增量则必须追完后续页。
@@ -527,7 +551,8 @@ class SessionRepository @Inject constructor(
         ChatTrace.i(
             "repo.incoming",
             "bridge=${bridgeId.take(8)} sid=$sid conv=$convId n=${msgs.size} " +
-                "seqs=${msgs.map { it.seq }} roles=${msgs.map { it.role.name }} owners=$owners",
+                "seq=${msgs.first().seq}..${msgs.last().seq} users=${msgs.count { it.role.name == "ROLE_USER" }} " +
+                "texts=${msgs.count { m -> m.parts.any { it.text != null } }} tools=${msgs.count { m -> m.parts.any { it.tool_call != null } }}",
         )
     }
 
@@ -693,9 +718,19 @@ class SessionRepository @Inject constructor(
         return resp.open_in_nvim_resp
     }
 
-    suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean) {
-        socketManager.request(bridgeId) { id ->
-            Frame(id = id, input = InputRequest(session_id = sid, text = text, submit = submit))
+    suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean, optId: String? = null) {
+        var requestId: Long? = null
+        val start = System.nanoTime()
+        try {
+            socketManager.request(bridgeId) { id ->
+                requestId = id
+                if (submit) ChatTrace.i("input.request", "sid=$sid optId=$optId req=$id chars=${text.length}")
+                Frame(id = id, input = InputRequest(session_id = sid, text = text, submit = submit))
+            }
+            if (submit) ChatTrace.i("input.ack", "sid=$sid req=$requestId elapsedMs=${(System.nanoTime() - start) / 1_000_000}")
+        } catch (e: Exception) {
+            ChatTrace.w("input.failed", "sid=$sid optId=$optId req=$requestId type=${e.javaClass.simpleName}")
+            throw e
         }
     }
 

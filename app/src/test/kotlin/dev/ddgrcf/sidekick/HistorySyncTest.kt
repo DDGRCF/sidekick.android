@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.vm
 
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.core.store.MessageEntity
+import dev.ddgrcf.sidekick.data.historyAnchorChanged
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +11,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HistorySyncTest {
+    @Test fun reusedSequenceRejectsTheOldTimelineButAllowsToolUpdates() {
+        val cached = MessageEntity("b", "c", 526L, "ROLE_ASSISTANT", "pending", 100L, null)
+        assertTrue(historyAnchorChanged(cached, cached.copy(createdMs = 200L)))
+        assertTrue(historyAnchorChanged(cached, cached.copy(role = "ROLE_USER")))
+        assertFalse(historyAnchorChanged(cached, cached.copy(partsJson = "completed")))
+        assertFalse(historyAnchorChanged(cached, cached.copy(seq = 527L, createdMs = 200L)))
+    }
+
     @Test fun offlineEntryWaitsAndSubscribesBeforeRetry() = runBlocking {
         val state = MutableStateFlow(ConnectionState.OFFLINE)
         val events = mutableListOf<String>()

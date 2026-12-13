@@ -80,6 +80,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import dev.ddgrcf.sidekick.util.ChatTrace
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -351,10 +353,25 @@ internal fun ChatView(
         groupMessagesIntoChatTurns(messages, decodeParts)
     }
 
-    // The live draft is the only source of truth for "is anything streaming". The caller may pass a
-    // stub (active only), so every decision below reads this resolved value instead — otherwise the
-    // layout decides on empty data while the child renders real data.
-    val resolvedDraft = streamingDraftFlow?.collectAsStateWithLifecycle()?.value ?: streamingDraft
+    // The draft can clear before Room emits the committed turn. Removing a tall
+    // tail even for one frame makes LazyColumn clamp the reader's scroll offset.
+    // Keep just the last visible snapshot while paused, scoped to this transcript tail.
+    val incomingDraft = streamingDraftFlow?.collectAsStateWithLifecycle()?.value ?: streamingDraft
+    val tail = turns.lastOrNull()
+    val record = if (turns.isEmpty()) null else messages.firstOrNull()
+    var pausedDraft by remember(record?.bridgeId, record?.convId, tail?.lastSeq, optimisticUserMessages.lastOrNull()?.id) {
+        mutableStateOf<StreamingMessageState?>(null)
+    }
+    val hasLiveBody = incomingDraft.active && (incomingDraft.text.isNotBlank() || incomingDraft.thinking.isNotBlank())
+    val handoff = if (hasLiveBody) null else pausedDraft
+    if (handoff != null) {
+        LaunchedEffect(handoff) {
+            // A cancelled or failed stream may never produce a committed message.
+            delay(1000)
+            pausedDraft = null
+        }
+    }
+    val resolvedDraft = handoff ?: incomingDraft
     val draftHasContent = resolvedDraft.text.isNotBlank() || resolvedDraft.thinking.isNotBlank()
     // A turn that has emitted nothing but a status must not paint a model header over an empty body:
     // that read as a frozen bubble. A status on its own still counts as the agent telling us what it
@@ -472,7 +489,6 @@ internal fun ChatView(
     // Restore before measurement. A saved LazyColumn index would point at another turn
     // after history was prepended or optimistic bubbles were replaced.
     val context = LocalContext.current
-    val record = if (turns.isEmpty()) null else messages.firstOrNull()
     val readingKey = remember(record?.bridgeId, record?.convId) {
         record?.let { chatReadingKey(it.bridgeId, it.convId) }
     }
@@ -482,7 +498,24 @@ internal fun ChatView(
     val listState = remember(readingKey) { LazyListState(start.index, start.offset) }
     val scope = rememberCoroutineScope()
     var followBottom by remember(listState) { mutableStateOf(start.follow) }
+    val retainBody = !followBottom && hasLiveBody
+    if (retainBody || followBottom) {
+        SideEffect { pausedDraft = if (retainBody) incomingDraft else null }
+    }
     SaveChatPosition(readingKey, listState) { followBottom }
+    // A single sample after a burst. Do not log on every draft token or scroll.
+    val receivedSeq = messages.lastOrNull()?.seq
+    LaunchedEffect(listState, receivedSeq, tail?.lastSeq, optimisticUserMessages.size, resolvedDraft.active) {
+        delay(300)
+        val assistant = tail as? ChatTurn.Assistant
+        ChatTrace.i(
+            "ui.timeline",
+            "conv=${record?.convId} received=$receivedSeq grouped=${tail?.lastSeq} " +
+                "texts=${assistant?.textBlocks?.size ?: 0} tools=${assistant?.activities?.size ?: 0} " +
+                "pending=${optimisticUserMessages.size} active=${resolvedDraft.active} follow=$followBottom " +
+                "visible=${listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index} items=${listState.layoutInfo.totalItemsCount}",
+        )
+    }
     val showJumpToBottom by remember(listState) {
         derivedStateOf { !followBottom && listState.canScrollForward }
     }
@@ -611,16 +644,18 @@ internal fun ChatView(
             }
         }
     }
-    val downloadsByTurnKey = remember(chatItems, fileDownloads) {
-        fileDownloads.values.mapNotNull { download ->
-            if (!download.active) return@mapNotNull null
+    // Progress updates change the byte count, not the source of the download.
+    val activePaths = fileDownloads.filterValues { it.active }.keys
+    val turnByPath = remember(chatItems, activePaths, workspaceCwd) {
+        activePaths.associateWith { path ->
+            val download = fileDownloads.getValue(path)
             chatItems.lastOrNull { item ->
-                val (text, names) = turnTextAndMediaNames(item)
-                fileDownloadMatchesTurn(download, text, names)
-            }?.let { it.key to download }
-        }.groupBy({ it.first }, { it.second })
+                val (text, paths) = turnTextAndMediaPaths(item)
+                fileDownloadMatchesTurn(download, text, paths, workspaceCwd)
+            }?.key
+        }
     }
-
+    val downloadsByTurnKey = activePaths.groupBy({ turnByPath[it] }, { fileDownloads.getValue(it) })
 
     LaunchedEffect(jumpToQuotedTurnRequest) {
         val (_, targetKey) = jumpToQuotedTurnRequest ?: return@LaunchedEffect
@@ -730,9 +765,8 @@ internal fun ChatView(
                                         ModernAssistantTurn(
                                             tool = tool,
                                             turn = turn,
-                                            liveDraft = if (attachLiveFlows && streamingDraftFlow == null) streamingDraft else null,
+                                            liveDraft = if (attachLiveFlows) resolvedDraft else null,
                                             lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
-                                            liveDraftFlow = if (attachLiveFlows) streamingDraftFlow else null,
                                             lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
                                             turnWorkLogCommand = workLogCommands[turn.key],
                                             chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
@@ -797,8 +831,7 @@ internal fun ChatView(
                     item(key = "streaming-assistant-draft", contentType = "streaming_turn") {
                         StreamingAssistantTurn(
                             tool = tool,
-                            draft = streamingDraft,
-                            draftFlow = streamingDraftFlow,
+                            activeDraft = resolvedDraft,
                             startedMs = turnStartedMs ?: 0L,
                             onCopyText = onCopyText,
                         )
@@ -1019,7 +1052,6 @@ private fun ModernAssistantTurn(
     turn: ChatTurn.Assistant,
     liveDraft: StreamingMessageState? = null,
     lastEventMs: Long = 0L,
-    liveDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
     turnWorkLogCommand: Pair<Int, Boolean>? = null,
     chainCollapsedOverride: Boolean = false,
@@ -1046,8 +1078,7 @@ private fun ModernAssistantTurn(
     answeredByDock: Boolean = false,
     turnStartedMs: Long? = null,
 ) {
-    val flowDraft = liveDraftFlow?.collectAsStateWithLifecycle()?.value
-    val activeDraft = flowDraft ?: liveDraft
+    val activeDraft = liveDraft
     val effectiveLastEventMs = lastEventMsFlow?.collectAsStateWithLifecycle()?.value ?: lastEventMs
     val haptic = LocalHapticFeedback.current
     val plainText = remember(turn.textBlocks) { turn.textBlocks.joinToString("\n\n") }
@@ -1703,13 +1734,11 @@ private fun AwaitingModelLine(startedMs: Long, status: String = "") {
 @Composable
 private fun StreamingAssistantTurn(
     tool: String,
-    draft: StreamingMessageState,
-    draftFlow: StateFlow<StreamingMessageState>? = null,
+    activeDraft: StreamingMessageState,
     startedMs: Long = 0L,
     onCopyText: (String, String) -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
-    val activeDraft = draftFlow?.collectAsStateWithLifecycle()?.value ?: draft
     val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
@@ -2632,10 +2661,10 @@ private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
     is ChatTurn.SystemEvent -> emptyList()
 }
 
-private fun turnTextAndMediaNames(item: ChatItem): Pair<String, List<String>> = when (item) {
+private fun turnTextAndMediaPaths(item: ChatItem): Pair<String, List<String>> = when (item) {
     is ChatItem.Turn -> when (val turn = item.turn) {
-        is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text } to turn.mediaParts.map { it.name }
-        is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n") to turn.mediaParts.map { it.name }
+        is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text } to turn.mediaParts.map { it.path }
+        is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n") to turn.mediaParts.map { it.path }
         is ChatTurn.SystemEvent -> turn.detail to emptyList()
     }
     is ChatItem.Optimistic -> item.message.text to emptyList()

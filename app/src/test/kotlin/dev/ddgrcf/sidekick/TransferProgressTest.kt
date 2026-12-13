@@ -22,25 +22,33 @@ class TransferProgressTest {
 
     @Test
     fun `matches by relPath in the turn text`() {
-        val text = "see file:///home/r/repo/docs/report.pdf for details"
-        assertTrue(fileDownloadMatchesTurn(download(), text, emptyList()))
+        val text = "see file:///repo/docs/report.pdf for details"
+        assertTrue(fileDownloadMatchesTurn(download(), text, emptyList(), "/repo"))
     }
 
     @Test
-    fun `matches by media name when the path is not in the text`() {
-        assertTrue(fileDownloadMatchesTurn(download(), "no path here", listOf("report.pdf")))
+    fun `matches by media path when the path is not in the text`() {
+        assertTrue(fileDownloadMatchesTurn(download(), "no path here", listOf("/repo/docs/report.pdf"), "/repo"))
+        assertFalse(fileDownloadMatchesTurn(download(), "no path here", listOf("/repo/other/report.pdf"), "/repo"))
+    }
+
+    @Test
+    fun `requires the full link including the workspace and decodes spaces`() {
+        assertFalse(fileDownloadMatchesTurn(download(), "file:///else/docs/report.pdf", emptyList(), "/repo"))
+        assertFalse(fileDownloadMatchesTurn(download(), "file:///repo/docs/report.pdf.old", emptyList(), "/repo"))
+        assertTrue(fileDownloadMatchesTurn(download(relPath = "a b"), "[link](file:///repo/a%20b)", emptyList(), "/repo"))
     }
 
     @Test
     fun `bare filename in text does not match when relPath is known`() {
         // The old name-contains rule rendered under any turn merely mentioning the name.
-        assertFalse(fileDownloadMatchesTurn(download(), "the report.pdf is mentioned", emptyList()))
+        assertFalse(fileDownloadMatchesTurn(download(), "the report.pdf is mentioned", emptyList(), "/repo"))
     }
 
     @Test
-    fun `legacy fallback uses the name when no relPath was recorded`() {
-        assertTrue(fileDownloadMatchesTurn(download(relPath = ""), "the report.pdf is mentioned", emptyList()))
-        assertFalse(fileDownloadMatchesTurn(download(relPath = ""), "unrelated text", emptyList()))
+    fun `does not guess by name when no relPath was recorded`() {
+        assertFalse(fileDownloadMatchesTurn(download(relPath = ""), "the report.pdf is mentioned", emptyList(), "/repo"))
+        assertFalse(fileDownloadMatchesTurn(download(relPath = ""), "unrelated text", emptyList(), "/repo"))
     }
 
     @Test
@@ -48,15 +56,15 @@ class TransferProgressTest {
         assertFalse(
             fileDownloadMatchesTurn(
                 download(active = false),
-                "see file:///home/r/repo/docs/report.pdf",
-                emptyList(),
+                "see file:///repo/docs/report.pdf",
+                emptyList(), "/repo",
             ),
         )
         assertTrue(
             fileDownloadMatchesTurn(
                 download(active = false, error = "connection reset"),
-                "see file:///home/r/repo/docs/report.pdf",
-                emptyList(),
+                "see file:///repo/docs/report.pdf",
+                emptyList(), "/repo",
             ),
         )
     }

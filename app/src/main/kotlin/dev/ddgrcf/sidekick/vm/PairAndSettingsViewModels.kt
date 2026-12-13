@@ -354,6 +354,7 @@ class SettingsViewModel @Inject constructor(
             val cur = secretStore.current()
             api.logout(cur.relayUrl, cur.refreshToken)
             downloads.clearAccount()
+            dev.ddgrcf.sidekick.util.ChatTrace.clear()
             context.chatReadingPositions().edit().clear().apply()
             coordinator.clearAll()
             socketManager.stop()

@@ -6,6 +6,10 @@ import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.BtwTurnUi
 import dev.ddgrcf.sidekick.vm.QuotaWindowUi
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
+import dev.ddgrcf.sidekick.vm.rpcPrompt
+import dev.ddgrcf.sidekick.vm.rpcSlashCommands
+import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
+import dev.ddgrcf.sidekick.vm.SlashCommandSourceUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +18,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UsageAndBtwTest {
+    @Test
+    fun rpcMenuKeepsNativeCommandsAndSeparatesTemplates() {
+        val skill = SlashCommandSuggestion("audit", source = SlashCommandSourceUi.SKILL)
+        val native = SlashCommandSuggestion("review", "Agent review", source = SlashCommandSourceUi.PLUGIN)
+        val template = native.copy(description = "Sidekick: 代码审查当前目标")
+        for (tool in listOf("opencode", "claude", "pi", "omp", "codex", "grok", "devin", "antigravity")) {
+            val menu = rpcSlashCommands(coreBuiltinSlashCommands(tool) + native)
+            assertTrue(menu.none { it.name == "clear" || it.name == "tree" })
+            assertTrue(menu.map { it.name }.containsAll(listOf("quota", "context", "diff", "compact")))
+        }
+        assertEquals("/review file", rpcPrompt("opencode", "/review file", listOf(native)))
+        assertTrue(rpcPrompt("codex", "/review file", listOf(template)).endsWith("\nfile"))
+        assertEquals("\$audit file", rpcPrompt("codex", "/audit file", listOf(skill)))
+    }
+
     @Test
     fun parseBtwAsideRecognizesFormattedReplies() {
         val quoted = parseBtwAsideMessage("> **[旁白 /btw]** 为什么选 SQLite\n\n因为零运维且单文件。")

@@ -134,6 +134,8 @@ import dev.ddgrcf.sidekick.vm.RuntimeRequestKindUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
+import dev.ddgrcf.sidekick.vm.rpcSettingsCommands
+import dev.ddgrcf.sidekick.vm.rpcPrompt
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -164,6 +166,9 @@ internal fun SessionComposer(
     quotedMessage: QuotedMessage?,
     fileSuggestions: List<WorkspaceFileSuggestion>,
     slashCommands: List<SlashCommandSuggestion>,
+    isRpcSession: Boolean = false,
+    onRequestCommands: () -> Unit = {},
+    onOpenDiff: () -> Unit = {},
     screenLines: List<AnsiLine>,
     onPopupVisibleChanged: (Boolean) -> Unit = {},
     onSearchFiles: (String) -> Unit,
@@ -178,7 +183,7 @@ internal fun SessionComposer(
     onSendKey: (Key) -> Unit,
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
     onToggleLivePtyStream: (Boolean) -> Unit = {},
-    onOpenSettingsSheet: () -> Unit = {},
+    onOpenSettingsSheet: (String) -> Unit = {},
     onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
     onCompactSession: (String) -> Unit = { instructions ->
         val cmd = if (instructions.isBlank()) "/compact" else "/compact ${instructions.trim()}"
@@ -270,6 +275,9 @@ internal fun SessionComposer(
         if (atQuery != null) {
             onSearchFiles(atQuery)
         }
+    }
+    LaunchedEffect(slashQuery != null, isRpcSession) {
+        if (isRpcSession && slashQuery != null) onRequestCommands()
     }
     LaunchedEffect(slashQuery) {
         if (slashQuery == null && livePtySlashMode) {
@@ -381,9 +389,19 @@ internal fun SessionComposer(
         consumeAttachmentReceipt()
     }
 
+    fun opensSettings(name: String): Boolean = if (isRpcSession) {
+        name in rpcSettingsCommands
+    } else {
+        sessionConfig != null && name in setOf("model", "models", "thinking", "settings", "config", "context")
+    }
+
     fun dispatchSend() {
         if (resolving || busyPicker != null || sendingFiles || pendingAttachments.any { it.uploadPercent != null }) return
-        val trimmedRaw = text.trim()
+        // A second tap can arrive before Compose replaces the previous click
+        // handler. Read the live field so a cleared draft cannot be sent twice.
+        val currentText = fieldState.text
+        if (currentText.isBlank() && pendingAttachments.isEmpty() && (quotedMessage == null || text.isNotEmpty())) return
+        val trimmedRaw = currentText.trim()
         val lowerRaw = trimmedRaw.lowercase()
         if (lowerRaw == "/btw" || lowerRaw.startsWith("/btw ")) {
             val q = trimmedRaw.drop(4).trim()
@@ -394,7 +412,7 @@ internal fun SessionComposer(
             onOpenBtw(quote, q.ifBlank { null })
             return
         }
-        val payload = formatMessageWithQuote(quotedMessage, text)
+        val payload = formatMessageWithQuote(quotedMessage, currentText)
         val pendingApproval = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
         val pendingUserInput = if (pendingApproval == null) {
             pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
@@ -406,18 +424,23 @@ internal fun SessionComposer(
             pendingUserInput == null &&
             pendingAttachments.isEmpty() &&
             quotedMessage == null &&
-            sessionConfig != null &&
-            trimmedCmd in setOf("/model", "/models", "/thinking", "/settings", "/config", "/context")
+            trimmedCmd.startsWith("/") && opensSettings(trimmedCmd.drop(1))
         val isCompactSlashCmd = pendingApproval == null &&
             pendingUserInput == null &&
             pendingAttachments.isEmpty() &&
             quotedMessage == null &&
             (trimmedCmd == "/compact" || trimmedCmd.startsWith("/compact "))
         when {
+            isRpcSession && trimmedCmd == "/diff" && pendingApproval == null && pendingUserInput == null &&
+                pendingAttachments.isEmpty() && quotedMessage == null -> {
+                clearComposer()
+                hideKeyboard()
+                onOpenDiff()
+            }
             isSettingsSlashCmd -> {
                 livePtySlashMode = false
                 clearComposer()
-                onOpenSettingsSheet()
+                onOpenSettingsSheet(trimmedCmd.drop(1))
             }
             isCompactSlashCmd -> {
                 val focus = trimmedRaw.drop(8).trim()
@@ -447,7 +470,7 @@ internal fun SessionComposer(
                 onSendAttachments(payload)
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
-                onSendInput(payload, true)
+                onSendInput(if (isRpcSession) rpcPrompt(tool, payload, slashCommands) else payload, true)
                 livePtySlashMode = false
                 onClearQuote()
                 clearComposer()
@@ -512,6 +535,7 @@ internal fun SessionComposer(
             SlashCommandAutocompleteSheet(
                 tool = tool,
                 commands = filteredCommands,
+                allowPty = !isRpcSession,
                 livePtyMode = livePtySlashMode,
                 screenLines = screenLines,
                 onToggleLivePty = {
@@ -527,18 +551,22 @@ internal fun SessionComposer(
                 onSelectCommand = { cmd ->
                     livePtySlashMode = false
                     val lower = cmd.name.lowercase()
-                    val isSettingsCmd = lower in setOf("model", "models", "thinking", "settings", "config", "context")
+                    val isSettingsCmd = opensSettings(lower)
                     if (lower == "btw") {
                         val quote = quotedMessage
                         onClearQuote()
                         clearComposer()
                         onOpenBtw(quote, null)
-                    } else if (isSettingsCmd && sessionConfig != null) {
+                    } else if (isRpcSession && lower == "diff") {
+                        clearComposer()
+                        hideKeyboard()
+                        onOpenDiff()
+                    } else if (isSettingsCmd) {
                         SidekickHaptics.tick(view)
                         updateText("")
                         hideKeyboard()
-                        onOpenSettingsSheet()
-                    } else if (cmd.argsHint.isBlank() && lower in setOf(
+                        onOpenSettingsSheet(lower)
+                    } else if (!isRpcSession && cmd.argsHint.isBlank() && lower in setOf(
                             "model", "models", "thinking", "settings", "config", "theme", "resume", "tree",
                         )
                     ) {
@@ -771,7 +799,7 @@ internal fun SessionComposer(
                         if (sessionConfig != null) {
                             ComposerConfigIcon(
                                 config = sessionConfig,
-                                onClick = onOpenSettingsSheet,
+                                onClick = { onOpenSettingsSheet("") },
                             )
                         }
                         Spacer(Modifier.weight(1f))
@@ -1464,6 +1492,7 @@ private fun SlashCommandAutocompleteSheet(
     tool: String,
     commands: List<SlashCommandSuggestion>,
     livePtyMode: Boolean,
+    allowPty: Boolean,
     screenLines: List<AnsiLine>,
     onToggleLivePty: () -> Unit,
     onSelectCommand: (SlashCommandSuggestion) -> Unit,
@@ -1501,7 +1530,7 @@ private fun SlashCommandAutocompleteSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(
+                if (allowPty) TextButton(
                     onClick = onToggleLivePty,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {

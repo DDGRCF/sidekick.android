@@ -307,7 +307,7 @@ class AppUiTest {
                     tool = "antigravity",
                     structuredHistory = false,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "USER", "[]", 1L, null)),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_USER", "[]", 1L, null)),
                     decodeParts = { listOf(UiPart.Text("hidden")) },
                     screenLines = AnsiParser.parse("\u001B[32magy ready\u001B[0m"),
                     screenRevision = 1L,
@@ -1130,6 +1130,39 @@ class AppUiTest {
     }
 
     @Test
+    fun settingsChatDiagnosticsShowAndClearRecentReceipts() {
+        val trace = dev.ddgrcf.sidekick.util.ChatTrace
+        trace.clear()
+        trace.i("input.ack", "req=123")
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SettingsContent(
+                    themeModeKey = "dark",
+                    relayUrl = "http://127.0.0.1:8080",
+                    deviceId = "p1",
+                    devices = emptyList(),
+                    otpauthUri = null,
+                    recoveryCodes = emptyList(),
+                    message = null,
+                    onBack = {},
+                    onSetThemeMode = {},
+                    onEnrollTotp = {},
+                    onConfirmTotp = {},
+                    onDismissRecoveryCodes = {},
+                    onRevokeDevice = {},
+                    onLogout = {},
+                )
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("会话诊断"))
+        composeRule.onNodeWithText("会话诊断").performClick()
+        composeRule.onNodeWithText("req=123", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("清除").performClick()
+        composeRule.waitForIdle()
+        assertEquals("", trace.snapshot())
+    }
+
+    @Test
     fun settingsContentShowsOfflineTagOnOfflineDevices() {
         val devices = listOf(
             RelayDevice(id = "p1", kind = "phone", name = "Pixel", pubkey = "AAAA", online = true),
@@ -1514,6 +1547,11 @@ class AppUiTest {
             kind = RuntimeRequestKindUi.APPROVAL,
             title = "允许执行 bash？",
             detail = "rm -rf build && ./gradlew test",
+            approvalOptions = listOf(
+                RuntimeRequestOptionUi("accept", "允许一次"),
+                RuntimeRequestOptionUi("acceptForSession", "本会话允许"),
+                RuntimeRequestOptionUi("decline", "拒绝"),
+            ),
             toolName = "bash",
         )
         composeRule.setContent {
@@ -1549,6 +1587,65 @@ class AppUiTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("改用单测命令")
         composeRule.onNodeWithContentDescription("发送").performClick()
         assertEquals(Triple("req-app-1", "decline", "改用单测命令"), calls.last())
+    }
+
+    @Test
+    fun missingOptionsNeverGrantApproval() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.DockedApprovalCard(
+                    request = RuntimeRequestUi(
+                        requestId = "empty", kind = RuntimeRequestKindUi.APPROVAL, title = "请求权限",
+                    ),
+                    onDecision = { error("unexpected decision") },
+                )
+            }
+        }
+        composeRule.onNodeWithText("允许一次").assertDoesNotExist()
+        composeRule.onNodeWithText("本会话允许").assertDoesNotExist()
+    }
+
+    @Test
+    fun permissionCardHonorsTurnOnlyApproval() {
+        var decision = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.DockedApprovalCard(
+                    request = RuntimeRequestUi(
+                        requestId = "perm", kind = RuntimeRequestKindUi.APPROVAL, title = "请求额外权限",
+                        approvalOptions = listOf(RuntimeRequestOptionUi("accept", "允许本轮"), RuntimeRequestOptionUi("decline", "拒绝")),
+                    ),
+                    onDecision = { decision = it },
+                )
+            }
+        }
+        composeRule.onNodeWithText("本会话允许").assertDoesNotExist()
+        composeRule.onNodeWithText("允许本轮").performClick()
+        assertEquals("accept", decision)
+    }
+
+    @Test
+    fun liveEditKeepsSummaryAndManualExpansionOnCompletion() {
+        var running by mutableStateOf(true)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                val edit = dev.ddgrcf.sidekick.ui.TranslatedToolActivity(
+                    "call", dev.ddgrcf.sidekick.ui.ToolActivityKind.EDIT, "修改文件", "Main.kt",
+                    if (running) "执行中" else "完成", running, false, detailOutput = "edit result",
+                )
+                dev.ddgrcf.sidekick.ui.AssistantTimeline(
+                    steps = listOf(dev.ddgrcf.sidekick.ui.TurnWorkStep.Activity(edit)),
+                    liveDraft = null, lastEventMs = 0, collapseAllSignal = 0,
+                    onCopyText = { _, _ -> }, onLongPress = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("edit result").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_tool_row").performClick()
+        composeRule.onNodeWithText("edit result").assertIsDisplayed()
+        composeRule.runOnIdle { running = false }
+        composeRule.onNodeWithText("修改文件").assertIsDisplayed()
+        composeRule.onNodeWithText("edit result").assertIsDisplayed()
     }
 
     @Test
@@ -1899,7 +1996,7 @@ class AppUiTest {
 
     @Test
     fun sessionComposerClearsFocusAfterSendingMessage() {
-        var sentPayload = ""
+        val sent = mutableListOf<String>()
         val focusChanges = mutableListOf<Boolean>()
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -1919,7 +2016,7 @@ class AppUiTest {
                     onClearToast = {},
                     onBack = {},
                     onSendInput = { txt, submit ->
-                        if (submit) sentPayload = txt
+                        if (submit) sent += txt
                     },
                     onSendKey = {},
                     onFocusChanged = { focusChanges += it },
@@ -1931,9 +2028,14 @@ class AppUiTest {
         composeRule.waitForIdle()
         assertTrue(focusChanges.lastOrNull() == true)
 
-        composeRule.onNodeWithContentDescription("发送").performClick()
+        val send = composeRule.onNodeWithContentDescription("发送").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!
+        composeRule.runOnIdle {
+            send()
+            send()
+        }
         composeRule.waitForIdle()
-        assertEquals("hello agent", sentPayload)
+        assertEquals(listOf("hello agent"), sent)
         assertTrue(focusChanges.lastOrNull() == false)
     }
 
@@ -3392,6 +3494,41 @@ class AppUiTest {
     }
 
     @Test
+    fun quotaPlanWithoutWindowsRemainsVisible() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(
+                    config = SessionConfigUi(quota = QuotaInfoUi(plan = " pro ")),
+                    requestedUsage = "quota",
+                    onSelectModel = {}, onSelectThinking = {}, onSelectRuntimeMode = {}, onDismiss = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("订阅套餐").assertIsDisplayed()
+        composeRule.onNodeWithText("PRO").assertIsDisplayed()
+        composeRule.onNodeWithText("暂未获取到额度数据").assertDoesNotExist()
+    }
+
+    @Test
+    fun rpcQuotaCommandOpensUsageWithoutSendingChatText() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "OpenCode", tool = "opencode", isRpcSession = true, live = true, structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED, messages = emptyList(), decodeParts = { emptyList() },
+                    screenLines = emptyList(), screenRevision = 1L, toast = null, sessionConfig = SessionConfigUi(model = "test"),
+                    onClearToast = {}, onBack = {}, onSendInput = { _, _ -> error("unexpected prompt") },
+                    onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("/quo")
+        composeRule.onNodeWithText("终端实时 >_").assertDoesNotExist()
+        composeRule.onNodeWithText("/quota").performClick()
+        composeRule.onNodeWithText("暂未获取到额度数据").assertIsDisplayed()
+    }
+
+    @Test
     fun typingThinkingSlashCommandOpensNativeSettingsSheetWhenConfigAvailable() {
         var sentInput: Pair<String, Boolean>? = null
         val cfg = SessionConfigUi(
@@ -3537,6 +3674,67 @@ class AppUiTest {
         composeRule.onNodeWithTag("timeline_live_status_row").assertIsDisplayed()
         composeRule.onAllNodesWithText("Writing response...").assertCountEquals(2)
         composeRule.onAllNodesWithText("Writing response...").onLast().assertIsDisplayed()
+    }
+
+    @Test
+    fun chatKeepsReadingPositionBetweenDraftClearAndCommit() {
+        checkDraftHandoff(merged = false)
+    }
+
+    @Test
+    fun chatKeepsReadingPositionWhenDraftWasMergedIntoAssistantTurn() {
+        checkDraftHandoff(merged = true)
+    }
+
+    @Test
+    fun chatDoesNotKeepCancelledDraftWhenNoCommitArrives() {
+        checkDraftHandoff(merged = false, cancelled = true)
+    }
+
+    private fun checkDraftHandoff(merged: Boolean, cancelled: Boolean = false) {
+        val history = (1..(if (merged) 10 else 9)).map { n ->
+            MessageEntity("reading", "handoff", n.toLong(), if (n % 2 == 1) "ROLE_USER" else "ROLE_ASSISTANT", "row$n", n.toLong(), null)
+        }
+        val answer = (1..56).joinToString("\n\n") { "回答第 $it 段" }
+        val draft = kotlinx.coroutines.flow.MutableStateFlow(StreamingMessageState(active = true, text = answer))
+        var messages by mutableStateOf(history)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "reading", tool = "codex", structuredHistory = true, live = true,
+                    connectionState = ConnectionState.CONNECTED, transcriptLoadState = TranscriptLoadState.READY,
+                    messages = messages, streamingDraftFlow = draft,
+                    decodeParts = { listOf(UiPart.Text(if (it == "final") answer else "阅读位置 $it")) },
+                    screenLines = emptyList(), screenRevision = 1L, toast = null,
+                    onClearToast = {}, onBack = {}, onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("chat_list").performScrollToIndex(7)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+        fun anchor() = composeRule.onNodeWithText("阅读位置 row9").fetchSemanticsNode().boundsInRoot.top
+        val start = anchor()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle { draft.value = StreamingMessageState() }
+            composeRule.mainClock.advanceTimeBy(96)
+            assertEquals(start, anchor(), 1f)
+            if (cancelled) {
+                composeRule.mainClock.advanceTimeBy(1200)
+                composeRule.onNodeWithTag("streaming_assistant_turn").assertDoesNotExist()
+                return
+            }
+            composeRule.runOnIdle {
+                messages = history + MessageEntity("reading", "handoff", history.size + 1L, "ROLE_ASSISTANT", "final", 11L, null)
+            }
+            composeRule.mainClock.advanceTimeBy(160)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(start, anchor(), 1f)
+        composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
     }
 
     @Test

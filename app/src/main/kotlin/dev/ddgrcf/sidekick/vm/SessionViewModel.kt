@@ -101,9 +101,10 @@ class SessionViewModel @Inject constructor(
     private val _messages = MutableStateFlow<List<MessageEntity>>(emptyList())
     val messages: StateFlow<List<MessageEntity>> = _messages.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    // StateFlow already conflates snapshots. Finish the current render even
+    // when tool updates arrive faster than a long transcript can be grouped.
     val turns: StateFlow<List<ChatTurn>> = _messages
-        .mapLatest { msgs ->
+        .map { msgs ->
             if (msgs.isEmpty()) emptyList()
             else withContext(Dispatchers.Default) {
                 groupMessagesIntoChatTurns(msgs, repo::decodeParts)
@@ -1288,14 +1289,14 @@ class SessionViewModel @Inject constructor(
                     }
                     if (evSeq <= lastEventSeq) {
                         ChatTrace.w(
-                            "vm.event",
+                            "event.sequence",
                             "drop stale event seq=$evSeq (last=$lastEventSeq) sid=$activeSid",
                         )
                         return@collect
                     }
                     if (evSeq > lastEventSeq + 1) {
                         ChatTrace.w(
-                            "vm.event",
+                            "event.sequence",
                             "event gap: $lastEventSeq -> $evSeq sid=$activeSid; resyncing transcript",
                         )
                         resyncAfterGap()
@@ -1463,6 +1464,7 @@ class SessionViewModel @Inject constructor(
                         }
                         se.runtime_request != null -> {
                             val req = se.runtime_request!!
+                            ChatTrace.i("question.event", "sid=$activeSid resolved=${req.resolved} count=${req.questions.size} options=${req.questions.sumOf { it.options.size }}")
                             if (req.resolved) {
                                 _pendingRuntimeRequests.value = _pendingRuntimeRequests.value.filterNot { it.requestId == req.request_id }
                                 clearRuntimeRequestAnswered(req.request_id)
@@ -1803,7 +1805,7 @@ class SessionViewModel @Inject constructor(
         ChatTrace.i(
             "vm.send",
             "sendInput submit=$submit sid=$sid conv=${_activeConvId.value} " +
-                "text='${ChatTrace.preview(normalized)}' optId=$optId",
+                "chars=${normalized.length} optId=$optId",
         )
         viewModelScope.launch {
             val targetSid = awaitResumeReady()
@@ -1811,7 +1813,7 @@ class SessionViewModel @Inject constructor(
                 rollbackOptimisticTurn(optId)
                 return@launch
             }
-            runCatchingNonCancel { repo.sendInput(bridgeId, targetSid, normalized, submit) }
+            runCatchingNonCancel { repo.sendInput(bridgeId, targetSid, normalized, submit, optId) }
                 .onFailure {
                     rollbackOptimisticTurn(optId)
                     _toast.value = formatUserFacingError(it, "发送失败")
@@ -1928,7 +1930,7 @@ class SessionViewModel @Inject constructor(
             val payload = listOf(text.trim(), refs).filter { it.isNotBlank() }.joinToString("\n")
             if (payload.isNotBlank()) {
                 val optId = enqueueOptimisticTurnIfSubmitted(text.trim().ifBlank { payload }, submit)
-                runCatchingNonCancel { repo.sendInput(currentBridgeId, resolvedSid, payload, submit) }
+                runCatchingNonCancel { repo.sendInput(currentBridgeId, resolvedSid, payload, submit, optId) }
                     .onFailure { err ->
                         rollbackOptimisticTurn(optId)
                         _toast.value = "附件已上传，但发送指令失败（附件已保留，可重试）: ${formatUserFacingError(err, "发送失败")}"
@@ -1971,7 +1973,7 @@ class SessionViewModel @Inject constructor(
         )
         ChatTrace.i(
             "vm.optimistic",
-            "enqueue '${ChatTrace.preview(text)}' afterSeq=$afterSeq pending=${_optimisticUserMessages.value.size} " +
+            "enqueue id=$optId chars=${text.length} afterSeq=$afterSeq pending=${_optimisticUserMessages.value.size} " +
                 "sid=$sid conv=${_activeConvId.value}",
         )
         val curDraft = _streamingDraft.value
@@ -2296,17 +2298,23 @@ class SessionViewModel @Inject constructor(
                     "vm.optimistic",
                     "reconcile pending=${optimistic.size} matched=${result.matched.size} " +
                         "remaining=${result.remaining.size} " +
-                        "pairs=${result.matched.map { (o, c) -> "'${ChatTrace.preview(o.text)}'@${o.afterSeq}->seq${c.seq}" }}",
+                        "pairs=${result.matched.map { (o, c) -> "${o.id}@${o.afterSeq}->seq${c.seq}" }}",
                 )
             }
             if (result.unclaimed.isNotEmpty()) {
                 ChatTrace.d(
                     "vm.optimistic",
                     "unclaimed committed user msgs seqs=${result.unclaimed.map { it.seq }} " +
-                        "texts=${result.unclaimed.map { ChatTrace.preview(it.text) }}",
+                        "lengths=${result.unclaimed.map { it.text.length }}",
                 )
             }
-            setOptimisticUserMessages(result.remaining)
+            // A send or rollback can occur while decoding the transcript.
+            // Remove only acknowledged ids, never restore a stale snapshot.
+            val pendingIds = result.remaining.mapTo(hashSetOf()) { it.id }
+            val resolved = optimistic.filterNot { it.id in pendingIds }.mapTo(hashSetOf()) { it.id }
+            if (resolved.isNotEmpty()) {
+                setOptimisticUserMessages(_optimisticUserMessages.value.filterNot { it.id in resolved })
+            }
         }
         val latestSeq = msgs.maxOfOrNull { it.seq } ?: 0L
         if (!_streamingDraft.value.active) {
@@ -2925,14 +2933,10 @@ class SessionViewModel @Inject constructor(
         if (bridgeId.isBlank() || sid.isBlank() || requestId.isBlank()) return
         if (guardHandedOff()) return
         val current = _pendingRuntimeRequests.value
-        val target = current.firstOrNull { it.requestId == requestId }
-        val autoApproveSameTool = decision == "acceptForSession" && target != null && target.toolName.isNotBlank()
-        val matchesRemoved: (RuntimeRequestUi) -> Boolean = { req ->
-            req.requestId == requestId ||
-                (autoApproveSameTool &&
-                    req.kind == RuntimeRequestKindUi.APPROVAL &&
-                    req.toolName == target!!.toolName)
-        }
+        val target = current.firstOrNull { it.requestId == requestId } ?: return
+        if (target.kind != RuntimeRequestKindUi.APPROVAL || target.approvalOptions.none { it.id == decision }) return
+        // Only the bridge knows which other pending requests the provider actually resolved.
+        val matchesRemoved: (RuntimeRequestUi) -> Boolean = { it.requestId == requestId }
         val removed = current.filter(matchesRemoved)
         _pendingRuntimeRequests.update { list -> list.filterNot(matchesRemoved) }
 
@@ -2994,6 +2998,8 @@ class SessionViewModel @Inject constructor(
         if (bridgeId.isBlank() || sid.isBlank() || requestId.isBlank()) return
         if (guardHandedOff()) return
         val removed = _pendingRuntimeRequests.value.filter { it.requestId == requestId }
+        if (removed.isEmpty()) return
+        ChatTrace.i("question.reply", "sid=$sid answers=${answers.size} cancelled=$cancelled")
         _pendingRuntimeRequests.update { list -> list.filterNot { it.requestId == requestId } }
         if (!cancelled) markRuntimeRequestAnswered(requestId)
 
@@ -3684,9 +3690,19 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private var commandsAt = 0L
+    fun requestCommands() {
+        if (android.os.SystemClock.elapsedRealtime() - commandsAt < 3_000L) return
+        viewModelScope.launch { refreshCommands() }
+    }
+
     private suspend fun refreshCommands() {
         if (bridgeId.isBlank() || sid.isBlank()) return
-        val remote = runCatching { repo.listCommands(bridgeId, sid, tool) }.getOrNull().orEmpty()
+        val target = sid
+        val bridge = bridgeId
+        commandsAt = android.os.SystemClock.elapsedRealtime()
+        val remote = runCatchingNonCancel { repo.listCommands(bridge, target, tool) }.getOrNull().orEmpty()
+        if (sid != target || bridgeId != bridge) return
         if (remote.isEmpty()) return
         val mapped = remote.map { cmd ->
             val src = when (cmd.source) {
@@ -3702,6 +3718,10 @@ class SessionViewModel @Inject constructor(
                 argsHint = cmd.args_hint,
                 source = src,
             )
+        }
+        if (_isRpcSession.value) {
+            _slashCommands.value = mapped
+            return
         }
         val merged = LinkedHashMap<String, SlashCommandSuggestion>()
         for (c in coreBuiltinSlashCommands(tool)) merged[c.name.lowercase()] = c

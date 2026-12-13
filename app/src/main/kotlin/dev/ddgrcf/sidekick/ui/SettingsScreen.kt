@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.util.ChatTrace
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -306,6 +307,7 @@ fun SettingsContent(
 ) {
     var currentPage by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
     var showTotpSheet by rememberSaveable { mutableStateOf(false) }
+    var chatLog by remember { mutableStateOf<String?>(null) }
     var showCrashLogSheet by rememberSaveable { mutableStateOf(false) }
     var deviceToRevoke by remember { mutableStateOf<RelayDevice?>(null) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
@@ -408,6 +410,11 @@ fun SettingsContent(
                     onOpenLocalModel = { currentPage = SettingsPage.LOCAL_MODEL },
                     onOpenTotp = { showTotpSheet = true },
                     onOpenDevices = { currentPage = SettingsPage.DEVICES },
+                    onOpenChatLog = {
+                        val log = ChatTrace.snapshot()
+                        if (log.isBlank()) scope.launch { snackbarHostState.showSnackbar("暂无会话诊断记录") }
+                        else chatLog = log
+                    },
                     onOpenCrashLog = { showCrashLogSheet = true },
                     onCopyValue = ::copyWithToast,
                     onRequestLogout = { confirmLogout = true },
@@ -492,9 +499,23 @@ fun SettingsContent(
         )
     }
 
+    chatLog?.let { log ->
+        DiagnosticLogSheet(
+            title = "会话诊断",
+            log = log,
+            onDismiss = { chatLog = null },
+            onCopy = { copyWithToast("会话诊断", log) },
+            onClear = {
+                ChatTrace.clear()
+                chatLog = null
+            },
+        )
+    }
     if (showCrashLogSheet && crashLog.isNotBlank()) {
-        CrashLogSheet(
-            crashLog = crashLog,
+        DiagnosticLogSheet(
+            title = "最近一次崩溃日志",
+            log = crashLog,
+            crash = true,
             onDismiss = { showCrashLogSheet = false },
             onCopy = { copyWithToast("崩溃日志", crashLog) },
             onClear = {
@@ -616,6 +637,7 @@ private fun SettingsHomePage(
     onOpenLocalModel: () -> Unit,
     onOpenTotp: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenChatLog: () -> Unit,
     onOpenCrashLog: () -> Unit,
     onCopyValue: (String, String) -> Unit,
     onRequestLogout: () -> Unit,
@@ -752,10 +774,17 @@ private fun SettingsHomePage(
             }
         }
 
-        if (hasCrashLog) {
-            item {
-                SettingsSectionTitle(title = "诊断")
-                SettingsGroupCard {
+        item {
+            SettingsSectionTitle(title = "诊断")
+            SettingsGroupCard {
+                SettingsNavigationRow(
+                    icon = Icons.Rounded.Info,
+                    title = "会话诊断",
+                    subtitle = "仅在内存保留最近 120 条收发与显示记录，不含消息正文",
+                    onClick = onOpenChatLog,
+                )
+                if (hasCrashLog) {
+                    SettingsRowDivider(insetWithIcon = true)
                     SettingsNavigationRow(
                         icon = Icons.Rounded.BugReport,
                         iconTint = MaterialTheme.colorScheme.error,
@@ -1945,8 +1974,10 @@ private fun TotpSetupSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CrashLogSheet(
-    crashLog: String,
+private fun DiagnosticLogSheet(
+    title: String,
+    log: String,
+    crash: Boolean = false,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onClear: () -> Unit,
@@ -1967,9 +1998,9 @@ private fun CrashLogSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "最近一次崩溃日志",
+                text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.error,
+                color = if (crash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
             Surface(
                 color = extras.codeBg,
@@ -1980,7 +2011,7 @@ private fun CrashLogSheet(
                     .heightIn(max = 320.dp),
             ) {
                 Text(
-                    text = crashLog.lines().take(40).joinToString("\n"),
+                    text = if (crash) log.lines().take(40).joinToString("\n") else log,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = extras.codeText,
                     modifier = Modifier

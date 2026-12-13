@@ -75,6 +75,11 @@ private const val OUTPUT_EXPANDED_CHARS = 24_000
 /** A silent running step past this window is surfaced as stalled rather than "still working". */
 private const val STALL_WARN_MS = 75_000L
 
+// A live edit may emit a large diff just before completion. Keep the summary
+// in place and let explicit disclosure persist across status changes.
+private val TranslatedToolActivity.autoExpandDetails: Boolean
+    get() = isRunning && kind != ToolActivityKind.EDIT
+
 @Composable
 internal fun AssistantTimeline(
     attachmentTargets: Map<String, String> = emptyMap(),
@@ -145,7 +150,7 @@ internal fun AssistantTimeline(
     }
 
     val anyActivityExpanded = steps.any {
-        it is TurnWorkStep.Activity && (activityExpanded[it.activity.callId] ?: it.activity.isRunning)
+        it is TurnWorkStep.Activity && (activityExpanded[it.activity.callId] ?: it.activity.autoExpandDetails)
     }
     val firstCollapsibleIdx = remember(steps) { steps.indexOfFirst(::isCollapsibleWorkStep) }
     val collapsedSummary = remember(steps) {
@@ -339,7 +344,7 @@ private fun ToolActivityRow(
     val view = LocalView.current
     // Collapsed by default (B): one line per step until the reader opens it. A running step keeps
     // its command line visible so the live command is legible without an extra tap.
-    val rowExpanded = expandedOverride ?: activity.isRunning
+    val rowExpanded = expandedOverride ?: activity.autoExpandDetails
     var outputExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
     var diffExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
     var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }

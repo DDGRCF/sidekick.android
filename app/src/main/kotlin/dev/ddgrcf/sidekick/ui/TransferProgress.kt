@@ -236,22 +236,21 @@ internal fun transferRatePerSec(samples: List<Pair<Long, Long>>, nowMs: Long): L
     return if (deltaBytes <= 0L) 0L else deltaBytes * 1000L / dtMs
 }
 
-/**
- * Whether a workspace file transfer belongs under [turnText] / the turn's media. Bound by the
- * download's workspace relPath (present in the prose link or matching a media part name), not
- * by bare filename, so same-named files and common words do not render under the wrong turn.
- * The name-in-text check remains only as the legacy fallback when no relPath was recorded.
- */
+private val localDownloadLink = Regex("""(?:file:///|(?<=\()/)[^\s)<>]+""")
+
 internal fun fileDownloadMatchesTurn(
     download: FileDownloadUi,
     turnText: String,
-    turnMediaNames: List<String>,
+    turnMediaPaths: List<String>,
+    workspaceCwd: String,
 ): Boolean {
     if (!download.active && download.error == null) return false
     val rel = download.relPath.trim()
-    if (rel.isNotBlank()) {
-        if (turnText.contains(rel)) return true
-        return download.name.isNotBlank() && turnMediaNames.any { it == download.name }
+    if (rel.isEmpty()) return false
+    val absolute = if (rel.startsWith('/')) rel else {
+        if (workspaceCwd.isBlank()) return false
+        workspaceCwd.trimEnd('/') + "/" + rel
     }
-    return download.name.isNotBlank() && turnText.contains(download.name)
+    if (absolute in turnMediaPaths) return true
+    return localDownloadLink.findAll(turnText).any { fileLinkPath(it.value) == absolute }
 }

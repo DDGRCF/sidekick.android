@@ -122,6 +122,7 @@ import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
+import dev.ddgrcf.sidekick.vm.rpcSlashCommands
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -496,6 +497,7 @@ fun SessionScreen(
             },
             onFocusChanged = vm::onFocusChanged,
             onSearchFiles = vm::searchWorkspaceFiles,
+            onRequestCommands = vm::requestCommands,
             onAddAttachments = vm::addAttachments,
             onRemoveAttachment = vm::removeAttachment,
             onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
@@ -731,6 +733,7 @@ fun SessionContent(
     nvimHandover: NvimHandoverState = NvimHandoverState(),
     onTakeOverAsRpc: (() -> Unit)? = null,
     onSearchFiles: (String) -> Unit = {},
+    onRequestCommands: () -> Unit = {},
     onAddAttachments: (List<PendingAttachment>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     onToggleLivePtyStream: (Boolean) -> Unit = {},
@@ -774,6 +777,7 @@ fun SessionContent(
     var showAttachmentsSheet by rememberSaveable { mutableStateOf(false) }
     var showHandoverSheet by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var settingsCommand by rememberSaveable(sessionId) { mutableStateOf("") }
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
     var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
     var jumpToAttachmentRequest by remember(sessionId, viewMode) { mutableStateOf<Triple<Int, Int, String>?>(null) }
@@ -1090,7 +1094,16 @@ fun SessionContent(
                 pendingAttachments = pendingAttachments,
                 quotedMessage = quotedMessage,
                 fileSuggestions = fileSuggestions,
-                slashCommands = slashCommands,
+                isRpcSession = isRpcSession,
+                slashCommands = remember(isRpcSession, slashCommands) {
+                    if (isRpcSession) rpcSlashCommands(slashCommands) else slashCommands
+                },
+                onRequestCommands = onRequestCommands,
+                onOpenDiff = {
+                    workspaceSheetInitialTab = "diff"
+                    showWorkspaceSheet = true
+                    onRefreshWorkspaceContext(true)
+                },
                 screenLines = screenLines,
                 onPopupVisibleChanged = { hasComposerPopup = it },
                 onSearchFiles = onSearchFiles,
@@ -1113,7 +1126,8 @@ fun SessionContent(
                 onSendKey = onSendKey,
                 onInterruptTurn = onInterruptTurn,
                 onToggleLivePtyStream = onToggleLivePtyStream,
-                onOpenSettingsSheet = {
+                onOpenSettingsSheet = { command ->
+                    settingsCommand = command
                     showSettingsSheet = true
                     onRefreshAgentDefault()
                     if (live) {
@@ -1606,6 +1620,7 @@ fun SessionContent(
     if (showSettingsSheet && activeConfig != null) {
         SessionSettingsBottomSheet(
             config = activeConfig,
+            requestedUsage = settingsCommand,
             defaultPick = agentDefault,
             defaultBusy = agentDefaultBusy,
             onSaveAgentDefault = onSaveAgentDefault,

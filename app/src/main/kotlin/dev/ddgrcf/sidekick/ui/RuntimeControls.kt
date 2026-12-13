@@ -1017,6 +1017,7 @@ private fun AgentDefaultButton(
 @Composable
 fun SessionSettingsBottomSheet(
     config: SessionConfigUi,
+    requestedUsage: String = "",
     defaultPick: AgentDefaultUi? = null,
     defaultBusy: Boolean = false,
     onSaveAgentDefault: () -> Unit = {},
@@ -1035,8 +1036,7 @@ fun SessionSettingsBottomSheet(
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val hasQuota = config.quota != null &&
-        (config.quota.windows.isNotEmpty() || config.quota.summary.isNotBlank())
+    val hasQuota = config.quota?.hasDetails == true
     val showUsageCard = config.contextUsage != null || hasQuota
     fun isModelSelected(m: ModelOptionUi): Boolean =
         m.id == config.model || (config.model.isBlank() && m.current)
@@ -1148,6 +1148,20 @@ fun SessionSettingsBottomSheet(
                     .testTag("session_settings_sheet"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val missingUsage = when {
+                    requestedUsage == "quota" && !hasQuota -> "暂未获取到额度数据"
+                    requestedUsage == "context" && config.contextUsage == null -> "暂未获取到上下文用量"
+                    else -> null
+                }
+                if (missingUsage != null) {
+                    item(key = "missing-usage") {
+                        Text(
+                            text = if (refreshingUsage) "正在刷新用量…" else missingUsage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (showUsageCard) {
                     item(key = "usage-and-quota") {
                         SessionUsageSection(
@@ -1564,42 +1578,41 @@ fun DockedApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        SidekickHaptics.click(view)
-                        onDecision("accept")
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("允许一次", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = {
-                        SidekickHaptics.click(view)
-                        onDecision("acceptForSession")
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("本会话允许", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = {
-                        SidekickHaptics.heavy(view)
-                        onDecision("decline")
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text(
-                        text = "拒绝",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                val options = request.approvalOptions.associateBy { it.id }
+                val defaults = mapOf(
+                    "accept" to "允许一次",
+                    "acceptForSession" to "本会话允许",
+                    "acceptAlways" to "始终允许",
+                    "decline" to "拒绝",
+                )
+                for ((decision, fallback) in defaults) {
+                    if (decision !in options) continue
+                    val label = options[decision]?.label?.takeIf { it.isNotBlank() && it != decision } ?: fallback
+                    val click = {
+                        if (decision == "decline") SidekickHaptics.heavy(view) else SidekickHaptics.click(view)
+                        onDecision(decision)
+                    }
+                    if (decision == "accept") {
+                        FilledTonalButton(
+                            onClick = click,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+                    } else {
+                        TextButton(
+                            onClick = click,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (decision == "decline") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1875,6 +1888,9 @@ fun DockedUserInputCard(
         }
     }
 
+    LaunchedEffect(request.requestId, collapsed) {
+        dev.ddgrcf.sidekick.util.ChatTrace.i("question.card", "collapsed=$collapsed count=${request.questions.size} options=${request.questions.sumOf { it.options.size }}")
+    }
     LaunchedEffect(expandSignal) {
         if (expandSignal > 0) {
             collapsed = false
@@ -3186,7 +3202,7 @@ internal fun SessionUsageSection(
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
     var showTokenDetails by rememberSaveable { mutableStateOf(false) }
-    val activeQuota = quota?.takeIf { it.windows.isNotEmpty() || it.summary.isNotBlank() }
+    val activeQuota = quota?.takeIf { it.hasDetails }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -3364,7 +3380,7 @@ internal fun SessionUsageSection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "额度余量",
+                                text = if (activeQuota.windows.isEmpty() && activeQuota.plan.isNotBlank()) "订阅套餐" else "额度余量",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -3375,7 +3391,9 @@ internal fun SessionUsageSection(
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                                 ) {
                                     Text(
-                                        text = activeQuota.plan.uppercase(Locale.US),
+                                        text = activeQuota.planLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
