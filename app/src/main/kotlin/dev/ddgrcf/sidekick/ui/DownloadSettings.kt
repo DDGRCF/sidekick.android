@@ -3,6 +3,8 @@ package dev.ddgrcf.sidekick.ui
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -36,16 +38,26 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
     }
     SettingsSectionTitle(title = "数据与存储")
     SettingsGroupCard {
-        SettingsSwitchRow("自动加载原图", "关闭后优先显示缩略图，点按查看原图", original) {
+        SettingsSwitchRow(
+            title = "自动加载原图",
+            subtitle = "关闭后优先显示缩略图，点按查看原图",
+            checked = original,
+            icon = Icons.Rounded.Image,
+        ) {
             original = it
             prefs.edit().putBoolean("original", it).apply()
         }
-        SettingsRowDivider()
-        SettingsSwitchRow("下载进度通知", "在系统通知栏显示主动下载的进度", notify) {
+        SettingsRowDivider(insetWithIcon = true)
+        SettingsSwitchRow(
+            title = "下载进度通知",
+            subtitle = "在系统通知栏显示主动下载的进度",
+            checked = notify,
+            icon = Icons.Rounded.CloudDownload,
+        ) {
             notify = it
             prefs.edit().putBoolean("notify", it).apply()
         }
-        SettingsRowDivider()
+        SettingsRowDivider(insetWithIcon = true)
         SettingsNavigationRow(icon = Icons.Rounded.CleaningServices, title = "清理附件缓存",
             subtitle = when {
                 cleaning -> "正在清理…"
