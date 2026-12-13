@@ -2555,6 +2555,10 @@ class SessionViewModel @Inject constructor(
             }.onSuccess { resp ->
                 if (resp == null) return@onSuccess
                 if (!resp.opened) {
+                    if (wasRpc && stopRemoteRpc && sid == currentSid && bridgeId == currentBridgeId) {
+                        recoverForeground()
+                        refreshSessionConfig(userInitiated = false)
+                    }
                     _lastResumeCommand.value = resp.resume_command.takeIf { it.isNotBlank() }
                     _toast.value = resp.message.ifBlank { "未检测到运行中的 Neovim" }
                     return@onSuccess

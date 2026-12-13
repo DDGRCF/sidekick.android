@@ -242,6 +242,29 @@ fun SessionScreen(
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
+    var showNvimChoice by remember(bridgeId, sid) { mutableStateOf(false) }
+    if (showNvimChoice && isRpcSession) {
+        AlertDialog(
+            onDismissRequest = { showNvimChoice = false },
+            title = { Text("在 Neovim 打开") },
+            text = { Text("共享查看会保留手机上的任务，可在 Neovim 开启发送。移交到终端会停止手机进程，再从历史恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNvimChoice = false
+                    vm.openInNvim(stopRemoteRpc = false, onOpenSession = onOpenSession)
+                }) { Text("共享查看") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = sessionConfig?.isRunning != true && pendingRuntimeRequests.isEmpty(),
+                    onClick = {
+                        showNvimChoice = false
+                        vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession)
+                    },
+                ) { Text("移交到终端") }
+            },
+        )
+    }
     val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
     val pendingTerminalSwitch by vm.pendingTerminalSwitch.collectAsStateWithLifecycle()
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
@@ -442,7 +465,7 @@ fun SessionScreen(
             onRefreshWorkspaceContext = vm::refreshWorkspaceContext,
             onFormatContextInjection = vm::formatContextInjection,
             onOpenInNvim = if (workspaceContext?.nvimConnected == true) {
-                { vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession) }
+                { if (isRpcSession) showNvimChoice = true else vm.openInNvim(stopRemoteRpc = false, onOpenSession = onOpenSession) }
             } else {
                 null
             },

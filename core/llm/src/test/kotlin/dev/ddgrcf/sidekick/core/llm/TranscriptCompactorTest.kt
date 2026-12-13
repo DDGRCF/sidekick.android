@@ -7,6 +7,32 @@ import org.junit.Test
 
 class TranscriptCompactorTest {
     @Test
+    fun briefingStreamsOnlyRecognizedTextAndResetsTheCurrentBatch() {
+        val a = BriefingSessionDigest("b", "actual-id", "pi", "登录", "工作中", "/", "待验证", "", 8, "new")
+        val b = a.copy(sid = "other", title = "列表", digest = "验证滚动")
+        val old = BriefingRow(a.sid, "登录", "工作中", "过期进展", 7, 10, "old")
+        val batch = BriefingBatch(listOf(a, b), mapOf(a.sid to old), 240)
+        assertFalse(batch.prompt.contains("actual-id"))
+        assertFalse(batch.prompt.contains("过期进展"))
+        assertTrue(batch.rows("s1|").isEmpty())
+        assertTrue(batch.rows("s8|未知").isEmpty())
+        assertEquals("正在", batch.rows("s1|正在").getValue(a.sid).line)
+        val live = batch.rows("s1|正在验证\ns2｜滚")
+        assertEquals("正在验证", live.getValue(a.sid).line)
+        assertEquals("滚", live.getValue(b.sid).line)
+        assertTrue(batch.rows("").isEmpty())
+        val committed = batch.rows("s1|验证完成", commitAt = 42)
+        assertEquals("验证滚动", committed.getValue(b.sid).line)
+        assertEquals(42L, committed.getValue(a.sid).updatedMs)
+        val next = BriefingBatch(listOf(b), emptyMap(), 240)
+        fun preview(text: String) = TranscriptCompactor.mergeBriefingRows(
+            listOf(a, b), committed.values.toList(), next.rows(text),
+        ).map { it.line }
+        assertEquals(listOf("验证完成", "新进展"), preview("s1|新进展"))
+        assertEquals(listOf("验证完成", "验证滚动"), preview(""))
+    }
+
+    @Test
     fun cleanTextL0StripsSystemBlocksAndCollapsesLargeCodeBlocks() {
         val raw = """
             <CONTEXT_SUMMARY>internal noise to ignore</CONTEXT_SUMMARY>

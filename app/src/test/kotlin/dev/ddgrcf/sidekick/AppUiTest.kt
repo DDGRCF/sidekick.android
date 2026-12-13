@@ -3885,6 +3885,29 @@ class AppUiTest {
     }
 
     @Test
+    fun workstationBriefingShowsGrowingLineAbovePreviousQuestions() {
+        val row = dev.ddgrcf.sidekick.core.llm.BriefingRow("internal-id", "登录", "工作中", "正在验", 1, 0)
+        val state = androidx.compose.runtime.mutableStateOf(
+            BriefingStreamState(streaming = true, rows = listOf(row), writingSid = row.sid),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                WorkstationBriefingSheet(
+                    visible = true, bridgeName = "工作站", state = state.value,
+                    followUpTurns = listOf(BriefingFollowUpTurn(id = "prior", question = "旧问题", answerMarkdown = "已完成".repeat(500))),
+                    onDismiss = {}, onRegenerate = {}, onAskFollowUp = {}, onOpenSession = {}, onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("登录：正在验", substring = true).assertIsDisplayed()
+        composeRule.runOnIdle { state.value = state.value.copy(rows = listOf(row.copy(line = "正在验证结果"))) }
+        composeRule.onNodeWithText("登录：正在验证结果", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("internal-id", substring = true).assertDoesNotExist()
+        composeRule.runOnIdle { state.value = BriefingStreamState(rows = listOf(row.copy(line = "验证完成"))) }
+        composeRule.onNodeWithText("验证完成", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun workstationBriefingSheetQuickFollowUpChipTriggersCallback() {
         var asked = ""
         composeRule.setContent {

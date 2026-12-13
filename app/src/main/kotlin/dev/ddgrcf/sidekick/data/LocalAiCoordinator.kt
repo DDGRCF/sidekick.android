@@ -5,6 +5,7 @@ import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.ddgrcf.sidekick.core.llm.BriefingBatch
 import dev.ddgrcf.sidekick.core.llm.BriefingRow
 import dev.ddgrcf.sidekick.core.llm.BriefingSessionDigest
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -108,6 +110,8 @@ data class BriefingStreamState(
     val gpuFallbackReason: String? = null,
     val missingModel: Boolean = false,
     val error: String? = null,
+    val rows: List<BriefingRow> = emptyList(),
+    val writingSid: String? = null,
 )
 
 data class FollowUpStreamState(
@@ -782,7 +786,8 @@ class LocalAiCoordinator @Inject constructor(
                     // One key only: a sid row holds an earlier chat's title and digest, so reading it
                     // after the conversation id is known puts month-old text in the briefing.
                     val meta = metaKeyFor(s.convId.orEmpty(), s.sid)?.let { aiMetas[it] }
-                    val title = meta?.smartTitle?.takeIf { it.isNotBlank() } ?: s.title ?: s.sid
+                    val title = meta?.smartTitle?.takeIf { it.isNotBlank() }
+                        ?: s.title?.takeIf { it.isNotBlank() && it != s.sid } ?: "未命名会话"
                     val stateLabel = when (live.state) {
                         SessionActivityState.APPROVAL -> "等待审批"
                         SessionActivityState.INPUT -> "等待回答"
@@ -884,13 +889,13 @@ class LocalAiCoordinator @Inject constructor(
 
                 // A sid may be rebound to another conversation. Never display the previous
                 // conversation's text under the new title while awaiting incremental refresh.
-                val cachedMarkdown = if (previousRows.isEmpty()) existing?.summaryMarkdown.orEmpty() else {
-                    TranscriptCompactor.renderBriefingRows(digests.map { d ->
-                        previousBySid[d.sid]?.takeIf { it.conversation == d.conversation && it.stateLabel == d.stateLabel }
-                            ?.copy(title = d.title)
-                            ?: BriefingRow(d.sid, d.title, d.stateLabel, d.stateLabel, 0L, 0L, d.conversation)
-                    })
+                val cachedRows = if (previousRows.isEmpty()) emptyList() else digests.map { d ->
+                    previousBySid[d.sid]?.takeIf { it.conversation == d.conversation && it.stateLabel == d.stateLabel }
+                        ?.copy(title = d.title)
+                        ?: BriefingRow(d.sid, d.title, d.stateLabel, d.stateLabel, 0L, 0L, d.conversation)
                 }
+                val cachedMarkdown = if (previousRows.isEmpty()) existing?.summaryMarkdown.orEmpty()
+                    else TranscriptCompactor.renderBriefingRows(cachedRows)
                 if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
                     send(
                         BriefingStreamState(
@@ -898,6 +903,7 @@ class LocalAiCoordinator @Inject constructor(
                             hasPendingUpdates = hasPending,
                             cachedUpdatedMs = existing.updatedMs,
                             markdown = cachedMarkdown,
+                            rows = cachedRows,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -918,6 +924,7 @@ class LocalAiCoordinator @Inject constructor(
                             cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
                             cachedUpdatedMs = existing?.updatedMs ?: 0L,
                             markdown = cachedMarkdown,
+                            rows = cachedRows,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -943,15 +950,6 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
-                // 未变化的行直接沿用旧文本，只有 needRewrite 里的会话走模型；全量重刷时不回显旧文。
-                val previousMarkdown = if (mode == AiRefreshMode.FULL) {
-                    ""
-                } else {
-                    TranscriptCompactor.renderBriefingRows(
-                        TranscriptCompactor.mergeBriefingRows(digests, previousRows, emptyMap()),
-                    )
-                }
-
                 var backendUsed = if (mode == AiRefreshMode.FULL) "" else existing?.touchedFilesCsv?.substringBefore('\n').orEmpty()
                 var modelUsed = if (mode == AiRefreshMode.FULL) "" else existing?.modelId.orEmpty()
                 val rewritten = LinkedHashMap<String, BriefingRow>()
@@ -965,61 +963,52 @@ class LocalAiCoordinator @Inject constructor(
                         maxBatches = Int.MAX_VALUE,
                     )
                     chunks.forEachIndexed { idx, batch ->
-                        send(
-                            BriefingStreamState(
-                                loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                                streaming = true,
-                                updatingIncremental = mode != AiRefreshMode.FULL && existing?.summaryMarkdown?.isNotBlank() == true,
-                                markdown = previousMarkdown,
-                                progressNote = if (chunks.size > 1) {
-                                    "正在改写 ${idx + 1}/${chunks.size} 批（共 ${needRewrite.size} 个会话）…"
-                                } else {
-                                    ""
-                                },
-                                sessionCount = sessions.size,
-                                approvalCount = approvalCount,
-                                inputCount = inputCount,
-                                errorCount = errorCount,
-                                workingCount = workingCount,
-                                idleCount = idleCount,
-                                sessions = sessions,
-                                modelId = installed.spec.id,
-                                backendUsed = backendUsed,
-                                contextMaxTokens = engine.status.value.activeMaxTokens,
-                            ),
+                        val generator = BriefingBatch(batch, previousBySid, budget.urgentDigestMaxChars.coerceAtLeast(240))
+                        val baseRows = TranscriptCompactor.mergeBriefingRows(digests, cachedRows, rewritten)
+                        val base = BriefingStreamState(
+                            loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                            streaming = true,
+                            updatingIncremental = mode != AiRefreshMode.FULL && !existing?.summaryMarkdown.isNullOrBlank(),
+                            markdown = TranscriptCompactor.renderBriefingRows(baseRows),
+                            rows = baseRows,
+                            progressNote = if (chunks.size > 1) "正在汇总第 ${idx + 1}/${chunks.size} 批会话…" else "",
+                            sessionCount = sessions.size,
+                            approvalCount = approvalCount,
+                            inputCount = inputCount,
+                            errorCount = errorCount,
+                            workingCount = workingCount,
+                            idleCount = idleCount,
+                            sessions = sessions,
+                            modelId = installed.spec.id,
+                            backendUsed = backendUsed,
+                            contextMaxTokens = engine.status.value.activeMaxTokens,
                         )
-                        val previousLines = batch
-                            .mapNotNull { d -> previousBySid[d.sid]?.takeIf { it.conversation == d.conversation }?.line?.takeIf { it.isNotBlank() }?.let { d.sid to it } }
-                            .toMap()
+                        send(base)
+                        var lastPartial = emptyMap<String, BriefingRow>()
                         val res = generateLocalAnswer(
                             installed = installed,
                             prefs = prefs,
                             systemPrompt = TranscriptCompactor.BRIEFING_LINE_SYSTEM_PROMPT,
-                            userPrompt = TranscriptCompactor.buildBriefingLinePrompt(
-                                entries = batch,
-                                previousLines = previousLines,
-                                digestMaxChars = budget.urgentDigestMaxChars.coerceAtLeast(240),
-                            ),
+                            userPrompt = generator.prompt,
                             temperature = 0.2,
                             maxOutputTokens = budget.briefingMapOutputTokens.coerceAtLeast(200),
-                            onDelta = {},
-                        )
+                        ) { accumulated ->
+                            val partial = generator.rows(accumulated)
+                            if (partial != lastPartial) {
+                                lastPartial = partial
+                                val rows = TranscriptCompactor.mergeBriefingRows(digests, baseRows, partial)
+                                trySend(base.copy(
+                                    loadingModel = false,
+                                    rows = rows,
+                                    writingSid = partial.keys.lastOrNull(),
+                                    markdown = TranscriptCompactor.renderBriefingRows(rows),
+                                    backendUsed = engine.status.value.backendUsed,
+                                ))
+                            }
+                        }
                         if (res.backendUsed.isNotBlank()) backendUsed = res.backendUsed
                         if (res.modelId.isNotBlank()) modelUsed = res.modelId
-                        val batchSids = batch.mapTo(HashSet()) { it.sid }
-                        val parsed = TranscriptCompactor.parseBriefingLineResponse(res.text, batchSids)
-                        val rowSavedAt = System.currentTimeMillis()
-                        batch.forEach { d ->
-                            rewritten[d.sid] = BriefingRow(
-                                sid = d.sid,
-                                title = d.title.ifBlank { d.sid },
-                                stateLabel = d.stateLabel,
-                                line = parsed[d.sid] ?: TranscriptCompactor.fallbackBriefingLine(d),
-                                coveredSeq = d.lastSeq,
-                                updatedMs = rowSavedAt,
-                                conversation = d.conversation,
-                            )
-                        }
+                        rewritten.putAll(generator.rows(res.text, commitAt = System.currentTimeMillis()))
                     }
                 }
 
@@ -1049,6 +1038,7 @@ class LocalAiCoordinator @Inject constructor(
                         hasPendingUpdates = false,
                         cachedUpdatedMs = savedAtMs,
                         markdown = markdown,
+                        rows = orderedRows,
                         progressNote = "",
                         sessionCount = sessions.size,
                         approvalCount = approvalCount,
@@ -1086,7 +1076,7 @@ class LocalAiCoordinator @Inject constructor(
                 )
             }
         }
-    }
+    }.conflate()
 
     fun askBriefingFollowUp(
         bridgeId: String,
@@ -1120,6 +1110,7 @@ class LocalAiCoordinator @Inject constructor(
                     .toMap()
 
                 val budget = resolveBudgetForPrefs(prefs, installed)
+                var currentAnswer = ""
                 val tools = WorkstationBriefingTools(
                     bridgeId = bridgeId,
                     db = db,
@@ -1127,7 +1118,10 @@ class LocalAiCoordinator @Inject constructor(
                     orderedSessions = orderedSessions,
                     aiTitles = aiTitles,
                     onStep = { step ->
-                        synchronized(toolLogs) { toolLogs += step }
+                        synchronized(toolLogs) {
+                            toolLogs += step
+                            trySend(FollowUpStreamState(running = true, toolLogs = toolLogs.toList(), answerMarkdown = currentAnswer))
+                        }
                     },
                     onRequestSend = { request -> queuePendingSend(request) },
                     toolListMaxChars = budget.toolListMaxChars,
@@ -1165,14 +1159,10 @@ class LocalAiCoordinator @Inject constructor(
                     requestedMaxTokens = prefs.localLlmMaxTokens,
                     onDelta = { acc ->
                         deltaThrottle.tryEmit(acc) {
-                            val snapshot = synchronized(toolLogs) { toolLogs.toList() }
-                            trySend(
-                                FollowUpStreamState(
-                                    running = true,
-                                    toolLogs = snapshot,
-                                    answerMarkdown = acc,
-                                ),
-                            )
+                            synchronized(toolLogs) {
+                                currentAnswer = acc
+                                trySend(FollowUpStreamState(running = true, toolLogs = toolLogs.toList(), answerMarkdown = acc))
+                            }
                         }
                     },
                 )
@@ -1193,7 +1183,7 @@ class LocalAiCoordinator @Inject constructor(
                 send(FollowUpStreamState(toolLogs = finalLogs, error = t.message ?: "追问推理失败"))
             }
         }
-    }
+    }.conflate()
 
     private fun firstUserGoal(messages: List<CompactMessage>): String {
         val goal = messages.firstOrNull { it.isUser }

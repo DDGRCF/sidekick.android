@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.AiRefreshMode
+import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
@@ -518,6 +519,16 @@ class BridgeViewModel @Inject constructor(
             visible = true,
             bridgeId = bid,
             bridgeName = bridgeName,
+            state = if (mode == AiRefreshMode.INCREMENTAL) {
+                _briefingSheet.value.state.copy(
+                    streaming = true,
+                    updatingIncremental = true,
+                    progressNote = "正在检查会话变化…",
+                    error = null,
+                )
+            } else {
+                BriefingStreamState(streaming = true, progressNote = "正在读取工作站会话…")
+            },
             followUpTurns = prevTurns,
         )
         briefingJob = viewModelScope.launch {
@@ -533,6 +544,9 @@ class BridgeViewModel @Inject constructor(
                         state = it.state.copy(
                             loadingModel = false,
                             streaming = false,
+                            writingSid = null,
+                            updatingIncremental = false,
+                            progressNote = "",
                             error = t.message ?: "生成工作站简报失败",
                         ),
                     )

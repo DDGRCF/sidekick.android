@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
+import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -574,29 +578,35 @@ fun WorkstationBriefingSheet(
         LocalContext.current.resources.displayMetrics.heightPixels.toDp()
     } * 0.9f
 
-    val briefingMarkdown = remember(state.markdown) {
-        stripLegacySessionLinks(state.markdown)
-    }
-
     // Follow the stream only while the user has not taken over. Any drag stops following, so a
     // scroll gesture is never yanked back to the end.
-    var followStream by remember { mutableStateOf(true) }
-    LaunchedEffect(listState) {
+    var followStream by remember(state.streaming, newestTurn?.id) { mutableStateOf(true) }
+    LaunchedEffect(listState, state.streaming, newestTurn?.id) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) followStream = false
         }
     }
-    // Control comes back only when the stream ends. Recovering on "reached the end" fought the
-    // growing text: a short drag flipped between the user's position and the bottom.
-    LaunchedEffect(state.streaming, newestTurn?.running) {
-        if (!state.streaming && newestTurn?.running != true) followStream = true
-    }
 
-    // The growing block is one list item, so scrolling to the anchor item after it is what keeps
-    // the newest words in view.
-    LaunchedEffect(state.markdown.length, newestTurn?.answerMarkdown?.length, newestTurn?.toolLogs?.size) {
-        if (!state.streaming && newestTurn?.running != true) return@LaunchedEffect
-        if (!followStream) return@LaunchedEffect
+    // Follow the row being rewritten, even when cached rows, links and older questions
+    // follow it. Progress occupies item zero for the entire generation.
+    LaunchedEffect(state.writingSid, state.rows, followStream) {
+        val sid = state.writingSid ?: return@LaunchedEffect
+        if (!state.streaming || !followStream) return@LaunchedEffect
+        val index = state.rows.indexOfFirst { it.sid == sid }
+        if (index < 0) return@LaunchedEffect
+        withFrameNanos { }
+        val layout = listState.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.key == "briefing:$sid" }
+        if (item == null || item.offset < layout.viewportStartOffset) {
+            listState.scrollToItem(index + 1)
+        } else {
+            val extra = item.offset + item.size - layout.viewportEndOffset
+            if (extra > 0) listState.scrollBy(extra.toFloat())
+        }
+    }
+    LaunchedEffect(newestTurn?.id, newestTurn?.answerMarkdown, newestTurn?.toolLogs?.size, followStream) {
+        if (newestTurn?.running != true || !followStream) return@LaunchedEffect
+        withFrameNanos { }
         val count = listState.layoutInfo.totalItemsCount
         if (count > 0) listState.scrollToItem(count - 1)
     }
@@ -670,7 +680,7 @@ fun WorkstationBriefingSheet(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (state.loadingModel || state.updatingIncremental || state.progressNote.isNotBlank() || (state.streaming && state.markdown.isBlank())) {
+                if (state.streaming || state.loadingModel || state.updatingIncremental || state.progressNote.isNotBlank()) {
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -741,10 +751,35 @@ fun WorkstationBriefingSheet(
                     }
                 }
 
-                if (state.markdown.isNotBlank()) {
+                if (state.rows.isNotEmpty()) {
+                    itemsIndexed(state.rows, key = { _, row -> "briefing:${row.sid}" }) { index, row ->
+                        val section = TranscriptCompactor.briefingSectionFor(row.stateLabel)
+                        val previous = state.rows.getOrNull(index - 1)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (previous == null || TranscriptCompactor.briefingSectionFor(previous.stateLabel) != section) {
+                                Text(section, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                            val line = remember(row) {
+                                val title = row.title.takeUnless { it.isBlank() || it == row.sid } ?: "未命名会话"
+                                if (row.line.isBlank()) title else "$title：${stripLegacySessionLinks(row.line)}"
+                            }
+                            if (row.sid == state.writingSid) {
+                                // Do not cache a Markdown tree for every prefix of the same line.
+                                Text("• $line", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                MarkdownContent(
+                                    md = "- $line",
+                                    textColor = MaterialTheme.colorScheme.onSurface,
+                                    onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                                    selectionEnabled = !state.streaming,
+                                )
+                            }
+                        }
+                    }
+                } else if (state.markdown.isNotBlank()) {
                     item {
                         MarkdownContent(
-                            md = briefingMarkdown,
+                            md = remember(state.markdown) { stripLegacySessionLinks(state.markdown) },
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
                             selectionEnabled = !state.streaming,

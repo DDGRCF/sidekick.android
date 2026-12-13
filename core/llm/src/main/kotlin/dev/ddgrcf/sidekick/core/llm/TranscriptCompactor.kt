@@ -52,6 +52,41 @@ data class BriefingRow(
     val conversation: String = "",
 )
 
+/** Short batch-local ids let the model start writing visible text without copying long session ids. */
+class BriefingBatch(
+    entries: List<BriefingSessionDigest>,
+    previous: Map<String, BriefingRow>,
+    digestMaxChars: Int,
+) {
+    private val byId = entries.mapIndexed { index, entry -> "s${index + 1}" to entry }.toMap()
+    val prompt = TranscriptCompactor.buildBriefingLinePrompt(
+        entries = byId.map { (id, entry) -> entry.copy(sid = id) },
+        previousLines = byId.mapNotNull { (id, entry) ->
+            previous[entry.sid]?.takeIf { it.conversation == entry.conversation }?.let { id to it.line }
+        }.toMap(),
+        digestMaxChars = digestMaxChars,
+    )
+
+    // The engine sends cumulative text, including an empty snapshot on GPU fallback.
+    // Only commit fills missing lines and stamps the persisted cursor.
+    fun rows(text: String, commitAt: Long? = null): Map<String, BriefingRow> {
+        val parsed = TranscriptCompactor.parseBriefingLineResponse(text, byId.keys)
+        val ids = if (commitAt == null) parsed.keys else byId.keys
+        return ids.associate { id ->
+            val entry = byId.getValue(id)
+            entry.sid to BriefingRow(
+                sid = entry.sid,
+                title = entry.title.ifBlank { "未命名会话" },
+                stateLabel = entry.stateLabel,
+                line = parsed[id] ?: TranscriptCompactor.fallbackBriefingLine(entry),
+                coveredSeq = entry.lastSeq,
+                updatedMs = commitAt ?: 0L,
+                conversation = entry.conversation,
+            )
+        }
+    }
+}
+
 data class LocalContextBudget(
     val effectiveMaxTokens: Int,
     val briefingMaxSessions: Int,
@@ -674,7 +709,7 @@ object TranscriptCompactor {
         raw.lineSequence().forEach { line ->
             val text = line.trim().trimStart('-', '*', ' ').replace("**", "")
             if (text.isBlank()) return@forEach
-            val sep = text.indexOf('|')
+            val sep = text.indexOfAny(charArrayOf('|', '｜'))
             if (sep <= 0) return@forEach
             val sid = text.substring(0, sep).trim().removePrefix("sid=").trim()
             val value = text.substring(sep + 1).trim()
