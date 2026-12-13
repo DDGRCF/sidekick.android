@@ -377,6 +377,7 @@ fun SettingsContent(
             when (page) {
                 SettingsPage.HOME -> SettingsHomePage(
                     pendingSavePaths = pendingSavePaths,
+                    onNotify = { text -> scope.launch { snackbarHostState.showSnackbar(text) } },
                     currentTheme = currentTheme,
                     onSetThemeMode = onSetThemeMode,
                     terminalFontId = terminalFontId,
@@ -596,6 +597,7 @@ fun SettingsContent(
 @Composable
 private fun SettingsHomePage(
     pendingSavePaths: () -> Set<String>,
+    onNotify: (String) -> Unit,
     currentTheme: ThemeMode,
     onSetThemeMode: (String) -> Unit,
     terminalFontId: String,
@@ -765,7 +767,7 @@ private fun SettingsHomePage(
             }
         }
 
-        item { DownloadSettings(pendingSavePaths) }
+        item { DownloadSettings(pendingSavePaths, onNotify) }
         item {
             Spacer(Modifier.height(24.dp))
             OutlinedButton(

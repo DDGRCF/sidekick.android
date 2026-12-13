@@ -2183,6 +2183,7 @@ private fun MessageActionRow(
             onClick = onQuote,
         )
         val context = androidx.compose.ui.platform.LocalContext.current
+        val notifyUser = rememberSessionNotice()
         MessageActionItem(
             icon = Icons.Rounded.Share, label = "分享", contentDescription = "分享回复", highlighted = false,
             onClick = {
@@ -2191,7 +2192,7 @@ private fun MessageActionRow(
                     putExtra(android.content.Intent.EXTRA_TEXT, shareText)
                 }
                 runCatching { context.startActivity(android.content.Intent.createChooser(intent, "分享回复")) }
-                    .onFailure { toastShort(context, "无法分享，请复制后发送") }
+                    .onFailure { notifyUser("无法分享，请复制后发送") }
             },
         )
     }

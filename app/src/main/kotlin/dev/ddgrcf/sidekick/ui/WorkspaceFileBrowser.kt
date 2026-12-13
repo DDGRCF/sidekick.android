@@ -655,7 +655,7 @@ fun WorkspaceFileViewerDialog(
     onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     if (!state.visible) return
-    val context = LocalContext.current
+    val notifyUser = rememberSessionNotice()
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -680,7 +680,7 @@ fun WorkspaceFileViewerDialog(
             code = htmlSource,
             onCopy = {
                 clipboard.setText(AnnotatedString(htmlSource))
-                toastShort(context, "已复制源码")
+                notifyUser("已复制源码")
             },
             onDismiss = onClose,
         )
@@ -692,150 +692,152 @@ fun WorkspaceFileViewerDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding(),
+        SessionNoticeLayer {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface,
             ) {
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxSize()
+                        .systemBarsPadding(),
                 ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "关闭文件")
-                    }
-                    Text(
-                        text = state.relPath.substringAfterLast('/').ifBlank { state.relPath },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (showText && state.data.isNotEmpty()) {
-                        IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) "关闭查找" else "查找代码") }
-                    }
-                    if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
-                        if (!downloadState.active && downloadState.error == null) {
-                            FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
-                        }
-                    }
-                    if (showText && state.data.isNotEmpty()) {
                         IconButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(decodeUtf8(state.data)))
-                                copied = true
-                            },
+                            onClick = onClose,
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
-                            Icon(
-                                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = when {
-                                    copied -> "已复制"
-                                    state.truncated || !state.eof -> "复制已加载内容"
-                                    else -> "复制全部内容"
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "关闭文件")
+                        }
+                        Text(
+                            text = state.relPath.substringAfterLast('/').ifBlank { state.relPath },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (showText && state.data.isNotEmpty()) {
+                            IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) "关闭查找" else "查找代码") }
+                        }
+                        if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
+                            if (!downloadState.active && downloadState.error == null) {
+                                FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
+                            }
+                        }
+                        if (showText && state.data.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(decodeUtf8(state.data)))
+                                    copied = true
                                 },
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = when {
+                                        copied -> "已复制"
+                                        state.truncated || !state.eof -> "复制已加载内容"
+                                        else -> "复制全部内容"
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if ((showText || isImage) && (downloadState.active || downloadState.error != null)) {
+                        TransferProgressRow(downloadState.bytes, downloadState.total, downloadState.bytesPerSec,
+                            error = downloadState.error, onRetry = { onDownloadFull(state.relPath) },
+                            onCancel = onCancelFileDownload, onDismiss = onDismissDownloadError,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        when {
+                            state.loading -> WorkspaceBrowserStatus(
+                                title = "正在读取文件…",
+                                showProgress = true,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            state.error != null && state.data.isEmpty() -> WorkspaceBrowserStatus(
+                                title = state.error.orEmpty(),
+                                subtitle = "请重试",
+                                actionLabel = "重试",
+                                onAction = onRetry,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            isImage -> WorkspaceImageContent(
+                                data = state.data,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+
+                            state.isBinary -> WorkspaceBinaryNotice(
+                                fileName = fileName,
+                                totalSize = state.totalSize,
+                                relPath = state.relPath,
+                                onDownloadFull = { onDownloadFull(state.relPath) },
+                                downloadState = downloadState,
+                                onCancelDownload = onCancelFileDownload,
+                                onOpenDownloaded = onOpenDownloaded,
+                                onMediaSaved = onMediaSaved,
+                                onDismissDownloadError = onDismissDownloadError,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            else -> WorkspaceCodeContent(
+                                find = find,
+                                data = state.data,
+                                relPath = state.relPath,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
-                }
 
-                if ((showText || isImage) && (downloadState.active || downloadState.error != null)) {
-                    TransferProgressRow(downloadState.bytes, downloadState.total, downloadState.bytesPerSec,
-                        error = downloadState.error, onRetry = { onDownloadFull(state.relPath) },
-                        onCancel = onCancelFileDownload, onDismiss = onDismissDownloadError,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        state.loading -> WorkspaceBrowserStatus(
-                            title = "正在读取文件…",
-                            showProgress = true,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        state.error != null && state.data.isEmpty() -> WorkspaceBrowserStatus(
-                            title = state.error.orEmpty(),
-                            subtitle = "请重试",
-                            actionLabel = "重试",
-                            onAction = onRetry,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        isImage -> WorkspaceImageContent(
-                            data = state.data,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-
-                        state.isBinary -> WorkspaceBinaryNotice(
-                            fileName = fileName,
-                            totalSize = state.totalSize,
-                            relPath = state.relPath,
-                            onDownloadFull = { onDownloadFull(state.relPath) },
-                            downloadState = downloadState,
-                            onCancelDownload = onCancelFileDownload,
-                            onOpenDownloaded = onOpenDownloaded,
-                            onMediaSaved = onMediaSaved,
-                            onDismissDownloadError = onDismissDownloadError,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        else -> WorkspaceCodeContent(
-                            find = find,
-                            data = state.data,
-                            relPath = state.relPath,
-                            modifier = Modifier.fillMaxSize(),
+                    if (state.error != null && state.data.isNotEmpty()) {
+                        Text(
+                            text = state.error.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
-                }
-
-                if (state.error != null && state.data.isNotEmpty()) {
-                    Text(
-                        text = state.error.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                if (state.truncated) {
-                    Text(
-                        text = "文件超过 2 MiB，预览只显示前 2 MiB；可点右上角下载完整文件",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                if (showText && !state.eof) {
-                    Button(
-                        onClick = onLoadMore,
-                        enabled = !state.loadingMore,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .defaultMinSize(minHeight = 44.dp),
-                    ) {
-                        if (state.loadingMore) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("正在加载…")
-                        } else {
-                            Text("加载更多")
+                    if (state.truncated) {
+                        Text(
+                            text = "文件超过 2 MiB，预览只显示前 2 MiB；可点右上角下载完整文件",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (showText && !state.eof) {
+                        Button(
+                            onClick = onLoadMore,
+                            enabled = !state.loadingMore,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            if (state.loadingMore) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("正在加载…")
+                            } else {
+                                Text("加载更多")
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
+    }
 }
 
 @Composable
@@ -999,11 +1001,12 @@ private fun WorkspaceBinaryNotice(
                 }
                 TextButton(onClick = onDownloadFull) { Text("重新下载") }
                 val exportContext = LocalContext.current
+                val notifyUser = rememberSessionNotice()
                 TextButton(
                     onClick = {
                         shareMediaFile(
                             exportContext, File(downloadState.localPath), inferMediaMime(fileName, ""), fileName,
-                        )?.let { toastShort(exportContext, it) }
+                        )?.let { notifyUser(it) }
                     },
                 ) { Text("分享") }
             }

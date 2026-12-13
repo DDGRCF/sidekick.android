@@ -49,6 +49,7 @@ private fun renderPage(file: File, index: Int, edge: Int): Pair<Int, ImageBitmap
 @Composable
 internal fun PdfPreview(file: File, media: UiPart.Media, dismiss: () -> Unit) {
     val context = LocalContext.current
+    val notifyUser = rememberSessionNotice()
     var page by remember(file) { mutableIntStateOf(0) }
     var count by remember(file) { mutableIntStateOf(0) }
     var failed by remember(file, page) { mutableStateOf(false) }
@@ -65,40 +66,42 @@ internal fun PdfPreview(file: File, media: UiPart.Media, dismiss: () -> Unit) {
         }
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.systemBarsPadding()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭预览") }
-                    Text(media.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    DownloadAction(media)
-                }
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    val rendered = image
-                    when {
-                        failed -> TextButton({
-                            openOrInstallMediaFile(context, file, "application/pdf", media.name)?.let { toastShort(context, it) }
-                        }) { Text("无法预览，使用其他应用打开") }
-                        rendered == null -> CircularProgressIndicator()
-                        else -> {
-                            var scale by remember(page) { mutableFloatStateOf(1f) }
-                            var offset by remember(page) { mutableStateOf(Offset.Zero) }
-                            val transform = rememberTransformableState { zoom, pan, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offset = if (scale > 1f) offset + pan else Offset.Zero
+        SessionNoticeLayer {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.systemBarsPadding()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭预览") }
+                        Text(media.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        DownloadAction(media)
+                    }
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        val rendered = image
+                        when {
+                            failed -> TextButton({
+                                openOrInstallMediaFile(context, file, "application/pdf", media.name)?.let { notifyUser(it) }
+                            }) { Text("无法预览，使用其他应用打开") }
+                            rendered == null -> CircularProgressIndicator()
+                            else -> {
+                                var scale by remember(page) { mutableFloatStateOf(1f) }
+                                var offset by remember(page) { mutableStateOf(Offset.Zero) }
+                                val transform = rememberTransformableState { zoom, pan, _ ->
+                                    scale = (scale * zoom).coerceIn(1f, 5f)
+                                    offset = if (scale > 1f) offset + pan else Offset.Zero
+                                }
+                                Image(rendered, "第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }.transformable(transform))
                             }
-                            Image(rendered, "第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offset.x
-                                translationY = offset.y
-                            }.transformable(transform))
                         }
                     }
-                }
-                if (count > 1) Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                    TextButton({ page-- }, enabled = page > 0) { Text("上一页") }
-                    Text("${page + 1} / $count")
-                    TextButton({ page++ }, enabled = page + 1 < count) { Text("下一页") }
+                    if (count > 1) Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                        TextButton({ page-- }, enabled = page > 0) { Text("上一页") }
+                        Text("${page + 1} / $count")
+                        TextButton({ page++ }, enabled = page + 1 < count) { Text("下一页") }
+                    }
                 }
             }
         }

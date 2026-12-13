@@ -298,10 +298,13 @@ fun SessionScreen(
             }
         }
     }
-    val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd) {
+    val previewScope = rememberCoroutineScope()
+    val notices = remember(bridgeId, sid) { SessionNotices(previewScope) }
+    val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, notices) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
             onOpenWorkspaceFile = vm::downloadWorkspaceFile,
+            onNotice = notices.show,
         )
     }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
@@ -316,7 +319,6 @@ fun SessionScreen(
     var previewHtmlAttachment by remember(bridgeId, sid) { mutableStateOf<Triple<UiPart.Media, String, String>?>(null) }
     var previewTextAttachment by remember(bridgeId, sid) { mutableStateOf<Pair<UiPart.Media, WorkspaceFileViewerUi>?>(null) }
 
-    val previewScope = rememberCoroutineScope()
     fun openDownloadedMedia(media: UiPart.Media, file: File) {
         previewScope.launch {
             val ext = media.name.substringAfterLast('.', "").lowercase()
@@ -364,7 +366,11 @@ fun SessionScreen(
         }
     }
 
-    CompositionLocalProvider(LocalDownloads provides sessionDownloads, LocalMarkdownLinkHandler provides markdownLinkHandler) {
+    CompositionLocalProvider(
+        LocalDownloads provides sessionDownloads,
+        LocalSessionNotices provides notices,
+        LocalMarkdownLinkHandler provides markdownLinkHandler,
+    ) {
         SessionContent(
             terminalFontId = terminalFontId,
             terminalFontSize = terminalFontSize,
@@ -479,6 +485,7 @@ fun SessionScreen(
             onOpenWorkspaceFile = vm::openFile,
             onDownloadWorkspaceFile = vm::downloadWorkspaceFile,
             fileDownloads = fileDownloads,
+            downloadNotices = sessionDownloads.events,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
@@ -509,7 +516,6 @@ fun SessionScreen(
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
             onOpenDownloadedFile = vm::openDownloadedFile,
-            onRetryWorkspaceDownload = vm::downloadWorkspaceFile,
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
             },
@@ -536,7 +542,11 @@ fun SessionScreen(
     // Everything that renders agent prose in this screen inherits a link handler that knows the
     // workspace root, so `file:///…` links open the bridge file viewer instead of throwing
     // FileUriExposedException out of a system Intent.
-    CompositionLocalProvider(LocalDownloads provides sessionDownloads, LocalMarkdownLinkHandler provides markdownLinkHandler) {
+    CompositionLocalProvider(
+        LocalDownloads provides sessionDownloads,
+        LocalSessionNotices provides notices,
+        LocalMarkdownLinkHandler provides markdownLinkHandler,
+    ) {
         ConversationSummarySheet(
             visible = summarySheet.visible,
             tool = tool,
@@ -714,6 +724,7 @@ fun SessionContent(
     onOpenWorkspaceFile: (String) -> Unit = {},
     onDownloadWorkspaceFile: (String) -> Unit = {},
     fileDownloads: Map<String, FileDownloadUi> = emptyMap(),
+    downloadNotices: kotlinx.coroutines.flow.Flow<DownloadNotice>? = null,
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
     onDismissResumeCommand: () -> Unit = {},
@@ -731,7 +742,6 @@ fun SessionContent(
     onCancelWorkspaceDownload: (String) -> Unit = {},
     onDismissFileDownloadError: (String) -> Unit = {},
     onOpenDownloadedFile: (String) -> Unit = {},
-    onRetryWorkspaceDownload: (String) -> Unit = {},
     onHandoverSession: (targetTool: String, targetSid: String?, note: String, includeContext: Boolean) -> Unit = { _, _, _, _ -> },
     precomputedTurns: List<ChatTurn>? = null,
     precomputedAttachments: List<SessionAttachmentEntry>? = null,
@@ -795,7 +805,13 @@ fun SessionContent(
         ),
     ) { mutableStateOf<QuotedMessage?>(null) }
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    val notices = LocalSessionNotices.current
+    val snackbarHostState = notices?.host ?: remember { SnackbarHostState() }
+    if (downloadNotices != null) {
+        DownloadNotifications(downloadNotices, snackbarHostState) { request ->
+            pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to request
+        }
+    }
     val scope = rememberCoroutineScope()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -966,10 +982,7 @@ fun SessionContent(
     Scaffold(
         containerColor = if (useImmersiveTerminal) TerminalCanvasBg else MaterialTheme.colorScheme.background,
         snackbarHost = {
-            Column {
-                SnackbarHost(snackbarHostState)
-                if (fullPreviewCount.intValue == 0) DownloadReceipt()
-            }
+            if (notices == null || notices.windows.isEmpty()) SnackbarHost(snackbarHostState)
         },
         topBar = {
             SessionAdaptiveHeader(
@@ -1061,17 +1074,6 @@ fun SessionContent(
         },
         bottomBar = {
             if (viewMode != SessionViewMode.TERMINAL) {
-            Column {
-            fileDownloads.values.lastOrNull { !it.active && it.error != null }?.let { failure ->
-                WorkspaceDownloadFailure(
-                    download = failure,
-                    onRetry = onRetryWorkspaceDownload,
-                    onDismiss = onDismissFileDownloadError,
-                    onRequestResend = { request ->
-                        pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to request
-                    },
-                )
-            }
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
@@ -1127,7 +1129,6 @@ fun SessionContent(
                     onFocusChanged(focused)
                 },
             )
-            }
             }
         },
     ) { padding ->

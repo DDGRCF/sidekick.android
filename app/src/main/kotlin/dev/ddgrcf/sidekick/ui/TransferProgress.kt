@@ -5,20 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -165,39 +159,6 @@ internal const val OUTSIDE_WORKSPACE = "文件不在授权工作区内"
 internal fun isWorkspaceDenial(raw: String): Boolean =
     raw.contains("path is outside configured workspaces", ignoreCase = true) ||
         raw.contains("path escapes workspace", ignoreCase = true) || raw == OUTSIDE_WORKSPACE
-
-/** One failure at a time above the composer. Active progress stays on the source message. */
-@Composable
-internal fun WorkspaceDownloadFailure(
-    download: FileDownloadUi,
-    onRetry: (String) -> Unit,
-    onDismiss: (String) -> Unit,
-    onRequestResend: (String) -> Unit,
-) {
-    val reason = humanizeTransferError(download.error ?: return)
-    val blocked = isWorkspaceDenial(reason)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(download.name, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-            TextButton(onClick = {
-                if (blocked) {
-                    onRequestResend("请把「${download.name}」放到当前工作区内，以附件卡片重新发送。")
-                    onDismiss(download.relPath)
-                } else onRetry(download.relPath)
-            }) { Text(if (blocked) "请重发" else "重试") }
-            IconButton(onClick = { onDismiss(download.relPath) }) {
-                Icon(Icons.Rounded.Close, "关闭下载提示", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
 
 /**
  * Turns a raw transport/runtime error into a one-line user-facing reason. Messages that are

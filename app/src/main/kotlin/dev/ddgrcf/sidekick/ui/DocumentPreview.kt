@@ -196,7 +196,7 @@ internal fun DocumentAttachment(
     request: () -> Unit,
     openFile: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val notifyUser = rememberSessionNotice()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var expanded by remember(media.mediaId) { mutableStateOf(false) }
     val path = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
@@ -221,7 +221,7 @@ internal fun DocumentAttachment(
     fun copy() {
         if (text == null) return
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-        toastShort(context, "已复制源码")
+        notifyUser("已复制源码")
     }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow) {

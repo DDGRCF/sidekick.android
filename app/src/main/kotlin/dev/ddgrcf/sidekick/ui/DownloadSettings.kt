@@ -22,7 +22,7 @@ internal fun oldMediaCache(context: Context, protected: Set<String>): List<File>
 }
 
 @Composable
-internal fun DownloadSettings(protectedPaths: () -> Set<String>) {
+internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (String) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.downloadOptions() }
     var original by remember { mutableStateOf(prefs.getBoolean("original", false)) }
@@ -55,7 +55,7 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>) {
             },
             onClick = {
                 if (!cleaning && (size ?: 0L) > 0) confirm = true
-                else if (size == 0L) toastShort(context, "暂无可清理的缓存")
+                else if (size == 0L) onNotify("暂无可清理的缓存")
             })
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
@@ -69,7 +69,7 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>) {
                 RenderCaches.clearImages()
                 cleaning = false
                 revision++
-                toastShort(context, "已清理 $removed 个缓存文件")
+                onNotify("已清理 $removed 个缓存文件")
             }
         }) { Text("清理") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })

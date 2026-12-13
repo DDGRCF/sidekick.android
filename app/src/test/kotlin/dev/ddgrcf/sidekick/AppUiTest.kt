@@ -1,5 +1,12 @@
 package dev.ddgrcf.sidekick
 
+import dev.ddgrcf.sidekick.ui.LocalSessionNotices
+import dev.ddgrcf.sidekick.ui.SessionNoticeLayer
+import dev.ddgrcf.sidekick.ui.SessionNotices
+import dev.ddgrcf.sidekick.ui.DownloadNotice
+import dev.ddgrcf.sidekick.ui.DownloadRow
+import dev.ddgrcf.sidekick.ui.DownloadRecord
+import dev.ddgrcf.sidekick.ui.DownloadRequest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -452,9 +459,47 @@ class AppUiTest {
     }
 
     @Test
+    fun onlyTopPreviewShowsSessionNotice() {
+        var nested by mutableStateOf(true)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                val notices = androidx.compose.runtime.remember { SessionNotices(scope) }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSessionNotices provides notices) {
+                    SessionNoticeLayer {
+                        if (nested) SessionNoticeLayer { androidx.compose.material3.Text("预览") }
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(notices) { notices.show("已复制源码") }
+            }
+        }
+        composeRule.onAllNodesWithText("已复制源码").assertCountEquals(1)
+        composeRule.runOnIdle { nested = false }
+        composeRule.onAllNodesWithText("已复制源码").assertCountEquals(1)
+    }
+
+    @Test
+    fun downloadNoticesOfferOnlyTheRelevantAction() {
+        val request = DownloadRequest("b1", "c1", "report.pdf")
+        val saved = DownloadRow(DownloadRecord(request, uri = "content://report"),
+            dev.ddgrcf.sidekick.vm.FileDownloadUi(), "已保存")
+        assertEquals("查看", DownloadNotice(saved).action)
+        assertEquals("已保存 report.pdf", DownloadNotice(saved).text)
+        val failed = DownloadRow(DownloadRecord(request), saved.progress.copy(error = "timeout"), "")
+        assertEquals("重试", DownloadNotice(failed).action)
+        assertEquals("report.pdf · 连接超时，请重试", DownloadNotice(failed).text)
+        assertEquals(null, DownloadNotice(saved, "没有文件访问权限").action)
+    }
+
+    @Test
     fun outsideWorkspaceShowsOneActionableErrorAndDraftOnly() {
         val path = "/tmp/pelican-bike.html"
-        var dismissed = ""
+        val failure = dev.ddgrcf.sidekick.vm.FileDownloadUi(
+            relPath = path, name = "pelican-bike.html", error = "path is outside configured workspaces",
+        )
+        val request = DownloadRequest("b1", "c1", failure.name, path = path)
+        val row = DownloadRow(DownloadRecord(request, outsideWorkspace = true), failure, "")
+        val notices = kotlinx.coroutines.flow.flowOf(DownloadNotice(row))
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 SessionContent(
@@ -464,20 +509,18 @@ class AppUiTest {
                     decodeParts = { listOf(UiPart.Text("[网页](file://$path)")) },
                     screenLines = emptyList(), screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
                     onSendInput = { _, _ -> error("must not automatically send") }, onSendKey = {}, onFocusChanged = {},
-                    fileDownloads = mapOf(path to dev.ddgrcf.sidekick.vm.FileDownloadUi(
-                        relPath = path, name = "pelican-bike.html", error = "path is outside configured workspaces",
-                    )),
-                    onDismissFileDownloadError = { dismissed = it },
+                    fileDownloads = mapOf(path to failure),
+                    downloadNotices = notices,
                 )
             }
         }
-        composeRule.onAllNodesWithText("文件不在授权工作区内").assertCountEquals(1)
+        composeRule.onAllNodesWithText("pelican-bike.html · 文件不在授权工作区内").assertCountEquals(1)
         composeRule.onNodeWithText("path is outside", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("重试").assertDoesNotExist()
         composeRule.onNode(hasSetTextAction()).performTextInput("原文")
         composeRule.onNodeWithText("请重发").performClick()
         composeRule.onNode(hasSetTextAction()).assertTextContains("原文\n请把「pelican-bike.html」放到当前工作区内，以附件卡片重新发送。")
-        assertEquals(path, dismissed)
+        composeRule.onNodeWithText("请重发").assertDoesNotExist()
     }
 
     @Test

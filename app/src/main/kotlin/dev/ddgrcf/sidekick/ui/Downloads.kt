@@ -55,21 +55,15 @@ class Downloads @Inject constructor(
     private val jobs = mutableMapOf<String, Job>()
     private val state = MutableStateFlow<List<DownloadRow>>(emptyList())
     val rows = state.asStateFlow()
-    private val receipt = MutableStateFlow<DownloadRow?>(null)
-    val latestSave = receipt.asStateFlow()
-    private var hideReceipt: Job? = null
+    // Transient events only. Restoring download history must never replay old failures.
+    private val notices = MutableSharedFlow<DownloadNotice>(
+        extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    internal val notifications = notices.asSharedFlow()
 
-    private fun showReceipt(key: String) {
-        hideReceipt?.cancel()
-        receipt.value = state.value.find { it.key == key } ?: return
-        hideReceipt = scope.launch {
-            delay(4_000L)
-            receipt.value = null
-        }
-    }
-
-    fun dismissReceipt(row: DownloadRow) {
-        receipt.compareAndSet(row, null)
+    private fun notifyDownload(key: String, message: String? = null) {
+        val row = state.value.find { it.key == key } ?: return
+        notices.tryEmit(DownloadNotice(row, message))
     }
 
     private val writes = Channel<List<DownloadRow>>(Channel.CONFLATED)
@@ -102,7 +96,6 @@ class Downloads @Inject constructor(
 
     fun clearAccount() {
         cleared = true
-        receipt.value = null
         jobs.keys.toList().forEach { key ->
             jobs.remove(key)?.cancel()
             cancelTransferNotification(context, key)
@@ -119,7 +112,8 @@ class Downloads @Inject constructor(
         state.update { list -> list.map { if (it.key == key) change(it) else it } }
     }
 
-    fun saveCopy(row: DownloadRow, destination: android.net.Uri) {
+    // The attachment list can include other conversations. Report to the initiating window.
+    fun saveCopy(row: DownloadRow, destination: android.net.Uri, onResult: (String) -> Unit) {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -138,25 +132,23 @@ class Downloads @Inject constructor(
                     replace(row.key) { it.copy(record = it.record.copy(uri = destination.toString(), message = "已保存"), status = "已保存") }
                     persist()
                 }
-                toastShort(context, "已保存")
+                onResult("已保存")
             } catch (e: IOException) {
-                toastShort(context, "保存失败，请检查文件和剩余空间")
+                onResult("保存失败，请检查文件和剩余空间")
             } catch (e: SecurityException) {
-                toastShort(context, "没有文件访问权限")
+                onResult("没有文件访问权限")
             } catch (e: IllegalStateException) {
-                toastShort(context, "文件不可用")
+                onResult("文件不可用")
             }
         }
     }
 
     fun clearCompleted(keys: Set<String>) {
-        receipt.value?.takeIf { it.key in keys }?.let(::dismissReceipt)
         state.update { rows -> rows.filterNot { it.key in keys && it.record.uri.isNotEmpty() && !it.progress.active } }
         persist()
     }
 
     fun remove(row: DownloadRow) {
-        dismissReceipt(row)
         jobs.remove(row.key)?.cancel()
         cancelTransferNotification(context, row.key)
         state.update { list -> list.filterNot { it.key == row.key } }
@@ -241,7 +233,7 @@ class Downloads @Inject constructor(
                         replace(key) { it.copy(record = record.copy(cache = file.path), status = msg,
                             progress = it.progress.copy(active = false, localPath = file.path)) }
                         persist()
-                        toastShort(context, msg)
+                        notifyDownload(key, msg)
                         return@withPermit
                     }
                     val (msg, uri) = saveMediaToPublicStorageResult(context, file, inferMediaMime(req.name, req.mime), req.name)
@@ -249,7 +241,7 @@ class Downloads @Inject constructor(
                     replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path),
                         status = msg, progress = it.progress.copy(active = false, localPath = file.path)) }
                     persist()
-                    showReceipt(key)
+                    notifyDownload(key)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -259,6 +251,7 @@ class Downloads @Inject constructor(
                 replace(key) { it.copy(record = it.record.copy(outsideWorkspace = blocked),
                     status = error, progress = it.progress.copy(active = false, error = error)) }
                 if (blocked) persist()
+                notifyDownload(key)
             } finally {
                 if (jobs[key] === owner) {
                     jobs.remove(key)
@@ -309,6 +302,9 @@ class Downloads @Inject constructor(
 }
 
 class SessionDownloads(val store: Downloads, val bridge: String, val session: String) {
+    internal val events = store.notifications.filter {
+        it.row.request.bridge == bridge && it.row.request.session == session
+    }
     fun request(media: UiPart.Media) = DownloadRequest(bridge, session, media.name.ifBlank { "attachment" },
         mediaId = media.mediaId, mime = media.mimeType, size = media.sizeBytes, hash = media.sha256Hex)
 }

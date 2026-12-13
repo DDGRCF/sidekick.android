@@ -4,6 +4,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -53,32 +55,46 @@ internal fun DownloadAction(media: UiPart.Media) {
     if (show && item != null) DownloadSheet(store, item) { show = false }
 }
 
+data class DownloadNotice(val row: DownloadRow, val message: String? = null) {
+    val text: String get() {
+        message?.let { return it }
+        val name = safeDisplayName(row.request.name).take(48)
+        val error = row.progress.error ?: return "已保存 $name"
+        return "$name · ${humanizeTransferError(error).take(72)}"
+    }
+    val action: String? get() = when {
+        message != null -> null
+        row.progress.error == null -> "查看"
+        row.record.outsideWorkspace -> "请重发"
+        else -> "重试"
+    }
+}
+
 @Composable
-internal fun DownloadReceipt() {
-    val session = LocalDownloads.current ?: return
-    val store = session.store
-    val latest by store.latestSave.collectAsState()
+internal fun DownloadNotifications(
+    events: Flow<DownloadNotice>,
+    host: SnackbarHostState,
+    onRequestResend: (String) -> Unit,
+) {
+    val session = LocalDownloads.current
+    val store = session?.store
     var details by remember(session) { mutableStateOf<DownloadRow?>(null) }
-    details?.let { DownloadSheet(store, it) { details = null } }
-    val item = latest ?: return
-    if (item.request.bridge != session.bridge || item.request.session != session.session) return
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shadowElevation = 3.dp,
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.inversePrimary)
-            Text("已保存", style = MaterialTheme.typography.labelLarge)
-            Text(safeDisplayName(item.request.name), Modifier.weight(1f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = {
-                store.dismissReceipt(item)
-                details = item
-            }) { Text("查看", color = MaterialTheme.colorScheme.inversePrimary) }
+    val requestResend by rememberUpdatedState(onRequestResend)
+    if (store != null) details?.let { DownloadSheet(store, it) { details = null } }
+    LaunchedEffect(events, host) {
+        events.collectLatest { notice ->
+            val item = notice.row
+            val result = host.showSnackbar(
+                message = notice.text,
+                actionLabel = notice.action,
+                duration = if (item.progress.error != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result != SnackbarResult.ActionPerformed || store?.rows?.value?.none { it === item } == true) return@collectLatest
+            when {
+                item.record.outsideWorkspace -> requestResend("请把「${item.request.name}」放到当前工作区内，以附件卡片重新发送。")
+                item.progress.error != null -> store?.start(item.request)
+                else -> details = item
+            }
         }
     }
 }
@@ -88,22 +104,23 @@ internal fun DownloadReceipt() {
 private fun DownloadSheet(store: Downloads, item: DownloadRow, dismiss: () -> Unit) {
     val req = item.request
     val saved = item.record.uri.isNotEmpty()
-    LaunchedEffect(item.key, saved) { if (saved) store.dismissReceipt(item) }
     ModalBottomSheet(
         onDismissRequest = dismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Download, null, Modifier.padding(10.dp))
+        SessionNoticeLayer {
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Download, null, Modifier.padding(10.dp))
+                    }
+                    Text(req.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(req.name, style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                DownloadControls(store, item, expanded = true)
             }
-            DownloadControls(store, item, expanded = true)
         }
     }
 }
@@ -111,6 +128,7 @@ private fun DownloadSheet(store: Downloads, item: DownloadRow, dismiss: () -> Un
 @Composable
 private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Boolean = false) {
     val context = LocalContext.current
+    val notifyUser = rememberSessionNotice()
     val p = item.progress
     val req = item.request
     val uri = Uri.parse(item.record.uri)
@@ -118,7 +136,7 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
     val contract = remember(mime) { androidx.activity.result.contract.ActivityResultContracts.CreateDocument(mime) }
     val saveCopy = androidx.activity.compose.rememberLauncherForActivityResult(
         contract,
-    ) { destination -> if (destination != null) store.saveCopy(item, destination) }
+    ) { destination -> if (destination != null) store.saveCopy(item, destination, notifyUser) }
     fun launch(share: Boolean) {
         val intent = if (share) Intent(Intent.ACTION_SEND).apply {
             type = mime
@@ -127,7 +145,7 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching {
             context.startActivity(if (share) Intent.createChooser(intent, "分享文件") else intent)
-        }.onFailure { toastShort(context, "无法打开，请检查文件或重新下载") }
+        }.onFailure { notifyUser("无法打开，请检查文件或重新下载") }
     }
     Column(Modifier.fillMaxWidth()) {
         Text(if (item.status == "下载中") transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,

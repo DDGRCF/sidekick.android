@@ -145,104 +145,103 @@ internal fun HtmlPreviewDialog(
             dismissOnClickOutside = false,
         ),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("html_preview_dialog"),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Column(
+        SessionNoticeLayer {
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .testTag("html_preview_dialog"),
+                color = MaterialTheme.colorScheme.background,
             ) {
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
                 ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭预览",
-                        )
-                    }
-                    Text(
-                        text = when { markdown -> "Markdown"; svgMode -> "SVG"; else -> "HTML" },
-                        maxLines = 1,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { source = !source }) {
-                        Text(if (source) "预览" else "源码")
-                    }
-                    if (attachment != null) {
-                        DownloadAction(attachment)
-                    } else if (downloadAction != null) {
-                        downloadAction()
-                    } else if (!source && !markdown) IconButton(onClick = { reloadGen++ }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "刷新预览",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = onCopy) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "复制源码",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
-                when {
-                    source -> {
-                        val lines by produceState(emptyList<String>(), code) {
-                            value = withContext(Dispatchers.Default) {
-                                code.lineSequence().flatMap { line ->
-                                    if (line.isEmpty()) sequenceOf("") else line.chunkedSequence(4096)
-                                }.toList()
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭预览",
+                            )
                         }
-                        SelectionContainer {
-                            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("document_source")) {
-                                items(lines.size) { index ->
-                                    Text(lines[index], fontFamily = FontFamily.Monospace,
-                                        style = MaterialTheme.typography.bodySmall, color = extras.codeText)
+                        Text(
+                            text = when { markdown -> "Markdown"; svgMode -> "SVG"; else -> "HTML" },
+                            maxLines = 1,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { source = !source }) {
+                            Text(if (source) "预览" else "源码")
+                        }
+                        if (attachment != null) {
+                            DownloadAction(attachment)
+                        } else if (downloadAction != null) {
+                            downloadAction()
+                        } else if (!source && !markdown) IconButton(onClick = { reloadGen++ }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新预览",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(onClick = onCopy) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "复制源码",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
+                    when {
+                        source -> {
+                            val lines by produceState(emptyList<String>(), code) {
+                                value = withContext(Dispatchers.Default) {
+                                    code.lineSequence().flatMap { line ->
+                                        if (line.isEmpty()) sequenceOf("") else line.chunkedSequence(4096)
+                                    }.toList()
+                                }
+                            }
+                            SelectionContainer {
+                                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("document_source")) {
+                                    items(lines.size) { index ->
+                                        Text(lines[index], fontFamily = FontFamily.Monospace,
+                                            style = MaterialTheme.typography.bodySmall, color = extras.codeText)
+                                    }
                                 }
                             }
                         }
-                    }
-                    markdown -> {
-                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                            MarkdownContent(code, MaterialTheme.colorScheme.onSurface, { text ->
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-                            })
+                        markdown -> {
+                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                MarkdownContent(code, MaterialTheme.colorScheme.onSurface, { text ->
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                                })
+                            }
+                        }
+                        document.isNotEmpty() -> androidx.compose.runtime.key(document, reloadGen) {
+                            AndroidView(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                factory = { ctx ->
+                                    offlineWebView(ctx, true, dark).apply {
+                                        loadDataWithBaseURL("about:blank", document, "text/html", "UTF-8", null)
+                                    }
+                                },
+                                onRelease = { view -> view.stopLoading(); view.destroy() },
+                                update = {},
+                            )
                         }
                     }
-                    document.isNotEmpty() -> androidx.compose.runtime.key(document, reloadGen) {
-                        AndroidView(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            factory = { ctx ->
-                                offlineWebView(ctx, true, dark).apply {
-                                    loadDataWithBaseURL("about:blank", document, "text/html", "UTF-8", null)
-                                }
-                            },
-                            onRelease = { view -> view.stopLoading(); view.destroy() },
-                            update = {},
-                        )
-                    }
                 }
+
             }
-            androidx.compose.foundation.layout.Box(
-                Modifier.fillMaxSize().navigationBarsPadding(),
-                contentAlignment = Alignment.BottomCenter,
-            ) { DownloadReceipt() }
         }
     }
 }

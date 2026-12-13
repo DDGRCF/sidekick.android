@@ -137,10 +137,13 @@ internal fun mediaLinkTargetsFor(mediaParts: List<UiPart.Media>): Map<String, St
  * mail/tel through another app, `sidekick-media://` through [onOpenMediaLink], nothing else.
  */
 internal class MarkdownLinkHandler(
+    private val onNotice: ((String) -> Unit)? = null,
     private val workspaceCwd: String = "",
     private val onOpenWorkspaceFile: ((relPath: String) -> Unit)? = null,
     private val onOpenMediaLink: ((mediaId: String) -> Unit)? = null,
 ) {
+    private fun notifyUser(context: Context, text: String) = onNotice?.invoke(text) ?: toastShort(context, text)
+
     fun open(context: Context, rawUrl: String) {
         val url = rawUrl.trim()
         if (url.isEmpty()) return
@@ -149,7 +152,7 @@ internal class MarkdownLinkHandler(
             "sidekick-media" -> {
                 val mediaId = url.removePrefix("sidekick-media://").substringBefore('/').trim()
                 if (mediaId.isEmpty() || onOpenMediaLink == null) {
-                    toastShort(context, "无法定位该文件")
+                    notifyUser(context, "无法定位该文件")
                 } else {
                     onOpenMediaLink(mediaId)
                 }
@@ -159,7 +162,7 @@ internal class MarkdownLinkHandler(
                 if (isExternalLinkScheme(scheme)) {
                     openExternal(context, url)
                 } else {
-                    toastShort(context, "不支持在手机打开 $scheme: 链接")
+                    notifyUser(context, "不支持在手机打开 $scheme: 链接")
                 }
         }
     }
@@ -172,13 +175,13 @@ internal class MarkdownLinkHandler(
                 // path lives in another configured workspace, so hand the absolute path over.
                 val absPath = fileLinkPath(url)
                 when {
-                    onOpenWorkspaceFile == null -> toastShort(context, "无法在手机打开该文件")
-                    absPath.isBlank() -> toastShort(context, "该路径不在会话工作区内，手机无法打开")
+                    onOpenWorkspaceFile == null -> notifyUser(context, "无法在手机打开该文件")
+                    absPath.isBlank() -> notifyUser(context, "该路径不在会话工作区内，手机无法打开")
                     else -> onOpenWorkspaceFile(absPath)
                 }
             }
-            rel.isEmpty() -> toastShort(context, "这是工作区目录，请用文件面板浏览")
-            onOpenWorkspaceFile == null -> toastShort(context, "无法在手机打开该文件")
+            rel.isEmpty() -> notifyUser(context, "这是工作区目录，请用文件面板浏览")
+            onOpenWorkspaceFile == null -> notifyUser(context, "无法在手机打开该文件")
             else -> onOpenWorkspaceFile(rel)
         }
     }
@@ -189,9 +192,9 @@ internal class MarkdownLinkHandler(
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            toastShort(context, "没有可打开此链接的应用")
+            notifyUser(context, "没有可打开此链接的应用")
         } catch (_: Throwable) {
-            toastShort(context, "无法打开链接")
+            notifyUser(context, "无法打开链接")
         }
     }
 }

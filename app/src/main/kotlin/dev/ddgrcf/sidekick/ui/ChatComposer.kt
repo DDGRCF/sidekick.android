@@ -212,6 +212,7 @@ internal fun SessionComposer(
     var livePtySlashMode by rememberSaveable { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val notifyUser = rememberSessionNotice()
     val scope = rememberCoroutineScope()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -366,7 +367,7 @@ internal fun SessionComposer(
             } else {
                 picker = null
                 visualIntents.remove(kind)
-                toastShort(context, "无法打开选择器，请检查系统文件应用")
+                notifyUser("无法打开选择器，请检查系统文件应用")
             }
         }
     }
@@ -1162,6 +1163,7 @@ private fun PendingAttachmentChip(
     att: PendingAttachment,
     onRemove: () -> Unit,
 ) {
+    val notifyUser = rememberSessionNotice()
     val previewContext = androidx.compose.ui.platform.LocalContext.current
     val icon = when (att.kind) {
         MediaKind.IMAGE -> Icons.Rounded.Image
@@ -1179,7 +1181,7 @@ private fun PendingAttachmentChip(
                     .setDataAndType(android.net.Uri.parse(att.uri), att.mimeType)
                     .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 runCatching { previewContext.startActivity(intent) }
-                    .onFailure { toastShort(previewContext, "暂时无法预览该附件") }
+                    .onFailure { notifyUser("暂时无法预览该附件") }
             },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
