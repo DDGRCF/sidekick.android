@@ -8,7 +8,6 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,12 +29,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,6 +43,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -61,8 +63,6 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
@@ -73,7 +73,6 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -227,11 +226,7 @@ internal fun SessionComposer(
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
 
-    var cachedQuote by remember { mutableStateOf(quotedMessage) }
     var lastFocusedQuote by remember { mutableStateOf(quotedMessage) }
-    if (quotedMessage != null && cachedQuote != quotedMessage) {
-        cachedQuote = quotedMessage
-    }
     LaunchedEffect(quotedMessage) {
         if (quotedMessage != null && quotedMessage != lastFocusedQuote) {
             lastFocusedQuote = quotedMessage
@@ -648,19 +643,33 @@ internal fun SessionComposer(
             }
         }
 
-        AnimatedVisibility(visible = pendingAttachments.isNotEmpty()) {
+        if (quotedMessage != null || pendingAttachments.isNotEmpty()) {
+            val stripState = rememberLazyListState()
+            LaunchedEffect(quotedMessage) {
+                if (quotedMessage != null) stripState.scrollToItem(0)
+            }
             LazyRow(
-                modifier = Modifier.fillMaxWidth(),
+                state = stripState,
+                modifier = Modifier.fillMaxWidth().testTag("composer_pending_strip"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (pendingAttachments.size > 1) item {
+                if (quotedMessage != null) item(key = "quote") {
+                    PendingQuoteChip(
+                        quote = quotedMessage,
+                        onClear = onClearQuote,
+                        modifier = Modifier.widthIn(max = 264.dp)
+                            .fillParentMaxWidth(if (pendingAttachments.isEmpty()) 0.9f else 0.68f),
+                    )
+                }
+                if (pendingAttachments.size > 1) item(key = "summary") {
                     Column(Modifier.padding(6.dp)) {
                         Text("${pendingAttachments.size} 个附件", style = MaterialTheme.typography.labelMedium)
                         Text(formatByteSize(pendingAttachments.sumOf { it.sizeBytes.coerceAtLeast(0L) }),
                             style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                items(pendingAttachments, key = { it.id }) { att ->
+                items(pendingAttachments, key = { "file-${it.id}" }) { att ->
                     PendingAttachmentChip(att = att, onRemove = { onRemoveAttachment(att.id) })
                 }
             }
@@ -678,21 +687,6 @@ internal fun SessionComposer(
             border = BorderStroke(0.5.dp, extras.hairline),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                val renderedQuote = quotedMessage ?: cachedQuote
-                AnimatedVisibility(
-                    visible = quotedMessage != null,
-                    enter = expandVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
-                        fadeIn(animationSpec = tween(160)),
-                    exit = shrinkVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                        fadeOut(animationSpec = tween(120)),
-                ) {
-                    renderedQuote?.let { quote ->
-                        QuotedMessageBanner(
-                            quote = quote,
-                            onClear = onClearQuote,
-                        )
-                    }
-                }
                 val hasPayloadNow = !resolving && busyPicker == null && (text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty())
                 Row(
                     modifier = Modifier
@@ -1362,129 +1356,86 @@ internal fun extractLeadingSlashQuery(text: String): String? {
     return if (rest.none { it.isWhitespace() }) rest else null
 }
 
+private fun QuotedMessage.displayExcerpt(): String =
+    excerpt.ifBlank { if (mediaThumbnailB64.isNullOrBlank()) "引用消息" else "[图片]" }
+
 internal fun formatMessageWithQuote(quote: QuotedMessage?, text: String): String {
     val body = text.trim()
     if (quote == null) return text
-    val line = "> [${quote.author}]: ${quote.excerpt.replace('\n', ' ').trim()}"
+    val line = "> [${quote.author}]: ${quote.displayExcerpt().replace('\n', ' ').trim()}"
     return if (body.isEmpty()) line else "$line\n\n$text"
 }
 
 @Composable
-private fun QuotedMessageBanner(
+private fun PendingQuoteChip(
     quote: QuotedMessage,
     onClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val extras = SidekickThemeExtras.colors
-    var expanded by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
-    var isTruncated by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
-    val canToggle = isTruncated || expanded
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)),
+    var preview by remember(quote) { mutableStateOf(false) }
+    val thumb = quote.mediaThumbnailB64
+    val bitmap = if (thumb.isNullOrBlank()) null else androidx.compose.runtime.key(thumb) {
+        produceState<ImageBitmap?>(null) {
+            value = withContext(Dispatchers.Default) {
+                decodeMediaBitmap(null, null, thumb, maxDim = 256)
+            }
+        }.value
+    }
+    val excerpt = quote.displayExcerpt()
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .animateContentSize()
-                .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 2.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
-            )
-            Spacer(Modifier.width(10.dp))
-            val quoteThumbB64 = quote.mediaThumbnailB64
-            if (!quoteThumbB64.isNullOrBlank()) {
-                val thumbBmp = remember(quoteThumbB64) {
-                    decodeMediaBitmap(localPath = null, localUri = null, thumbnailB64 = quoteThumbB64, maxDim = 256)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f)
+                    .clickable(onClickLabel = "查看引用") { preview = true }
+                    .heightIn(min = 48.dp).padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (bitmap != null) {
+                    Image(bitmap, "引用中的图片", Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
+                        contentScale = ContentScale.Crop)
+                } else {
+                    Icon(Icons.Rounded.FormatQuote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                 }
-                if (thumbBmp != null) {
-                    Image(
-                        bitmap = thumbBmp,
-                        contentDescription = "引用中的图片",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
-                    Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("引用 ${quote.author}", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(excerpt, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(
-                        if (canToggle) {
-                            Modifier.clickable { expanded = !expanded }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FormatQuote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = "引用 ${quote.author}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (canToggle) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (expanded) "收起引用预览" else "展开引用预览",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-                if (quote.excerpt.isNotBlank()) {
-                    Text(
-                        text = quote.excerpt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (expanded) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { result ->
-                            if (!expanded) {
-                                isTruncated = result.hasVisualOverflow
-                            }
-                        },
-                    )
-                }
-            }
-            IconButton(
-                onClick = onClear,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "取消引用",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
+            IconButton(onClick = onClear) {
+                Icon(Icons.Rounded.Close, "取消引用", Modifier.size(16.dp))
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
     }
+    if (preview) QuotePreviewDialog(quote.author, excerpt, bitmap) { preview = false }
+}
+
+@Composable
+internal fun QuotePreviewDialog(
+    author: String,
+    excerpt: String,
+    bitmap: ImageBitmap? = null,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("引用 $author", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bitmap != null) Image(bitmap, "引用中的图片", Modifier.heightIn(max = 160.dp))
+                Text(excerpt)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
 }
 
 @Composable

@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
@@ -2156,7 +2155,7 @@ private fun UserPromptTurn(
                             onJumpToSource = onJumpToQuote?.let { jump -> { jump(quotedPrompt) } },
                         )
                     }
-                    val visibleText = quotedPrompt?.body ?: rawUserText
+                    val visibleText = userPlainText
                     if (visibleText.isNotEmpty()) {
                         Text(
                             text = visibleText,
@@ -2307,98 +2306,32 @@ private fun QuotedReplyCard(
     modifier: Modifier = Modifier,
 ) {
     val extras = SidekickThemeExtras.colors
-    var expanded by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
-    var isTruncated by remember(quote.author, quote.excerpt) { mutableStateOf(false) }
-    val canToggle = isTruncated || expanded
-    val canClickCard = onJumpToSource != null || canToggle
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (canClickCard) {
-                    Modifier.clickable {
-                        val jumped = onJumpToSource?.invoke() == true
-                        if (!jumped && canToggle) {
-                            expanded = !expanded
-                        }
-                    }
-                } else {
-                    Modifier
-                },
-            ),
-        shape = RoundedCornerShape(12.dp),
-        color = extras.onUserBubble.copy(alpha = 0.08f),
+    var preview by remember(quote) { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = "查看引用原文") {
+                if (onJumpToSource?.invoke() != true) preview = true
+            }
+            .height(IntrinsicSize.Min)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .animateContentSize()
-                .padding(start = 8.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 1.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FormatQuote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = "引用 ${quote.author}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (canToggle) {
-                        Spacer(Modifier.weight(1f))
-                        Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (expanded) "收起引用" else "展开引用",
-                            tint = extras.onUserBubble.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable { expanded = !expanded }
-                                .padding(2.dp),
-                        )
-                    }
-                }
-                if (quote.excerpt.isNotEmpty()) {
-                    Text(
-                        text = quote.excerpt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extras.onUserBubble.copy(alpha = 0.75f),
-                        maxLines = if (expanded) Int.MAX_VALUE else 3,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { result ->
-                            if (!expanded) {
-                                isTruncated = result.hasVisualOverflow
-                            }
-                        },
-                    )
-                }
+        Box(Modifier.width(3.dp).fillMaxHeight().background(accent.copy(alpha = 0.7f), RoundedCornerShape(2.dp)))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Rounded.FormatQuote, null, Modifier.size(14.dp), tint = accent)
+                Text(quote.author, style = MaterialTheme.typography.labelMedium, color = accent,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (quote.excerpt.isNotEmpty()) {
+                Text(quote.excerpt, style = MaterialTheme.typography.bodySmall,
+                    color = extras.onUserBubble.copy(alpha = 0.75f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+    if (preview) QuotePreviewDialog(quote.author, quote.excerpt) { preview = false }
 }
 
 /**

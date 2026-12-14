@@ -1927,7 +1927,8 @@ class SessionViewModel @Inject constructor(
             }
             val uploadedPaths = uploadedResults.mapNotNull { it.second.getOrNull() }
             val refs = uploadedPaths.joinToString("\n") { "@$it" }
-            val payload = listOf(text.trim(), refs).filter { it.isNotBlank() }.joinToString("\n")
+            // Keep attachment references outside a quote header even when there is no reply text.
+            val payload = listOf(text.trim(), refs).filter { it.isNotBlank() }.joinToString("\n\n")
             if (payload.isNotBlank()) {
                 val optId = enqueueOptimisticTurnIfSubmitted(text.trim().ifBlank { payload }, submit)
                 runCatchingNonCancel { repo.sendInput(currentBridgeId, resolvedSid, payload, submit, optId) }

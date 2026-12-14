@@ -34,13 +34,14 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -521,6 +522,71 @@ class AppUiTest {
         composeRule.onNodeWithText("请重发").performClick()
         composeRule.onNode(hasSetTextAction()).assertTextContains("原文\n请把「pelican-bike.html」放到当前工作区内，以附件卡片重新发送。")
         composeRule.onNodeWithText("请重发").assertDoesNotExist()
+    }
+
+    @Test
+    fun quoteAndMixedAttachmentsShareOneStripAndCanBeRemovedIndependently() {
+        var files by mutableStateOf(MediaKind.entries.mapIndexed { index, kind ->
+            PendingAttachment(id = "p$index", uri = "content://demo/$index", name = "item-$index",
+                mimeType = "application/octet-stream", sizeBytes = 20, kind = kind)
+        })
+        var submitted = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "mixed", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", 1L, "Codex")),
+                    decodeParts = { listOf(UiPart.Text("这里是引用原文")) },
+                    screenLines = emptyList(), screenRevision = 0L,
+                    pendingAttachments = files, toast = null, onClearToast = {}, onBack = {},
+                    onRemoveAttachment = { id -> files = files.filterNot { it.id == id } },
+                    onSendInput = { _, _ -> error("unexpected plain send") },
+                    onSendKey = {}, onFocusChanged = {}, onSendAttachments = { submitted = it },
+                )
+            }
+        }
+        val strip = composeRule.onNodeWithTag("composer_pending_strip")
+        strip.performScrollToNode(hasText("item-3"))
+        composeRule.onNodeWithContentDescription("引用回复").performScrollTo().performClick()
+        composeRule.onNodeWithText("引用 Codex").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("关闭").performClick()
+        assertTrue(strip.fetchSemanticsNode().boundsInRoot.bottom <=
+            composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top)
+        composeRule.onNodeWithContentDescription("取消引用").performClick()
+        composeRule.onNodeWithText("4 个附件").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("引用回复").performScrollTo().performClick()
+        strip.performScrollToNode(hasText("item-3"))
+        composeRule.onAllNodesWithContentDescription("移除附件").onLast().performClick()
+        composeRule.runOnIdle { assertEquals(3, files.size) }
+        strip.performScrollToIndex(0)
+        composeRule.onNodeWithText("引用 Codex").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextInput("一起看")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        assertEquals("> [Codex]: 这里是引用原文\n\n一起看", submitted)
+    }
+
+    @Test
+    fun sentQuoteShowsBodyAndPreviewsExcerptWhenSourceIsUnavailable() {
+        val excerpt = "长引用内容".repeat(24)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "quoted", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "q", 1L, null)),
+                    decodeParts = { listOf(UiPart.Text("> [回复来源]: $excerpt\n\n只显示这段正文")) },
+                    screenLines = emptyList(), screenRevision = 0L, toast = null,
+                    onClearToast = {}, onBack = {}, onSendInput = { _, _ -> },
+                    onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("只显示这段正文").assertIsDisplayed()
+        composeRule.onNodeWithText("回复来源").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("引用 回复来源").assertIsDisplayed()
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.onNodeWithText("只显示这段正文").assertIsDisplayed()
     }
 
     @Test
@@ -5264,6 +5330,25 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("当前工作区未检测到运行中的 Neovim 实例").assertIsDisplayed()
         composeRule.onNodeWithText("在 Neovim 打开当前会话").assertDoesNotExist()
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun terminalBlankSelectionPreservesClipboard() {
+        lateinit var clipboard: androidx.compose.ui.platform.ClipboardManager
+        var feedback = ""
+        composeRule.setContent {
+            dev.ddgrcf.sidekick.ui.TerminalSelectionTheme(onFeedback = { feedback = it }) {
+                clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            }
+        }
+        composeRule.runOnIdle {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString("echo hello"))
+            assertEquals("已复制终端选中内容", feedback)
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString("  "))
+            assertEquals("没有选中文字，请拖动手柄选择", feedback)
+            assertEquals("echo hello", clipboard.getText()?.text)
+        }
     }
 
     @Test

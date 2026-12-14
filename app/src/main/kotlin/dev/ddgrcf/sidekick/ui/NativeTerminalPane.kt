@@ -1,6 +1,10 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
@@ -285,6 +289,22 @@ internal fun NativeTerminalPane(
         }.getOrNull()
     }
 
+    val selecting = selectionController?.isSelectionActive == true
+    BackHandler(enabled = selecting) { selectionController?.clearSelection() }
+    val paste: () -> Unit = {
+        SidekickHaptics.click(view)
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (text.isEmpty()) {
+            latestCopyToast("剪贴板为空")
+        } else {
+            selectionController?.clearSelection()
+            if (emulator != null) emulator.pasteText(text)
+            else latestSendPtyBytes(text.toByteArray(Charsets.UTF_8))
+        }
+    }
+
     DisposableEffect(emulator) {
         onDispose {
             runCatching { emulator?.close() }
@@ -492,51 +512,49 @@ internal fun NativeTerminalPane(
         ) {
             if (emulator != null) {
                 key(fontSizeApplyGen, fontId) {
-                    Terminal(
-                        terminalEmulator = emulator,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("native_terminal_canvas"),
-                        typeface = terminalTypeface,
-                        initialFontSize = fontSizeSp.sp,
-                        minFontSize = 7.5.sp,
-                        maxFontSize = 22.sp,
-                        backgroundColor = TerminalCanvasBg,
-                        foregroundColor = TerminalCanvasFg,
-                        keyboardEnabled = true,
-                        showSoftKeyboard = showSoftKeyboard,
-                        focusRequester = focusRequester,
-                        forcedSize = forcedSize,
-                        modifierManager = modifiers,
-                        onSelectionControllerAvailable = { controller ->
-                            selectionController = controller
-                        },
-                        onTerminalTap = {
-                            userRequestedKeyboard = true
-                            if (!showSoftKeyboard) {
-                                showSoftKeyboard = true
-                            }
-                            runCatching { focusRequester.requestFocus() }
-                        },
-                        onImeVisibilityChanged = { visible ->
-                            if (!visible) {
-                                showSoftKeyboard = false
-                                userRequestedKeyboard = false
-                            } else if (userRequestedKeyboard) {
-                                showSoftKeyboard = true
-                            }
-                        },
-                        onHyperlinkClick = { url ->
-                            runCatching { uriHandler.openUri(url) }
-                        },
-                        onPasteRequest = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            if (clip.isNotEmpty()) {
-                                emulator.pasteText(clip)
-                            }
-                        },
-                    )
+                    TerminalSelectionTheme(onFeedback = onCopyToast) {
+                        Terminal(
+                            terminalEmulator = emulator,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("native_terminal_canvas"),
+                            typeface = terminalTypeface,
+                            initialFontSize = fontSizeSp.sp,
+                            minFontSize = 7.5.sp,
+                            maxFontSize = 22.sp,
+                            backgroundColor = TerminalCanvasBg,
+                            foregroundColor = TerminalCanvasFg,
+                            selectionBackgroundColor = TerminalKeyActiveBg,
+                            selectionForegroundColor = Color.White,
+                            keyboardEnabled = true,
+                            showSoftKeyboard = showSoftKeyboard,
+                            focusRequester = focusRequester,
+                            forcedSize = forcedSize,
+                            modifierManager = modifiers,
+                            onSelectionControllerAvailable = { controller ->
+                                selectionController = controller
+                            },
+                            onTerminalTap = {
+                                userRequestedKeyboard = true
+                                if (!showSoftKeyboard) {
+                                    showSoftKeyboard = true
+                                }
+                                runCatching { focusRequester.requestFocus() }
+                            },
+                            onImeVisibilityChanged = { visible ->
+                                if (!visible) {
+                                    showSoftKeyboard = false
+                                    userRequestedKeyboard = false
+                                } else if (userRequestedKeyboard) {
+                                    showSoftKeyboard = true
+                                }
+                            },
+                            onHyperlinkClick = { url ->
+                                runCatching { uriHandler.openUri(url) }
+                            },
+                            onPasteRequest = paste,
+                        )
+                    }
                 }
             } else {
                 // Fallback for host-JVM Robolectric tests where native libjni_cb_term.so is unavailable.
@@ -601,18 +619,8 @@ internal fun NativeTerminalPane(
                 onSendPtyBytes(bytes)
                 modifiers.clearTransients()
             },
-            onPaste = {
-                SidekickHaptics.click(view)
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (clip.isEmpty()) {
-                    onCopyToast("剪贴板为空")
-                } else if (emulator != null) {
-                    emulator.pasteText(clip)
-                } else {
-                    onSendPtyBytes(clip.toByteArray(Charsets.UTF_8))
-                }
-            },
+            selecting = selecting,
+            onPaste = paste,
             onToggleKeyboard = {
                 SidekickHaptics.tick(view)
                 val next = !showSoftKeyboard
@@ -799,6 +807,7 @@ private fun TerminalExtraKeysBar(
     onToggleCtrl: () -> Unit,
     onToggleAlt: () -> Unit,
     onSendBytes: (ByteArray) -> Unit,
+    selecting: Boolean,
     onPaste: () -> Unit,
     onToggleKeyboard: () -> Unit,
 ) {
@@ -872,11 +881,15 @@ private fun TerminalExtraKeysBar(
                         .height(22.dp)
                         .background(TerminalChromeBorder),
                 )
-                TerminalKeyIconCap(
-                    icon = Icons.Rounded.ContentPaste,
-                    contentDescription = "粘贴",
-                    onClick = onPaste,
-                )
+                if (selecting) {
+                    TerminalKeyCap(label = "粘贴", active = true, onClick = onPaste)
+                } else {
+                    TerminalKeyIconCap(
+                        icon = Icons.Rounded.ContentPaste,
+                        contentDescription = "粘贴",
+                        onClick = onPaste,
+                    )
+                }
                 TerminalKeyIconCap(
                     icon = if (showSoftKeyboard) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
                     contentDescription = if (showSoftKeyboard) "隐藏键盘" else "显示键盘",
@@ -959,4 +972,36 @@ internal fun buildSgrWheelSequence(wheelUp: Boolean, steps: Int = 1): ByteArray 
     val count = steps.coerceIn(1, 12)
     val unit = if (wheelUp) "\u001B[<64;10;5M" else "\u001B[<65;10;5M"
     return unit.repeat(count).toByteArray(Charsets.US_ASCII)
+}
+
+// termlib 0.4 writes directly to LocalClipboardManager even for a blank cell.
+// Scope the guard to the terminal so normal text fields keep platform behaviour.
+@Suppress("DEPRECATION")
+@Composable
+internal fun TerminalSelectionTheme(onFeedback: (String) -> Unit, content: @Composable () -> Unit) {
+    val platform = LocalClipboardManager.current
+    val feedback by rememberUpdatedState(onFeedback)
+    val guarded = remember(platform) {
+        object : androidx.compose.ui.platform.ClipboardManager by platform {
+            override fun setText(annotatedString: AnnotatedString) {
+                if (annotatedString.text.isBlank()) {
+                    feedback("没有选中文字，请拖动手柄选择")
+                    return
+                }
+                platform.setText(annotatedString)
+                feedback("已复制终端选中内容")
+            }
+        }
+    }
+    CompositionLocalProvider(LocalClipboardManager provides guarded) {
+        MaterialTheme(
+            shapes = MaterialTheme.shapes.copy(large = RoundedCornerShape(10.dp)),
+            typography = MaterialTheme.typography.copy(labelSmall = MaterialTheme.typography.labelMedium),
+            colorScheme = MaterialTheme.colorScheme.copy(
+                surfaceContainer = TerminalSurfaceElevated,
+                onSurface = TerminalKeyFg,
+            ),
+            content = content,
+        )
+    }
 }
