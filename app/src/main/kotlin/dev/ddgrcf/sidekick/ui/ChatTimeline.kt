@@ -675,10 +675,7 @@ internal fun ChatView(
     }
 
     var bubbleMenuText by remember { mutableStateOf<Pair<String, String?>?>(null) }
-    val workLogCommands = remember { mutableStateMapOf<String, Pair<Int, Boolean>>() }
-    var workLogCommandSeq by remember { mutableIntStateOf(0) }
-    val chainCollapsedByTurn = remember { mutableStateMapOf<String, Boolean>() }
-    var collapseAllSignal by remember { mutableIntStateOf(0) }
+    val workLogs = remember(listState) { mutableStateMapOf<String, WorkLogDisclosure>() }
     var assistantMenuTarget by remember { mutableStateOf<AssistantTurnMenuTarget?>(null) }
     val anyAssistantHasWorkLog = remember(turns, mergeStreamingIntoLastTurn, resolvedDraft.thinking) {
         turns.any { t ->
@@ -767,14 +764,10 @@ internal fun ChatView(
                                             liveDraft = if (attachLiveFlows) resolvedDraft else null,
                                             lastEventMs = if (attachLiveFlows && lastEventMsFlow == null) lastEventMs else 0L,
                                             lastEventMsFlow = if (attachLiveFlows) lastEventMsFlow else null,
-                                            turnWorkLogCommand = workLogCommands[turn.key],
-                                            chainCollapsedOverride = chainCollapsedByTurn[turn.key] == true,
-                                            collapseAllSignal = collapseAllSignal,
-                                            onChainCollapsedChange = { collapsed ->
-                                                chainCollapsedByTurn[turn.key] = collapsed
-                                                if (!collapsed && workLogCommands[turn.key]?.second == false) {
-                                                    workLogCommands.remove(turn.key)
-                                                }
+                                            disclosure = workLogs[turn.key] ?: WorkLogDisclosure(),
+                                            onDisclosureChange = { value ->
+                                                if (value == WorkLogDisclosure()) workLogs.remove(turn.key)
+                                                else workLogs[turn.key] = value
                                             },
                                             onLongPressTurn = { target -> assistantMenuTarget = target },
                                             fetchedMediaPaths = fetchedMediaPaths,
@@ -909,9 +902,9 @@ internal fun ChatView(
                     add(
                         Triple(Icons.Rounded.UnfoldMore, "展开当前调用链路") {
                             assistantMenuTarget = null
-                            workLogCommandSeq++
-                            workLogCommands[target.turnKey] = workLogCommandSeq to true
-                            chainCollapsedByTurn[target.turnKey] = false
+                            val turn = turns.firstOrNull { it.key == target.turnKey } as? ChatTurn.Assistant
+                            val ids = turn?.activities?.mapTo(mutableSetOf()) { it.callId }.orEmpty()
+                            workLogs[target.turnKey] = WorkLogDisclosure(openCalls = ids)
                         },
                     )
                 }
@@ -919,9 +912,7 @@ internal fun ChatView(
                     add(
                         Triple(Icons.Rounded.UnfoldLess, "收拢当前调用链路") {
                             assistantMenuTarget = null
-                            workLogCommandSeq++
-                            workLogCommands[target.turnKey] = workLogCommandSeq to false
-                            chainCollapsedByTurn[target.turnKey] = true
+                            workLogs[target.turnKey] = WorkLogDisclosure(collapsed = true)
                         },
                     )
                 }
@@ -930,12 +921,9 @@ internal fun ChatView(
                 add(
                     Triple(Icons.Rounded.ExpandLess, "收拢全部调用链路") {
                         assistantMenuTarget = null
-                        workLogCommandSeq++
                         turns.filterIsInstance<ChatTurn.Assistant>().forEach { t ->
-                            workLogCommands[t.key] = workLogCommandSeq to false
-                            chainCollapsedByTurn[t.key] = true
+                            workLogs[t.key] = WorkLogDisclosure(collapsed = true)
                         }
-                        collapseAllSignal++
                     },
                 )
             }
@@ -1052,10 +1040,8 @@ private fun ModernAssistantTurn(
     liveDraft: StreamingMessageState? = null,
     lastEventMs: Long = 0L,
     lastEventMsFlow: StateFlow<Long>? = null,
-    turnWorkLogCommand: Pair<Int, Boolean>? = null,
-    chainCollapsedOverride: Boolean = false,
-    collapseAllSignal: Int = 0,
-    onChainCollapsedChange: (Boolean) -> Unit = {},
+    disclosure: WorkLogDisclosure,
+    onDisclosureChange: (WorkLogDisclosure) -> Unit,
     onLongPressTurn: (AssistantTurnMenuTarget) -> Unit = {},
     fetchedMediaPaths: Map<String, String>,
     mediaDownloadProgress: Map<String, Pair<Long, Long>> = emptyMap(),
@@ -1100,13 +1086,6 @@ private fun ModernAssistantTurn(
         turn.thinkingBlocks.isNotEmpty() ||
         turn.activities.isNotEmpty() ||
         !activeDraft?.thinking.isNullOrBlank()
-    // The work log starts collapsed: a finished turn should read as prose, not as a wall of tool
-    // rows. A running turn keeps its activity visible so the live step is never hidden behind a
-    // disclosure the reader has to hunt for.
-    val isWorkLogRunning = (activeDraft?.active == true) || remember(turn.activities) {
-        turn.activities.any { it.isRunning }
-    }
-    val workLogExpanded = !chainCollapsedOverride && isWorkLogRunning
     val triggerLongPress: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onLongPressTurn(
@@ -1115,8 +1094,8 @@ private fun ModernAssistantTurn(
                 authorLabel = authorLabel,
                 plainText = plainText,
                 hasWorkLog = hasWorkLog,
-                workLogExpanded = workLogExpanded,
-                chainCollapsed = chainCollapsedOverride,
+                workLogExpanded = disclosure.openCalls.isNotEmpty(),
+                chainCollapsed = disclosure.collapsed,
                 mediaThumbnailB64 = turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64,
             ),
         )
@@ -1199,9 +1178,8 @@ private fun ModernAssistantTurn(
                 steps = turn.timeline,
                 liveDraft = activeDraft,
                 lastEventMs = effectiveLastEventMs,
-                collapseAllSignal = collapseAllSignal,
-                turnWorkLogCommand = turnWorkLogCommand,
-                onChainCollapsedChange = onChainCollapsedChange,
+                disclosure = disclosure,
+                onDisclosureChange = onDisclosureChange,
                 onCopyText = onCopyText,
                 onLongPress = { expanded, collapsed ->
                     // Report live expansion and collapse state so the menu offers matching actions.

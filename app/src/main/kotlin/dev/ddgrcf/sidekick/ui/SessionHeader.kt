@@ -449,10 +449,10 @@ internal fun SessionTitleDetailsOverlay(
                             compact = connectionState == ConnectionState.CONNECTED,
                         )
                         val ctxUsage = sessionConfig?.contextUsage
-                        if (ctxUsage != null && ctxUsage.percent in 0..100) {
+                        if (ctxUsage != null && (ctxUsage.percent in 0..100 || ctxUsage.usedTokens > 0)) {
                             val ctxColor = usageSeverityColor(ctxUsage.percent)
                             Text(
-                                text = "Ctx ${ctxUsage.percent}%",
+                                text = if (ctxUsage.percent in 0..100) "Ctx ${ctxUsage.percent}%" else "Ctx ${ctxUsage.usedTokens} tokens",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,
@@ -462,11 +462,17 @@ internal fun SessionTitleDetailsOverlay(
                                 softWrap = false,
                             )
                         }
-                        val primaryQuota = sessionConfig?.quota?.bindingWindow
+                        val quota = sessionConfig?.quota
+                        val primaryQuota = quota?.bindingWindow
+                        val plan = quota?.planLabel.orEmpty()
+                        if (primaryQuota == null && plan.isNotBlank()) {
+                            Text(plan, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        }
                         if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
-                                text = "${primaryQuota.label.ifBlank { "额度" }} 剩${primaryQuota.remainingPercent}%",
+                                text = listOf(plan, "${primaryQuota.label.ifBlank { "额度" }} 剩${primaryQuota.remainingPercent}%").filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,

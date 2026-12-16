@@ -1,11 +1,17 @@
 # OMS Android 发布包
 
+## 正式安装包 0.3.2
+
+默认构建为 OMS 正式包，versionCode 13，包名 `dev.ddgrcf.sidekick`。实验版必须显式传入 `-PomsOfficial=false`。使用 JDK 21、Android SDK 37 和一个 Gradle worker。正式版与 0.3.1 证书相同。
+
+工具详情按用户操作展开，执行中、完成或新调用到来都不自动打开。会话详情可展示套餐、剩余额度和上下文。窗口未知时显示 token 数。仅凭模型名无法判断上下文是否到达，恢复时按原有上限补查。跨设备更新需要同步更新 Rust Bridge。
+
 ## 正式安装包 0.3.1
 
 正式版 versionCode 12，沿用旧签名。覆盖升级保留原登录。指定 OMS_HANDOFF_SHA256 时只匹配已配对工作站和本地 Codex 会话组成的摘要，首次启动尝试恢复一次。未匹配时从历史进入。服务端全量替换，0.3.0 也走 Rust，入口不按标记分流。
 ## 正式安装包 0.3.0
 
-使用 JDK 21、Android SDK 37 和单工作线程，显式添加 Gradle 参数 `-PomsOfficial=true` 构建 `:app:assembleRelease`。正式版使用原 OMS 包名 `dev.ddgrcf.sidekick`、原签名、回调协议 `sidekick` 和 versionCode 11。凭据由构建机私有配置提供，缺失时停止。默认构建仍为 Lab。两种构建共用输出目录，分发前必须对照已发布 APK，核对签名证书、实际包名、版本号和应用名。
+使用 JDK 21、Android SDK 37 和单工作线程，显式添加 Gradle 参数 `-PomsOfficial=true` 构建 `:app:assembleRelease`。正式版使用原 OMS 包名 `dev.ddgrcf.sidekick`、原签名、回调协议 `sidekick` 和 versionCode 11。凭据由构建机私有配置提供，缺失时停止。0.3.0 默认构建为 Lab。两种构建共用输出目录，分发前必须对照已发布 APK，核对签名证书、实际包名、版本号和应用名。
 
 从 Go 0.2.2 的 Room 4 升级到 Room 5 时，原地增加 messages.messageId，已有行使用空字符串。运行 `:core:store:testDebugUnitTest --tests '*DatabaseTest'` 覆盖迁移。缺少迁移路径时禁止自动删表。
 

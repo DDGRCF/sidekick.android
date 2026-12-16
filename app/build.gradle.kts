@@ -8,8 +8,8 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-// Formal APK replaces the original OMS installation. Keep Lab as the default.
-val official = providers.gradleProperty("omsOfficial").map { it.toBooleanStrict() }.orElse(false).get()
+// Formal APK replaces the original OMS installation. Lab requires -PomsOfficial=false.
+val official = providers.gradleProperty("omsOfficial").map { it.toBooleanStrict() }.orElse(true).get()
 val callbackScheme = if (official) "sidekick" else "oms-rust-lab"
 
 android {
@@ -31,8 +31,8 @@ android {
         if (!official) versionNameSuffix = "-rust-v3"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: (if (official) 12 else 10)
-        versionName = providers.gradleProperty("versionName").orNull ?: (if (official) "0.3.1" else "0.2.8")
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 13
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

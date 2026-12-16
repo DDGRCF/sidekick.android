@@ -1692,6 +1692,7 @@ class AppUiTest {
 
     @Test
     fun liveEditKeepsSummaryAndManualExpansionOnCompletion() {
+        var disclosure by mutableStateOf(dev.ddgrcf.sidekick.ui.WorkLogDisclosure())
         var running by mutableStateOf(true)
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -1701,7 +1702,7 @@ class AppUiTest {
                 )
                 dev.ddgrcf.sidekick.ui.AssistantTimeline(
                     steps = listOf(dev.ddgrcf.sidekick.ui.TurnWorkStep.Activity(edit)),
-                    liveDraft = null, lastEventMs = 0, collapseAllSignal = 0,
+                    liveDraft = null, lastEventMs = 0, disclosure = disclosure, onDisclosureChange = { disclosure = it },
                     onCopyText = { _, _ -> }, onLongPress = { _, _ -> },
                 )
             }

@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,10 +74,13 @@ private const val OUTPUT_EXPANDED_CHARS = 24_000
 /** A silent running step past this window is surfaced as stalled rather than "still working". */
 private const val STALL_WARN_MS = 75_000L
 
-// A live edit may emit a large diff just before completion. Keep the summary
-// in place and let explicit disclosure persist across status changes.
-private val TranslatedToolActivity.autoExpandDetails: Boolean
-    get() = isRunning && kind != ToolActivityKind.EDIT
+// Only user actions change disclosure. Running and completion are data updates.
+internal data class WorkLogDisclosure(
+    val collapsed: Boolean = false,
+    val openCalls: Set<String> = emptySet(),
+) {
+    fun toggle(id: String) = copy(openCalls = if (id in openCalls) openCalls - id else openCalls + id)
+}
 
 @Composable
 internal fun AssistantTimeline(
@@ -86,9 +88,8 @@ internal fun AssistantTimeline(
     steps: List<TurnWorkStep>,
     liveDraft: StreamingMessageState?,
     lastEventMs: Long,
-    collapseAllSignal: Int,
-    turnWorkLogCommand: Pair<Int, Boolean>? = null,
-    onChainCollapsedChange: (Boolean) -> Unit = {},
+    disclosure: WorkLogDisclosure,
+    onDisclosureChange: (WorkLogDisclosure) -> Unit,
     onCopyText: (String, String) -> Unit,
     onLongPress: (expanded: Boolean, chainCollapsed: Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -96,62 +97,16 @@ internal fun AssistantTimeline(
     renderUnansweredQuestion: (@Composable (ChatQuestionPrompt) -> Unit)? = null,
     renderMedia: (@Composable (UiPart.Media) -> Unit)? = null,
 ) {
-    // Two independent disclosure sets: reasoning and commands each remember their own expanded
-    // rows, so collapsing the work log never silently opens a thinking block (and vice versa).
-    // Nothing starts expanded; a running step shows its own live state without the reader having
-    // to expand anything.
-    val thinkingExpanded = remember { mutableStateMapOf<String, Boolean>() }
-    val activityExpanded = remember { mutableStateMapOf<String, Boolean>() }
-    val questionExpanded = remember { mutableStateMapOf<String, Boolean>() }
-    var chainCollapsed by remember { mutableStateOf(false) }
-    var lastCommandSeq by remember { mutableIntStateOf(0) }
+    val chainCollapsed = disclosure.collapsed
+    val thinkingExpanded = remember(chainCollapsed) { mutableStateMapOf<String, Boolean>() }
+    val questionExpanded = remember(chainCollapsed) { mutableStateMapOf<String, Boolean>() }
+    val anyActivityExpanded = disclosure.openCalls.isNotEmpty()
 
     fun isCollapsibleWorkStep(step: TurnWorkStep): Boolean =
         step is TurnWorkStep.Thinking ||
             step is TurnWorkStep.Activity ||
             (step is TurnWorkStep.Question && step.prompt.answered)
 
-    fun collapseAllRows() {
-        thinkingExpanded.clear()
-        questionExpanded.clear()
-        // Explicitly store `false` so running activities do not fall back to `?: activity.isRunning`.
-        steps.forEach { step ->
-            if (step is TurnWorkStep.Activity) {
-                activityExpanded[step.activity.callId] = false
-            }
-        }
-        if (steps.any(::isCollapsibleWorkStep)) {
-            chainCollapsed = true
-            onChainCollapsedChange(true)
-        }
-    }
-
-    fun expandAllRows() {
-        chainCollapsed = false
-        onChainCollapsedChange(false)
-        steps.forEach { step ->
-            if (step is TurnWorkStep.Activity) {
-                activityExpanded[step.activity.callId] = true
-            }
-        }
-    }
-
-    LaunchedEffect(collapseAllSignal) {
-        if (collapseAllSignal > 0) {
-            collapseAllRows()
-        }
-    }
-    LaunchedEffect(turnWorkLogCommand) {
-        val cmd = turnWorkLogCommand ?: return@LaunchedEffect
-        if (cmd.first != lastCommandSeq) {
-            lastCommandSeq = cmd.first
-            if (cmd.second) expandAllRows() else collapseAllRows()
-        }
-    }
-
-    val anyActivityExpanded = steps.any {
-        it is TurnWorkStep.Activity && (activityExpanded[it.activity.callId] ?: it.activity.autoExpandDetails)
-    }
     val firstCollapsibleIdx = remember(steps) { steps.indexOfFirst(::isCollapsibleWorkStep) }
     val collapsedSummary = remember(steps) {
         val thinkingCount = steps.count { it is TurnWorkStep.Thinking }
@@ -169,8 +124,7 @@ internal fun AssistantTimeline(
                     CollapsedWorkChainSummaryRow(
                         summary = collapsedSummary,
                         onExpand = {
-                            chainCollapsed = false
-                            onChainCollapsedChange(false)
+                            onDisclosureChange(WorkLogDisclosure())
                         },
                         onLongPress = { onLongPress(false, true) },
                     )
@@ -200,10 +154,8 @@ internal fun AssistantTimeline(
                 )
                 is TurnWorkStep.Activity -> ToolActivityRow(
                     activity = step.activity,
-                    expandedOverride = activityExpanded[step.activity.callId],
-                    onToggleExpanded = { next ->
-                        activityExpanded[step.activity.callId] = next
-                    },
+                    rowExpanded = step.activity.callId in disclosure.openCalls,
+                    onToggleExpanded = { onDisclosureChange(disclosure.toggle(step.activity.callId)) },
                     lastEventMs = lastEventMs,
                     onCopyText = onCopyText,
                     onLongPress = {
@@ -334,17 +286,14 @@ private fun LiveTurnStatusRow(label: String) {
 @Composable
 private fun ToolActivityRow(
     activity: TranslatedToolActivity,
-    expandedOverride: Boolean?,
-    onToggleExpanded: (Boolean) -> Unit,
+    rowExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
     lastEventMs: Long,
     onCopyText: (String, String) -> Unit,
     onLongPress: (expanded: Boolean) -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
-    // Collapsed by default (B): one line per step until the reader opens it. A running step keeps
-    // its command line visible so the live command is legible without an extra tap.
-    val rowExpanded = expandedOverride ?: activity.autoExpandDetails
     var outputExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
     var diffExpanded by remember(activity.callId, rowExpanded) { mutableStateOf(rowExpanded) }
     var pulseNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -366,7 +315,7 @@ private fun ToolActivityRow(
     val silentMs = if (activity.isRunning && lastEventMs > 0) pulseNowMs - lastEventMs else 0L
     val stalled = silentMs > STALL_WARN_MS
 
-    val canDisclose = activity.detailOutput.isNotBlank() || activity.detailDiff.isNotBlank()
+    val canDisclose = activity.detailOutput.isNotBlank() || activity.detailDiff.isNotBlank() || activity.detailInput.isNotBlank()
     Column(
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -379,7 +328,7 @@ private fun ToolActivityRow(
                     onClick = {
                         if (canDisclose) {
                             SidekickHaptics.tick(view)
-                            onToggleExpanded(!rowExpanded)
+                            onToggleExpanded()
                         }
                     },
                     onLongClick = {
@@ -481,7 +430,7 @@ private fun ToolActivityRow(
             )
         }
 
-        if (rowExpanded && activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && !outputExpanded) {
+        if (rowExpanded && activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && activity.detailOutput.isBlank()) {
             // Commands that produced no output still need their invocation visible, otherwise a
             // failed run shows a verb and a target with no explanation of what it actually ran.
             SelectionContainer(modifier = Modifier.padding(start = 21.dp, top = 3.dp)) {
@@ -556,7 +505,7 @@ private fun GutteredOutput(
                     },
                 )
             }
-            if (collapsible || expanded) {
+            if (collapsible) {
                 val view = LocalView.current
                 Text(
                     text = if (expanded) "收起输出" else "… 还有 $hiddenCount 行",

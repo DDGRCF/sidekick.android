@@ -804,18 +804,8 @@ internal const val RESUME_RETRY_DELAY_MS = 6_000L
  */
 internal val USAGE_BACKFILL_DELAYS_MS = listOf(700L, 1_500L, 1_500L)
 
-/**
- * Whether an attached session still needs the usage backfill.
- *
- * Only sessions that reported nothing at all are polled: a session that already
- * answered with a model came from a transcript snapshot, and re-reading it would
- * just race the same missing runtime metrics without ever converging.
- */
-internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean {
-    if (config == null) return true
-    if (config.model.isNotBlank()) return false
-    return config.contextUsage == null && config.quota == null
-}
+// Model and quota can arrive before the session usage event. Retries are bounded by USAGE_BACKFILL_DELAYS_MS.
+internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean = config?.contextUsage == null
 
 /**
  * Whether a failed `start_session` on the resume path is worth retrying once.
