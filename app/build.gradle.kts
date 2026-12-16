@@ -8,33 +8,9 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-val releaseSigningPropsFile = listOfNotNull(
-    System.getenv("SIDEKICK_SIGNING_PROPS")?.takeIf { it.isNotBlank() }?.let(::File),
-    rootProject.file("keystore.properties"),
-    File(System.getProperty("user.home"), ".config/sidekick-android/signing.properties"),
-).firstOrNull { it.isFile }
-
-val releaseSigningProps = Properties().apply {
-    releaseSigningPropsFile?.inputStream()?.use(::load)
-}
-
-val releaseStoreFilePath = System.getenv("SIDEKICK_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-    ?: releaseSigningProps.getProperty("storeFile")
-val releaseStorePassword = System.getenv("SIDEKICK_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-    ?: releaseSigningProps.getProperty("storePassword")
-val releaseKeyAlias = System.getenv("SIDEKICK_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-    ?: releaseSigningProps.getProperty("keyAlias")
-val releaseKeyPassword = System.getenv("SIDEKICK_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-    ?: releaseSigningProps.getProperty("keyPassword")
-
-val releaseKeystoreFile = releaseStoreFilePath
-    ?.takeIf { it.isNotBlank() }
-    ?.let { path -> File(path).let { if (it.isAbsolute) it else rootProject.file(path) } }
-
-val hasReleaseSigning = releaseKeystoreFile?.isFile == true &&
-    !releaseStorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+// Formal APK replaces the original OMS installation. Keep Lab as the default.
+val official = providers.gradleProperty("omsOfficial").map { it.toBooleanStrict() }.orElse(false).get()
+val callbackScheme = if (official) "sidekick" else "oms-rust-lab"
 
 android {
     namespace = "dev.ddgrcf.sidekick"
@@ -45,26 +21,58 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.ddgrcf.sidekick"
+        applicationId = if (official) "dev.ddgrcf.sidekick" else "dev.ddgrcf.sidekick.rustlab"
+        manifestPlaceholders["authScheme"] = callbackScheme
+        buildConfigField("String", "AUTH_SCHEME", "\"$callbackScheme\"")
+        val handoff = if (official) providers.environmentVariable("OMS_HANDOFF_SHA256").orNull.orEmpty() else ""
+        require(handoff.isEmpty() || handoff.matches(Regex("[a-f0-9]{64}")))
+        buildConfigField("String", "HANDOFF_SHA256", "\"$handoff\"")
+        buildConfigField("boolean", "OFFICIAL", official.toString())
+        if (!official) versionNameSuffix = "-rust-v3"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 3
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.1"
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: (if (official) 12 else 10)
+        versionName = providers.gradleProperty("versionName").orNull ?: (if (official) "0.3.1" else "0.2.8")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    sourceSets.getByName("main").res.srcDir(if (official) "src/official/res" else "src/lab/res")
+
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = releaseKeystoreFile
-                storePassword = releaseStorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
+        if (official) {
+            create("officialRelease") {
+                val credentials = File(System.getProperty("user.home"), ".config/sidekick-android/signing.properties")
+                val props = Properties().apply { credentials.inputStream().use { load(it) } }
+                fun required(name: String) = requireNotNull(props.getProperty(name)?.takeIf { it.isNotBlank() }) {
+                    "Missing OMS release signing property $name"
+                }
+                storeFile = rootProject.file(required("storeFile"))
+                storePassword = required("storePassword")
+                keyAlias = required("keyAlias")
+                keyPassword = required("keyPassword")
+                enableV2Signing = true
+                enableV3Signing = true
             }
+        }
+        create("rustRelease") {
+            val credentials = rootProject.file("signing.properties")
+            val properties = Properties()
+            if (credentials.isFile) credentials.inputStream().use { properties.load(it) }
+            storeFile = rootProject.file("oms-rust-release.keystore")
+            storePassword = properties.getProperty("storePassword")
+            keyAlias = "oms-rust"
+            keyPassword = storePassword
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["authScheme"] = "$callbackScheme-debug"
+            buildConfigField("String", "AUTH_SCHEME", "\"$callbackScheme-debug\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -75,9 +83,7 @@ android {
             ndk {
                 abiFilters += listOf("arm64-v8a")
             }
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName(if (official) "officialRelease" else "rustRelease")
         }
     }
 

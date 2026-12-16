@@ -35,7 +35,7 @@ class FrameCodecTest {
             Frame(id = 4L, clear_agent_default = ClearAgentDefaultRequest(tool = "pi")),
         )
         for (frame in frames) {
-            val normalized = frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_2)
+            val normalized = frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_3)
             val decoded = FrameCodec.decode(FrameCodec.encode(normalized))
             assertEquals(normalized, decoded)
         }
@@ -64,7 +64,7 @@ class FrameCodecTest {
             )
         }
         val large = Frame(
-            version = ProtocolVersion.PROTOCOL_VERSION_2,
+            version = ProtocolVersion.PROTOCOL_VERSION_3,
             id = 99L,
             messages = GetMessagesResponse(messages = msgs),
         )

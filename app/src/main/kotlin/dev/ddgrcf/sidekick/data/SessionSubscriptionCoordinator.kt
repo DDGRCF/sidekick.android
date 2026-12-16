@@ -193,15 +193,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
         return helloLockFor(bridgeId).withLock {
             if (synchronized(mu) { helloDone.contains(bridgeId) }) return@withLock true
             val resp = runCatching {
-                socketManager.request(bridgeId, timeoutMs = 10_000L) { id ->
-                    Frame(
-                        id = id,
-                        hello = dev.ddgrcf.sidekick.proto.v1.Hello(
-                            agent = "sidekick-android/0.1.0",
-                            capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP, NATIVE_PTY_CAP),
-                        ),
-                    )
-                }
+                socketManager.hello(bridgeId)
             }.getOrElse {
                 ChatTrace.w("sub", "hello request failed bridge=${bridgeId.take(8)}: ${it.message}")
                 return@withLock false

@@ -490,7 +490,7 @@ fun SessionScreen(
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
-            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && !tool.equals("shell", ignoreCase = true) && (activeConvId.isNotBlank() || convId.isNotBlank())) {
+            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && !tool.equals("shell", ignoreCase = true) && (tool == "pi" || activeConvId.isNotBlank() || convId.isNotBlank())) {
                 { vm.takeOverAsRpc(onOpenSession) }
             } else {
                 null
@@ -1401,40 +1401,10 @@ fun SessionContent(
                     answeredByDock = pendingRuntimeRequests.any {
                         it.kind == RuntimeRequestKindUi.USER_INPUT
                     } || answeredRuntimeRequestIds.isNotEmpty(),
-                    onSelectQuestionOption = if (live) {
+                    // RPC 只允许待答卡片按 requestId 提交，历史问题不可重发为用户消息。
+                    onSelectQuestionOption = if (live && !isRpcSession && !tool.equals("codex", true)) {
                         { optionIndex, optionLabel, isSingleSelect ->
-                            // A negative index means the reader typed their own answer: send it as
-                            // free-form text instead of pretending it matched one of the listed
-                            // options, which the agent would otherwise treat as a valid choice.
-                            val isCustom = optionIndex < 0
-                            if (isRpcSession) {
-                                val activeReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
-                                if (activeReq != null) {
-                                    val q = activeReq.questions.firstOrNull()
-                                    val opt = if (isCustom) {
-                                        null
-                                    } else {
-                                        q?.options?.getOrNull(optionIndex)
-                                            ?: q?.options?.firstOrNull { it.label == optionLabel }
-                                    }
-                                    val selectedVal = opt?.id?.ifBlank { opt.label } ?: optionLabel
-                                    onRespondUserInput(
-                                        activeReq.requestId,
-                                        listOf(
-                                            RuntimeAnswerInput(
-                                                questionId = q?.id ?: activeReq.requestId,
-                                                selectedValues = if (isCustom) emptyList() else listOf(selectedVal),
-                                                customText = if (isCustom) optionLabel else "",
-                                            ),
-                                        ),
-                                        false,
-                                    )
-                                } else {
-                                    onSendInput(optionLabel, true)
-                                }
-                            } else if (isCustom) {
-                                onSendInput(optionLabel, true)
-                            } else if (isSingleSelect) {
+                            if (optionIndex >= 0 && isSingleSelect) {
                                 val seq = List(optionIndex) { Key.KEY_DOWN } + Key.KEY_ENTER
                                 onSendKeys(seq)
                             } else {
@@ -1594,6 +1564,9 @@ fun SessionContent(
             resolvedPath = fetchedMediaPaths[media.mediaId],
             isLoading = loadingMediaIds.contains(media.mediaId),
             isDemo = isDemo,
+            progress = mediaDownloadProgress[media.mediaId],
+            downloadError = mediaDownloadErrors[media.mediaId],
+            onRetryDownload = { onRequestMedia(media) },
             onDismiss = { videoPlayerMedia = null },
         )
     }

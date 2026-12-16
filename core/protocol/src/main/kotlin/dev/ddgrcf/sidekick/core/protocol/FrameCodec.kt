@@ -15,7 +15,7 @@ object FrameCodec {
 
     fun encode(frame: Frame): ByteArray {
         val normalized = if (frame.version == ProtocolVersion.PROTOCOL_VERSION_UNSPECIFIED) {
-            frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_2)
+            frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_3)
         } else {
             frame
         }
@@ -45,10 +45,10 @@ object FrameCodec {
         } catch (_: IllegalArgumentException) {
             return null
         }
-        // V2 only. V1 peers cannot stamp conversation id / turn id / draft revision /
+        // V3 only. V1 peers cannot stamp conversation id / turn id / draft revision /
         // event seq, and a transcript rendered without them silently mixes
         // conversations, so an unstamped peer is rejected rather than tolerated.
-        if (frame.version != ProtocolVersion.PROTOCOL_VERSION_2) {
+        if (frame.version != ProtocolVersion.PROTOCOL_VERSION_3) {
             return null
         }
         return frame

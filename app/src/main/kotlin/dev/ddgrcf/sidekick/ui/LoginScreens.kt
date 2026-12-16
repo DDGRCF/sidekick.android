@@ -66,7 +66,6 @@ fun LoginScreen(
     vm: AuthViewModel,
     onLoggedIn: () -> Unit,
     onRequireTotp: (ticket: String, enrolled: Boolean) -> Unit,
-    onDevLogin: (() -> Unit)? = null,
     onDemoPreview: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -94,11 +93,9 @@ fun LoginScreen(
         loading = loading,
         error = error,
         onRelayUrlChange = vm::setRelayUrl,
-        onGitHubLoginClick = {
-            val url = vm.buildGitHubStartUrl()
-            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
-        },
-        onDevLoginClick = onDevLogin,
+        onConnect = if (dev.ddgrcf.sidekick.BuildConfig.OFFICIAL) {
+            { _ -> CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(vm.buildGitHubStartUrl())) }
+        } else vm::loginLab,
         onDemoPreviewClick = onDemoPreview,
     )
 }
@@ -109,10 +106,10 @@ fun LoginContent(
     loading: Boolean,
     error: String?,
     onRelayUrlChange: (String) -> Unit,
-    onGitHubLoginClick: () -> Unit,
-    onDevLoginClick: (() -> Unit)? = null,
+    onConnect: (String) -> Unit,
     onDemoPreviewClick: (() -> Unit)? = null,
 ) {
+    val official = dev.ddgrcf.sidekick.BuildConfig.OFFICIAL
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(
             modifier = Modifier
@@ -132,12 +129,12 @@ fun LoginContent(
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "Sidekick Remote",
+                text = androidx.compose.ui.res.stringResource(dev.ddgrcf.sidekick.R.string.app_name),
                 style = MaterialTheme.typography.headlineMedium,
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "端到端加密控制本地 AI 编程终端会话",
+                text = if (official) "登录后连接你的工作站" else "输入一次性连接码，连接你的工作站",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -146,7 +143,8 @@ fun LoginContent(
             OutlinedTextField(
                 value = relayUrl,
                 onValueChange = onRelayUrlChange,
-                label = { Text("Relay URL") },
+                readOnly = true,
+                label = { Text("中继服务器") },
                 leadingIcon = {
                     Icon(Icons.Rounded.Language, contentDescription = null)
                 },
@@ -154,45 +152,27 @@ fun LoginContent(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (onDevLoginClick != null) {
-                TextButton(
-                    onClick = { onRelayUrlChange("http://127.0.0.1:18090") },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("填入本机调试地址 (127.0.0.1:18090)")
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = onGitHubLoginClick,
-                enabled = !loading && relayUrl.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp),
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text("使用 GitHub 登录")
-                }
-            }
-            if (onDevLoginClick != null) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onDevLoginClick,
-                    enabled = !loading && relayUrl.isNotBlank(),
+            var code by remember { mutableStateOf("") }
+            if (!official) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it.trim().take(32) },
+                    singleLine = true,
+                    label = { Text("一次性连接码") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text("本地开发登录 (Debug)")
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { onConnect(code) },
+                enabled = !loading && (official || code.isNotEmpty()),
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(if (loading) "正在连接…" else if (official) "使用 GitHub 登录" else "连接工作站")
             }
             if (onDemoPreviewClick != null) {
                 Spacer(Modifier.height(10.dp))
@@ -203,7 +183,7 @@ fun LoginContent(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("进入本地演示预览 (Debug)")
+                    Text("离线预览界面")
                 }
             }
             if (!error.isNullOrBlank()) {

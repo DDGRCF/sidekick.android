@@ -148,6 +148,25 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
     // PendingNavIntents; resolve the session row for route parameters and push
     // the session screen (or fall back to its bridge when the row is gone).
     val pendingNav by PendingNavIntents.sessionRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(isLoggedIn) {
+        val expected = BuildConfig.HANDOFF_SHA256
+        if (isLoggedIn != true || expected.isEmpty()) return@LaunchedEffect
+        val state = context.getSharedPreferences("upgrade_handoff", 0)
+        if (state.getString("handled", null) == expected) return@LaunchedEffect
+        val db = EntryPointAccessors.fromApplication(context, NavDeepLinkEntryPoint::class.java).database()
+        val route = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            findHandoff(db, authViewModel.pairedWorkstations(), expected)
+        }
+        state.edit().putString("handled", expected).apply()
+        if (route == null || pendingNav != null || PendingNavIntents.sessionRequests.value != null) return@LaunchedEffect
+        val top = backStack.lastOrNull()
+        if (top is AppRoute.SessionRoute && top.bridgeId == route.bridgeId && top.convId == route.convId) {
+            backStack[backStack.lastIndex] = route
+        } else if (top == AppRoute.HomeRoute) {
+            backStack.add(AppRoute.BridgeRoute(route.bridgeId, "工作站"))
+            backStack.add(route)
+        }
+    }
     LaunchedEffect(pendingNav, isLoggedIn) {
         val target = pendingNav ?: return@LaunchedEffect
         if (isLoggedIn != true) return@LaunchedEffect
@@ -188,12 +207,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                     onRequireTotp = { ticket, enrolled ->
                         backStack.add(AppRoute.TotpRoute(ticket, enrolled))
                     },
-                    onDevLogin = if (BuildConfig.DEBUG) {
-                        { authViewModel.loginDev() }
-                    } else null,
-                    onDemoPreview = if (BuildConfig.DEBUG) {
-                        { backStack.add(AppRoute.DemoRoute) }
-                    } else null,
+                    onDemoPreview = { backStack.add(AppRoute.DemoRoute) },
                 )
             }
             entry<AppRoute.TotpRoute> { route ->

@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.first
 internal suspend fun syncHistoryOnEntry(
     connection: StateFlow<ConnectionState>,
     current: () -> Boolean,
-    afterFirstAttempt: () -> Unit,
     onFailure: (Throwable) -> Unit,
     retryDelays: List<Long> = listOf(600L, 2000L, 6000L),
     fetch: suspend () -> Boolean,
@@ -20,9 +19,15 @@ internal suspend fun syncHistoryOnEntry(
         if (!current()) return null
         val result = runCatchingNonCancel { fetch() }
         if (!current()) return null
-        if (attempt == 0) afterFirstAttempt()
         if (result.isSuccess) return result.getOrThrow()
         onFailure(result.exceptionOrNull()!!)
     }
     return null
 }
+
+// 首帧可以从非 1 序号开始，进入会话时的历史请求已经负责核对已有记录。
+internal fun hasSessionEventGap(previous: Long, incoming: Long) =
+    previous > 0L && incoming > previous && incoming - previous > 1L
+
+internal fun draftDelayMs(elapsedMs: Long, firstContent: Boolean): Long =
+    if (firstContent) 0L else (40L - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(0L)

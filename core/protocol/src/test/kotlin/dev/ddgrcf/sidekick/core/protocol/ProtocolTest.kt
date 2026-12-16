@@ -18,7 +18,7 @@ class ProtocolTest {
     @Test
     fun frameRoundTripAndVersionGuard() {
         val frame = Frame(
-            version = ProtocolVersion.PROTOCOL_VERSION_2,
+            version = ProtocolVersion.PROTOCOL_VERSION_3,
             id = 42L,
             hello = Hello(agent = "sidekick-android/0.1.0", capabilities = listOf("terminal")),
         )
@@ -27,12 +27,29 @@ class ProtocolTest {
         assertEquals(42L, decoded.id)
         assertEquals("sidekick-android/0.1.0", decoded.hello?.agent)
 
-        // Unknown / unspecified / V1 all return null: V1 peers cannot stamp chat
-        // identity, and there is no unsequenced fallback.
+        // V3 rejects earlier frame generations.
+        assertNull(FrameCodec.decode(frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_2).encode()))
         val badVersion = frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_UNSPECIFIED).encode()
         assertNull(FrameCodec.decode(badVersion))
         assertNull(FrameCodec.decode(frame.copy(version = ProtocolVersion.PROTOCOL_VERSION_1).encode()))
         assertNull(FrameCodec.decode(byteArrayOf(0xFF.toByte())))
+    }
+
+    @Test
+    fun concurrentCallersShareOneHelloPerConnection() = runTest {
+        var count = 0
+        lateinit var client: RpcClient
+        client = RpcClient { request ->
+            count++
+            assertEquals(ProtocolVersion.PROTOCOL_VERSION_3, request.version)
+            assertTrue(request.hello != null)
+            launch {
+                client.onFrame(Frame(reply_to = request.id, hello = Hello(capabilities = listOf("chat_identity_v2"))))
+            }
+        }
+        repeat(4) { launch { client.hello() } }
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, count)
     }
 
     @Test
@@ -74,7 +91,7 @@ class ProtocolTest {
         lateinit var client: RpcClient
         client = RpcClient(timeoutMs = 5_000L) { req ->
             launch {
-                client.onFrame(Frame(version = ProtocolVersion.PROTOCOL_VERSION_2, reply_to = req.id, ack = Ack()))
+                client.onFrame(Frame(version = ProtocolVersion.PROTOCOL_VERSION_3, reply_to = req.id, ack = Ack()))
             }
         }
         val resp = client.request { id -> Frame(id = id, hello = Hello(agent = "test")) }
@@ -100,7 +117,7 @@ class ProtocolTest {
             launch {
                 rpcErrClient.onFrame(
                     Frame(
-                        version = ProtocolVersion.PROTOCOL_VERSION_2,
+                        version = ProtocolVersion.PROTOCOL_VERSION_3,
                         reply_to = req.id,
                         error = Error(code = ErrorCode.ERROR_CODE_FORBIDDEN, message = "nope"),
                     ),

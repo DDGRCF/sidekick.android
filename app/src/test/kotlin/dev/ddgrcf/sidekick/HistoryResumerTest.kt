@@ -1,0 +1,85 @@
+package dev.ddgrcf.sidekick.data
+
+import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
+import dev.ddgrcf.sidekick.core.protocol.RpcTimeoutException
+import dev.ddgrcf.sidekick.proto.v1.ErrorCode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class HistoryResumerTest {
+    private val resumer = HistoryResumer()
+    private fun missing() = RpcRemoteException(ErrorCode.ERROR_CODE_NOT_FOUND.name, "localized message")
+
+    @Test fun liveConversationReusesProcess() = runBlocking {
+        val result = resumer.resume("b", "pi", "c", { "live" }, { error("重复启动") })
+        assertEquals("live", result)
+    }
+
+    @Test fun typedMissingOwnerRestoresExactlyOnceAcrossConcurrentOpens() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var live = false
+        var notices = 0
+        var attempts = 0
+        suspend fun open() = resumer.resume("b", "pi", "c", {
+            if (!live) throw missing()
+            "restored"
+        }, {
+            attempts++
+            started.complete(Unit)
+            release.await()
+            live = true
+            "restored"
+        }, onRestored = { notices++ })
+        val first = async { open() }
+        started.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { open() }
+        assertFalse(second.isCompleted)
+        release.complete(Unit)
+        assertEquals("restored", first.await())
+        assertEquals(first.await(), second.await())
+        assertEquals(1, attempts)
+        assertEquals(1, notices)
+    }
+
+    @Test fun missingHistoryNeverFallsBackToNewChat() = runBlocking {
+        val history = missing()
+        var attempts = 0
+        val error = runCatching {
+            resumer.resume<String>("b", "codex", "c", { throw missing() }, {
+                attempts++
+                throw history
+            })
+        }.exceptionOrNull()
+        assertSame(history, error)
+        assertEquals(1, attempts)
+    }
+
+    @Test fun timeoutDenialConflictAndCancellationNeverStartProcesses() = runBlocking {
+        for (failure in listOf(
+            RpcRemoteException(ErrorCode.ERROR_CODE_FORBIDDEN.name, "no live owner"),
+            RpcRemoteException(ErrorCode.ERROR_CODE_UNAVAILABLE.name, "multiple live owners"),
+            RpcRemoteException(ErrorCode.ERROR_CODE_TIMED_OUT.name, "timeout"),
+            RpcTimeoutException(12), CancellationException(),
+        )) {
+            val actual = runCatching {
+                resumer.resume<String>("b", "opencode", "c", { throw failure }, { error("错误启动") })
+            }.exceptionOrNull()
+            assertSame(failure, actual)
+        }
+    }
+
+    @Test fun refusesBlankHistoryOrTerminal() = runBlocking {
+        for ((tool, id) in listOf("pi" to " ", "shell" to "c")) {
+            val failure = runCatching {
+                resumer.resume<String>("b", tool, id, { error("意外挂接") }, { error("意外启动") })
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+        }
+    }
+}

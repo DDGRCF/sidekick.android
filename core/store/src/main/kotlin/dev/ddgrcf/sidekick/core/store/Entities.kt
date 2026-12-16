@@ -38,6 +38,7 @@ data class MessageEntity(
     val seq: Long,
     val role: String,
     val partsJson: String,
+    val messageId: String = "",
     val createdMs: Long,
     val model: String?,
     val sid: String = "",

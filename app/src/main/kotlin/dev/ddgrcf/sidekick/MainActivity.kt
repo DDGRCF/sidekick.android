@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleOAuthIntent(intent: Intent?) {
         val uri = intent?.data ?: return
-        if (uri.scheme == "sidekick" && uri.host == "auth" && uri.path == "/callback") {
+        if (uri.scheme == BuildConfig.AUTH_SCHEME && uri.host == "auth" && uri.path == "/callback") {
             val code = uri.getQueryParameter("code")
             if (!code.isNullOrBlank()) {
                 authViewModel.handleOAuthCallback(code)

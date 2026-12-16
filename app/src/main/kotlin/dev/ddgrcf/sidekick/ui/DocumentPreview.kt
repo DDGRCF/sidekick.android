@@ -199,24 +199,55 @@ internal fun DocumentAttachment(
     val notifyUser = rememberSessionNotice()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var expanded by remember(media.mediaId) { mutableStateOf(false) }
+    val session = LocalDownloads.current
+    val downloadKey = remember(session, media) { session?.request(media)?.key }
+    val rows = session?.store?.rows?.collectAsState()
+    // 只观察当前文档的下载阶段。字节进度由右侧下载按钮单独绘制。
+    val saving by remember(downloadKey, rows) {
+        derivedStateOf { rows?.value?.firstOrNull { it.key == downloadKey }?.progress?.active == true }
+    }
+    var openWhenReady by remember(media.mediaId) { mutableStateOf(false) }
     val path = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
+    var unreadable by remember(media.mediaId, path) { mutableStateOf(false) }
     val source by produceState<String?>(null, path, media.mediaId) {
         value = null
         if (path != null) value = withContext(Dispatchers.IO) {
             val file = java.io.File(path)
             if (file.length() in 1..2097152L) runCatching { file.readText() }.getOrNull() else null
         }
+        unreadable = path != null && value == null
     }
-    LaunchedEffect(media.mediaId, path) {
-        if (path == null && media.sizeBytes in 1..524288L && media.mediaId.isNotBlank() && error == null) {
-            delay(320)
+    // 下载结束后复用同一缓存。取消预览不会因为 loading 变回 false 而重试。
+    LaunchedEffect(media.mediaId, path, saving, openWhenReady, error) {
+        if (path == null && !saving && !loading && media.mediaId.isNotBlank() && error == null &&
+            (openWhenReady || media.sizeBytes in 1..524288L)
+        ) {
+            if (!openWhenReady) delay(120)
             request()
         }
     }
     val text = source
-    val open = {
-        if (text != null) expanded = true
-        else if (!loading) openFile()
+    LaunchedEffect(text, openWhenReady, error, unreadable) {
+        if (openWhenReady) {
+            when {
+                error != null -> openWhenReady = false
+                unreadable -> {
+                    openWhenReady = false
+                    openFile()
+                }
+                text != null -> {
+                    openWhenReady = false
+                    expanded = true
+                }
+            }
+        }
+    }
+    val open: () -> Unit = {
+        when {
+            text != null -> expanded = true
+            unreadable || error != null || media.sizeBytes !in 1..2097152L || media.mediaId.isBlank() -> openFile()
+            else -> openWhenReady = true
+        }
     }
     fun copy() {
         if (text == null) return
@@ -233,10 +264,12 @@ internal fun DocumentAttachment(
                 DownloadAction(media)
             }
             if (text != null) DocumentThumbnail(lang, text, open)
-            else Box(Modifier.fillMaxWidth().height(104.dp).clickable(enabled = !loading, onClick = open),
+            else Box(Modifier.fillMaxWidth().height(104.dp).clickable(onClick = open),
                 contentAlignment = Alignment.Center) {
                 Text(when {
-                    loading -> "正在加载预览…"
+                    openWhenReady -> "准备好后自动打开"
+                    saving -> "下载完成后可预览"
+                    loading -> "正在准备预览…"
                     error != null -> "加载失败，点按重试"
                     else -> "点按查看 · ${lang.uppercase()}"
                 }, style = MaterialTheme.typography.bodyMedium)

@@ -2,7 +2,7 @@
 <!--
   Sidekick launcher mark: hexagonal seal with a knocked-out chevron.
 
-  One shape, one jade gradient (#6BF2C2 -> #2AD29B -> #067F5B, matching the
+  One shape, one jade gradient (#FFD095 -> #FF8845 -> #E74621, matching the
   approved candidate). The earlier version split the plate into two solid
   facets to fake depth with a hard 45 degree edge; a real gradient carries the
   same read at 24dp without the extra seam, so the path is a single evenOdd
@@ -30,13 +30,13 @@
                 android:endY="84">
                 <item
                     android:offset="0"
-                    android:color="#FF6BF2C2" />
+                    android:color="#FFFFD095" />
                 <item
                     android:offset="0.45"
-                    android:color="#FF2AD29B" />
+                    android:color="#FFFF8845" />
                 <item
                     android:offset="1"
-                    android:color="#FF067F5B" />
+                    android:color="#FFE74621" />
             </gradient>
         </aapt:attr>
     </path>

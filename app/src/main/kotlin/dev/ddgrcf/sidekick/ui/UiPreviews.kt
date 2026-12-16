@@ -321,7 +321,7 @@ internal object DemoSampleData {
 @Composable
 private fun PreviewLoginDark() {
     SidekickTheme(darkTheme = true) {
-        LoginContent("http://127.0.0.1:8080", false, null, {}, {}, {})
+        LoginContent("https://127.0.0.1:18443", false, null, {}, {}, null)
     }
 }
 
@@ -329,7 +329,7 @@ private fun PreviewLoginDark() {
 @Composable
 private fun PreviewLoginLight() {
     SidekickTheme(darkTheme = false) {
-        LoginContent("http://127.0.0.1:8080", false, null, {}, {}, {})
+        LoginContent("https://127.0.0.1:18443", false, null, {}, {}, null)
     }
 }
 

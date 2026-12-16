@@ -543,7 +543,7 @@ fun BridgeContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "正在工作站启动会话，稍候将自动进入…",
+                            text = "正在启动会话…",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -58,6 +58,9 @@ data class ChatQuestionPrompt(
     val multiSelect: Boolean = false,
     val answered: Boolean = false,
     val answerSummary: String = "",
+    val questionId: String = "",
+    val selectedAnswers: List<String>? = null,
+    val cancelled: Boolean = false,
 )
 
 sealed interface TurnWorkStep {
@@ -457,9 +460,16 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
     class Slot(val turnIndex: Int, val activityIndex: Int, val activity: TranslatedToolActivity)
 
     val owners = HashMap<String, Slot>()
+    val questionOwners = HashMap<String, Int>()
+    val lateAnswers = HashMap<String, String>()
     val duplicateCallIds = HashSet<String>()
     for ((ti, turn) in turns.withIndex()) {
         if (turn !is ChatTurn.Assistant) continue
+        for (q in turn.questions) {
+            if (q.callId.isBlank() || q.answered) continue
+            val prev = questionOwners.put(q.callId, ti)
+            if (prev != null && prev != ti) duplicateCallIds += q.callId
+        }
         for ((ai, a) in turn.activities.withIndex()) {
             if (a.callId.isBlank() || a.orphanResult) continue
             if (owners.containsKey(a.callId)) {
@@ -476,7 +486,8 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
         ChatTrace.w("turn.stitch", "duplicate callIds across turns: $duplicateCallIds — skipping stitch for them")
         duplicateCallIds.forEach { owners.remove(it) }
     }
-    if (owners.isEmpty()) return turns
+    duplicateCallIds.forEach { questionOwners.remove(it) }
+    if (owners.isEmpty() && questionOwners.isEmpty()) return turns
 
     val replaced = IdentityHashMap<TranslatedToolActivity, TranslatedToolActivity>()
     val dropped: MutableSet<TranslatedToolActivity> =
@@ -486,6 +497,12 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
         if (turn !is ChatTurn.Assistant) continue
         for (a in turn.activities) {
             if (!a.orphanResult || a.callId.isBlank() || a in dropped) continue
+            val questionTurn = questionOwners[a.callId]
+            if (questionTurn != null && questionTurn < ti && a.callId !in owners) {
+                lateAnswers[a.callId] = a.detailOutput
+                dropped += a
+                continue
+            }
             val owner = owners[a.callId] ?: continue
             if (owner.turnIndex >= ti || owner.activity in replaced) continue
             dropped += a
@@ -498,18 +515,24 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
             )
         }
     }
-    if (replaced.isEmpty()) return turns
+    if (replaced.isEmpty() && lateAnswers.isEmpty()) return turns
 
     fun patch(a: TranslatedToolActivity): TranslatedToolActivity = replaced[a] ?: a
 
+    fun answer(q: ChatQuestionPrompt) = lateAnswers[q.callId]?.takeUnless { q.answered }?.let { q.withResult(it) } ?: q
     return turns.mapNotNull { turn ->
         if (turn !is ChatTurn.Assistant) return@mapNotNull turn
         val patched = turn.copy(
+            questions = turn.questions.map(::answer),
             activities = turn.activities.filterNot { it in dropped }.map(::patch),
             timeline = turn.timeline
                 .filterNot { it is TurnWorkStep.Activity && it.activity in dropped }
                 .map { step ->
-                    if (step is TurnWorkStep.Activity) TurnWorkStep.Activity(patch(step.activity)) else step
+                    when (step) {
+                        is TurnWorkStep.Activity -> TurnWorkStep.Activity(patch(step.activity))
+                        is TurnWorkStep.Question -> TurnWorkStep.Question(answer(step.prompt))
+                        else -> step
+                    }
                 },
         )
         // A turn that existed only to carry the detached result is empty now; dropping it keeps the
@@ -976,15 +999,29 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
 }
 
 private fun isInteractiveQuestionTool(normName: String): Boolean =
-    normName in setOf("ask_user_question", "askuserquestion", "ask_question")
+    normName in setOf("ask_user_question", "askuserquestion", "ask_question", "request_user_input")
+
+private fun ChatQuestionPrompt.withResult(output: String): ChatQuestionPrompt {
+    val raw = output.trim()
+    val answers = parseJsonObject(raw)?.get("answers") as? JsonObject
+    if (answers == null || questionId.isBlank()) {
+        return copy(answered = true, answerSummary = raw, cancelled = raw == "已取消")
+    }
+    val values = (answers[questionId] as? JsonObject)?.get("answers") as? JsonArray
+    val labels = values.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    return copy(
+        answered = true,
+        selectedAnswers = labels,
+        answerSummary = labels.joinToString("、"),
+        cancelled = answers.isEmpty(),
+    )
+}
 
 private fun extractInteractiveQuestions(call: UiPart.ToolCall, result: UiPart.ToolResult?): List<ChatQuestionPrompt> {
     val normName = normalizeToolName(call.name)
     if (!isInteractiveQuestionTool(normName)) return emptyList()
     val obj = parseJsonObject(call.inputJson) ?: return emptyList()
     val arr = obj["questions"] as? JsonArray ?: return emptyList()
-    val answerSummary = result?.output?.trim().orEmpty()
-    val answered = result != null
     val out = mutableListOf<ChatQuestionPrompt>()
     for (el in arr) {
         val qObj = el as? JsonObject ?: continue
@@ -1009,9 +1046,8 @@ private fun extractInteractiveQuestions(call: UiPart.ToolCall, result: UiPart.To
             question = qText,
             options = opts,
             multiSelect = multi,
-            answered = answered,
-            answerSummary = answerSummary,
-        )
+            questionId = extractStringArg(qObj, "id").orEmpty(),
+        ).let { prompt -> if (result != null) prompt.withResult(result.output) else prompt }
     }
     return out
 }

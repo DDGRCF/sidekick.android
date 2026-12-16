@@ -4,10 +4,13 @@ import android.content.Context
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 
 @Database(
     entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class, SessionAiMetaEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class SidekickDatabase : RoomDatabase() {
@@ -17,9 +20,15 @@ abstract class SidekickDatabase : RoomDatabase() {
     abstract fun sessionAiMetaDao(): SessionAiMetaDao
 
     companion object {
+        private val upgradeFromGo = object : Migration(4, 5) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE messages ADD COLUMN messageId TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun create(context: Context): SidekickDatabase =
             Room.databaseBuilder(context.applicationContext, SidekickDatabase::class.java, "sidekick.db")
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .addMigrations(upgradeFromGo)
                 .build()
     }
 }

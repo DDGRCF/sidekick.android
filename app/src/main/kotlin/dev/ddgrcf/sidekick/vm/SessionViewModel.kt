@@ -257,6 +257,7 @@ class SessionViewModel @Inject constructor(
     val snackbarAction: StateFlow<SnackbarActionUi?> = _snackbarAction.asStateFlow()
 
     private val mediaFetchJobs = mutableMapOf<String, Job>()
+    private val mediaOpenWhenReady = mutableMapOf<String, (File) -> Unit>()
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -471,24 +472,22 @@ class SessionViewModel @Inject constructor(
             val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
             if (bridgeId.isNotBlank() && targetConv.isNotBlank() && cwd.isNotBlank()) {
                 val resumed = runCatchingNonCancel {
-                    repo.startSession(bridgeId, tool, cwd, targetConv, attachExisting = true)
+                    repo.resumeSession(bridgeId, tool, cwd, targetConv) { _toast.value = "会话已恢复" }
                 }.getOrElse { err ->
                     _toast.value = formatUserFacingError(err, "续接会话失败")
                     return null
                 }
-                if (resumed != null) {
-                    _nvimHandover.value = NvimHandoverState()
-                    sid = resumed.id
-                    _isRpcSession.value = repo.isRpcSession(bridgeId, resumed.id)
-                    dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, resumed.id)
-                    coordinator.setContentDemand(
-                        bridgeId,
-                        resumed.id,
-                        desiredStreams(structured, _livePtyStreamEnabled.value),
-                        resumed.conversation?.id?.ifBlank { targetConv } ?: targetConv,
-                    )
-                    return resumed.id
-                }
+                _nvimHandover.value = NvimHandoverState()
+                sid = resumed.id
+                _isRpcSession.value = repo.isRpcSession(bridgeId, resumed.id)
+                dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, resumed.id)
+                coordinator.setContentDemand(
+                    bridgeId,
+                    resumed.id,
+                    desiredStreams(structured, _livePtyStreamEnabled.value),
+                    resumed.conversation?.id?.ifBlank { targetConv } ?: targetConv,
+                )
+                return resumed.id
             }
             _toast.value = "当前会话尚无完整上下文，无法续接发送"
             return null
@@ -751,7 +750,7 @@ class SessionViewModel @Inject constructor(
                         sess.id,
                         sess.tool,
                         sess.title.ifBlank { "${sess.tool} · terminal" },
-                        sess.conversation?.id ?: convId,
+                        sess.conversation?.id.orEmpty(),
                         !sess.tool.equals("shell", ignoreCase = true),
                         true,
                     )
@@ -944,8 +943,10 @@ class SessionViewModel @Inject constructor(
             _sentAttachmentText.value = null
             _sendingFiles.value = false
             _pendingAttachments.value = emptyList()
-            mediaFetchJobs.values.forEach { it.cancel() }
+            val obsolete = mediaFetchJobs.values.toList()
             mediaFetchJobs.clear()
+            mediaOpenWhenReady.clear()
+            obsolete.forEach { it.cancel() }
             _loadingMediaIds.value = emptySet()
             _fetchedMediaPaths.value = emptyMap()
             _mediaDownloadProgress.value.keys.forEach {
@@ -1051,8 +1052,9 @@ class SessionViewModel @Inject constructor(
         thinkingGuardGen++
         pendingThinkingLevel = null
         pendingThinkingUntilMs = 0L
-        _syncingHistory.value = structuredHistory && convId.isNotBlank()
-        _pendingConvAwaiting.value = structuredHistory && convId.isBlank()
+        val freshSession = !pendingResume && repo.consumeFreshSession(bridgeId, sid)
+        _syncingHistory.value = !freshSession && structuredHistory && convId.isNotBlank()
+        _pendingConvAwaiting.value = !freshSession && structuredHistory && convId.isBlank()
         _activeConvId.value = convId.ifBlank { "_pending_$sid" }
         android.util.Log.i("SidekickAttach", "initial _activeConvId='${_activeConvId.value}'")
         _slashCommands.value = coreBuiltinSlashCommands(tool)
@@ -1294,7 +1296,7 @@ class SessionViewModel @Inject constructor(
                         )
                         return@collect
                     }
-                    if (evSeq > lastEventSeq + 1) {
+                    if (hasSessionEventGap(lastEventSeq, evSeq)) {
                         ChatTrace.w(
                             "event.sequence",
                             "event gap: $lastEventSeq -> $evSeq sid=$activeSid; resyncing transcript",
@@ -1627,7 +1629,7 @@ class SessionViewModel @Inject constructor(
                     "attempt=$attempt sid=$sid conv=$convId cwd=$resumeCwd bridge=${bridgeId.take(8)}",
                 )
                 val res = runCatchingNonCancel {
-                    repo.startSession(bridgeId, tool, resumeCwd, convId, attachExisting = true)
+                    repo.resumeSession(bridgeId, tool, resumeCwd, convId) { _toast.value = "会话已恢复" }
                 }
                 val sess = res.getOrNull()
                 if (sess == null) {
@@ -1684,16 +1686,11 @@ class SessionViewModel @Inject constructor(
                 }
                 if (structuredHistory && resolvedConvId.isNotBlank()) checkHistory(resolvedConvId)
             } else if (structuredHistory && resolvedConvId.isNotBlank()) {
-                val terminal = _viewMode.value == SessionViewMode.TERMINAL
-                val hasCached = !terminal && repo.hasCachedMessages(bridgeId, resolvedConvId)
-                fun subscribe() {
-                    coordinator.setContentDemand(
-                        bridgeId, sid, desiredStreams(structuredHistory, _livePtyStreamEnabled.value), resolvedConvId,
-                    )
-                }
-                val subscribeNow = terminal || hasCached || connectionState.value != ConnectionState.CONNECTED
-                if (subscribeNow) subscribe()
-                checkHistory(resolvedConvId) { if (!subscribeNow) subscribe() }
+                // 在历史 RPC 前登记订阅。Room 会拒绝用迟到的历史页覆盖更新的推送。
+                coordinator.setContentDemand(
+                    bridgeId, sid, desiredStreams(structuredHistory, _livePtyStreamEnabled.value), resolvedConvId,
+                )
+                checkHistory(resolvedConvId, showProgress = !freshSession)
                 launch { refreshCommands() }
                 launch { refreshWorkspaceContext(includeDiff = false) }
             } else {
@@ -1716,13 +1713,13 @@ class SessionViewModel @Inject constructor(
 
             if (!pendingResume) {
                 dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sid)
-                launch { refreshSessionConfig(false) }
+                if (_isRpcSession.value) launch { refreshSessionConfig(false) }
                 // Switching back from the terminal view arrives on a freshly started session
                 // whose context usage/usage metrics are still empty: the bridge refreshes them
                 // asynchronously and pushes `config_updated`, but that event has no replay, so a
                 // push racing the subscribe is simply lost and the Ctx badge stays blank until
                 // the next turn. Poll a bounded couple of times instead of showing nothing.
-                launch { backfillSessionUsage() }
+                if (_isRpcSession.value) launch { backfillSessionUsage() }
             }
             launch {
                 var hadConnectedOnce = false
@@ -1749,7 +1746,9 @@ class SessionViewModel @Inject constructor(
                         if (structuredHistory && hadConnectedOnce) {
                             recoverForeground()
                         }
-                        runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
+                        if ((hadConnectedOnce || repo.knownIsRpcSession(bridgeId, activeSid) == null) &&
+                            repo.knownIsRpcSession(bridgeId, activeSid) != false
+                        ) runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
                             val ui = cfg.toUi()
                             applyServerConfig(ui)
                             if (ui.supportedRuntimeModes.isNotEmpty()) {
@@ -2404,7 +2403,7 @@ class SessionViewModel @Inject constructor(
                 .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
                 ?.model
         }
-        lastDraftEmitMs = System.currentTimeMillis()
+        lastDraftEmitMs = android.os.SystemClock.elapsedRealtime()
         _streamingDraft.value = StreamingMessageState(
             active = true,
             text = text,
@@ -2416,12 +2415,12 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun onStreamingDraftEvent(active: Boolean, text: String, thinking: String, status: String, model: String) {
-        val now = System.currentTimeMillis()
         val cur = _streamingDraft.value
-        val immediate = !active ||
-            !cur.active ||
-            status != cur.status ||
-            now - lastDraftEmitMs >= 50L
+        val waitMs = draftDelayMs(
+            android.os.SystemClock.elapsedRealtime() - lastDraftEmitMs,
+            (cur.text.isEmpty() && text.isNotEmpty()) || (cur.thinking.isEmpty() && thinking.isNotEmpty()),
+        )
+        val immediate = !active || !cur.active || status != cur.status || waitMs == 0L
         if (immediate) {
             pendingDraftJob?.cancel()
             pendingDraftJob = null
@@ -2432,7 +2431,7 @@ class SessionViewModel @Inject constructor(
         pendingDraftArgs = PendingDraftArgs(active, text, thinking, status, model)
         if (pendingDraftJob?.isActive != true) {
             pendingDraftJob = viewModelScope.launch {
-                delay(50L)
+                delay(waitMs)
                 val latest = pendingDraftArgs ?: return@launch
                 pendingDraftArgs = null
                 applyStreamingDraftNow(latest.active, latest.text, latest.thinking, latest.status, latest.model)
@@ -2647,21 +2646,18 @@ class SessionViewModel @Inject constructor(
             }
             return
         }
-        // Same process hand-over as the terminal direction: both stop the running
-        // agent, so a live turn must finish first.
-        if (isTurnInFlight()) {
+        // Pi 由 Bridge 核对真实进程和忙闲。PTY 重绘不代表正在运行。
+        val fromPiTerminal = tool == "pi" && !_nvimHandover.value.active
+        if (!fromPiTerminal && isTurnInFlight()) {
             _toast.value = "会话正在运行，等本轮结束后再切换流式"
             return
         }
         val currentBridgeId = bridgeId
-        val currentConvId = convId
+        val sourceSid = sid
+        val currentConvId = if (fromPiTerminal) "" else convId
         val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
-        if (currentBridgeId.isBlank() || currentConvId.isBlank() || cwd.isBlank()) {
-            if (_viewMode.value == SessionViewMode.TERMINAL) {
-                setViewMode(SessionViewMode.CHAT)
-            } else {
-                _toast.value = "当前会话尚无完整上下文或工作目录，无法切换流式"
-            }
+        if (currentBridgeId.isBlank() || sourceSid.isBlank() || (!fromPiTerminal && currentConvId.isBlank()) || cwd.isBlank()) {
+            _toast.value = "正在获取会话信息，请稍后重试"
             return
         }
         viewModelScope.launch {
@@ -2673,6 +2669,7 @@ class SessionViewModel @Inject constructor(
                     cwd = cwd,
                     resumeConvId = currentConvId,
                     attachExisting = false,
+                    sourceTerminalId = if (fromPiTerminal) sourceSid else "",
                     preferMux = false,
                 )
             }
@@ -3100,7 +3097,7 @@ class SessionViewModel @Inject constructor(
 
     // A warm entry only requests rows after the cached cursor. The repository also repairs
     // gaps and unsettled tool rows. Never hold the live subscription behind a retry delay.
-    private fun checkHistory(cid: String, afterFirstAttempt: () -> Unit = {}) {
+    private fun checkHistory(cid: String, showProgress: Boolean = true) {
         historyCheck?.cancel()
         val bid = bridgeId
         val backend = tool
@@ -3108,10 +3105,10 @@ class SessionViewModel @Inject constructor(
         historyCheck = viewModelScope.launch {
             val pending = cid.isBlank() || cid.startsWith("_pending_")
             fun current() = bridgeId == bid && routeSid == route && _activeConvId.value == cid
-            if (!pending) _syncingHistory.value = true
+            if (!pending && showProgress) _syncingHistory.value = true
             try {
                 val reset = syncHistoryOnEntry(
-                    connectionState, ::current, afterFirstAttempt,
+                    connectionState, ::current,
                     onFailure = { ChatTrace.w("vm.history", "sync failed conv=$cid", it) },
                 ) {
                     if (pending) {
@@ -3180,6 +3177,7 @@ class SessionViewModel @Inject constructor(
     }
 
     fun cancelMediaFetch(mediaId: String) {
+        mediaOpenWhenReady.remove(mediaId)
         mediaFetchJobs.remove(mediaId)?.cancel()
         _loadingMediaIds.value = _loadingMediaIds.value - mediaId
         _mediaDownloadProgress.value = _mediaDownloadProgress.value - mediaId
@@ -3208,15 +3206,17 @@ class SessionViewModel @Inject constructor(
             onReady?.invoke(File(existing))
             return
         }
-        if (_loadingMediaIds.value.contains(media.mediaId)) return
+        if (onReady != null) mediaOpenWhenReady[media.mediaId] = onReady
+        if (mediaFetchJobs[media.mediaId] != null) return
         _loadingMediaIds.update { it + media.mediaId }
-        if (media.sizeBytes > 0L) {
-            _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes)) }
-        }
+        _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes.coerceAtLeast(0L))) }
         _mediaDownloadError.update { it - media.mediaId }
         lastMediaById[media.mediaId] = media
         _mediaDownloadNames.update { it + (media.mediaId to media.name) }
-        val job = viewModelScope.launch {
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val owner = kotlin.coroutines.coroutineContext[Job] ?: return@launch
+            var lastProgressMs = 0L
+            var lastBytes = -1L
             try {
                 val file = repo.fetchMedia(
                     bridgeId = bridgeId,
@@ -3225,30 +3225,39 @@ class SessionViewModel @Inject constructor(
                     filename = media.name,
                     expectedSizeBytes = media.sizeBytes,
                 ) { done, total ->
-                    val nowMs = System.currentTimeMillis()
-                    val samples = mediaSpeedSamples.getOrPut(media.mediaId) { ArrayDeque() }
-                    samples.addLast(nowMs to done)
-                    while (samples.isNotEmpty() && samples.first().first < nowMs - 2_000L) {
-                        samples.removeFirst()
-                    }
-                    val speedNow = dev.ddgrcf.sidekick.ui.transferRatePerSec(samples.toList(), nowMs)
-                    _mediaDownloadProgress.update { it + (media.mediaId to (done to total)) }
-                    _mediaDownloadSpeed.update { it + (media.mediaId to speedNow) }
-                    val pct = if (total > 0L) ((done * 100) / total).toInt() else -1
-                    val lastNotifiedBytes = mediaNotifyBytes[media.mediaId] ?: 0L
-                    if (onReady != null && (mediaNotifyPercents[media.mediaId] != pct || done - lastNotifiedBytes >= 1_048_576L)) {
-                        mediaNotifyPercents[media.mediaId] = pct
-                        mediaNotifyBytes[media.mediaId] = done
-                        dev.ddgrcf.sidekick.ui.notifyTransferProgress(
-                            appContext, "media:${media.mediaId}", media.name, done, total, speedNow, bridgeId, sid,
-                        )
+                    // 分片在多个 IO 协程并行返回，UI 与重试状态统一在主线程按任务身份更新。
+                    launch(Dispatchers.Main.immediate) progress@{
+                        if (mediaFetchJobs[media.mediaId] !== owner || done <= lastBytes) return@progress
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (lastBytes >= 0 && done < total && nowMs - lastProgressMs < 120L) return@progress
+                        lastProgressMs = nowMs
+                        lastBytes = done
+                        val samples = mediaSpeedSamples.getOrPut(media.mediaId) { ArrayDeque() }
+                        samples.addLast(nowMs to done)
+                        while (samples.isNotEmpty() && samples.first().first < nowMs - 2_000L) {
+                            samples.removeFirst()
+                        }
+                        val speedNow = dev.ddgrcf.sidekick.ui.transferRatePerSec(samples.toList(), nowMs)
+                        _mediaDownloadProgress.update { it + (media.mediaId to (done to total)) }
+                        _mediaDownloadSpeed.update { it + (media.mediaId to speedNow) }
+                        val pct = if (total > 0L) ((done * 100) / total).toInt() else -1
+                        val lastNotifiedBytes = mediaNotifyBytes[media.mediaId] ?: 0L
+                        if (mediaOpenWhenReady.containsKey(media.mediaId) && (mediaNotifyPercents[media.mediaId] != pct || done - lastNotifiedBytes >= 1_048_576L)) {
+                            mediaNotifyPercents[media.mediaId] = pct
+                            mediaNotifyBytes[media.mediaId] = done
+                            dev.ddgrcf.sidekick.ui.notifyTransferProgress(
+                                appContext, "media:${media.mediaId}", media.name, done, total, speedNow, bridgeId, sid,
+                            )
+                        }
                     }
                 }
+                if (mediaFetchJobs[media.mediaId] !== owner) return@launch
                 _fetchedMediaPaths.update { it + (media.mediaId to file.absolutePath) }
-                onReady?.invoke(file)
+                mediaOpenWhenReady.remove(media.mediaId)?.invoke(file)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                if (mediaFetchJobs[media.mediaId] !== owner) return@launch
                 // One surface per failure: the card/transfer-bar row carries the humanized
                 // reason with retry and dismiss. A snackbar here duplicated the same event
                 // with the raw bridge text (e.g. "path is outside workspace").
@@ -3258,23 +3267,27 @@ class SessionViewModel @Inject constructor(
                     ))
                 }
             } finally {
-                mediaFetchJobs.remove(media.mediaId)
-                _loadingMediaIds.update { it - media.mediaId }
-                _mediaDownloadProgress.update { it - media.mediaId }
-                if (!_mediaDownloadError.value.containsKey(media.mediaId)) {
-                    // Success/cancel forget the media; failure keeps name/speed/samples so the
-                    // transfer bar can show the failed row with retry until dismissed.
-                    _mediaDownloadNames.update { it - media.mediaId }
-                    _mediaDownloadSpeed.update { it - media.mediaId }
-                    mediaSpeedSamples.remove(media.mediaId)
-                    lastMediaById.remove(media.mediaId)
+                if (mediaFetchJobs[media.mediaId] === owner) {
+                    mediaOpenWhenReady.remove(media.mediaId)
+                    mediaFetchJobs.remove(media.mediaId)
+                    _loadingMediaIds.update { it - media.mediaId }
+                    _mediaDownloadProgress.update { it - media.mediaId }
+                    if (!_mediaDownloadError.value.containsKey(media.mediaId)) {
+                        // Success/cancel forget the media; failure keeps name/speed/samples so the
+                        // transfer bar can show the failed row with retry until dismissed.
+                        _mediaDownloadNames.update { it - media.mediaId }
+                        _mediaDownloadSpeed.update { it - media.mediaId }
+                        mediaSpeedSamples.remove(media.mediaId)
+                        lastMediaById.remove(media.mediaId)
+                    }
+                    mediaNotifyPercents.remove(media.mediaId)
+                    mediaNotifyBytes.remove(media.mediaId)
+                    dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:${media.mediaId}")
                 }
-                mediaNotifyPercents.remove(media.mediaId)
-                mediaNotifyBytes.remove(media.mediaId)
-                dev.ddgrcf.sidekick.ui.cancelTransferNotification(appContext, "media:${media.mediaId}")
             }
         }
         mediaFetchJobs[media.mediaId] = job
+        job.start()
     }
 
     fun sendKey(key: Key) {

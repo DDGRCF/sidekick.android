@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+private const val LAB_ENDPOINT = "https://163.47.43.135:18443"
+
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val api: RelayApi,
@@ -31,7 +33,7 @@ class AuthViewModel @Inject constructor(
         .map { it.themeMode }
         .stateIn(viewModelScope, SharingStarted.Eagerly, "system")
 
-    private val _relayUrl = MutableStateFlow("https://relay.example.com")
+    private val _relayUrl = MutableStateFlow(if (dev.ddgrcf.sidekick.BuildConfig.OFFICIAL) "https://117.72.202.164" else LAB_ENDPOINT)
     val relayUrl: StateFlow<String> = _relayUrl.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
@@ -45,13 +47,13 @@ class AuthViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val saved = secretStore.current().relayUrl
-            if (saved.isNotBlank()) _relayUrl.value = saved
             tokenManager.logoutEvents.collect {
                 _navEvent.value = AuthNavEvent.Idle
             }
         }
     }
+
+    suspend fun pairedWorkstations() = secretStore.current().peerPins.keys
 
     fun setRelayUrl(url: String) {
         _relayUrl.value = url
@@ -60,7 +62,7 @@ class AuthViewModel @Inject constructor(
     fun buildGitHubStartUrl(): String {
         val base = RelayApi.normalizeHttp(_relayUrl.value)
         viewModelScope.launch { secretStore.updateRelayUrl(base) }
-        return "$base/auth/github/start?redirect_uri=sidekick://auth/callback"
+        return "$base/auth/github/start?redirect_uri=${dev.ddgrcf.sidekick.BuildConfig.AUTH_SCHEME}://auth/callback"
     }
 
     fun handleOAuthCallback(code: String) {
@@ -86,18 +88,32 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    fun loginDev() {
+    fun loginLab(code: String) {
+        if (_loading.value) return
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             runCatching {
-                val base = RelayApi.normalizeHttp(_relayUrl.value)
+                val base = LAB_ENDPOINT
+                require(code.matches(Regex("[0-9a-fA-F]{16}"))) { "请输入 16 位连接码" }
                 switchRelayIfNeeded(base)
                 secretStore.updateRelayUrl(base)
-                val tok = api.devLogin(base)
-                completeAuthenticatedSession(base, tok)
+                val kp = secretStore.ensureNoiseKeyPair()
+                val reply = api.loginLab(base, code.lowercase(), java.util.Base64.getEncoder().encodeToString(kp.publicKey))
+                val pin = java.util.Base64.getDecoder().decode(reply.bridge_pubkey)
+                require(pin.size == 32 && reply.tokens.device_id.isNotBlank())
+                secretStore.pinPeer(reply.bridge_id, pin)
+                secretStore.cacheBridgeNames(mapOf(reply.bridge_id to "工作站"))
+                secretStore.updateLastBridgeId(reply.bridge_id)
+                completeAuthenticatedSession(base, reply.tokens)
             }.onFailure { e ->
-                _error.value = e.message ?: "本地开发登录失败"
+                _error.value = when (e) {
+                    is javax.net.ssl.SSLPeerUnverifiedException, is javax.net.ssl.SSLHandshakeException ->
+                        "服务器证书校验失败，请检查系统时间和应用版本"
+                    is java.net.SocketTimeoutException -> "连接服务器超时，请切换网络后重试"
+                    is java.io.IOException -> "服务器连接中断，请检查网络或代理后重试"
+                    else -> e.message ?: "连接工作站失败"
+                }
             }
             _loading.value = false
         }

@@ -271,6 +271,7 @@ class RelaySocketManager(
         val wsUrl = RelayApi.normalizeWs(relayUrl) + "/ws/device"
         val req = Request.Builder()
             .url(wsUrl)
+            .header("X-OMS-Protocol", "3")
             .header("Authorization", "Bearer $accessToken")
             .build()
 
@@ -492,6 +493,7 @@ class RelaySocketManager(
             }
             val newSess = NoiseSession.xxPsk3(initiator = true, staticKey = kp, psk = psk)
             val newReady = CompletableDeferred<Unit>()
+            rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException("连接已更新"))
             noiseSessions[bridgeId] = newSess
             pendingHandshakes[bridgeId] = newReady
             newSess to newReady
@@ -550,7 +552,8 @@ class RelaySocketManager(
                 val kp = secretStore.ensureNoiseKeyPair()
                 val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
                 val createdReady = CompletableDeferred<Unit>()
-                noiseSessions[bridgeId] = sess
+                rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException("连接已更新"))
+            noiseSessions[bridgeId] = sess
                 pendingHandshakes[bridgeId] = createdReady
                 try {
                     val (m1, _) = sess.writeHandshake()
@@ -589,20 +592,33 @@ class RelaySocketManager(
         }
     }
 
-    suspend fun request(bridgeId: String, timeoutMs: Long = 60_000L, build: (Long) -> Frame): Frame {
+    private suspend fun readyRpc(bridgeId: String): RpcClient {
         ensureSession(bridgeId)
-        val rpc = rpcs.getOrPut(bridgeId) {
-            RpcClient(60_000L) { frame -> sendFrame(bridgeId, frame) }
+        val session = noiseSessions[bridgeId] ?: error("Bridge 已断开")
+        val rpc = rpcs.computeIfAbsent(bridgeId) {
+            RpcClient(60_000L) { frame ->
+                sendOrder.withInOrder(bridgeId) {
+                    check(noiseSessions[bridgeId] === session) { "Bridge 连接已替换" }
+                    writeFrame(bridgeId, frame)
+                }
+            }
         }
-        return rpc.request(timeoutMs, build)
+        rpc.hello()
+        return rpc
     }
 
+    suspend fun hello(bridgeId: String): Frame = readyRpc(bridgeId).hello()
+
+    suspend fun request(bridgeId: String, timeoutMs: Long = 60_000L, build: (Long) -> Frame): Frame =
+        readyRpc(bridgeId).request(timeoutMs, build)
+
     suspend fun sendFrame(bridgeId: String, frame: Frame) {
-        ensureSession(bridgeId)
-        // Take the per-peer send order on the caller's dispatcher, before hopping to IO.
-        // Entering the hop first lets equal-cost callers swap places (measured: ~75% of
-        // 24-frame bursts reordered), which corrupts PTY byte order on the wire.
-        sendOrder.withInOrder(bridgeId) { writeFrame(bridgeId, frame) }
+        require(frame.presence != null && frame.id == 0L)
+        val rpc = readyRpc(bridgeId)
+        sendOrder.withInOrder(bridgeId) {
+            check(rpcs[bridgeId] === rpc)
+            writeFrame(bridgeId, frame)
+        }
     }
 
     private fun writeFrame(bridgeId: String, frame: Frame) {

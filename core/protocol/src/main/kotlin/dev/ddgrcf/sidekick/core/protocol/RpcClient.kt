@@ -5,6 +5,9 @@ import dev.ddgrcf.sidekick.proto.v1.ProtocolVersion
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import dev.ddgrcf.sidekick.proto.v1.Hello
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -18,16 +21,35 @@ class RpcClient(
     private val timeoutMs: Long = 60_000L,
     private val send: suspend (Frame) -> Unit,
 ) {
+    private val sendLock = Mutex()
+    private val helloLock = Mutex()
+    private var helloReply: Frame? = null
+
+    suspend fun hello(): Frame = helloLock.withLock {
+        helloReply ?: request(10_000L) { id ->
+            Frame(id = id, hello = Hello(
+                agent = "oms-rust/3",
+                capabilities = listOf("terminal", "history", "chat_identity_v2", "native_pty_v1"),
+            ))
+        }.also {
+            check(it.hello?.capabilities?.contains("chat_identity_v2") == true) { "Bridge 握手失败" }
+            helloReply = it
+        }
+    }
+
     private val nextId = AtomicLong(0L)
     private val inflight = ConcurrentHashMap<Long, CompletableDeferred<Frame>>()
 
     suspend fun request(timeoutMs: Long = this.timeoutMs, build: (Long) -> Frame): Frame {
-        val id = nextId.incrementAndGet()
+        var id = 0L
         val deferred = CompletableDeferred<Frame>()
-        inflight[id] = deferred
-        val frame = build(id).copy(version = ProtocolVersion.PROTOCOL_VERSION_2, id = id)
         try {
-            send(frame)
+            sendLock.withLock {
+                id = nextId.incrementAndGet()
+                val frame = build(id).copy(version = ProtocolVersion.PROTOCOL_VERSION_3, id = id)
+                inflight[id] = deferred
+                send(frame)
+            }
             val resp = withTimeout(timeoutMs) { deferred.await() }
             resp.error?.let { err ->
                 throw RpcRemoteException(err.code.name, err.message)

@@ -87,6 +87,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -1123,17 +1124,29 @@ internal fun VideoPlayerDialog(
     resolvedPath: String?,
     isLoading: Boolean,
     isDemo: Boolean,
+    progress: Pair<Long, Long>?,
+    downloadError: String?,
+    onRetryDownload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val localPath = resolvedPath ?: media.localUri?.takeIf { it.startsWith("/") }
-    val contentUri = media.localUri?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
-    val hasPlayableSource = !localPath.isNullOrBlank() || contentUri != null
-    var isPrepared by remember(localPath, contentUri) { mutableStateOf(false) }
-    var playbackError by remember(localPath, contentUri) { mutableStateOf(false) }
-    var activePlayer by remember(media.mediaId) { mutableStateOf<MediaPlayer?>(null) }
+    val localPath = resolvedPath?.takeIf { it.isNotBlank() } ?: media.localUri?.takeIf { it.startsWith("/") }
+    val source = remember(localPath, media.localUri) {
+        localPath?.let { Uri.fromFile(File(it)) }
+            ?: media.localUri?.takeIf { it.startsWith("content://") || it.startsWith("file://") }?.let(Uri::parse)
+    }
+    var attempt by remember(media.mediaId) { mutableStateOf(0) }
+    var playbackError by remember(media.mediaId, source, attempt) { mutableStateOf<String?>(null) }
+    var activePlayer by remember(media.mediaId, source, attempt) { mutableStateOf<MediaPlayer?>(null) }
     val bookmarks = remember { context.getSharedPreferences("video_positions", Context.MODE_PRIVATE) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    val status = videoPreviewStatus(source != null, activePlayer != null, playbackError, isLoading, progress, downloadError, isDemo)
+
+    LaunchedEffect(media.mediaId, source, attempt, activePlayer, playbackError) {
+        if (source != null && activePlayer == null && playbackError == null) {
+            delay(VIDEO_PREPARE_TIMEOUT_MS)
+            if (activePlayer == null) playbackError = "视频打开超时"
+        }
+    }
 
     val posterBmp by produceState<ImageBitmap?>(
         initialValue = null,
@@ -1143,16 +1156,6 @@ internal fun VideoPlayerDialog(
     ) {
         value = withContext(Dispatchers.IO) {
             decodeVideoPosterBitmap(context, localPath, media.localUri, media.thumbnailB64)
-        }
-    }
-
-    DisposableEffect(videoViewRef) {
-        onDispose {
-            val view = videoViewRef
-            if (view != null && isPrepared && media.mediaId.isNotBlank()) {
-                runCatching { bookmarks.edit().putInt(media.mediaId, view.currentPosition).apply() }
-            }
-            runCatching { view?.stopPlayback() }
         }
     }
 
@@ -1172,45 +1175,48 @@ internal fun VideoPlayerDialog(
                         .padding(horizontal = 12.dp, vertical = 72.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (hasPlayableSource && !playbackError) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    val controller = MediaController(ctx)
-                                    controller.setAnchorView(this)
-                                    setMediaController(controller)
-                                    setOnPreparedListener { mp ->
-                                        isPrepared = true
-                                        activePlayer = mp
-                                        val position = bookmarks.getInt(media.mediaId, 0)
-                                        if (position in 1 until mp.duration - 2000) seekTo(position)
-                                        mp.isLooping = false
-                                        runCatching { start() }
+                    if (source != null && playbackError == null) {
+                        key(media.mediaId, source, attempt) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        setMediaController(MediaController(ctx))
+                                        setOnPreparedListener { mp ->
+                                            runCatching {
+                                                val position = bookmarks.getInt(media.mediaId, 0)
+                                                if (position in 1 until mp.duration - 2000) seekTo(position)
+                                                start()
+                                                activePlayer = mp
+                                            }.onFailure { playbackError = "无法开始播放" }
+                                        }
+                                        setOnErrorListener { _, _, _ ->
+                                            activePlayer = null
+                                            playbackError = "无法播放视频，请检查文件或编码格式"
+                                            true
+                                        }
+                                        runCatching { setVideoURI(source) }
+                                            .onFailure { playbackError = "无法打开视频文件" }
                                     }
-                                    setOnErrorListener { _, _, _ ->
-                                        playbackError = true
-                                        true
-                                    }
-                                    runCatching {
-                                        when {
-                                            !localPath.isNullOrBlank() -> setVideoPath(localPath)
-                                            contentUri != null -> setVideoURI(contentUri)
+                                },
+                                // 由 AndroidView 释放自己创建的实例，避免重组时停止新播放器。
+                                onRelease = { view ->
+                                    view.setOnPreparedListener(null)
+                                    view.setOnErrorListener(null)
+                                    if (activePlayer != null && media.mediaId.isNotBlank()) {
+                                        runCatching {
+                                            bookmarks.edit().putInt(media.mediaId, view.currentPosition).apply()
                                         }
                                     }
-                                    videoViewRef = this
-                                }
-                            },
-                            update = { view ->
-                                videoViewRef = view
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(12.dp)),
-                        )
+                                    view.setMediaController(null)
+                                    runCatching { view.stopPlayback() }
+                                },
+                                update = {},
+                                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+                            )
+                        }
                     }
 
-                    if (!hasPlayableSource || !isPrepared || playbackError) {
+                    if (status != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1237,31 +1243,23 @@ internal fun VideoPlayerDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             ) {
-                                if (isLoading) {
+                                if (status.busy) {
                                     CircularProgressIndicator(
                                         strokeWidth = 2.5.dp,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(32.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Videocam,
-                                        contentDescription = media.name,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(44.dp),
+                                        color = Color.White,
+                                        modifier = Modifier.size(28.dp),
                                     )
                                 }
                                 Text(
-                                    text = when {
-                                        playbackError -> "暂无法解码该视频格式"
-                                        isLoading -> "正在加密拉取视频…"
-                                        hasPlayableSource -> "正在缓冲视频…"
-                                        isDemo -> "演示视频预览（真机连接或本地选取视频可直接播放）"
-                                        else -> "等待从主机加密拉取视频…"
-                                    },
+                                    text = status.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White,
                                 )
+                                if (status.retry) {
+                                    Button(onClick = {
+                                        if (source == null) onRetryDownload() else attempt++
+                                    }) { Text("重试") }
+                                }
                             }
                         }
                     }
@@ -1287,7 +1285,6 @@ internal fun VideoPlayerDialog(
                             media.mimeType.ifBlank { null },
                             if (media.durationMs > 0) formatDuration(media.durationMs) else null,
                             if (media.sizeBytes > 0) formatByteSize(media.sizeBytes) else null,
-                            if (hasPlayableSource && !playbackError) "已解密播放" else null,
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.8f),

@@ -19,7 +19,7 @@ class ChatTurnTranslatorTest {
     @Test
     fun openCodeEditKeepsItsActionAndTargetAfterFilenameUpdate() {
         for (title in listOf("edit", "Main.kt", "/src/Main.kt")) {
-            val raw = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", 1L, null))
+            val raw = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", createdMs = 1L, model = null))
             val turns = groupMessagesIntoChatTurns(raw) {
                 listOf(UiPart.ToolCall("id", title, """{"filePath":"/src/Main.kt","oldString":"old","newString":"new"}""", "TOOL_CALL_STATUS_COMPLETED"))
             }
@@ -49,14 +49,14 @@ class ChatTurnTranslatorTest {
         )
 
         val raw = listOf(
-            MessageEntity("b1", "conv1", 1, "ROLE_SYSTEM", "sys", 1L, null),
-            MessageEntity("b1", "conv1", 2, "ROLE_USER", "env", 2L, null),
-            MessageEntity("b1", "conv1", 3, "ROLE_USER", "u1", 3L, null),
-            MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a1", 4L, "gpt-5.1-codex"),
-            MessageEntity("b1", "conv1", 5, "ROLE_TOOL", "t1", 5L, null),
-            MessageEntity("b1", "conv1", 6, "ROLE_ASSISTANT", "a2", 6L, "gpt-5.1-codex"),
-            MessageEntity("b1", "conv1", 7, "ROLE_TOOL", "t2", 7L, null),
-            MessageEntity("b1", "conv1", 8, "ROLE_ASSISTANT", "a3", 8L, "gpt-5.1-codex"),
+            MessageEntity("b1", "conv1", 1, "ROLE_SYSTEM", "sys", createdMs = 1L, model = null),
+            MessageEntity("b1", "conv1", 2, "ROLE_USER", "env", createdMs = 2L, model = null),
+            MessageEntity("b1", "conv1", 3, "ROLE_USER", "u1", createdMs = 3L, model = null),
+            MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a1", createdMs = 4L, model = "gpt-5.1-codex"),
+            MessageEntity("b1", "conv1", 5, "ROLE_TOOL", "t1", createdMs = 5L, model = null),
+            MessageEntity("b1", "conv1", 6, "ROLE_ASSISTANT", "a2", createdMs = 6L, model = "gpt-5.1-codex"),
+            MessageEntity("b1", "conv1", 7, "ROLE_TOOL", "t2", createdMs = 7L, model = null),
+            MessageEntity("b1", "conv1", 8, "ROLE_ASSISTANT", "a3", createdMs = 8L, model = "gpt-5.1-codex"),
         )
 
         val turns = groupMessagesIntoChatTurns(raw) { key -> partsByKey[key].orEmpty() }
@@ -96,7 +96,7 @@ class ChatTurnTranslatorTest {
             ),
         )
         val turns = groupMessagesIntoChatTurns(
-            listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 1L, "deepseek/deepseek-v4.1-flash")),
+            listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", createdMs = 1L, model = "deepseek/deepseek-v4.1-flash")),
         ) { partsByKey[it].orEmpty() }
 
         val asst = turns.single() as ChatTurn.Assistant
@@ -126,8 +126,8 @@ class ChatTurnTranslatorTest {
             )
             val turns = groupMessagesIntoChatTurns(
                 listOf(
-                    MessageEntity("b1", "conv-$agent", 1, "ROLE_USER", "u", 1L, null),
-                    MessageEntity("b1", "conv-$agent", 2, "ROLE_ASSISTANT", "a", 2L, agent),
+                    MessageEntity("b1", "conv-$agent", 1, "ROLE_USER", "u", createdMs = 1L, model = null),
+                    MessageEntity("b1", "conv-$agent", 2, "ROLE_ASSISTANT", "a", createdMs = 2L, model = agent),
                 ),
             ) { parts[it].orEmpty() }
             assertEquals("agent=$agent turn count", 2, turns.size)
@@ -155,12 +155,12 @@ class ChatTurnTranslatorTest {
             "a3" to listOf(UiPart.Text("已合并连续多步执行为单一回复卡片。")),
         )
         val raw = listOf(
-            MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", 2L, "claude-sonnet-4"),
-            MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", 3L, null),
-            MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", 4L, "claude-sonnet-4"),
-            MessageEntity("b1", "conv1", 5, "ROLE_TOOL", "t2", 5L, null),
-            MessageEntity("b1", "conv1", 6, "ROLE_ASSISTANT", "a3", 6L, "claude-sonnet-4"),
+            MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "claude-sonnet-4"),
+            MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", createdMs = 3L, model = null),
+            MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", createdMs = 4L, model = "claude-sonnet-4"),
+            MessageEntity("b1", "conv1", 5, "ROLE_TOOL", "t2", createdMs = 5L, model = null),
+            MessageEntity("b1", "conv1", 6, "ROLE_ASSISTANT", "a3", createdMs = 6L, model = "claude-sonnet-4"),
         )
 
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
@@ -207,9 +207,9 @@ class ChatTurnTranslatorTest {
             "t1" to listOf(UiPart.ToolResult("c1", "=== RUN TestStreaming\n", isError = true, truncated = false)),
         )
         val raw = listOf(
-            MessageEntity("b1", "conv-run", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "conv-run", 2, "ROLE_ASSISTANT", "a1", 2L, "codex"),
-            MessageEntity("b1", "conv-run", 3, "ROLE_TOOL", "t1", 3L, null),
+            MessageEntity("b1", "conv-run", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "conv-run", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "codex"),
+            MessageEntity("b1", "conv-run", 3, "ROLE_TOOL", "t1", createdMs = 3L, model = null),
         )
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
         val asst = turns[1] as ChatTurn.Assistant
@@ -235,11 +235,11 @@ class ChatTurnTranslatorTest {
             "a2" to listOf(UiPart.Text("测试通过。")),
         )
         val raw = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
-            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
-            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", 30L, null),
-            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a2", 40L, "gemini-4"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 10L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 20L, model = "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", createdMs = 25L, model = null),
+            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", createdMs = 30L, model = null),
+            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a2", createdMs = 40L, model = "gemini-4"),
         )
 
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
@@ -271,10 +271,10 @@ class ChatTurnTranslatorTest {
             "t1" to listOf(UiPart.ToolResult("c1", "OK", isError = false, truncated = false)),
         )
         val raw = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
-            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
-            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", 30L, null),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 10L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 20L, model = "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", createdMs = 25L, model = null),
+            MessageEntity("b1", "c1", 4, "ROLE_TOOL", "t1", createdMs = 30L, model = null),
         )
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
         assertEquals(listOf("user-1", "asst-2", "user-3"), turns.map { it.key })
@@ -292,10 +292,10 @@ class ChatTurnTranslatorTest {
             "a2" to listOf(UiPart.Thinking("继续等待")),
         )
         val raw = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
-            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 25L, null),
-            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 30L, "gemini-4"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 10L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 20L, model = "gemini-4"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", createdMs = 25L, model = null),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", createdMs = 30L, model = "gemini-4"),
         )
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
         val call = (turns[1] as ChatTurn.Assistant).activities.single()
@@ -313,8 +313,8 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 1000L, null),
-                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", 46000L, null),
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 1000L, model = null),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", createdMs = 46000L, model = null),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -332,8 +332,8 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 2000L, null),
-                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "u1", 9000L, null),
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 2000L, model = null),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "u1", createdMs = 9000L, model = null),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -382,11 +382,11 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 1L, "claude-sonnet-4"),
-                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", 2L, null),
-                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", 3L, "claude-sonnet-4"),
-                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", 4L, null),
-                MessageEntity("b1", "conv1", 5, "ROLE_ASSISTANT", "a3", 5L, "claude-sonnet-4"),
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 1L, model = "claude-sonnet-4"),
+                MessageEntity("b1", "conv1", 2, "ROLE_TOOL", "t1", createdMs = 2L, model = null),
+                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", createdMs = 3L, model = "claude-sonnet-4"),
+                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", createdMs = 4L, model = null),
+                MessageEntity("b1", "conv1", 5, "ROLE_ASSISTANT", "a3", createdMs = 5L, model = "claude-sonnet-4"),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -432,7 +432,7 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "gemini-3-pro"),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -468,7 +468,7 @@ class PulseAndCurrentActionTest {
             ),
         )
         val turns = groupMessagesIntoChatTurns(
-            listOf(MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "model")),
+            listOf(MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "model")),
         ) { partsByKey[it].orEmpty() }
 
         val acts = (turns.single() as ChatTurn.Assistant).activities
@@ -507,10 +507,10 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
-                MessageEntity("b1", "conv1", 2, "ROLE_USER", "u2", 20L, null),
-                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", 30L, "gemini-3-pro"),
-                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", 35L, null),
+                MessageEntity("b1", "conv1", 1, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "gemini-3-pro"),
+                MessageEntity("b1", "conv1", 2, "ROLE_USER", "u2", createdMs = 20L, model = null),
+                MessageEntity("b1", "conv1", 3, "ROLE_ASSISTANT", "a2", createdMs = 30L, model = "gemini-3-pro"),
+                MessageEntity("b1", "conv1", 4, "ROLE_TOOL", "t2", createdMs = 35L, model = null),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -543,10 +543,10 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", 10L, null),
-                MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", 20L, "claude"),
-                MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", 25L, null),
-                MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", 30L, "claude"),
+                MessageEntity("b1", "conv1", 1, "ROLE_USER", "u1", createdMs = 10L, model = null),
+                MessageEntity("b1", "conv1", 2, "ROLE_ASSISTANT", "a1", createdMs = 20L, model = "claude"),
+                MessageEntity("b1", "conv1", 3, "ROLE_TOOL", "t1", createdMs = 25L, model = null),
+                MessageEntity("b1", "conv1", 4, "ROLE_ASSISTANT", "a2", createdMs = 30L, model = "claude"),
             ),
         ) { partsByKey[it].orEmpty() }
 
@@ -596,8 +596,8 @@ class PulseAndCurrentActionTest {
         )
         val turns = groupMessagesIntoChatTurns(
             listOf(
-                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 10L, null),
-                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 20L, "gemini-4"),
+                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 10L, model = null),
+                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 20L, model = "gemini-4"),
             ),
         ) { partsByKey[it].orEmpty() }
         val asst = turns[1] as ChatTurn.Assistant
@@ -626,10 +626,10 @@ class PulseAndCurrentActionTest {
             "a2" to listOf(UiPart.Text("压缩后继续回复")),
         )
         val raw = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "sys_plain", 5L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 10L, "codex"),
-            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "sys_compact", 20L, "codex"),
-            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 30L, "codex"),
+            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "sys_plain", createdMs = 5L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "codex"),
+            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "sys_compact", createdMs = 20L, model = "codex"),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", createdMs = 30L, model = "codex"),
         )
         val turns = groupMessagesIntoChatTurns(raw) { partsByKey[it].orEmpty() }
         assertEquals(3, turns.size)
@@ -662,10 +662,10 @@ class PulseAndCurrentActionTest {
             ),
         )
         val rawWithLaterDialogue = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "c_start_dup", 10L, "antigravity"),
-            MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "c_done", 20L, "antigravity"),
-            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "c_start_stale", 30L, "antigravity"),
-            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", 40L, null),
+            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "c_start_dup", createdMs = 10L, model = "antigravity"),
+            MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "c_done", createdMs = 20L, model = "antigravity"),
+            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "c_start_stale", createdMs = 30L, model = "antigravity"),
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
         )
         val turns = groupMessagesIntoChatTurns(rawWithLaterDialogue) { partsByKey[it].orEmpty() }
         // c_start_dup is dropped because c_done follows; c_start_stale is settled because u1 follows.
@@ -681,8 +681,8 @@ class PulseAndCurrentActionTest {
 
         // A compact_started at the very tail still renders as pending while compaction is live.
         val rawWithActiveTail = listOf(
-            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", 40L, null),
-            MessageEntity("b1", "c1", 5, "ROLE_SYSTEM", "c_start_tail", 50L, "antigravity"),
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
+            MessageEntity("b1", "c1", 5, "ROLE_SYSTEM", "c_start_tail", createdMs = 50L, model = "antigravity"),
         )
         val activeTurns = groupMessagesIntoChatTurns(rawWithActiveTail) { partsByKey[it].orEmpty() }
         assertEquals(2, activeTurns.size)
@@ -696,8 +696,8 @@ class PulseAndCurrentActionTest {
             "u_again" to listOf(UiPart.Text("帮我修一下这个 bug")),
         )
         val messages = listOf(
-            MessageEntity("b1", "c1", 10, "ROLE_USER", "u", 10_000L, null),
-            MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", 11_500L, null),
+            MessageEntity("b1", "c1", 10, "ROLE_USER", "u", createdMs = 10_000L, model = null),
+            MessageEntity("b1", "c1", 11, "ROLE_USER", "u_again", createdMs = 11_500L, model = null),
         )
         val turns = groupMessagesIntoChatTurns(messages) { partsByKey[it].orEmpty() }
         assertEquals(listOf(10L, 11L), turns.map { (it as ChatTurn.User).seq })

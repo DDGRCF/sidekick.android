@@ -11,6 +11,14 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.proto.v1.AgentDefault
+import dev.ddgrcf.sidekick.proto.v1.MessageAnchor
+import dev.ddgrcf.sidekick.proto.v1.ResetReason
+import dev.ddgrcf.sidekick.proto.v1.RuntimeApproval
+import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswers
+import dev.ddgrcf.sidekick.proto.v1.RuntimeCancel
+import dev.ddgrcf.sidekick.proto.v1.NativeStart
+import dev.ddgrcf.sidekick.proto.v1.AttachExisting
+import dev.ddgrcf.sidekick.proto.v1.PtyStart
 import dev.ddgrcf.sidekick.proto.v1.ClearAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.GetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.SetAgentDefaultRequest
@@ -260,22 +268,11 @@ class SessionRepository @Inject constructor(
         }
     }
 
-    suspend fun hasCachedMessages(bridgeId: String, convId: String): Boolean =
-        convId.isNotBlank() && !convId.startsWith("_pending_") && db.messageDao().maxSeq(bridgeId, convId) > 0L
-
     suspend fun getCachedSession(bridgeId: String, sid: String): SessionEntity? =
         db.sessionDao().getOne(bridgeId, sid)
 
     suspend fun hello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>> {
-        val resp = socketManager.request(bridgeId) { id ->
-            Frame(
-                id = id,
-                hello = Hello(
-                    agent = "sidekick-android/0.1.0",
-                    capabilities = listOf("terminal", "history", CHAT_IDENTITY_CAP, NATIVE_PTY_CAP),
-                ),
-            )
-        }
+        val resp = socketManager.hello(bridgeId)
         val h = resp.hello
             ?: throw IllegalStateException("桥未返回 Hello，无法确认协议能力")
         // No fallback: without chat identity (conversation id, turn id, draft
@@ -449,11 +446,15 @@ class SessionRepository @Inject constructor(
         while (true) {
             val body = socketManager.request(bridgeId) { id ->
                 Frame(id = id, get_messages = GetMessagesRequest(
-                    tool = tool, conversation_id = convId, after_seq = cursor,
+                    tool = tool, conversation_id = convId,
+                    after_seq = cursor.takeIf { it > 0 },
+                    before_seq = 0L.takeIf { cursor == 0L },
+                    anchor = expectedTail?.takeIf { !replacing && it.messageId.isNotBlank() }
+                        ?.let { MessageAnchor(seq = it.seq, message_id = it.messageId) },
                     limit = if (tailPage || replacing) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
                 ))
             }.messages ?: error("缺少消息历史响应")
-            if (body.reset) {
+            if (body.reset_reason != ResetReason.RESET_REASON_NONE) {
                 ChatTrace.w("history.reset", "conv=$convId reason=server cached=$cachedMax cursor=$cursor")
                 check(!replacing) { "主机历史正在重建" }
                 replacing = true
@@ -508,6 +509,8 @@ class SessionRepository @Inject constructor(
     ): Boolean {
         val oldest = db.messageDao().minSeq(bridgeId, convId)
         if (oldest == null || oldest <= 1L) return false
+        val tail = db.messageDao().latestMessages(bridgeId, convId, 1).firstOrNull() ?: return false
+        if (tail.messageId.isBlank()) return false
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
                 id = id,
@@ -515,11 +518,16 @@ class SessionRepository @Inject constructor(
                     tool = tool,
                     conversation_id = convId,
                     before_seq = oldest,
+                    anchor = MessageAnchor(seq = tail.seq, message_id = tail.messageId),
                     limit = limit,
                 ),
             )
         }
         val body = resp.messages ?: return false
+        if (body.reset_reason != ResetReason.RESET_REASON_NONE) {
+            fetchMessages(bridgeId, tool, convId, sid, replaceTail = true)
+            return false
+        }
         if (body.messages.isEmpty()) {
             ChatTrace.d("repo.older", "conv=$convId before=$oldest: no older page")
             return false
@@ -661,10 +669,9 @@ class SessionRepository @Inject constructor(
                 respond_runtime_request = RespondRuntimeRequest(
                     session_id = sid,
                     request_id = requestId,
-                    decision = decision,
-                    feedback = feedback,
-                    answers = answers,
-                    cancelled = cancelled,
+                    approval = if (!cancelled && answers.isEmpty()) RuntimeApproval(decision = decision, feedback = feedback) else null,
+                    answers = if (!cancelled && answers.isNotEmpty()) RuntimeAnswers(items = answers) else null,
+                    cancel = if (cancelled) RuntimeCancel() else null,
                 ),
             )
         }
@@ -758,6 +765,28 @@ class SessionRepository @Inject constructor(
     fun supportsNativePty(bridgeId: String): Boolean =
         bridgeCapsCache[bridgeId]?.contains(NATIVE_PTY_CAP) == true
 
+    private val historyResumer = HistoryResumer()
+    // 只保留最近一次新建结果，首屏消费后回到正常历史加载流程。
+    private val freshSession = java.util.concurrent.atomic.AtomicReference<Pair<String, String>?>(null)
+
+    internal fun consumeFreshSession(bridgeId: String, sid: String): Boolean {
+        val entry = freshSession.get() ?: return false
+        return entry.first == bridgeId && entry.second == sid && freshSession.compareAndSet(entry, null)
+    }
+
+    suspend fun resumeSession(
+        bridgeId: String, tool: String, cwd: String, conversationId: String,
+        onRestored: () -> Unit = {},
+    ): Session {
+        require(cwd.isNotBlank()) { "缺少会话工作目录" }
+        return historyResumer.resume(
+            bridgeId, tool, conversationId,
+            attach = { startSession(bridgeId, tool, cwd, conversationId, attachExisting = true) ?: error("工作站未返回会话") },
+            restore = { startSession(bridgeId, tool, cwd, conversationId) ?: error("工作站未返回恢复后的会话") },
+            onRestored = onRestored,
+        )
+    }
+
     suspend fun startSession(
         bridgeId: String,
         tool: String,
@@ -767,7 +796,15 @@ class SessionRepository @Inject constructor(
         preferMux: Boolean = false,
         cols: Int = 0,
         rows: Int = 0,
+        sourceTerminalId: String = "",
     ): Session? {
+        if (sourceTerminalId.isNotEmpty()) {
+            require(tool == "pi" && !attachExisting && !preferMux && resumeConvId.isEmpty())
+            if (bridgeCapsCache[bridgeId] == null) hello(bridgeId)
+            check(bridgeCapsCache[bridgeId]?.contains("pi_terminal_return_v1") == true) {
+                "请先更新 Rust Bridge，当前终端已保留"
+            }
+        }
         val resp = socketManager.request(bridgeId) { id ->
             Frame(
                 id = id,
@@ -775,48 +812,51 @@ class SessionRepository @Inject constructor(
                     tool = tool,
                     cwd = cwd,
                     resume_conversation_id = resumeConvId,
-                    attach_existing = attachExisting,
-                    prefer_mux = preferMux,
-                    cols = cols.coerceAtLeast(0),
-                    rows = rows.coerceAtLeast(0),
+                    attach_existing = if (attachExisting) AttachExisting() else null,
+                    native = if (!attachExisting && !preferMux && tool != "shell") NativeStart(source_terminal_id = sourceTerminalId) else null,
+                    pty = if (!attachExisting && (preferMux || tool == "shell")) PtyStart(
+                        cols = cols.takeIf { it > 0 } ?: 80,
+                        rows = rows.takeIf { it > 0 } ?: 24,
+                    ) else null,
                 ),
             )
         }
         val sess = resp.session_started?.session
         if (sess != null) {
             updateSession(bridgeId, sess)
+            if (sess.backend == Backend.BACKEND_RPC && resumeConvId.isBlank() && sourceTerminalId.isBlank() && !attachExisting) {
+                freshSession.set(bridgeId to sess.id)
+            }
         }
         return sess
     }
 
     suspend fun ptyWrite(bridgeId: String, sid: String, data: ByteArray) {
         if (bridgeId.isBlank() || sid.isBlank() || data.isEmpty()) return
-        socketManager.sendFrame(
-            bridgeId,
+        socketManager.request(bridgeId) { id ->
             Frame(
-                id = 0L,
+                id = id,
                 pty_write = PtyWriteRequest(
                     session_id = sid,
                     data_ = data.toByteString(),
                 ),
-            ),
-        )
+            )
+        }
     }
 
     suspend fun ptyResize(bridgeId: String, sid: String, cols: Int, rows: Int, force: Boolean = false) {
         if (bridgeId.isBlank() || sid.isBlank() || cols <= 0 || rows <= 0) return
-        socketManager.sendFrame(
-            bridgeId,
+        socketManager.request(bridgeId) { id ->
             Frame(
-                id = 0L,
+                id = id,
                 pty_resize = PtyResizeRequest(
                     session_id = sid,
                     cols = cols,
                     rows = rows,
                     force = force,
                 ),
-            ),
-        )
+            )
+        }
     }
 
     suspend fun switchToTerminal(
@@ -1447,6 +1487,7 @@ class SessionRepository @Inject constructor(
             convId = convId,
             seq = seq,
             role = role.name,
+            messageId = id,
             partsJson = json.encodeToString(uiParts),
             createdMs = created_unix_ms,
             model = model.ifEmpty { null },

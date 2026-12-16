@@ -23,6 +23,9 @@ data class TokenPair(
     val device_id: String = "",
 )
 
+@Serializable
+data class LabLogin(val tokens: TokenPair, val bridge_id: String, val bridge_pubkey: String)
+
 sealed interface AuthResult {
     data class Authenticated(val tokens: TokenPair) : AuthResult
     data class MfaRequired(val mfaTicket: String, val totpEnrolled: Boolean) : AuthResult
@@ -114,9 +117,16 @@ class RelayApi(
         return json.decodeFromString(body)
     }
 
-    suspend fun devLogin(baseUrl: String): TokenPair {
-        val (status, body) = postJson(baseUrl, "/auth/dev/login", null, "{}")
-        if (status != 200) throw parseError(status, body)
+    suspend fun loginLab(baseUrl: String, code: String, publicKey: String): LabLogin {
+        val payload = json.encodeToString(mapOf("code" to code, "pubkey" to publicKey))
+        val (status, body) = postJson(baseUrl, "/lab/login", null, payload)
+        when (status) {
+            200 -> Unit
+            403 -> error("连接码无效或已过期，请重新获取")
+            429 -> error("请求过于频繁，请稍后重试")
+            502, 503 -> error("登记服务不可用或连接码已使用，请获取新码")
+            else -> error("服务器登记失败（HTTP $status）")
+        }
         return json.decodeFromString(body)
     }
 

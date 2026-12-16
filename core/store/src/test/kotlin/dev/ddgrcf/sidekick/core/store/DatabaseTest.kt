@@ -29,6 +29,45 @@ class DatabaseTest {
     }
 
     @Test
+    fun upgradeGoDatabaseKeepsCachedMessages() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val name = "sidekick.db"
+        context.deleteDatabase(name)
+        try {
+            // The other tables are unchanged between versions 4 and 5.
+            val original = SidekickDatabase.create(context)
+            try {
+                original.messageDao().maxSeq("b", "c")
+            } finally {
+                original.close()
+            }
+            context.openOrCreateDatabase(name, 0, null).use { sqlite ->
+                sqlite.execSQL("DROP TABLE messages")
+                sqlite.execSQL(
+                    """CREATE TABLE messages (
+                        bridgeId TEXT NOT NULL, convId TEXT NOT NULL, seq INTEGER NOT NULL,
+                        role TEXT NOT NULL, partsJson TEXT NOT NULL, createdMs INTEGER NOT NULL,
+                        model TEXT, sid TEXT NOT NULL, PRIMARY KEY(bridgeId, convId, seq))"""
+                )
+                sqlite.execSQL("CREATE INDEX index_messages_bridgeId_sid ON messages(bridgeId, sid)")
+                sqlite.execSQL("INSERT INTO messages VALUES ('b','c',42,'USER','[]',10,NULL,'s')")
+                sqlite.version = 4
+            }
+            val upgraded = SidekickDatabase.create(context)
+            try {
+                val row = upgraded.messageDao().latestMessagesBySid("b", "s", 1).single()
+                assertEquals(42L, row.seq)
+                assertEquals("", row.messageId)
+                assertEquals("c", row.convId)
+            } finally {
+                upgraded.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun historyRefreshAppliesOnlyCurrentBridgeSnapshot() = runTest {
         val dao = db.historyDao()
         val one = HistoryEntity("b", "1", "pi", "/", "first", null, 1L, null)
@@ -47,9 +86,9 @@ class DatabaseTest {
         val dao = db.messageDao()
         dao.upsertAll(
             listOf(
-                MessageEntity("b1", "c1", 1, "USER", "[]", 100L, null, sid = "s1"),
-                MessageEntity("b1", "c1", 2, "ASSISTANT", "[]", 200L, "gpt-5", sid = "s1"),
-                MessageEntity("b1", "c2", 1, "USER", "[]", 300L, null, sid = "s2"),
+                MessageEntity("b1", "c1", 1, "USER", "[]", createdMs = 100L, model = null, sid = "s1"),
+                MessageEntity("b1", "c1", 2, "ASSISTANT", "[]", createdMs = 200L, model = "gpt-5", sid = "s1"),
+                MessageEntity("b1", "c2", 1, "USER", "[]", createdMs = 300L, model = null, sid = "s2"),
             ),
         )
         assertEquals(2L, dao.maxSeq("b1", "c1"))
@@ -66,9 +105,9 @@ class DatabaseTest {
         // conversation.
         dao.upsertAll(
             listOf(
-                MessageEntity("b1", "_pending_s1", 1, "USER", "[]", 100L, null, sid = "s1"),
-                MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", "[]", 200L, null, sid = "s1"),
-                MessageEntity("b1", "other", 1, "USER", "[]", 300L, null, sid = "s9"),
+                MessageEntity("b1", "_pending_s1", 1, "USER", "[]", createdMs = 100L, model = null, sid = "s1"),
+                MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", "[]", createdMs = 200L, model = null, sid = "s1"),
+                MessageEntity("b1", "other", 1, "USER", "[]", createdMs = 300L, model = null, sid = "s9"),
             ),
         )
         assertEquals(2, dao.observeMessagesBySid("b1", "s1").first().size)
@@ -87,7 +126,7 @@ class DatabaseTest {
         assertEquals(1L, dao.minSeq("b1", "conv-real"))
 
         // Overlapping seq values in destination conversation must upsert safely rather than crash.
-        dao.upsertAll(listOf(MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", """[{"type":"text","text":"new"}]""", 250L, null, sid = "s1")))
+        dao.upsertAll(listOf(MessageEntity("b1", "_pending_s1", 2, "ASSISTANT", """[{"type":"text","text":"new"}]""", createdMs = 250L, model = null, sid = "s1")))
         dao.rebindConversation("b1", "s1", "_pending_s1", "conv-real")
         val merged = dao.observeMessages("b1", "conv-real").first()
         assertEquals(2, merged.size)
@@ -115,14 +154,14 @@ class DatabaseTest {
         val msgDao = db.messageDao()
         msgDao.upsertAll(
             listOf(
-                MessageEntity("b1", "c1", 1L, "USER", "[]", 100L, null, sid = "s1"),
-                MessageEntity("b1", "c1", 2L, "ASSISTANT", "[]", 101L, null, sid = "s1"),
+                MessageEntity("b1", "c1", 1L, "USER", "[]", createdMs = 100L, model = null, sid = "s1"),
+                MessageEntity("b1", "c1", 2L, "ASSISTANT", "[]", createdMs = 101L, model = null, sid = "s1"),
             ),
         )
         msgDao.replaceMessages(
             "b1",
             "c1",
-            listOf(MessageEntity("b1", "c1", 10L, "ASSISTANT", "[]", 200L, null, sid = "s1")),
+            listOf(MessageEntity("b1", "c1", 10L, "ASSISTANT", "[]", createdMs = 200L, model = null, sid = "s1")),
         )
         assertEquals(listOf(10L), msgDao.observeMessages("b1", "c1").first().map { it.seq })
 
@@ -149,7 +188,7 @@ class DatabaseTest {
     @Test
     fun historyCannotOverwriteLiveTailAndGapsIgnoreOlderPages() = runTest {
         val dao = db.messageDao()
-        fun row(seq: Long, text: String = "live") = MessageEntity("b", "c", seq, "USER", text, 1, null)
+        fun row(seq: Long, text: String = "live") = MessageEntity("b", "c", seq, "USER", text, createdMs = 1, model = null)
         dao.upsertAll(listOf(row(70), row(72), row(73)))
         assertEquals(70L, dao.firstTailGap("b", "c", 73))
         assertEquals(false, dao.mergeHistoryPage("b", "c", 70, listOf(row(71), row(72, "stale")), false, 71))

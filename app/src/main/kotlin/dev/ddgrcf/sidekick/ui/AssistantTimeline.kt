@@ -716,6 +716,8 @@ private fun AnsweredQuestionRow(
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
     val topic = prompt.header.ifBlank { prompt.question }
+    fun picked(label: String) = prompt.selectedAnswers?.contains(label)
+        ?: (!prompt.cancelled && prompt.answerSummary.contains(label, ignoreCase = true))
     val compactSummary = remember(prompt.answerSummary) {
         prompt.answerSummary
             .lineSequence()
@@ -751,9 +753,9 @@ private fun AnsweredQuestionRow(
                 )
                 Text(
                     text = buildString {
-                        append("已回答")
+                        append(if (prompt.cancelled) "已取消" else "已回答")
                         if (topic.isNotBlank()) append(" · ").append(topic)
-                        if (compactSummary.isNotBlank()) append(" → ").append(compactSummary)
+                        if (!prompt.cancelled && compactSummary.isNotBlank()) append(" → ").append(compactSummary)
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
                     color = MaterialTheme.colorScheme.onSurface,
@@ -784,7 +786,7 @@ private fun AnsweredQuestionRow(
                         )
                     }
                     prompt.options.forEach { opt ->
-                        val picked = prompt.answerSummary.contains(opt.label, ignoreCase = true)
+                        val picked = picked(opt.label)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (picked) {
@@ -825,8 +827,8 @@ private fun AnsweredQuestionRow(
                             }
                         }
                     }
-                    if (prompt.answerSummary.isNotBlank() &&
-                        prompt.options.none { prompt.answerSummary.contains(it.label, ignoreCase = true) }
+                    if (!prompt.cancelled && prompt.answerSummary.isNotBlank() &&
+                        prompt.options.none { picked(it.label) }
                     ) {
                         Text(
                             text = "回答：${prompt.answerSummary}",

@@ -368,12 +368,13 @@ class BridgeViewModel @Inject constructor(
         onStarted: (sid: String, convId: String, structured: Boolean) -> Unit,
     ) {
         val bid = _bridgeId.value
-        if (bid.isBlank()) return
+        if (bid.isBlank() || _startingSession.value) return
         viewModelScope.launch {
             _startingSession.value = true
             _error.value = null
             runCatchingNonCancel {
-                val sess = repo.startSession(bid, tool, cwd, resumeConvId, attachExisting = resumeConvId.isNotEmpty())
+                val sess = if (resumeConvId.isBlank()) repo.startSession(bid, tool, cwd)
+                else repo.resumeSession(bid, tool, cwd, resumeConvId)
                 if (sess != null) {
                     onStarted(sess.id, sess.conversation?.id ?: resumeConvId, isStructured(tool))
                 }

@@ -24,6 +24,7 @@
     <application
         android:name=".SidekickApp"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/lab_network"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -60,7 +61,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="sidekick"
+                    android:scheme="${authScheme}"
                     android:host="auth"
                     android:pathPrefix="/callback" />
             </intent-filter>

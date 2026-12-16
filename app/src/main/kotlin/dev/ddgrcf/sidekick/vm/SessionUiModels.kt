@@ -843,6 +843,11 @@ internal fun formatUserFacingError(t: Throwable?, fallback: String): String {
     val lower = raw.lowercase()
     return when {
         raw.isEmpty() -> fallback
+        lower == "multiple live owners" -> "检测到多个运行实例，请从运行中的会话列表选择"
+        lower == "no live owner" -> "会话已停止，请从历史记录重新打开"
+        lower == "conversation already active or starting" -> "会话正在启动或已经运行，请稍后重新打开"
+        lower == "conversation does not belong to this workspace" -> "该会话不属于当前工作区或无法恢复"
+        lower == "conversation exceeds resume budget" -> "历史记录过大，暂时无法恢复"
         lower.contains("job was cancelled") || lower.contains("standalonecoroutine was cancelled") ->
             "连接正在重连，请稍候"
         lower.contains("relay websocket offline") || lower == "disconnected" ->
