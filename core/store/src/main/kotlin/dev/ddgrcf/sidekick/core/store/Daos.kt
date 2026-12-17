@@ -109,7 +109,7 @@ interface MessageDao {
         if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
         val rows = listBySidAndConv(bridgeId, sid, fromConvId)
         if (rows.isNotEmpty()) {
-            upsertAll(rows.map { it.copy(convId = toConvId) })
+            insertMissing(rows.map { it.copy(convId = toConvId) })
             deleteBySidAndConv(bridgeId, sid, fromConvId)
         }
     }
@@ -173,7 +173,28 @@ interface MessageDao {
             if (!reset && items.isNotEmpty()) insertMissing(items)
             return false
         }
-        if (reset) resetMessages(bridgeId, convId)
+        require(!reset || pruneAfter == null)
+        if (reset && current != null) {
+            // 重连时 Bridge 可能仍在加载。空页和同链的短前缀不能证明尾部已删除。
+            if (items.isEmpty()) return false
+            val bySeq = items.associateBy { it.seq }
+            val overlap = bySeq.keys.chunked(500).flatMap { rowsAt(bridgeId, convId, it) }
+            val sameChain = overlap.isNotEmpty() && overlap.all { old ->
+                val remote = bySeq.getValue(old.seq)
+                old.role == remote.role && old.messageId == remote.messageId &&
+                    old.createdMs == remote.createdMs &&
+                    (old.messageId.isNotBlank() || old.partsJson == remote.partsJson)
+            }
+            if (sameChain && bySeq.keys.max() < current.seq) return false
+            // 窗口刷新仅覆盖已确认的行，保留用户之前加载的更早分页。
+            if (!sameChain) resetMessages(bridgeId, convId)
+        }
+        if (pruneAfter != null && current != null && current.seq > pruneAfter) {
+            // 压缩占位符可撤销，不能顺带裁掉其后的回答。
+            if (current.seq != pruneAfter + 1 || !current.role.contains("SYSTEM") ||
+                !current.partsJson.contains("compact_started")
+            ) return false
+        }
         if (items.isNotEmpty()) {
             if (reset || items.all { it.seq > expectedMax }) upsertAll(items)
             else saveChanged(bridgeId, convId, items)

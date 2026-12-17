@@ -5,7 +5,7 @@ import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.IncrementalTurnGrouper
 import dev.ddgrcf.sidekick.ui.matchingTurnKeys
-import dev.ddgrcf.sidekick.ui.ToolActivityKind
+import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.ui.TurnWorkStep
 import dev.ddgrcf.sidekick.ui.cleanUserPromptText
 import dev.ddgrcf.sidekick.ui.collectSessionAttachments

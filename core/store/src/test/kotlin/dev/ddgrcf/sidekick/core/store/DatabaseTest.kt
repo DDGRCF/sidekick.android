@@ -204,4 +204,32 @@ class DatabaseTest {
         assertEquals(true, dao.mergeHistoryPage("b", "c", 73, listOf(row(1)), true, null))
         assertEquals(listOf(1L), dao.observeMessages("b", "c").first().map { it.seq })
     }
+
+    @Test
+    fun reopeningWithStaleTailKeepsCommittedAnswer() = runTest {
+        val dao = db.messageDao()
+        fun row(seq: Long) = MessageEntity("b", "c", seq, "ROLE_ASSISTANT", "text-$seq", messageId = "m-$seq", createdMs = seq, model = null)
+        dao.upsertAll(listOf(row(1), row(2), row(3)))
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 3, emptyList(), true, null, row(3)))
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 3, listOf(row(1), row(2)), true, null, row(3)))
+        assertEquals(false, dao.mergeHistoryPage("b", "c", 3, listOf(row(2)), false, 2, row(3)))
+        assertEquals(row(3), dao.latestMessages("b", "c", 1).single())
+        assertEquals(true, dao.mergeHistoryPage("b", "c", 3, listOf(row(2), row(3), row(4)), true, null, row(3)))
+        assertEquals(listOf(1L, 2L, 3L, 4L), dao.observeMessages("b", "c").first().map { it.seq })
+        val rewritten = row(1).copy(messageId = "rewritten", partsJson = "new")
+        assertEquals(true, dao.mergeHistoryPage("b", "c", 4, listOf(rewritten), true, null, row(4)))
+        assertEquals(listOf(rewritten), dao.observeMessages("b", "c").first())
+    }
+
+    @Test
+    fun latePendingMigrationMustNotReplaceCommittedAnswer() = runTest {
+        val dao = db.messageDao()
+        val answer = MessageEntity("b", "real", 2, "ROLE_ASSISTANT", "complete", messageId = "a", createdMs = 5, model = null, sid = "s")
+        val pending = answer.copy(convId = "_pending_s", partsJson = "partial")
+        dao.upsertAll(listOf(answer, pending, pending.copy(seq = 1, messageId = "first")))
+        dao.rebindConversation("b", "s", "_pending_s", "real")
+        assertEquals(answer, dao.latestMessages("b", "real", 1).single())
+        assertEquals(1L, dao.minSeq("b", "real"))
+        assertEquals(null, dao.minSeq("b", "_pending_s"))
+    }
 }

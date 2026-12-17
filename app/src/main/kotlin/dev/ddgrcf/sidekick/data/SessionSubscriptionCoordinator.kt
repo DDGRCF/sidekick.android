@@ -360,7 +360,7 @@ class SessionSubscriptionCoordinator @Inject constructor(
                 val cached = runCatching { db.messageDao().maxSeq(bridgeId, convId) }.getOrNull()
                 val maxSeq = cached ?: 0L
                 if (cached == 0L && Stream.STREAM_MESSAGES in desired) {
-                    initialTail = SessionRepository.FIRST_PAGE_LIMIT
+                    initialTail = TranscriptRepository.FIRST_PAGE_LIMIT
                 }
                 if (maxSeq == 0L) 0L else {
                     val gap = runCatching { db.messageDao().firstTailGap(bridgeId, convId, maxSeq) }.getOrNull()

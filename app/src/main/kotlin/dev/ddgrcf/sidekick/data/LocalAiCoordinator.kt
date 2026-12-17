@@ -24,7 +24,6 @@ import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
-import dev.ddgrcf.sidekick.ui.extractToolTargetSummary
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton

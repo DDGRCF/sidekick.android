@@ -1,7 +1,6 @@
 package dev.ddgrcf.sidekick.data
 
 import android.content.Context
-import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.PeerFrameEvent
@@ -10,32 +9,22 @@ import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
-import dev.ddgrcf.sidekick.proto.v1.AgentDefault
-import dev.ddgrcf.sidekick.proto.v1.MessageAnchor
-import dev.ddgrcf.sidekick.proto.v1.ResetReason
-import dev.ddgrcf.sidekick.proto.v1.RuntimeApproval
-import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswers
-import dev.ddgrcf.sidekick.proto.v1.RuntimeCancel
-import dev.ddgrcf.sidekick.proto.v1.NativeStart
-import dev.ddgrcf.sidekick.proto.v1.AttachExisting
-import dev.ddgrcf.sidekick.proto.v1.PtyStart
-import dev.ddgrcf.sidekick.proto.v1.ClearAgentDefaultRequest
-import dev.ddgrcf.sidekick.proto.v1.GetAgentDefaultRequest
-import dev.ddgrcf.sidekick.proto.v1.SetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceResponse
+import dev.ddgrcf.sidekick.proto.v1.AgentDefault
+import dev.ddgrcf.sidekick.proto.v1.AttachExisting
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.BrowseHostDirsRequest
 import dev.ddgrcf.sidekick.proto.v1.BrowseHostDirsResponse
 import dev.ddgrcf.sidekick.proto.v1.BtwMessage
 import dev.ddgrcf.sidekick.proto.v1.BtwQueryRequest
 import dev.ddgrcf.sidekick.proto.v1.BtwQueryResponse
+import dev.ddgrcf.sidekick.proto.v1.ClearAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.CompactSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.CompactSessionResponse
 import dev.ddgrcf.sidekick.proto.v1.FileEntry
 import dev.ddgrcf.sidekick.proto.v1.Frame
-import dev.ddgrcf.sidekick.proto.v1.GetMediaRequest
-import dev.ddgrcf.sidekick.proto.v1.GetMessagesRequest
+import dev.ddgrcf.sidekick.proto.v1.GetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.GetSessionConfigRequest
 import dev.ddgrcf.sidekick.proto.v1.GetWorkspaceContextRequest
 import dev.ddgrcf.sidekick.proto.v1.HandoverSessionRequest
@@ -51,67 +40,50 @@ import dev.ddgrcf.sidekick.proto.v1.ListDirResponse
 import dev.ddgrcf.sidekick.proto.v1.ListFilesRequest
 import dev.ddgrcf.sidekick.proto.v1.ListHistoryRequest
 import dev.ddgrcf.sidekick.proto.v1.ListSessionsRequest
-import dev.ddgrcf.sidekick.proto.v1.MediaKind as ProtoMediaKind
 import dev.ddgrcf.sidekick.proto.v1.Message
+import dev.ddgrcf.sidekick.proto.v1.NativeStart
 import dev.ddgrcf.sidekick.proto.v1.OpenInNvimRequest
 import dev.ddgrcf.sidekick.proto.v1.OpenInNvimResponse
 import dev.ddgrcf.sidekick.proto.v1.Presence
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
 import dev.ddgrcf.sidekick.proto.v1.PtyResizeRequest
+import dev.ddgrcf.sidekick.proto.v1.PtyStart
 import dev.ddgrcf.sidekick.proto.v1.PtyWriteRequest
 import dev.ddgrcf.sidekick.proto.v1.QuotaInfo
 import dev.ddgrcf.sidekick.proto.v1.ReadFileRequest
 import dev.ddgrcf.sidekick.proto.v1.ReadFileResponse
 import dev.ddgrcf.sidekick.proto.v1.RespondRuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswer
+import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswers
+import dev.ddgrcf.sidekick.proto.v1.RuntimeApproval
+import dev.ddgrcf.sidekick.proto.v1.RuntimeCancel
 import dev.ddgrcf.sidekick.proto.v1.RuntimeMode
 import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.SessionConfig
+import dev.ddgrcf.sidekick.proto.v1.SetAgentDefaultRequest
 import dev.ddgrcf.sidekick.proto.v1.SetSessionConfigRequest
 import dev.ddgrcf.sidekick.proto.v1.SlashCommand
 import dev.ddgrcf.sidekick.proto.v1.StartSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.StopSessionRequest
-import dev.ddgrcf.sidekick.proto.v1.Stream
-import dev.ddgrcf.sidekick.proto.v1.SubscribeRequest
 import dev.ddgrcf.sidekick.proto.v1.SwitchToTerminalRequest
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
-import dev.ddgrcf.sidekick.proto.v1.UnsubscribeRequest
-import dev.ddgrcf.sidekick.proto.v1.UploadMediaRequest
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import dev.ddgrcf.sidekick.util.ChatTrace
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okio.ByteString.Companion.toByteString
-import okio.ByteString.Companion.toByteString
-import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
-import java.io.RandomAccessFile
-import java.security.MessageDigest
-import java.util.Base64
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Serializable
 sealed interface UiPart {
@@ -360,229 +332,24 @@ class SessionRepository @Inject constructor(
     suspend fun sidsForConv(bridgeId: String, convId: String): List<String> =
         db.messageDao().sidsForConv(bridgeId, convId)
 
-    /** Re-home cached rows after the provider conversation id becomes known. */
-    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String) {
-        if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
-        val before = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
-        db.messageDao().rebindConversation(bridgeId, sid, fromConvId, toConvId)
-        // The title/digest row written while the conversation id was unknown belongs to the chat
-        // that was running then, which is exactly what this rebind is moving away from. Keeping it
-        // let the old text reappear as the new chat's title through any sid fallback.
-        if (fromConvId.startsWith("_pending_")) {
-            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, fromConvId) }
-            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, sid) }
-        }
-        val after = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
-        ChatTrace.i(
-            "repo.rebind",
-            "bridge=${bridgeId.take(8)} sid=$sid from=$fromConvId to=$toConvId convsBefore=$before convsAfter=$after",
-        )
-        if (after.size > 1) {
-            ChatTrace.w(
-                "repo.rebind",
-                "sid=$sid still spans ${after.size} conversations after rebind: $after — rows under a " +
-                    "conversation this session no longer owns will not be shown",
-            )
-        }
-    }
+    private val transcripts = TranscriptRepository(db, socketManager, json)
 
-    private val syncLocks = Array(64) { Mutex() }
+    suspend fun rebindConversation(bridgeId: String, sid: String, fromConvId: String, toConvId: String) =
+        transcripts.rebindConversation(bridgeId, sid, fromConvId, toConvId)
 
-    /**
-     * Pulls the conversation tail.
-     *
-     * The first sync of a long transcript sends no cursor at all so the bridge answers with the
-     * newest [FIRST_PAGE_LIMIT] messages; that is enough to paint the screen and costs a fraction
-     * of downloading history nobody has scrolled to yet. Later syncs ask for everything after the
-     * highest cached seq.
-     */
     suspend fun fetchMessages(
-        bridgeId: String,
-        tool: String,
-        convId: String,
-        sid: String = "",
-        forceTailRefresh: Boolean = false,
-        replaceTail: Boolean = false,
-    ): Boolean = syncLocks[(bridgeId.hashCode() * 31 + convId.hashCode()) and 63].withLock {
-        fetchWindow(bridgeId, tool, convId, sid, forceTailRefresh, replaceTail)
-    }
+        bridgeId: String, tool: String, convId: String, sid: String = "",
+        forceTailRefresh: Boolean = false, replaceTail: Boolean = false,
+    ) = transcripts.fetchMessages(bridgeId, tool, convId, sid, forceTailRefresh, replaceTail)
 
-    private suspend fun fetchWindow(
-        bridgeId: String, tool: String, convId: String, sid: String,
-        forceTailRefresh: Boolean, replaceTail: Boolean,
-    ): Boolean {
-        val snapshot = db.messageDao().latestMessages(bridgeId, convId, 1).firstOrNull()
-        val cachedMax = snapshot?.seq ?: 0L
-        val tailPage = cachedMax == 0L || replaceTail
-        // Overlap one record in the existing request. Zero would switch to a tail page.
-        var after = if (tailPage) 0L else (cachedMax - 1L).coerceAtLeast(1L)
-        var pendingCompactSeq: Long? = null
-        if (!tailPage) {
-            val gap = db.messageDao().firstTailGap(bridgeId, convId, cachedMax)
-            if (gap != null) after = minOf(after, gap)
-            if (forceTailRefresh) after = minOf(after, (cachedMax - 40L).coerceAtLeast(1L))
-            // Re-fetch any trailing messages still marked RUNNING/PENDING locally, or any
-            // unsettled compact_started system event (rewritten in place at the same seq by
-            // the bridge on completion/failure), so stale spinners overwrite on re-entry.
-            val recentTail = db.messageDao().latestMessages(bridgeId, convId, 40).asReversed()
-            val earliestRunningSeq = recentTail.firstOrNull { entity ->
-                entity.partsJson.contains("TOOL_CALL_STATUS_RUNNING") ||
-                    entity.partsJson.contains("TOOL_CALL_STATUS_PENDING") ||
-                    entity.partsJson.contains("compact_started")
-            }?.seq
-            if (earliestRunningSeq != null) {
-                after = minOf(after, (earliestRunningSeq - 1L).coerceAtLeast(0L))
-            }
-            pendingCompactSeq = db.messageDao().earliestPendingCompactSeq(bridgeId, convId)
-            if (pendingCompactSeq != null && cachedMax - pendingCompactSeq < FULL_PAGE_LIMIT) {
-                after = minOf(after, (pendingCompactSeq - 1L).coerceAtLeast(0L))
-            }
-        }
-        val dao = db.messageDao()
-        var cursor = after
-        var base = cachedMax
-        var expectedTail = snapshot
-        var replacing = replaceTail
-        while (true) {
-            val body = socketManager.request(bridgeId) { id ->
-                Frame(id = id, get_messages = GetMessagesRequest(
-                    tool = tool, conversation_id = convId,
-                    after_seq = cursor.takeIf { it > 0 },
-                    before_seq = 0L.takeIf { cursor == 0L },
-                    anchor = expectedTail?.takeIf { !replacing && it.messageId.isNotBlank() }
-                        ?.let { MessageAnchor(seq = it.seq, message_id = it.messageId) },
-                    limit = if (tailPage || replacing) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
-                ))
-            }.messages ?: error("缺少消息历史响应")
-            if (body.reset_reason != ResetReason.RESET_REASON_NONE) {
-                ChatTrace.w("history.reset", "conv=$convId reason=server cached=$cachedMax cursor=$cursor")
-                check(!replacing) { "主机历史正在重建" }
-                replacing = true
-                cursor = 0
-                continue
-            }
-            val rows = withContext(Dispatchers.Default) {
-                body.messages.map { it.toEntity(bridgeId, convId, sid) }
-            }
-            if (!replacing && snapshot != null && cursor in 1 until cachedMax) {
-                val anchor = rows.firstOrNull { it.seq == cachedMax }
-                if ((anchor != null && historyAnchorChanged(snapshot, anchor)) ||
-                    (anchor == null && !body.has_more && pendingCompactSeq == null)
-                ) {
-                    ChatTrace.w("history.reset", "conv=$convId reason=anchor cached=$cachedMax cursor=$cursor remote=${rows.lastOrNull()?.seq}")
-                    // Fetch a valid tail before replacing anything. mergeHistoryPage
-                    // rejects this replacement if a live push won the race.
-                    replacing = true
-                    cursor = 0
-                    continue
-                }
-            }
-            val high = rows.maxOfOrNull { it.seq }
-            val prune = when {
-                replacing || tailPage || body.has_more -> null
-                high != null && high < base && pendingCompactSeq != null && high < pendingCompactSeq -> high
-                high == null && pendingCompactSeq != null && cursor < base -> cursor
-                else -> null
-            }
-            val applied = dao.mergeHistoryPage(bridgeId, convId, base, rows, replacing, prune, expectedTail)
-            if (replacing || !applied || rows.any { it.seq > base }) {
-                ChatTrace.i("history.merge", "conv=$convId cursor=$cursor first=${rows.firstOrNull()?.seq} last=$high reset=$replacing applied=$applied")
-            }
-            check(!replacing || applied) { "新消息已到达，请重新同步历史" }
-            ChatTrace.d("repo.fetch", "conv=$convId after=$cursor rows=${rows.size} reset=$replacing more=${body.has_more} applied=$applied")
-            // after_seq=0 返回最新一页，has_more 指向更早历史。正向增量则必须追完后续页。
-            if (cursor == 0L || !body.has_more || replacing) return applied && (replacing || prune != null)
-            check(high != null && high > cursor) { "消息分页游标没有前进" }
-            cursor = high
-            if (high >= base) expectedTail = rows.last { it.seq == high }
-            base = maxOf(base, high)
-        }
-    }
-
-    /** Backfills one older page so scrolling up does not require the whole transcript up front. */
     suspend fun fetchOlderMessages(
-        bridgeId: String,
-        tool: String,
-        convId: String,
-        sid: String = "",
-        limit: Int = FIRST_PAGE_LIMIT,
-    ): Boolean {
-        val oldest = db.messageDao().minSeq(bridgeId, convId)
-        if (oldest == null || oldest <= 1L) return false
-        val tail = db.messageDao().latestMessages(bridgeId, convId, 1).firstOrNull() ?: return false
-        if (tail.messageId.isBlank()) return false
-        val resp = socketManager.request(bridgeId) { id ->
-            Frame(
-                id = id,
-                get_messages = GetMessagesRequest(
-                    tool = tool,
-                    conversation_id = convId,
-                    before_seq = oldest,
-                    anchor = MessageAnchor(seq = tail.seq, message_id = tail.messageId),
-                    limit = limit,
-                ),
-            )
-        }
-        val body = resp.messages ?: return false
-        if (body.reset_reason != ResetReason.RESET_REASON_NONE) {
-            fetchMessages(bridgeId, tool, convId, sid, replaceTail = true)
-            return false
-        }
-        if (body.messages.isEmpty()) {
-            ChatTrace.d("repo.older", "conv=$convId before=$oldest: no older page")
-            return false
-        }
-        db.messageDao().insertMissing(withContext(Dispatchers.Default) { body.messages.map { it.toEntity(bridgeId, convId, sid) } })
-        ChatTrace.i(
-            "repo.older",
-            "conv=$convId before=$oldest added=${body.messages.size} " +
-                "seqRange=${body.messages.minOf { it.seq }}..${body.messages.maxOf { it.seq }}",
-        )
-        return true
-    }
+        bridgeId: String, tool: String, convId: String, sid: String = "", limit: Int = TranscriptRepository.FIRST_PAGE_LIMIT,
+    ) = transcripts.fetchOlderMessages(bridgeId, tool, convId, sid, limit)
 
-    suspend fun saveIncomingMessages(bridgeId: String, convId: String, sid: String = "", msgs: List<Message>) {
-        if (convId.isBlank() || msgs.isEmpty()) return
-        val owners = runCatching { db.messageDao().sidsForConv(bridgeId, convId) }.getOrDefault(emptyList())
-        if (owners.isNotEmpty() && sid.isNotBlank() && owners.any { it != sid }) {
-            // Two sessions writing the same conversation id is the exact shape of chat cross-talk:
-            // whichever screen is bound to this conv renders the other session's rows.
-            ChatTrace.w(
-                "repo.incoming",
-                "conv=$convId written by sid=$sid but already owned by $owners — " +
-                    "seqs=${msgs.map { it.seq }}",
-            )
-        }
-        val rows = msgs.map { it.toEntity(bridgeId, convId, sid) }
-        if (rows.size > 1 && owners.isNotEmpty()) db.messageDao().saveChanged(bridgeId, convId, rows)
-        else db.messageDao().upsertAll(rows)
-        ChatTrace.i(
-            "repo.incoming",
-            "bridge=${bridgeId.take(8)} sid=$sid conv=$convId n=${msgs.size} " +
-                "seq=${msgs.first().seq}..${msgs.last().seq} users=${msgs.count { it.role.name == "ROLE_USER" }} " +
-                "texts=${msgs.count { m -> m.parts.any { it.text != null } }} tools=${msgs.count { m -> m.parts.any { it.tool_call != null } }}",
-        )
-    }
+    suspend fun saveIncomingMessages(bridgeId: String, convId: String, sid: String = "", msgs: List<Message>) =
+        transcripts.saveIncomingMessages(bridgeId, convId, sid, msgs)
 
-    suspend fun resetMessages(bridgeId: String, convId: String) {
-        if (convId.isBlank()) return
-        ChatTrace.i("repo.reset", "bridge=${bridgeId.take(8)} conv=$convId")
-        db.messageDao().resetMessages(bridgeId, convId)
-    }
-
-    suspend fun migratePendingConvMessages(bridgeId: String, fromConvId: String, toConvId: String) {
-        if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
-        val existing = db.messageDao().observeMessages(bridgeId, fromConvId).first()
-        ChatTrace.i(
-            "repo.migrate",
-            "bridge=${bridgeId.take(8)} from=$fromConvId to=$toConvId rows=${existing.size} " +
-                "seqs=${existing.map { it.seq }}",
-        )
-        if (existing.isNotEmpty()) {
-            db.messageDao().upsertAll(existing.map { it.copy(convId = toConvId) })
-        }
-        db.messageDao().resetMessages(bridgeId, fromConvId)
-    }
+    suspend fun resetMessages(bridgeId: String, convId: String) = transcripts.resetMessages(bridgeId, convId)
 
     suspend fun markSessionClosed(bridgeId: String, sid: String) {
         db.sessionDao().markClosed(bridgeId, sid)
@@ -1137,11 +904,7 @@ class SessionRepository @Inject constructor(
         return resp.compact_session_resp ?: error("empty compact_session response")
     }
 
-    // 同一设备同一附件的预览和下载复用一次传输。固定数量的锁避免历史越长锁越多。
-    private val fetchLocks = Array(64) { Mutex() }
-
-    private fun mediaKey(bridgeId: String, mediaId: String): String =
-        UUID.nameUUIDFromBytes("$bridgeId\u0000$mediaId".toByteArray()).toString()
+    private val media = MediaRepository(context, socketManager)
 
     fun getCachedMediaPath(
         bridgeId: String,
@@ -1149,18 +912,7 @@ class SessionRepository @Inject constructor(
         mimeType: String,
         filename: String,
         expectedSizeBytes: Long = 0L,
-    ): String? {
-        if (mediaId.isBlank()) return null
-        val safeId = mediaKey(bridgeId, mediaId)
-        val ext = resolveMediaExtension(mimeType, filename)
-        val cacheDir = File(context.cacheDir, "sidekick_media")
-        val target = File(cacheDir, "$safeId.$ext")
-        return if (target.exists() && target.length() > 0L && (expectedSizeBytes <= 0L || target.length() == expectedSizeBytes)) {
-            target.absolutePath
-        } else {
-            null
-        }
-    }
+    ): String? = media.getCachedMediaPath(bridgeId, mediaId, mimeType, filename, expectedSizeBytes)
 
     suspend fun fetchMedia(
         bridgeId: String,
@@ -1169,142 +921,7 @@ class SessionRepository @Inject constructor(
         filename: String,
         expectedSizeBytes: Long = 0L,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
-    ): File = withContext(Dispatchers.IO) {
-        val safeId = mediaKey(bridgeId, mediaId)
-        fetchLocks[safeId.hashCode() and 63].withLock {
-            fetchMediaLocked(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress, safeId)
-        }
-    }
-
-    private suspend fun fetchMediaLocked(
-        bridgeId: String, mediaId: String, mimeType: String, filename: String,
-        expectedSizeBytes: Long, onProgress: ((Long, Long) -> Unit)?, safeId: String,
-    ): File {
-        val ext = resolveMediaExtension(mimeType, filename)
-        val cacheDir = File(context.cacheDir, "sidekick_media").apply { mkdirs() }
-        val target = File(cacheDir, "$safeId.$ext")
-        val cachedLen = target.length()
-        if (target.exists() && cachedLen > 0L && (expectedSizeBytes <= 0L || cachedLen == expectedSizeBytes)) {
-            onProgress?.invoke(cachedLen, cachedLen)
-            return target
-        }
-
-        val isLargeBinary = expectedSizeBytes >= 512L * 1024L ||
-            ext == "apk" ||
-            mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
-            !mimeType.startsWith("image/", ignoreCase = true)
-        val chunkLimit = if (isLargeBinary) LARGE_MEDIA_CHUNK_BYTES else MEDIA_CHUNK_BYTES
-
-        val tmp = File(cacheDir, "$safeId.$ext.part")
-        val checkpoint = File(cacheDir, "$safeId.$ext.offsets")
-        var resumable = false
-        return try {
-            val firstResp = socketManager.request(bridgeId) { id ->
-                Frame(
-                    id = id,
-                    get_media = GetMediaRequest(media_id = mediaId, offset = 0L, limit = chunkLimit),
-                )
-            }.media ?: error("empty media response")
-
-            val firstBytes = firstResp.data_.toByteArray()
-            val totalSize = firstResp.total_size.takeIf { it > 0L } ?: firstBytes.size.toLong()
-            val expectedSha = firstResp.sha256_plain.toByteArray().takeIf { it.isNotEmpty() }
-
-            check(totalSize > 0 && (expectedSizeBytes <= 0 || expectedSizeBytes == totalSize)) { "附件大小不符" }
-            check(firstBytes.size.toLong() == minOf(totalSize, chunkLimit.toLong())) { "附件首片不完整" }
-            val signature = expectedSha?.joinToString("") { "%02x".format(it) }
-            val version = "$signature:$totalSize:$chunkLimit"
-            val saved = if (signature != null && tmp.length() == totalSize && checkpoint.isFile) {
-                checkpoint.readLines()
-            } else emptyList()
-            val completed = if (saved.firstOrNull() == version) saved.drop(1).mapNotNull { it.toLongOrNull() }.toSet()
-                else emptySet()
-            if (signature != null && completed.isEmpty()) checkpoint.writeText(version + "\n")
-            resumable = signature != null
-            RandomAccessFile(tmp, "rw").use { raf ->
-                if (totalSize > 0L) {
-                    raf.setLength(totalSize)
-                }
-                if (firstBytes.isNotEmpty()) {
-                    raf.seek(0L)
-                    raf.write(firstBytes)
-                }
-                val downloaded = AtomicLong(firstBytes.size.toLong())
-                onProgress?.invoke(downloaded.get(), totalSize)
-
-                if (!firstResp.eof && firstBytes.isNotEmpty() && totalSize > firstResp.next_offset) {
-                    val fileMutex = Mutex()
-                    val sem = Semaphore(MEDIA_PIPELINE_CONCURRENCY)
-                    val chunkStep = chunkLimit.toLong()
-                    val remainingOffsets = generateSequence(firstResp.next_offset) { it + chunkStep }
-                        .takeWhile { it < totalSize }
-                        .toList()
-                    coroutineScope {
-                        remainingOffsets.map { chunkOff ->
-                            async {
-                                sem.withPermit {
-                                    val expected = minOf(chunkStep, totalSize - chunkOff)
-                                    if (chunkOff in completed) {
-                                        onProgress?.invoke(downloaded.addAndGet(expected), totalSize)
-                                        return@withPermit
-                                    }
-                                    val resp = socketManager.request(bridgeId) { id ->
-                                        Frame(
-                                            id = id,
-                                            get_media = GetMediaRequest(
-                                                media_id = mediaId,
-                                                offset = chunkOff,
-                                                limit = chunkLimit,
-                                            ),
-                                        )
-                                    }.media ?: error("empty media chunk at $chunkOff")
-                                    val bytes = resp.data_.toByteArray()
-                                    check(bytes.size.toLong() == expected) { "附件分片不完整" }
-                                    if (bytes.isNotEmpty()) {
-                                        fileMutex.withLock {
-                                            raf.seek(chunkOff)
-                                            raf.write(bytes)
-                                            if (resumable) checkpoint.appendText("$chunkOff\n")
-                                        }
-                                        val done = downloaded.addAndGet(bytes.size.toLong())
-                                        onProgress?.invoke(done.coerceAtMost(totalSize), totalSize)
-                                    }
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                }
-                check(downloaded.get() == totalSize) { "附件未传输完整" }
-                raf.fd.sync()
-            }
-
-            if (expectedSha != null) {
-                val digest = MessageDigest.getInstance("SHA-256")
-                val buf = ByteArray(64 * 1024)
-                FileInputStream(tmp).use { fis ->
-                    while (true) {
-                        val n = fis.read(buf)
-                        if (n <= 0) break
-                        digest.update(buf, 0, n)
-                    }
-                }
-                val actualSha = digest.digest()
-                if (!actualSha.contentEquals(expectedSha)) {
-                    resumable = false
-                    error("media sha256 mismatch")
-                }
-            }
-            check(tmp.renameTo(target)) { "缓存写入失败" }
-            checkpoint.delete()
-            target
-        } catch (t: Throwable) {
-            if (!resumable && t !is kotlinx.coroutines.CancellationException) {
-                tmp.delete()
-                checkpoint.delete()
-            }
-            throw t
-        }
-    }
+    ): File = media.fetchMedia(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress)
 
     suspend fun uploadMedia(
         bridgeId: String,
@@ -1314,121 +931,7 @@ class SessionRepository @Inject constructor(
         filename: String,
         uriString: String,
         onProgress: (Int) -> Unit = {},
-    ): String = withContext(Dispatchers.IO) {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(MEDIA_CHUNK_BYTES)
-        var totalSize = 0L
-        openAttachmentStream(uriString).use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                totalSize += n
-                require(totalSize <= MAX_UPLOAD_MEDIA_BYTES) { "单个附件不能超过 16 MiB" }
-                digest.update(buf, 0, n)
-            }
-        }
-        require(totalSize > 0L) { "附件为空或无法读取" }
-
-        val shaBytes = digest.digest().toByteString()
-        val uploadId = UUID.randomUUID().toString()
-        val protoKind = when (kind.lowercase()) {
-            "image" -> ProtoMediaKind.MEDIA_KIND_IMAGE
-            "video" -> ProtoMediaKind.MEDIA_KIND_VIDEO
-            "audio" -> ProtoMediaKind.MEDIA_KIND_AUDIO
-            else -> ProtoMediaKind.MEDIA_KIND_UNSPECIFIED
-        }
-
-        var offset = 0L
-        var committedPath: String? = null
-        var lastUpdate = 0L
-        openAttachmentStream(uriString).use { input ->
-            while (offset < totalSize) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                val nextOffset = offset + n
-                val eof = nextOffset >= totalSize
-                val resp = socketManager.request(bridgeId) { id ->
-                    Frame(
-                        id = id,
-                        upload_media = UploadMediaRequest(
-                            upload_id = uploadId,
-                            session_id = sid,
-                            kind = protoKind,
-                            mime_type = mimeType,
-                            filename = filename,
-                            total_size = totalSize,
-                            offset = offset,
-                            data_ = buf.toByteString(0, n),
-                            eof = eof,
-                            sha256_plain = if (eof) shaBytes else okio.ByteString.EMPTY,
-                        ),
-                    )
-                }.upload_media_resp ?: error("empty upload response")
-                if (eof) {
-                    require(resp.committed && resp.rel_path.isNotBlank()) { "media upload not committed" }
-                    committedPath = resp.rel_path
-                }
-                offset = nextOffset
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (eof || now - lastUpdate >= 300L) {
-                    lastUpdate = now
-                    onProgress(((offset * 100) / totalSize).toInt().coerceIn(0, 100))
-                }
-            }
-        }
-        committedPath ?: error("media upload incomplete")
-    }
-
-    private fun openAttachmentStream(uriString: String): InputStream {
-        if (uriString.startsWith("/")) {
-            return File(uriString).inputStream()
-        }
-        return context.contentResolver.openInputStream(Uri.parse(uriString))
-            ?: error("无法打开附件: $uriString")
-    }
-
-    private fun resolveMediaExtension(mimeType: String, filename: String): String {
-        val rawExt = filename.substringAfterLast('.', "").lowercase()
-        if (rawExt in SUPPORTED_MEDIA_EXTENSIONS) {
-            return rawExt
-        }
-        val m = mimeType.lowercase()
-        return when {
-            m.contains("android.package-archive") -> "apk"
-            m.contains("zip") -> "zip"
-            m.contains("pdf") -> "pdf"
-            m.contains("png") -> "png"
-            m.contains("webp") -> "webp"
-            m.contains("gif") -> "gif"
-            m.contains("mp4") -> "mp4"
-            m.contains("quicktime") -> "mov"
-            m.contains("webm") -> "webm"
-            m.contains("matroska") -> "mkv"
-            m.contains("mpeg") -> "mp3"
-            m.contains("mp4a") || m.contains("aac") -> "m4a"
-            m.contains("wav") -> "wav"
-            m.contains("opus") -> "opus"
-            m.contains("ogg") -> "ogg"
-            m.contains("flac") -> "flac"
-            else -> "bin"
-        }
-    }
-
-    companion object {
-        /** Enough to paint the tail of a conversation without downloading all of it. */
-        const val FIRST_PAGE_LIMIT: Int = 40
-        const val FULL_PAGE_LIMIT: Int = 500
-        private const val MEDIA_CHUNK_BYTES = 262_144
-        private const val LARGE_MEDIA_CHUNK_BYTES = 1_048_576
-        private const val MEDIA_PIPELINE_CONCURRENCY = 4
-        private const val MAX_UPLOAD_MEDIA_BYTES = 16L * 1024 * 1024
-        private val SUPPORTED_MEDIA_EXTENSIONS = setOf(
-            "png", "jpg", "jpeg", "webp", "gif",
-            "mp4", "mov", "webm", "mkv",
-            "mp3", "m4a", "wav", "ogg", "opus", "aac", "flac",
-            "apk", "zip", "pdf",
-        )
-    }
+    ): String = media.uploadMedia(bridgeId, sid, kind, mimeType, filename, uriString, onProgress)
 
     private fun Session.toEntity(bridgeId: String, updatedMs: Long) = SessionEntity(
         bridgeId = bridgeId,
@@ -1444,74 +947,5 @@ class SessionRepository @Inject constructor(
         statusText = status_text,
         activitySinceMs = activity_since_unix_ms,
     )
-
-    private fun Message.toEntity(bridgeId: String, convId: String, sid: String = ""): MessageEntity {
-        val uiParts = parts.mapNotNull { p ->
-            when {
-                p.text != null -> UiPart.Text(p.text!!.text)
-                p.thinking != null -> UiPart.Thinking(p.thinking!!.text)
-                p.tool_call != null -> {
-                    val tc = p.tool_call!!
-                    UiPart.ToolCall(tc.call_id, tc.name, tc.input_json, tc.status.name)
-                }
-                p.tool_result != null -> {
-                    val tr = p.tool_result!!
-                    UiPart.ToolResult(tr.call_id, tr.output, tr.is_error, tr.truncated)
-                }
-                p.system_event != null -> {
-                    val se = p.system_event!!
-                    UiPart.SystemEvent(
-                        kind = se.kind,
-                        title = se.title,
-                        detail = se.detail,
-                        isError = se.is_error,
-                    )
-                }
-                p.media != null -> {
-                    val mp = p.media!!
-                    val thumb = mp.thumbnail.toByteArray()
-                    val thumbB64 = if (thumb.isNotEmpty()) Base64.getEncoder().encodeToString(thumb) else null
-                    val shaHex = mp.sha256_plain.toByteArray().joinToString("") { "%02x".format(it) }
-                    val extLower = mp.filename.substringAfterLast('.', "").lowercase()
-                    val mimeLower = mp.mime_type.lowercase()
-                    val kindStr = when (mp.kind.name) {
-                        "MEDIA_KIND_IMAGE" -> "image"
-                        "MEDIA_KIND_VIDEO" -> "video"
-                        "MEDIA_KIND_AUDIO" -> "audio"
-                        else -> if (mimeLower.startsWith("image/") || extLower in setOf("png", "jpg", "jpeg", "webp", "gif")) {
-                            "image"
-                        } else {
-                            "file"
-                        }
-                    }
-                    UiPart.Media(
-                        mediaId = mp.media_id,
-                        kind = kindStr,
-                        mimeType = mp.mime_type,
-                        name = mp.filename,
-                        sizeBytes = mp.size_bytes,
-                        width = mp.width,
-                        height = mp.height,
-                        durationMs = mp.duration_ms,
-                        thumbnailB64 = thumbB64,
-                        sha256Hex = shaHex,
-                        path = mp.path,
-                    )
-                }
-                else -> null
-            }
-        }
-        return MessageEntity(
-            bridgeId = bridgeId,
-            convId = convId,
-            seq = seq,
-            role = role.name,
-            messageId = id,
-            partsJson = json.encodeToString(uiParts),
-            createdMs = created_unix_ms,
-            model = model.ifEmpty { null },
-            sid = sid,
-        )
-    }
 
 }

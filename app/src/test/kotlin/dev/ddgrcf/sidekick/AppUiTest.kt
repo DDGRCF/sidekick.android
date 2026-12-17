@@ -1793,7 +1793,7 @@ class AppUiTest {
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 val edit = dev.ddgrcf.sidekick.ui.TranslatedToolActivity(
-                    "call", dev.ddgrcf.sidekick.ui.ToolActivityKind.EDIT, "修改文件", "Main.kt",
+                    "call", dev.ddgrcf.sidekick.data.ToolActivityKind.EDIT, "修改文件", "Main.kt",
                     if (running) "执行中" else "完成", running, false, detailOutput = "edit result",
                 )
                 dev.ddgrcf.sidekick.ui.AssistantTimeline(
