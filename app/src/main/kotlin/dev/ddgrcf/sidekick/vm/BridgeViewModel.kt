@@ -56,7 +56,8 @@ class BridgeViewModel @Inject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _history = MutableStateFlow<List<HistoryEntity>>(emptyList())
-    val history: StateFlow<List<HistoryEntity>> = _history.asStateFlow()
+    val history: StateFlow<List<HistoryEntity>> = combine(_history, _sessions, ::resolveLiveHistory)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _tools = MutableStateFlow<List<ToolInfo>>(emptyList())
     val tools: StateFlow<List<ToolInfo>> = _tools.asStateFlow()
@@ -216,7 +217,7 @@ class BridgeViewModel @Inject constructor(
         }
         observeJob?.cancel()
         observeJob = viewModelScope.launch {
-            launch { repo.observeSessions(bridgeId).collect { _sessions.value = it } }
+            launch { repo.observeSessions(bridgeId).collect { _sessions.value = it.filter(SessionEntity::live) } }
             launch { repo.observeHistory(bridgeId).collect { _history.value = it } }
             launch { repo.observeHiddenHistoryCount(bridgeId).collect { _hiddenHistoryCount.value = it } }
             launch {
@@ -787,5 +788,16 @@ class BridgeViewModel @Inject constructor(
         followUpJob?.cancel()
         browseDirJob?.cancel()
         super.onCleared()
+    }
+}
+
+// 历史页缓存的 sid 可能已经退出或复用，只有当前会话快照能确定归属。
+internal fun resolveLiveHistory(history: List<HistoryEntity>, sessions: List<SessionEntity>): List<HistoryEntity> {
+    val active = sessions.filter { it.live && !it.convId.isNullOrBlank() }
+        .associateBy { Triple(it.bridgeId, it.tool, it.convId) }
+    return history.map { entry ->
+        val owner = active[Triple(entry.bridgeId, entry.tool, entry.convId)]
+        val sid = owner?.takeIf { it.cwd == entry.cwd }?.sid
+        if (entry.liveSid == sid) entry else entry.copy(liveSid = sid)
     }
 }

@@ -295,6 +295,42 @@ class AppUiTest {
     }
 
     @Test
+    fun closedPiKeepsTranscriptAndOffersResumeInsteadOfSending() {
+        var resumed = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "Pi", tool = "pi", structuredHistory = true, live = false,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "[]", createdMs = 1L, model = null)),
+                    decodeParts = { listOf(UiPart.Text("保留历史")) },
+                    screenLines = emptyList(), screenRevision = 0L,
+                    toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> error("不应向已关闭会话发送") },
+                    onSendKey = {}, onFocusChanged = {},
+                    onResumeClosed = { resumed = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("会话已关闭").assertIsDisplayed()
+        composeRule.onNodeWithText("保留历史").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("发送").assertDoesNotExist()
+        composeRule.onNodeWithText("恢复会话").performClick()
+        assertEquals(true, resumed)
+    }
+
+    @Test
+    fun staleHistorySessionIsNeverUsedForResume() {
+        val entry = HistoryEntity("b", "c", "pi", "/repo", null, null, 1L, "old")
+        val old = SessionEntity("b", "old", "pi", "/repo", null, "c", false, 1L, 1L)
+        fun owner(vararg rows: SessionEntity) =
+            dev.ddgrcf.sidekick.vm.resolveLiveHistory(listOf(entry), rows.toList()).single().liveSid
+        assertEquals(null, owner(old))
+        assertEquals(null, owner(old.copy(live = true, convId = "other")))
+        assertEquals("new", owner(old, old.copy(live = true, sid = "new")))
+    }
+
+    @Test
     fun sessionInputBarDispatchesInputAndKeysAndHidesChatForAgy() {
         var sentInput: Pair<String, Boolean>? = null
         var sentKey: Key? = null

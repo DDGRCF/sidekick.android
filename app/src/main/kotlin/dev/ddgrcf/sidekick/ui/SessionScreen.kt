@@ -267,6 +267,7 @@ fun SessionScreen(
             },
         )
     }
+    val sessionClosed by vm.sessionClosed.collectAsStateWithLifecycle()
     val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
     val pendingTerminalSwitch by vm.pendingTerminalSwitch.collectAsStateWithLifecycle()
     val optimisticUserMessages by vm.optimisticUserMessages.collectAsStateWithLifecycle()
@@ -378,6 +379,10 @@ fun SessionScreen(
             terminalFontSize = terminalFontSize,
             onTerminalFontSizeChange = vm::setTerminalFontSize,
             sessionId = sid,
+            live = !sessionClosed,
+            onResumeClosed = if (sessionClosed && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
+                { vm.resumeClosed { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
+            } else null,
             title = title,
             tool = tool,
             convId = convId,
@@ -630,6 +635,7 @@ fun SessionContent(
     sessionId: String = "",
     convId: String = "",
     live: Boolean = true,
+    onResumeClosed: (() -> Unit)? = null,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
     pendingTerminalSwitch: Boolean = false,
@@ -1086,7 +1092,18 @@ fun SessionContent(
             )
         },
         bottomBar = {
-            if (viewMode != SessionViewMode.TERMINAL) {
+            if (!live && !isDemo) {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("会话已关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onResumeClosed ?: onBack, enabled = switchingMode == null) {
+                        Text(if (onResumeClosed == null) "返回" else if (switchingMode != null) "正在恢复…" else "恢复会话")
+                    }
+                }
+            } else if (viewMode != SessionViewMode.TERMINAL) {
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",

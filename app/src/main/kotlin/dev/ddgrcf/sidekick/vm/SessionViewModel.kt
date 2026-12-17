@@ -5,6 +5,8 @@ import kotlinx.coroutines.sync.withPermit
 import dev.ddgrcf.sidekick.proto.v1.AgentAction
 
 import android.content.Context
+import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
+import dev.ddgrcf.sidekick.proto.v1.ErrorCode
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -189,6 +191,8 @@ class SessionViewModel @Inject constructor(
     private val _isRpcSession = MutableStateFlow(false)
     val isRpcSession: StateFlow<Boolean> = _isRpcSession.asStateFlow()
 
+    private val _sessionClosed = MutableStateFlow(false)
+    val sessionClosed = _sessionClosed.asStateFlow()
     private val _switchingMode = MutableStateFlow<String?>(null)
     val switchingMode: StateFlow<String?> = _switchingMode.asStateFlow()
 
@@ -473,6 +477,7 @@ class SessionViewModel @Inject constructor(
     private var pendingDraftArgs: PendingDraftArgs? = null
 
     private suspend fun awaitResumeReady(): String? {
+        if (_sessionClosed.value) return null
         resumeJob?.let { job ->
             if (job.isActive) job.join()
         }
@@ -512,7 +517,59 @@ class SessionViewModel @Inject constructor(
         return cur
     }
 
+    private suspend fun closeChat(target: String) {
+        if (target != sid || _sessionClosed.value || _switchingMode.value != null ||
+            _nativeTerminal.value.switchingToTerminal || _nvimHandover.value.active || _stoppingSession.value
+        ) return
+        _sessionClosed.value = true
+        _compactingInFlight.value = false
+        compactGuardUntilMs = 0L
+        compactSawRunning = false
+        compactCooldownJob?.cancel()
+        compactCooldownJob = null
+        clearOptimisticUserMessages()
+        _streamingDraft.value = StreamingMessageState()
+        _interactiveDialog.value = null
+        _pendingRuntimeRequests.value = emptyList()
+        clearAllAnsweredRuntimeRequests()
+        _sessionConfig.update { it?.copy(isRunning = false, turnStartedUnixMs = 0L) }
+        updateTurnClockAndContext()
+        coordinator.clearContentDemand(bridgeId, target)
+        repo.markSessionClosed(bridgeId, target)
+    }
+
+    private suspend fun checkMissingSession(target: String, err: Throwable) {
+        if (err is RpcRemoteException && err.codeName == ErrorCode.ERROR_CODE_NOT_FOUND.name &&
+            repo.knownIsRpcSession(bridgeId, target) == true
+        ) closeChat(target)
+    }
+
+    fun resumeClosed(onReady: (String, String) -> Unit) {
+        if (!_sessionClosed.value || _switchingMode.value != null) return
+        val target = sid
+        val cid = _activeConvId.value
+        val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
+        if (cid.isBlank() || cid.startsWith("_pending_") || cwd.isBlank()) {
+            _toast.value = "缺少会话信息，请从历史记录恢复"
+            return
+        }
+        _switchingMode.value = "rpc"
+        viewModelScope.launch {
+            try {
+                val session = repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = "会话已恢复" }
+                if (target == sid && _sessionClosed.value) onReady(session.id, cid)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Throwable) {
+                if (target == sid) _toast.value = formatUserFacingError(err, "恢复会话失败")
+            } finally {
+                if (target == sid) _switchingMode.value = null
+            }
+        }
+    }
+
     private fun applyServerConfig(incoming: SessionConfigUi) {
+        if (_sessionClosed.value) return
         if (incoming.supportedRuntimeModes.isNotEmpty() &&
             bridgeId.isNotBlank() &&
             sid.isNotBlank() &&
@@ -977,6 +1034,7 @@ class SessionViewModel @Inject constructor(
         this.bridgeId = bridgeId
         this.sid = sid
         this.routeSid = sid
+        _sessionClosed.value = false
         this.tool = tool
         this.convId = convId
         repo.notifySessionOpened(bridgeId, sid)
@@ -1291,6 +1349,7 @@ class SessionViewModel @Inject constructor(
                         }
                     }
                     val se = ev.frame.event ?: return@collect
+                    if (_sessionClosed.value) return@collect
                     if (se.session_id != activeSid) {
                         ChatTrace.d("vm.event", "drop event for other sid=${se.session_id} (active=$activeSid)")
                         return@collect
@@ -1613,20 +1672,7 @@ class SessionViewModel @Inject constructor(
                             }
                         }
                         se.closed != null -> {
-                            _compactingInFlight.value = false
-                            compactGuardUntilMs = 0L
-                            compactSawRunning = false
-                            compactCooldownJob?.cancel()
-                            compactCooldownJob = null
-                            clearOptimisticUserMessages()
-                            _streamingDraft.value = StreamingMessageState()
-                            _interactiveDialog.value = null
-                            _pendingRuntimeRequests.value = emptyList()
-                            clearAllAnsweredRuntimeRequests()
-                            updateTurnClockAndContext()
-                            if (_switchingMode.value == null && !_nativeTerminal.value.switchingToTerminal && se.closed?.reason != "restarting") {
-                                _toast.value = "会话已关闭"
-                            }
+                            if (se.closed?.reason != "restarting") closeChat(activeSid)
                         }
                     }
                   } catch (c: kotlinx.coroutines.CancellationException) {
@@ -1767,7 +1813,7 @@ class SessionViewModel @Inject constructor(
                         }
                         if ((hadConnectedOnce || repo.knownIsRpcSession(bridgeId, activeSid) == null) &&
                             repo.knownIsRpcSession(bridgeId, activeSid) != false
-                        ) runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.getOrNull()?.let { cfg ->
+                        ) runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.onFailure { checkMissingSession(activeSid, it) }.getOrNull()?.let { cfg ->
                             val ui = cfg.toUi()
                             applyServerConfig(ui)
                             if (ui.supportedRuntimeModes.isNotEmpty()) {
@@ -1834,6 +1880,7 @@ class SessionViewModel @Inject constructor(
             runCatchingNonCancel { repo.sendInput(bridgeId, targetSid, normalized, submit, optId) }
                 .onFailure {
                     rollbackOptimisticTurn(optId)
+                    checkMissingSession(targetSid, it)
                     _toast.value = formatUserFacingError(it, "发送失败")
                 }
         }
@@ -2492,6 +2539,7 @@ class SessionViewModel @Inject constructor(
             pendingConfigRefreshSignal = signal
             try {
                 runCatching { repo.getSessionConfig(currentBridgeId, currentSid) }
+                    .onFailure { if (bridgeId == currentBridgeId) checkMissingSession(currentSid, it) }
                     .onSuccess { cfg ->
                         if (cfg != null) {
                             applyServerConfig(cfg.toUi())
