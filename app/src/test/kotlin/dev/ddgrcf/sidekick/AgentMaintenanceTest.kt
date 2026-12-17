@@ -18,13 +18,15 @@ class AgentMaintenanceTest {
         var target = ""
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
-                dev.ddgrcf.sidekick.ui.AgentVersionRow(
+                dev.ddgrcf.sidekick.ui.AgentVersionButton(
                     dev.ddgrcf.sidekick.vm.AgentMaintenanceUi("1.0.0", "1.1.0", true),
                     {}, { target = it },
                 )
             }
         }
-        composeRule.onNodeWithText("Agent 版本 1.0.0").assertIsDisplayed()
+        composeRule.onNodeWithText("当前版本  1.0.0").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Agent 版本与更新").performClick()
+        composeRule.onNodeWithText("当前版本  1.0.0").assertIsDisplayed()
         Assert.assertEquals("", target)
         composeRule.onNodeWithText("更新至 1.1.0").performClick()
         Assert.assertEquals("1.1.0", target)

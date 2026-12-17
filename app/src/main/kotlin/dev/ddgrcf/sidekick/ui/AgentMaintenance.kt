@@ -2,48 +2,59 @@ package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.vm.AgentMaintenanceUi
 
 @Composable
-internal fun AgentVersionRow(
+internal fun AgentVersionButton(
     state: AgentMaintenanceUi,
     onCheckVersion: () -> Unit,
     onInstallVersion: (String) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Agent 版本 " + state.installed, style = MaterialTheme.typography.titleSmall)
-            Text(
-                when {
-                    state.checking -> "正在检查更新…"
-                    state.error.isNotBlank() -> state.error
-                    state.updateAvailable -> "有新版本可用"
-                    state.latest.isNotBlank() -> "已是最新版本"
-                    else -> "点击刷新检查更新"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (state.error.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.error,
-            )
-        }
-        if (state.checking) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        } else {
-            if (state.updateAvailable) {
-                TextButton(onClick = { onInstallVersion(state.latest) }) { Text("更新至 ${state.latest}") }
-            }
-            IconButton(onClick = onCheckVersion) { Icon(Icons.Rounded.Refresh, "检查 Agent 更新") }
-        }
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = {
+        open = true
+        if (!state.checking && state.installed.isBlank()) onCheckVersion()
+    }) {
+        Icon(
+            Icons.Rounded.SystemUpdateAlt,
+            contentDescription = "Agent 版本与更新",
+            tint = if (state.updateAvailable) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        )
     }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Agent 版本") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.installed.isNotBlank()) Text("当前版本  ${state.installed}")
+                when {
+                    state.checking -> {
+                        Text("正在检查更新…")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    state.error.isNotBlank() -> Text(state.error, color = MaterialTheme.colorScheme.error)
+                    state.updateAvailable -> Text("可用版本  ${state.latest}")
+                    state.latest.isNotBlank() -> Text("已是最新版本")
+                    else -> Text("会话建立后可检查更新")
+                }
+            }
+        },
+        confirmButton = {
+            if (!state.checking && state.updateAvailable && state.error.isBlank()) {
+                TextButton(onClick = { open = false; onInstallVersion(state.latest) }) { Text("更新至 ${state.latest}") }
+            } else if (!state.checking) {
+                TextButton(onClick = onCheckVersion) { Text("重新检查") }
+            }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("关闭") } },
+    )
 }
 
 @Composable

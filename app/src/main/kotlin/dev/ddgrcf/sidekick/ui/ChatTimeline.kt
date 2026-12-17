@@ -2584,13 +2584,15 @@ private fun DownloadProgressUnderTurn(
     onCancel: (String) -> Unit,
 ) {
     for (download in downloads) {
-        TransferProgressRow(
-            bytes = download.bytes,
-            total = download.total,
-            speedPerSec = download.bytesPerSec,
-            onCancel = { onCancel(download.relPath) },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        )
+        androidx.compose.runtime.key(download.relPath) {
+            TransferProgressRow(
+                bytes = download.bytes,
+                total = download.total,
+                title = if (downloads.size > 1) download.name.ifBlank { download.relPath.substringAfterLast('/') } else null,
+                onCancel = { onCancel(download.relPath) },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+        }
     }
 }
 

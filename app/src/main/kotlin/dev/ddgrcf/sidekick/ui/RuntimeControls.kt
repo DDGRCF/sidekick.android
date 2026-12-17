@@ -1043,9 +1043,6 @@ fun SessionSettingsBottomSheet(
     onInstallVersion: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.runtime.LaunchedEffect(maintenance != null) {
-        if (maintenance != null && maintenance.installed.isBlank() && !maintenance.checking) onCheckVersion()
-    }
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -1128,6 +1125,9 @@ fun SessionSettingsBottomSheet(
                         onClear = onClearAgentDefault,
                     )
                 }
+                if (maintenance != null) {
+                    AgentVersionButton(maintenance, onCheckVersion, onInstallVersion)
+                }
                 if (!showUsageCard && onRefreshUsage != null) {
                     SettingsRefreshButton(
                         refreshing = refreshingUsage,
@@ -1187,11 +1187,6 @@ fun SessionSettingsBottomSheet(
                     }
                 }
 
-            if (maintenance != null) {
-                item(key = "agent-version") {
-                    AgentVersionRow(maintenance, onCheckVersion, onInstallVersion)
-                }
-            }
             if (config.availableModels.isNotEmpty()) {
                 item(key = "models-search") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

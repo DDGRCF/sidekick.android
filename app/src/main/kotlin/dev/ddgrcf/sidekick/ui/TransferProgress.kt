@@ -5,6 +5,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,7 +78,6 @@ internal fun TransferProgressBar(
 internal fun TransferProgressRow(
     bytes: Long,
     total: Long,
-    speedPerSec: Long = 0L,
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
@@ -115,21 +119,20 @@ internal fun TransferProgressRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TransferProgressBar(
-                    bytes = bytes,
-                    total = total,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = transferProgressLabel(bytes, total, speedPerSec),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (total > 0L) "${transferPercent(bytes, total)}%" else "下载中",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TransferProgressBar(bytes, total, modifier = Modifier.fillMaxWidth(), height = 4.dp)
+                }
                 if (onCancel != null) {
                     var showCancelConfirm by remember { mutableStateOf(false) }
-                    TextButton(
+                    IconButton(
                         onClick = {
                             if (shouldConfirmTransferCancel(bytes, total)) {
                                 showCancelConfirm = true
@@ -137,7 +140,7 @@ internal fun TransferProgressRow(
                                 onCancel()
                             }
                         },
-                    ) { Text("取消") }
+                    ) { Icon(Icons.Rounded.Close, contentDescription = "取消下载") }
                     if (showCancelConfirm) {
                         ConfirmCancelTransferDialog(
                             bytes = bytes,
@@ -205,9 +208,12 @@ internal fun ConfirmCancelTransferDialog(
     )
 }
 
+private fun transferPercent(bytes: Long, total: Long): Int =
+    (bytes.toDouble() * 100 / total).toInt().coerceIn(0, 100)
+
 internal fun transferProgressLabel(bytes: Long, total: Long, speedPerSec: Long = 0L): String {
     val base = if (total > 0L) {
-        val pct = ((bytes * 100) / total).coerceIn(0, 100)
+        val pct = transferPercent(bytes, total)
         "${formatByteSize(bytes)} / ${formatByteSize(total)} · $pct%"
     } else {
         formatByteSize(bytes)

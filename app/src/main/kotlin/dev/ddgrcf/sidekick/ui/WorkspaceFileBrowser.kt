@@ -751,7 +751,7 @@ fun WorkspaceFileViewerDialog(
                     }
 
                     if ((showText || isImage) && (downloadState.active || downloadState.error != null)) {
-                        TransferProgressRow(downloadState.bytes, downloadState.total, downloadState.bytesPerSec,
+                        TransferProgressRow(downloadState.bytes, downloadState.total,
                             error = downloadState.error, onRetry = { onDownloadFull(state.relPath) },
                             onCancel = onCancelFileDownload, onDismiss = onDismissDownloadError,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -976,7 +976,6 @@ private fun WorkspaceBinaryNotice(
             TransferProgressRow(
                 bytes = downloadState.bytes,
                 total = downloadState.total,
-                speedPerSec = downloadState.bytesPerSec,
                 onCancel = onCancelDownload,
                 modifier = Modifier.widthIn(min = 200.dp, max = 280.dp),
             )
