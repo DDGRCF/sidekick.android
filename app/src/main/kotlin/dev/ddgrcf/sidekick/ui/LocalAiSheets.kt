@@ -36,10 +36,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.withFrameNanos
-import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -572,18 +570,14 @@ fun WorkstationBriefingSheet(
         }
     }
 
-    // Follow the row being rewritten, even when cached rows, links and older questions
-    // follow it. Progress occupies item zero for the entire generation.
-    LaunchedEffect(state.writingSid, state.rows, followStream) {
-        val sid = state.writingSid ?: return@LaunchedEffect
-        if (!state.streaming || !followStream) return@LaunchedEffect
-        val index = state.rows.indexOfFirst { it.sid == sid }
-        if (index < 0) return@LaunchedEffect
+    // Track the end of the document, not any previous questions below it.
+    LaunchedEffect(state.streaming, state.markdown, followStream) {
+        if (!state.streaming || !followStream || state.markdown.isBlank()) return@LaunchedEffect
         withFrameNanos { }
         val layout = listState.layoutInfo
-        val item = layout.visibleItemsInfo.firstOrNull { it.key == "briefing:$sid" }
-        if (item == null || item.offset < layout.viewportStartOffset) {
-            listState.scrollToItem(index + 1)
+        val item = layout.visibleItemsInfo.firstOrNull { it.key == "briefing-document" }
+        if (item == null) {
+            listState.scrollToItem(1)
         } else {
             val extra = item.offset + item.size - layout.viewportEndOffset
             if (extra > 0) listState.scrollBy(extra.toFloat())
@@ -736,37 +730,13 @@ fun WorkstationBriefingSheet(
                     }
                 }
 
-                if (state.rows.isNotEmpty()) {
-                    itemsIndexed(state.rows, key = { _, row -> "briefing:${row.sid}" }) { index, row ->
-                        val section = TranscriptCompactor.briefingSectionFor(row.stateLabel)
-                        val previous = state.rows.getOrNull(index - 1)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (previous == null || TranscriptCompactor.briefingSectionFor(previous.stateLabel) != section) {
-                                Text(section, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            }
-                            val line = remember(row) {
-                                val title = row.title.takeUnless { it.isBlank() || it == row.sid } ?: "未命名会话"
-                                if (row.line.isBlank()) title else "$title：${row.line}"
-                            }
-                            if (row.sid == state.writingSid) {
-                                // Do not cache a Markdown tree for every prefix of the same line.
-                                Text("• $line", style = MaterialTheme.typography.bodyMedium)
-                            } else {
-                                MarkdownContent(
-                                    md = "- $line",
-                                    textColor = MaterialTheme.colorScheme.onSurface,
-                                    onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
-                                    selectionEnabled = !state.streaming,
-                                )
-                            }
-                        }
-                    }
-                } else if (state.markdown.isNotBlank()) {
-                    item {
+                if (state.markdown.isNotBlank()) {
+                    item(key = "briefing-document") {
                         MarkdownContent(
                             md = state.markdown,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = { code -> clipboard.setText(AnnotatedString(code)) },
+                            cacheDocument = !state.streaming,
                             selectionEnabled = !state.streaming,
                         )
                     }

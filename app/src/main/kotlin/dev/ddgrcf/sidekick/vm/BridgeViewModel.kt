@@ -520,16 +520,11 @@ class BridgeViewModel @Inject constructor(
             visible = true,
             bridgeId = bid,
             bridgeName = bridgeName,
-            state = if (mode == AiRefreshMode.INCREMENTAL) {
-                _briefingSheet.value.state.copy(
-                    streaming = true,
-                    updatingIncremental = true,
-                    progressNote = "正在检查会话变化…",
-                    error = null,
-                )
-            } else {
-                BriefingStreamState(streaming = true, progressNote = "正在读取工作站会话…")
-            },
+            state = BriefingStreamState(
+                streaming = true,
+                updatingIncremental = mode == AiRefreshMode.INCREMENTAL,
+                progressNote = "正在读取工作站会话…",
+            ),
             followUpTurns = prevTurns,
         )
         briefingJob = viewModelScope.launch {
@@ -545,7 +540,6 @@ class BridgeViewModel @Inject constructor(
                         state = it.state.copy(
                             loadingModel = false,
                             streaming = false,
-                            writingSid = null,
                             updatingIncremental = false,
                             progressNote = "",
                             error = t.message ?: "生成工作站简报失败",

@@ -5,8 +5,6 @@ import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
 import dagger.hilt.android.qualifiers.ApplicationContext
-import dev.ddgrcf.sidekick.core.llm.BriefingBatch
-import dev.ddgrcf.sidekick.core.llm.BriefingRow
 import dev.ddgrcf.sidekick.core.llm.BriefingSessionDigest
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
 import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
@@ -110,8 +108,6 @@ data class BriefingStreamState(
     val gpuFallbackReason: String? = null,
     val missingModel: Boolean = false,
     val error: String? = null,
-    val rows: List<BriefingRow> = emptyList(),
-    val writingSid: String? = null,
 )
 
 data class FollowUpStreamState(
@@ -740,14 +736,12 @@ class LocalAiCoordinator @Inject constructor(
     ): Flow<BriefingStreamState> = channelFlow {
         withContext(Dispatchers.IO) {
             val existing = db.sessionAiMetaDao().getOne(bridgeId, WORKSTATION_BRIEFING_KEY)
-            val previousRows = if (mode == AiRefreshMode.FULL) {
-                emptyList()
-            } else {
-                TranscriptCompactor.decodeBriefingRows(
-                    existing?.touchedFilesCsv?.substringAfter('\n', "").orEmpty(),
-                )
-            }
-            val previousBySid = previousRows.associateBy { it.sid }
+            val blocks = BriefingDocument.blocks(
+                existing?.touchedFilesCsv?.substringAfter('\n', "").orEmpty(),
+                existing?.summaryMarkdown.orEmpty(),
+            )
+            val previousRows = blocks.keys.flatMap { TranscriptCompactor.decodeBriefingRows(it) }
+            var cachedMarkdown = ""
             var sessionsSnapshot: List<SessionEntity> = emptyList()
             var approvalCount = 0
             var inputCount = 0
@@ -772,7 +766,7 @@ class LocalAiCoordinator @Inject constructor(
                 val sessions = ranked.take(budget.briefingMaxSessions).map { it.first }
                 sessionsSnapshot = sessions
                 val digests = ArrayList<BriefingSessionDigest>(sessions.size)
-                val cachedOpen = mode == AiRefreshMode.OPEN && !existing?.summaryMarkdown.isNullOrBlank()
+                val cachedOpen = mode == AiRefreshMode.OPEN && blocks.isNotEmpty()
                 for ((index, pair) in ranked.withIndex()) {
                     val (s, live) = pair
                     when (live.state) {
@@ -799,16 +793,13 @@ class LocalAiCoordinator @Inject constructor(
                         s.lastActivityMs > 0L &&
                         (nowMs - s.lastActivityMs) <= 24L * 3_600_000L
                     val conversation = s.convId.orEmpty()
-                    val previous = previousBySid[s.sid]?.takeIf { it.conversation == conversation }
                     val latest = if (conversation.isNotBlank() && !conversation.startsWith("_pending_")) {
                         db.messageDao().maxSeq(bridgeId, conversation)
                     } else {
                         db.messageDao().latestMessagesBySid(bridgeId, s.sid, 1).firstOrNull()?.seq ?: 0L
                     }
                     var digestRowsMaxSeq = maxOf(latest, meta?.coveredMsgSeq ?: 0L)
-                    val unchanged = previous != null && previous.stateLabel == stateLabel &&
-                        previous.coveredSeq == digestRowsMaxSeq
-                    val digestText = if (cachedOpen || unchanged) "" else when (live.state) {
+                    val digestText = if (cachedOpen) "" else when (live.state) {
                         SessionActivityState.IDLE -> {
                             // Recent idle sessions (<=24h) contribute a compact outcome snippet so
                             // "空闲会话" stays grounded in facts; older idle sessions stay title-only.
@@ -879,31 +870,22 @@ class LocalAiCoordinator @Inject constructor(
                         conversation = conversation,
                     )
                 }
-                // 上一步存下来的行与游标：只有游标之后有新消息、状态变了、或者根本没有旧行的
-                // 会话才交给模型改写，其余行原样保留。合并由代码完成，模型看不到整篇简报。
-                val activeSids = digests.mapTo(HashSet()) { it.sid }
-                val needRewrite = digests.filter { d ->
-                    TranscriptCompactor.needsBriefingRewrite(d, previousBySid[d.sid])
+                val bySid = digests.associateBy { it.sid }
+                val hasPending = previousRows.size != digests.size || previousRows.any { row ->
+                    val current = bySid[row.sid]
+                    current == null || current.title != row.title || TranscriptCompactor.needsBriefingRewrite(current, row)
                 }
-                val hasPending = needRewrite.isNotEmpty() || previousRows.any { it.sid !in activeSids }
-
-                // A sid may be rebound to another conversation. Never display the previous
-                // conversation's text under the new title while awaiting incremental refresh.
-                val cachedRows = if (previousRows.isEmpty()) emptyList() else digests.map { d ->
-                    previousBySid[d.sid]?.takeIf { it.conversation == d.conversation && it.stateLabel == d.stateLabel }
-                        ?.copy(title = d.title)
-                        ?: BriefingRow(d.sid, d.title, d.stateLabel, d.stateLabel, 0L, 0L, d.conversation)
-                }
-                val cachedMarkdown = if (previousRows.isEmpty()) existing?.summaryMarkdown.orEmpty()
-                    else TranscriptCompactor.renderBriefingRows(cachedRows)
-                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
+                // A block may cover several sessions. Never reuse it across a re-bound session.
+                cachedMarkdown = blocks.filterKeys { key ->
+                    TranscriptCompactor.decodeBriefingRows(key).all { bySid[it.sid]?.conversation == it.conversation }
+                }.values.joinToString("\n\n")
+                if (existing != null && cachedOpen) {
                     send(
                         BriefingStreamState(
                             cachedUsed = true,
                             hasPendingUpdates = hasPending,
                             cachedUpdatedMs = existing.updatedMs,
                             markdown = cachedMarkdown,
-                            rows = cachedRows,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -921,10 +903,9 @@ class LocalAiCoordinator @Inject constructor(
                 if (installed == null) {
                     send(
                         BriefingStreamState(
-                            cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
+                            cachedUsed = cachedMarkdown.isNotBlank(),
                             cachedUpdatedMs = existing?.updatedMs ?: 0L,
                             markdown = cachedMarkdown,
-                            rows = cachedRows,
                             sessionCount = sessions.size,
                             approvalCount = approvalCount,
                             inputCount = inputCount,
@@ -952,68 +933,57 @@ class LocalAiCoordinator @Inject constructor(
 
                 var backendUsed = if (mode == AiRefreshMode.FULL) "" else existing?.touchedFilesCsv?.substringBefore('\n').orEmpty()
                 var modelUsed = if (mode == AiRefreshMode.FULL) "" else existing?.modelId.orEmpty()
-                val rewritten = LinkedHashMap<String, BriefingRow>()
-
-                if (needRewrite.isNotEmpty()) {
-                    // 分批只为控制单次提示大小；这里不设批数上限，会话再多也不会被静默丢掉。
-                    val chunks = TranscriptCompactor.partitionForWorkstationBriefing(
-                        entries = needRewrite,
-                        maxCharsPerBatch = budget.briefingInputMaxChars,
-                        maxSessionsPerBatch = budget.briefingBatchMaxSessions,
-                        maxBatches = Int.MAX_VALUE,
-                    )
-                    chunks.forEachIndexed { idx, batch ->
-                        val generator = BriefingBatch(batch, previousBySid, budget.urgentDigestMaxChars.coerceAtLeast(240))
-                        val baseRows = TranscriptCompactor.mergeBriefingRows(digests, cachedRows, rewritten)
-                        val base = BriefingStreamState(
-                            loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                            streaming = true,
-                            updatingIncremental = mode != AiRefreshMode.FULL && !existing?.summaryMarkdown.isNullOrBlank(),
-                            markdown = TranscriptCompactor.renderBriefingRows(baseRows),
-                            rows = baseRows,
-                            progressNote = if (chunks.size > 1) "正在汇总第 ${idx + 1}/${chunks.size} 批会话…" else "",
-                            sessionCount = sessions.size,
-                            approvalCount = approvalCount,
-                            inputCount = inputCount,
-                            errorCount = errorCount,
-                            workingCount = workingCount,
-                            idleCount = idleCount,
-                            sessions = sessions,
-                            modelId = installed.spec.id,
-                            backendUsed = backendUsed,
-                            contextMaxTokens = engine.status.value.activeMaxTokens,
-                        )
-                        send(base)
-                        var lastPartial = emptyMap<String, BriefingRow>()
-                        val res = generateLocalAnswer(
-                            installed = installed,
-                            prefs = prefs,
-                            systemPrompt = TranscriptCompactor.BRIEFING_LINE_SYSTEM_PROMPT,
-                            userPrompt = generator.prompt,
-                            temperature = 0.2,
-                            maxOutputTokens = budget.briefingMapOutputTokens.coerceAtLeast(200),
-                        ) { accumulated ->
-                            val partial = generator.rows(accumulated)
-                            if (partial != lastPartial) {
-                                lastPartial = partial
-                                val rows = TranscriptCompactor.mergeBriefingRows(digests, baseRows, partial)
-                                trySend(base.copy(
-                                    loadingModel = false,
-                                    rows = rows,
-                                    writingSid = partial.keys.lastOrNull(),
-                                    markdown = TranscriptCompactor.renderBriefingRows(rows),
-                                    backendUsed = engine.status.value.backendUsed,
-                                ))
-                            }
-                        }
-                        if (res.backendUsed.isNotBlank()) backendUsed = res.backendUsed
-                        if (res.modelId.isNotBlank()) modelUsed = res.modelId
-                        rewritten.putAll(generator.rows(res.text, commitAt = System.currentTimeMillis()))
+                val document = BriefingDocument()
+                val chunks = TranscriptCompactor.partitionForWorkstationBriefing(
+                    entries = digests,
+                    maxCharsPerBatch = budget.briefingInputMaxChars,
+                    maxSessionsPerBatch = budget.briefingBatchMaxSessions,
+                    maxBatches = Int.MAX_VALUE,
+                )
+                chunks.forEachIndexed { idx, batch ->
+                    val cached = if (mode == AiRefreshMode.INCREMENTAL) blocks[BriefingDocument.key(batch)] else null
+                    if (cached != null) {
+                        document.append(batch, cached)
+                        return@forEachIndexed
                     }
+                    val base = BriefingStreamState(
+                        loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                        streaming = true,
+                        updatingIncremental = mode == AiRefreshMode.INCREMENTAL,
+                        markdown = document.markdown,
+                        progressNote = if (chunks.size > 1) "正在汇总第 ${idx + 1}/${chunks.size} 批会话…" else "",
+                        sessionCount = sessions.size,
+                        approvalCount = approvalCount,
+                        inputCount = inputCount,
+                        errorCount = errorCount,
+                        workingCount = workingCount,
+                        idleCount = idleCount,
+                        sessions = sessions,
+                        modelId = installed.spec.id,
+                        backendUsed = backendUsed,
+                        contextMaxTokens = engine.status.value.activeMaxTokens,
+                    )
+                    send(base)
+                    val res = generateLocalAnswer(
+                        installed = installed,
+                        prefs = prefs,
+                        systemPrompt = BriefingDocument.PROMPT,
+                        userPrompt = TranscriptCompactor.compactForWorkstationBriefing(batch, budget.briefingInputMaxChars),
+                        temperature = 0.2,
+                        maxOutputTokens = budget.briefingMapOutputTokens.coerceAtLeast(200),
+                    ) { accumulated ->
+                        trySend(base.copy(
+                            loadingModel = false,
+                            markdown = document.preview(accumulated),
+                            backendUsed = engine.status.value.backendUsed,
+                        ))
+                    }
+                    document.append(batch, res.text)
+                    if (res.backendUsed.isNotBlank()) backendUsed = res.backendUsed
+                    if (res.modelId.isNotBlank()) modelUsed = res.modelId
                 }
 
-                val orderedRows = TranscriptCompactor.mergeBriefingRows(digests, previousRows, rewritten)
-                val markdown = TranscriptCompactor.renderBriefingRows(orderedRows)
+                val markdown = document.markdown
                 val savedAtMs = System.currentTimeMillis()
                 db.sessionAiMetaDao().upsert(
                     SessionAiMetaEntity(
@@ -1022,9 +992,9 @@ class LocalAiCoordinator @Inject constructor(
                         smartTitle = "",
                         shortDigest = "",
                         summaryMarkdown = markdown,
-                        // 第一行仍是 backend 名；第二行起是行记录 + 每行自己的 coveredSeq 游标。
-                        touchedFilesCsv = backendUsed + "\n" + TranscriptCompactor.encodeBriefingRows(orderedRows),
-                        coveredMsgSeq = orderedRows.maxOfOrNull { it.coveredSeq } ?: 0L,
+                        // 缓存批次边界和游标，不从 Markdown 反推会话。
+                        touchedFilesCsv = backendUsed + "\n" + document.metadata,
+                        coveredMsgSeq = digests.maxOfOrNull { it.lastSeq } ?: 0L,
                         modelId = modelUsed,
                         updatedMs = savedAtMs,
                     ),
@@ -1038,7 +1008,6 @@ class LocalAiCoordinator @Inject constructor(
                         hasPendingUpdates = false,
                         cachedUpdatedMs = savedAtMs,
                         markdown = markdown,
-                        rows = orderedRows,
                         progressNote = "",
                         sessionCount = sessions.size,
                         approvalCount = approvalCount,
@@ -1059,9 +1028,9 @@ class LocalAiCoordinator @Inject constructor(
                 android.util.Log.w("SidekickLlm", "streamWorkstationBriefing failed", t)
                 send(
                     BriefingStreamState(
-                        cachedUsed = !existing?.summaryMarkdown.isNullOrBlank(),
+                        cachedUsed = cachedMarkdown.isNotBlank(),
                         cachedUpdatedMs = existing?.updatedMs ?: 0L,
-                        markdown = existing?.summaryMarkdown.orEmpty(),
+                        markdown = cachedMarkdown,
                         sessionCount = sessionsSnapshot.size,
                         approvalCount = approvalCount,
                         inputCount = inputCount,
