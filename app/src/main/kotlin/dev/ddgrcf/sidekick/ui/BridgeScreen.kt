@@ -96,7 +96,6 @@ import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
-import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
@@ -111,7 +110,7 @@ fun BridgeScreen(
     vm: BridgeViewModel,
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
-    onOpenPendingHistory: ((HistoryEntity, Boolean) -> Unit)? = null,
+    onOpenHistory: (HistoryEntity) -> Unit,
     onOpenSettings: () -> Unit = {},
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
@@ -143,6 +142,7 @@ fun BridgeScreen(
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
     val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
     val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
+    var summaryFromHistory by rememberSaveable(bridgeId) { mutableStateOf(false) }
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val briefingSheet by vm.briefingSheet.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
@@ -168,10 +168,12 @@ fun BridgeScreen(
         onRefresh = { vm.refresh(userInitiated = true) },
         onOpenBriefing = { vm.openWorkstationBriefing(bridgeName) },
         onOpenSessionSummary = { s ->
+            summaryFromHistory = false
             val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
             vm.openSessionSummary(s.sid, s.convId.orEmpty(), s.tool, resolvedTitle, s.cwd)
         },
         onOpenHistorySummary = { h ->
+            summaryFromHistory = true
             val resolvedTitle = aiTitlesByKey[h.convId] ?: h.liveSid?.let { aiTitlesByKey[it] } ?: (h.title ?: h.convId)
             vm.openSessionSummary(h.liveSid ?: h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
         },
@@ -179,24 +181,7 @@ fun BridgeScreen(
             val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
             onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
         },
-        onClickHistory = { h ->
-            if (!h.liveSid.isNullOrBlank()) {
-                val resolvedTitle = aiTitlesByKey[h.convId] ?: aiTitlesByKey[h.liveSid] ?: (h.title ?: h.convId)
-                // The bridge said this conversation is still running. Opening the session
-                // directly is right *only* if that session really is alive; when it is not,
-                // this branch is the one that silently cannot reopen the chat.
-                ChatTrace.i("vm.history", "open LIVE sid=${h.liveSid} conv=${h.convId} tool=${h.tool}")
-                onOpenSession(h.liveSid!!, h.tool, resolvedTitle, h.convId, vm.isStructured(h.tool))
-            } else if (onOpenPendingHistory != null) {
-                ChatTrace.i("vm.history", "open RESUME conv=${h.convId} tool=${h.tool} cwd=${h.cwd} (no live sid)")
-                onOpenPendingHistory(h, vm.isStructured(h.tool))
-            } else {
-                ChatTrace.i("vm.history", "open START-OR-RESUME conv=${h.convId} tool=${h.tool} cwd=${h.cwd}")
-                vm.startOrResume(h.tool, h.cwd, h.convId) { sid, convId, structured ->
-                    onOpenSession(sid, h.tool, aiTitlesByKey[convId] ?: h.title ?: sid, convId, structured)
-                }
-            }
-        },
+        onClickHistory = onOpenHistory,
         onStartNew = { tool, cwd ->
             if (tool.equals("shell", ignoreCase = true)) {
                 vm.startShellTerminal(cwd) { sid, title ->
@@ -244,7 +229,7 @@ fun BridgeScreen(
             val liveMatch = sessions.firstOrNull {
                 it.sid == summarySheet.sid || (summarySheet.convId.isNotBlank() && it.convId == summarySheet.convId)
             }
-            if (liveMatch != null) {
+            if (!summaryFromHistory && liveMatch != null) {
                 val resolvedTitle = liveMatch.convId?.let { aiTitlesByKey[it] }
                     ?: aiTitlesByKey[liveMatch.sid]
                     ?: (liveMatch.title ?: liveMatch.sid)
@@ -257,9 +242,9 @@ fun BridgeScreen(
                 )
             } else {
                 val histMatch = history.firstOrNull { it.convId == summarySheet.convId }
-                if (histMatch != null && onOpenPendingHistory != null) {
-                    onOpenPendingHistory(histMatch, vm.isStructured(histMatch.tool))
-                } else {
+                if (histMatch != null) {
+                    onOpenHistory(histMatch)
+                } else if (!summaryFromHistory) {
                     onOpenSession(
                         summarySheet.sid,
                         summarySheet.tool,

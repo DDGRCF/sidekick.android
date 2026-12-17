@@ -166,6 +166,7 @@ fun SessionScreen(
     vm: SessionViewModel,
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
+    historyOnly: Boolean = false,
     pendingResume: Boolean = false,
     resumeCwd: String = "",
     initialTerminalMode: Boolean = false,
@@ -181,6 +182,7 @@ fun SessionScreen(
             tool = tool,
             convId = convId,
             structuredHistory = structuredHistory,
+            historyOnly = historyOnly,
             pendingResume = pendingResume,
             resumeCwd = resumeCwd,
             initialTerminalMode = initialTerminalMode,
@@ -288,8 +290,8 @@ fun SessionScreen(
         }.asReversed().associate { it.request.path to it.progress } }
     }
     val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
-    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool) {
-        if (sid.isBlank() || tool.equals("shell", true) || connState != ConnectionState.CONNECTED) return@LaunchedEffect
+    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly) {
+        if (historyOnly || sessionClosed || sid.isBlank() || tool.equals("shell", true) || connState != ConnectionState.CONNECTED) return@LaunchedEffect
         sessionOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Leave the first network round trip to the subscription and config request.
             delay(1_500L)
@@ -305,7 +307,7 @@ fun SessionScreen(
     val notices = remember(bridgeId, sid) { SessionNotices(previewScope) }
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, notices) {
         MarkdownLinkHandler(
-            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
+            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd }.ifBlank { resumeCwd },
             onOpenWorkspaceFile = vm::downloadWorkspaceFile,
             onNotice = notices.show,
         )
@@ -379,9 +381,10 @@ fun SessionScreen(
             terminalFontSize = terminalFontSize,
             onTerminalFontSizeChange = vm::setTerminalFontSize,
             sessionId = sid,
-            live = !sessionClosed,
-            onResumeClosed = if (sessionClosed && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
-                { vm.resumeClosed { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
+            historyOnly = historyOnly,
+            live = !historyOnly && !sessionClosed,
+            onResumeConversation = if ((sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
+                { vm.resumeConversation { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
             } else null,
             title = title,
             tool = tool,
@@ -446,7 +449,7 @@ fun SessionScreen(
             mediaDownloadProgress = mediaDownloadProgress,
             mediaDownloadErrors = mediaDownloadErrors,
             mediaDownloadSpeed = mediaDownloadSpeed,
-            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd },
+            workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd }.ifBlank { resumeCwd },
             fileSuggestions = fileSuggestions,
             slashCommands = slashCommands,
             availableTools = availableTools,
@@ -499,7 +502,9 @@ fun SessionScreen(
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
             onDismissResumeCommand = vm::clearResumeCommand,
-            onTakeOverAsRpc = if ((!isRpcSession || nvimHandover.active) && !tool.equals("shell", ignoreCase = true) && (tool == "pi" || activeConvId.isNotBlank() || convId.isNotBlank())) {
+            onTakeOverAsRpc = if (!historyOnly && (!isRpcSession || nvimHandover.active) &&
+                !tool.equals("shell", ignoreCase = true) && (tool == "pi" || activeConvId.isNotBlank() || convId.isNotBlank())
+            ) {
                 { vm.takeOverAsRpc(onOpenSession) }
             } else {
                 null
@@ -634,8 +639,9 @@ fun SessionContent(
     onFocusChanged: (Boolean) -> Unit,
     sessionId: String = "",
     convId: String = "",
-    live: Boolean = true,
-    onResumeClosed: (() -> Unit)? = null,
+    historyOnly: Boolean = false,
+    live: Boolean = !historyOnly,
+    onResumeConversation: (() -> Unit)? = null,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
     pendingTerminalSwitch: Boolean = false,
@@ -1009,7 +1015,7 @@ fun SessionContent(
                 structuredHistory = structuredHistory,
                 expanded = showExpandedHeader,
                 showOverflow = showOverflow,
-                canHandover = availableTools.isNotEmpty() || otherSessions.isNotEmpty(),
+                canHandover = live && (availableTools.isNotEmpty() || otherSessions.isNotEmpty()),
                 onToggleExpanded = {
                     if (showExpandedHeader) {
                         headerPinned = false
@@ -1023,13 +1029,13 @@ fun SessionContent(
                 workspaceContext = workspaceContext,
                 workspaceContextLoading = workspaceContextLoading,
                 turnStartedMs = turnStartedMs,
-                onOpenWorkspaceSheet = {
+                onOpenWorkspaceSheet = if (live) ({
                     val wcNow = workspaceContext
                     val hasGitInfo = wcNow != null && (wcNow.gitBranch.isNotBlank() || wcNow.changedFiles.isNotEmpty() || wcNow.cwd.isNotBlank())
                     workspaceSheetInitialTab = if (!hasGitInfo && wcNow?.nvimConnected == true) "nvim" else "diff"
                     showWorkspaceSheet = true
                     onRefreshWorkspaceContext(true)
-                },
+                }) else null,
                 onOpenOverflow = { showOverflow = true },
                 onRestartAgent = if (live && isRpcSession && !isShellOnly) ({ maintenanceTarget = "" }) else null,
                 onDismissOverflow = { showOverflow = false },
@@ -1066,7 +1072,7 @@ fun SessionContent(
                     clipboard.setText(AnnotatedString(sessionId))
                     notify("已复制会话 ID")
                 },
-                onOpenBtw = { onOpenBtw(null, null) },
+                onOpenBtw = if (live) ({ onOpenBtw(null, null) }) else null,
                 smartTitle = smartTitle,
                 onOpenSummary = onOpenSummary,
                 viewMode = viewMode,
@@ -1098,9 +1104,9 @@ fun SessionContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("会话已关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onResumeClosed ?: onBack, enabled = switchingMode == null) {
-                        Text(if (onResumeClosed == null) "返回" else if (switchingMode != null) "正在恢复…" else "恢复会话")
+                    Text(if (historyOnly) "历史记录" else "会话已关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onResumeConversation ?: onBack, enabled = switchingMode == null) {
+                        Text(if (onResumeConversation == null) "返回" else if (switchingMode != null) "正在恢复…" else "恢复会话")
                     }
                 }
             } else if (viewMode != SessionViewMode.TERMINAL) {
@@ -1388,6 +1394,7 @@ fun SessionContent(
                         clipboard.setText(AnnotatedString(txt))
                         notify("已复制$label")
                     },
+                    canReply = live,
                     onQuoteMessage = { author, excerpt, thumb ->
                         SidekickHaptics.tick(view)
                         quotedMessage = QuotedMessage(author, excerpt, thumb)

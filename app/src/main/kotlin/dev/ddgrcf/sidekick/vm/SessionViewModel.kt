@@ -191,6 +191,7 @@ class SessionViewModel @Inject constructor(
     private val _isRpcSession = MutableStateFlow(false)
     val isRpcSession: StateFlow<Boolean> = _isRpcSession.asStateFlow()
 
+    private var previewingHistory = false
     private val _sessionClosed = MutableStateFlow(false)
     val sessionClosed = _sessionClosed.asStateFlow()
     private val _switchingMode = MutableStateFlow<String?>(null)
@@ -477,7 +478,7 @@ class SessionViewModel @Inject constructor(
     private var pendingDraftArgs: PendingDraftArgs? = null
 
     private suspend fun awaitResumeReady(): String? {
-        if (_sessionClosed.value) return null
+        if (previewingHistory || _sessionClosed.value) return null
         resumeJob?.let { job ->
             if (job.isActive) job.join()
         }
@@ -544,8 +545,8 @@ class SessionViewModel @Inject constructor(
         ) closeChat(target)
     }
 
-    fun resumeClosed(onReady: (String, String) -> Unit) {
-        if (!_sessionClosed.value || _switchingMode.value != null) return
+    fun resumeConversation(onReady: (String, String) -> Unit) {
+        if ((!previewingHistory && !_sessionClosed.value) || _switchingMode.value != null) return
         val target = sid
         val cid = _activeConvId.value
         val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
@@ -554,10 +555,10 @@ class SessionViewModel @Inject constructor(
             return
         }
         _switchingMode.value = "rpc"
-        viewModelScope.launch {
+        resumeJob = viewModelScope.launch {
             try {
                 val session = repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = "会话已恢复" }
-                if (target == sid && _sessionClosed.value) onReady(session.id, cid)
+                if (target == sid && (previewingHistory || _sessionClosed.value)) onReady(session.id, cid)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Throwable) {
@@ -661,6 +662,7 @@ class SessionViewModel @Inject constructor(
     }
 
     fun setLivePtyStreamEnabled(enabled: Boolean) {
+        if (previewingHistory) return
         if (_livePtyStreamEnabled.value == enabled) return
         _livePtyStreamEnabled.value = enabled
         if (bridgeId.isNotBlank() && sid.isNotBlank() && structured) {
@@ -669,6 +671,7 @@ class SessionViewModel @Inject constructor(
     }
 
     fun setViewMode(mode: SessionViewMode) {
+        if (previewingHistory) return
         val effective = if (tool.equals("shell", ignoreCase = true)) {
             SessionViewMode.TERMINAL
         } else {
@@ -942,6 +945,7 @@ class SessionViewModel @Inject constructor(
         tool: String,
         convId: String,
         structuredHistory: Boolean,
+        historyOnly: Boolean = false,
         pendingResume: Boolean = false,
         resumeCwd: String = "",
         initialTerminalMode: Boolean = false,
@@ -951,7 +955,7 @@ class SessionViewModel @Inject constructor(
             "attach bridge=$bridgeId sid=$sid convId='$convId' structured=$structuredHistory pendingResume=$pendingResume " +
                 "currentBridge=${this.bridgeId} currentSid=${this.sid} currentConv=${this.convId}",
         )
-        if (activeJob?.isActive == true && this.bridgeId == bridgeId && (this.sid == sid || this.routeSid == sid)) {
+        if (activeJob?.isActive == true && this.bridgeId == bridgeId && previewingHistory == historyOnly && (this.sid == sid || this.routeSid == sid)) {
             if (convId.isNotBlank() && _activeConvId.value.startsWith("_pending_")) {
                 android.util.Log.i("SidekickAttach", "attach late-binding convId='$convId' on active sid=$sid")
                 ChatTrace.i("vm.attach", "late-bind convId=$convId sid=$sid (was ${_activeConvId.value})")
@@ -1034,10 +1038,11 @@ class SessionViewModel @Inject constructor(
         this.bridgeId = bridgeId
         this.sid = sid
         this.routeSid = sid
+        previewingHistory = historyOnly
         _sessionClosed.value = false
         this.tool = tool
         this.convId = convId
-        repo.notifySessionOpened(bridgeId, sid)
+        if (!historyOnly) repo.notifySessionOpened(bridgeId, sid)
         this.sessionCwd = resumeCwd
         this.structured = structuredHistory
         this.lastPromptMaxSeq = 0L
@@ -1069,7 +1074,7 @@ class SessionViewModel @Inject constructor(
             compactCooldownJob = null
             lastStaleCompactRefreshSeq = 0L
         }
-        _optimisticUserMessages.value = OptimisticPromptCache.get(bridgeId, convId, sid)
+        _optimisticUserMessages.value = if (historyOnly) emptyList() else OptimisticPromptCache.get(bridgeId, convId, sid)
         _streamingDraft.value = StreamingMessageState()
         _interactiveDialog.value = null
         latestToolQuota = null
@@ -1125,7 +1130,7 @@ class SessionViewModel @Inject constructor(
         thinkingGuardGen++
         pendingThinkingLevel = null
         pendingThinkingUntilMs = 0L
-        val freshSession = !pendingResume && repo.consumeFreshSession(bridgeId, sid)
+        val freshSession = !historyOnly && !pendingResume && repo.consumeFreshSession(bridgeId, sid)
         _syncingHistory.value = !freshSession && structuredHistory && convId.isNotBlank()
         _pendingConvAwaiting.value = !freshSession && structuredHistory && convId.isBlank()
         _activeConvId.value = convId.ifBlank { "_pending_$sid" }
@@ -1139,6 +1144,17 @@ class SessionViewModel @Inject constructor(
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
+            if (historyOnly) {
+                // 仅观察缓存并拉取历史。禁止建立实时订阅、恢复进程或在重连时自动附加。
+                messagesJob = launch {
+                    repo.observeMessages(bridgeId, convId).conflate().collect { rows ->
+                        _cacheLoaded.value = true
+                        _messages.value = rows
+                    }
+                }
+                checkHistory(convId)
+                return@launch
+            }
             launch {
                 val key = tool.trim().lowercase().let { if (it == "agy") "antigravity" else it }
                 repo.observeToolQuotas(bridgeId).map { it[key] }.distinctUntilChanged().collect { q ->
@@ -1833,6 +1849,7 @@ class SessionViewModel @Inject constructor(
     fun decodeParts(partsJson: String): List<UiPart> = repo.decodeParts(partsJson)
 
     private fun guardHandedOff(): Boolean {
+        if (previewingHistory) return true
         val ho = _nvimHandover.value
         if (!ho.active || !ho.switching) return false
         _toast.value = "正在同步本地 Neovim 会话，请稍候…"
@@ -1904,7 +1921,7 @@ class SessionViewModel @Inject constructor(
         if (_loadingOlder.value || _historyExhausted.value) return
         _loadingOlder.value = true
         viewModelScope.launch {
-            runCatchingNonCancel { repo.fetchOlderMessages(bridgeId, tool, cid, sid = sid) }
+            runCatchingNonCancel { repo.fetchOlderMessages(bridgeId, tool, cid, sid = if (previewingHistory) "" else sid) }
                 .onSuccess { added ->
                     // Stop asking only when the provider actually confirmed there is nothing
                     // left to send; transient RPC/network failures must remain retryable.
@@ -3262,7 +3279,7 @@ class SessionViewModel @Inject constructor(
                         // observeSessions binds the real conversation and starts its first fetch.
                         repo.refreshSessions(bid)
                         false
-                    } else repo.fetchMessages(bid, backend, cid, sid = sid)
+                    } else repo.fetchMessages(bid, backend, cid, sid = if (previewingHistory) "" else sid)
                 }
                 if (reset == true) {
                     _historyExhausted.value = false
@@ -3279,7 +3296,7 @@ class SessionViewModel @Inject constructor(
 
     fun recoverForeground() {
         if (!structured || bridgeId.isBlank() || activeJob?.isActive != true) return
-        coordinator.reconcileNow()
+        if (!previewingHistory) coordinator.reconcileNow()
         if (!_syncingHistory.value && historyCheck?.isActive != true && gapJob?.isActive != true) {
             checkHistory(_activeConvId.value)
         }
@@ -3973,6 +3990,7 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun maybeTriggerSmartTitle(msgs: List<MessageEntity> = _messages.value) {
+        if (previewingHistory) return
         if (!structured || _syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true || msgs.size < 2) return
         localAi.requestSmartTitleAsync(
             bridgeId = bridgeId,
@@ -4006,7 +4024,7 @@ class SessionViewModel @Inject constructor(
         lastDraftRevision = 0L
         lastDraftTurnId = ""
         val curSid = sid
-        if (curSid.isNotBlank()) {
+        if (!previewingHistory && curSid.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(expectedBridgeId, curSid)
             if (!_nvimHandover.value.active) {
                 coordinator.clearContentDemand(expectedBridgeId, curSid)
@@ -4029,7 +4047,7 @@ class SessionViewModel @Inject constructor(
         mediaFetchJobs.clear()
         val bid = bridgeId
         val s = sid
-        if (bid.isNotBlank() && s.isNotBlank()) {
+        if (!previewingHistory && bid.isNotBlank() && s.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(bid, s)
             if (!_nvimHandover.value.active) {
                 // Dropping the content demand downgrades the subscription back to

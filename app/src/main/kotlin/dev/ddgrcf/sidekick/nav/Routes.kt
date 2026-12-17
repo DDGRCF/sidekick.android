@@ -24,6 +24,7 @@ sealed interface AppRoute {
         val title: String,
         val convId: String,
         val structuredHistory: Boolean,
+        val historyOnly: Boolean = false,
         val pendingResume: Boolean = false,
         val resumeCwd: String = "",
         val initialTerminalMode: Boolean = false,
@@ -38,3 +39,16 @@ sealed interface AppRoute {
     @Serializable
     data object DemoRoute : AppRoute
 }
+
+/** 历史预览只使用对话编号，工作站实时实例由用户点击恢复后再查找。 */
+internal fun historyPreview(entry: dev.ddgrcf.sidekick.core.store.HistoryEntity) =
+    AppRoute.SessionRoute(
+        bridgeId = entry.bridgeId,
+        sid = entry.convId,
+        tool = entry.tool,
+        title = entry.title ?: entry.convId,
+        convId = entry.convId,
+        structuredHistory = true,
+        historyOnly = true,
+        resumeCwd = entry.cwd,
+    )

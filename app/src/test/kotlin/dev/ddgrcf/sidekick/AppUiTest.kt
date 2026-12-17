@@ -308,7 +308,7 @@ class AppUiTest {
                     toast = null, onClearToast = {}, onBack = {},
                     onSendInput = { _, _ -> error("不应向已关闭会话发送") },
                     onSendKey = {}, onFocusChanged = {},
-                    onResumeClosed = { resumed = true },
+                    onResumeConversation = { resumed = true },
                 )
             }
         }
@@ -317,6 +317,40 @@ class AppUiTest {
         composeRule.onNodeWithContentDescription("发送").assertDoesNotExist()
         composeRule.onNodeWithText("恢复会话").performClick()
         assertEquals(true, resumed)
+    }
+
+    @Test
+    fun historyPreviewDoesNotAttachUntilExplicitResume() {
+        val entry = HistoryEntity("b", "c", "pi", "/repo", "Pi", null, 1L, "live-sid")
+        val route = dev.ddgrcf.sidekick.nav.historyPreview(entry)
+        assertEquals(route, dev.ddgrcf.sidekick.nav.historyPreview(entry.copy(liveSid = null)))
+        assertEquals(false, route.pendingResume)
+        assertEquals(true, route.historyOnly)
+        assertEquals("/repo", route.resumeCwd)
+        var resumes = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = route.title, tool = route.tool, structuredHistory = route.structuredHistory,
+                    historyOnly = route.historyOnly, connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = null)),
+                    decodeParts = { listOf(UiPart.Text("历史正文")) },
+                    screenLines = emptyList(), screenRevision = 0L,
+                    toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> error("只读预览不能发送") },
+                    onSendKey = {}, onFocusChanged = {},
+                    onResumeConversation = { resumes++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText("历史记录").assertIsDisplayed()
+        composeRule.onNodeWithText("历史正文").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("复制回复").assertExists()
+        composeRule.onNodeWithContentDescription("引用回复").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("发送").assertDoesNotExist()
+        assertEquals(0, resumes)
+        composeRule.onNodeWithText("恢复会话").performClick()
+        assertEquals(1, resumes)
     }
 
     @Test
@@ -2088,9 +2122,11 @@ class AppUiTest {
             }
         }
         composeRule.onNode(hasSetTextAction()).performTextInput("保留草稿")
-        for (label in listOf("图片", "视频", "音频", "本地文件")) {
+        for ((index, label) in listOf("图片", "视频", "音频", "本地文件").withIndex()) {
             composeRule.onNodeWithContentDescription("添加附件").performClick()
             composeRule.onNodeWithText(label).performClick()
+            // Compose 空闲时，IO 线程上的媒体选择器可能仍在准备。
+            composeRule.waitUntil(timeoutMillis = 5_000L) { launched.size >= index + 1 }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("保留草稿").assertIsDisplayed()
         }

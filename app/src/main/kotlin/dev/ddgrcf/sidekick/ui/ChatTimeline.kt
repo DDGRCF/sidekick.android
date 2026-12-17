@@ -324,6 +324,7 @@ internal fun ChatView(
     onCancelWorkspaceDownload: (String) -> Unit = {},
     workspaceCwd: String = "",
     onCopyText: (String, String) -> Unit,
+    canReply: Boolean = true,
     onQuoteMessage: (String, String, String?) -> Unit,
     onBtwQuoteMessage: (String, String, String?) -> Unit = { author, excerpt, thumb -> onQuoteMessage(author, excerpt, thumb) },
     onReeditMessage: (String) -> Unit = {},
@@ -776,7 +777,7 @@ internal fun ChatView(
                                             onLinkClick = turnLinkClick,
                                             highlightedMediaId = highlightedMediaId,
                                             onCopyText = onCopyText,
-                                            onQuote = { author, excerpt, thumb -> onQuoteMessage(author, excerpt, thumb) },
+                                            onQuote = if (canReply) onQuoteMessage else null,
                                             onAutoFetchMedia = onAutoFetchMedia,
                                             onOpenImage = onOpenImage,
                                             onOpenVideo = onOpenVideo,
@@ -866,24 +867,25 @@ internal fun ChatView(
     }
 
     bubbleMenuText?.let { (targetText, targetThumb) ->
-        val actions = listOf(
-            Triple(Icons.Rounded.ContentCopy, "复制消息") {
+        val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
+            add(Triple(Icons.Rounded.ContentCopy, "复制消息") {
                 bubbleMenuText = null
                 onCopyText(targetText, "消息")
-            },
-            Triple(Icons.Rounded.FormatQuote, "引用回复") {
+            })
+            if (!canReply) return@buildList
+            add(Triple(Icons.Rounded.FormatQuote, "引用回复") {
                 bubbleMenuText = null
                 onQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
-            },
-            Triple(Icons.Rounded.Edit, "填入输入框重编") {
+            })
+            add(Triple(Icons.Rounded.Edit, "填入输入框重编") {
                 bubbleMenuText = null
                 onReeditMessage(targetText)
-            },
-            Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
+            })
+            add(Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
                 bubbleMenuText = null
                 onBtwQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
-            },
-        )
+            })
+        }
         ChatTurnActionSheet(
             headerText = summarizeExcerpt(targetText),
             actions = actions,
@@ -930,6 +932,7 @@ internal fun ChatView(
                         onCopyText(target.plainText, "回复")
                     },
                 )
+                if (!canReply) return@buildList
                 add(
                     Triple(Icons.Rounded.FormatQuote, "引用回复") {
                         assistantMenuTarget = null
@@ -1049,7 +1052,7 @@ private fun ModernAssistantTurn(
     onLinkClick: ((String) -> Unit)? = null,
     highlightedMediaId: String? = null,
     onCopyText: (String, String) -> Unit,
-    onQuote: (String, String, String?) -> Unit,
+    onQuote: ((String, String, String?) -> Unit)?,
     onAutoFetchMedia: (UiPart.Media) -> Unit,
     onOpenImage: (UiPart.Media) -> Unit,
     onOpenVideo: (UiPart.Media) -> Unit,
@@ -1314,7 +1317,9 @@ private fun ModernAssistantTurn(
                 copyContentDescription = "复制回复",
                 quoteContentDescription = "引用回复",
                 onCopy = { onCopyText(plainText, "回复") },
-                onQuote = { onQuote(authorLabel, summarizeExcerpt(plainText), turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64) },
+                onQuote = onQuote?.let { quote ->
+                    { quote(authorLabel, summarizeExcerpt(plainText), turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64) }
+                },
             )
         }
     }
@@ -2154,7 +2159,7 @@ private fun MessageActionRow(
     copyContentDescription: String,
     quoteContentDescription: String,
     onCopy: () -> Unit,
-    onQuote: () -> Unit,
+    onQuote: (() -> Unit)?,
 ) {
     var copiedRecently by remember { mutableStateOf(false) }
     LaunchedEffect(copiedRecently) {
@@ -2178,7 +2183,7 @@ private fun MessageActionRow(
                 copiedRecently = true
             },
         )
-        MessageActionItem(
+        if (onQuote != null) MessageActionItem(
             icon = Icons.Rounded.FormatQuote,
             label = "引用",
             contentDescription = quoteContentDescription,
