@@ -189,35 +189,33 @@ class AppUiTest {
                     loading = false,
                     error = null,
                     onRelayUrlChange = {},
-                    onGitHubLoginClick = { clicked = true },
+                    onConnect = { clicked = true },
                 )
             }
         }
-        composeRule.onNodeWithText("Sidekick Remote").assertIsDisplayed()
+        composeRule.onNodeWithText("OMS").assertIsDisplayed()
         composeRule.onNodeWithText("使用 GitHub 登录").performClick()
         assertTrue(clicked)
     }
 
     @Test
-    fun loginScreenSupportsDebugDevUrlFillAndDevLogin() {
-        var currentUrl = "https://relay.example.com"
-        var devClicked = false
+    fun loginScreenDisablesRepeatedConnectionsAndOffersOfflinePreview() {
+        var preview = false
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
                 LoginContent(
-                    relayUrl = currentUrl,
-                    loading = false,
+                    relayUrl = "https://relay.example.com",
+                    loading = true,
                     error = null,
-                    onRelayUrlChange = { currentUrl = it },
-                    onGitHubLoginClick = {},
-                    onDevLoginClick = { devClicked = true },
+                    onRelayUrlChange = {},
+                    onConnect = { error("unexpected connection") },
+                    onDemoPreviewClick = { preview = true },
                 )
             }
         }
-        composeRule.onNodeWithText("填入本机调试地址 (127.0.0.1:18090)").performClick()
-        assertEquals("http://127.0.0.1:18090", currentUrl)
-        composeRule.onNodeWithText("本地开发登录 (Debug)").performClick()
-        assertTrue(devClicked)
+        composeRule.onNodeWithText("正在连接…").assertIsNotEnabled()
+        composeRule.onNodeWithText("离线预览界面").performClick()
+        assertTrue(preview)
     }
 
     @Test
@@ -308,7 +306,7 @@ class AppUiTest {
                     tool = "antigravity",
                     structuredHistory = false,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_USER", "[]", 1L, null)),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_USER", "[]", createdMs = 1L, model = null)),
                     decodeParts = { listOf(UiPart.Text("hidden")) },
                     screenLines = AnsiParser.parse("\u001B[32magy ready\u001B[0m"),
                     screenRevision = 1L,
@@ -346,7 +344,7 @@ class AppUiTest {
                     tool = "codex",
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")),
                     decodeParts = { parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
@@ -390,7 +388,7 @@ class AppUiTest {
                     tool = "codex",
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")),
                     decodeParts = { parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
@@ -433,7 +431,7 @@ class AppUiTest {
                     tool = "codex",
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")),
                     decodeParts = { parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
@@ -506,7 +504,7 @@ class AppUiTest {
                 SessionContent(
                     title = "workspace", tool = "codex", structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, null)),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = null)),
                     decodeParts = { listOf(UiPart.Text("[网页](file://$path)")) },
                     screenLines = emptyList(), screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
                     onSendInput = { _, _ -> error("must not automatically send") }, onSendKey = {}, onFocusChanged = {},
@@ -536,7 +534,7 @@ class AppUiTest {
                 SessionContent(
                     title = "mixed", tool = "codex", structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", 1L, "Codex")),
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", createdMs = 1L, model = "Codex")),
                     decodeParts = { listOf(UiPart.Text("这里是引用原文")) },
                     screenLines = emptyList(), screenRevision = 0L,
                     pendingAttachments = files, toast = null, onClearToast = {}, onBack = {},
@@ -574,7 +572,7 @@ class AppUiTest {
                 SessionContent(
                     title = "quoted", tool = "codex", structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "q", 1L, null)),
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "q", createdMs = 1L, model = null)),
                     decodeParts = { listOf(UiPart.Text("> [回复来源]: $excerpt\n\n只显示这段正文")) },
                     screenLines = emptyList(), screenRevision = 0L, toast = null,
                     onClearToast = {}, onBack = {}, onSendInput = { _, _ -> },
@@ -654,7 +652,7 @@ class AppUiTest {
                     tool = "claude",
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_USER", "[]", 1L, null)),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_USER", "[]", createdMs = 1L, model = null)),
                     decodeParts = { parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
@@ -821,8 +819,8 @@ class AppUiTest {
                             1,
                             "ROLE_ASSISTANT",
                             """[{"type":"text","text":"Check SessionScreen composer logic"}]""",
-                            1L,
-                            "claude-sonnet",
+                            createdMs = 1L,
+                            model = "claude-sonnet",
                         ),
                     ),
                     decodeParts = { listOf(UiPart.Text("Check SessionScreen composer logic")) },
@@ -977,8 +975,8 @@ class AppUiTest {
                             1,
                             "ROLE_ASSISTANT",
                             """[{"type":"text","text":"Hello world"}]""",
-                            1L,
-                            "claude-sonnet",
+                            createdMs = 1L,
+                            model = "claude-sonnet",
                         ),
                     ),
                     decodeParts = { listOf(UiPart.Text("Hello world")) },
@@ -1352,7 +1350,7 @@ class AppUiTest {
                     structuredHistory = true,
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "deepseek-v4")),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "deepseek-v4")),
                     decodeParts = { parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
@@ -1459,9 +1457,9 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "deepseek/deepseek-v4.1-flash"),
-                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", 3L, null),
+                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "deepseek/deepseek-v4.1-flash"),
+                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", createdMs = 3L, model = null),
                     ),
                     streamingDraft = StreamingMessageState(
                         active = true,
@@ -1824,7 +1822,7 @@ class AppUiTest {
     }
 
     @Test
-    fun turnWorkLogAutoExpandsLiveAndShowsRunningToolOutputThenCollapsesOnDone() {
+    fun liveToolOutputStaysCollapsedUntilExplicitTap() {
         val runningParts = mapOf(
             "u1" to listOf(UiPart.Text("跑构建")),
             "a1" to listOf(
@@ -1843,9 +1841,9 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gpt-6.1-terra"),
-                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", 3L, null),
+                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gpt-6.1-terra"),
+                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", createdMs = 3L, model = null),
                     ),
                     streamingDraft = StreamingMessageState(
                         active = true,
@@ -1867,13 +1865,15 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(2600)
         composeRule.waitForIdle()
-        // Running turn keeps the reasoning anchor and the live output preview visible.
+        // Expanding the reasoning must not open tool output.
         composeRule.onAllNodesWithTag("timeline_thinking_row").onFirst()
             .performScrollTo()
             .performClick()
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("先检查测试输出").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("running test case 1", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_tool_row").performScrollTo().performClick()
         composeRule.onNodeWithText("running test case 1", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
@@ -1900,9 +1900,9 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "deepseek-v4.1"),
-                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", 3L, null),
+                        MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+                        MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "deepseek-v4.1"),
+                        MessageEntity("b1", "c1", 3, "ROLE_TOOL", "t1", createdMs = 3L, model = null),
                     ),
                     streamingDraft = StreamingMessageState(active = false),
                     decodeParts = { doneParts[it].orEmpty() },
@@ -2497,7 +2497,7 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_USER", """[{"type":"text","text":"explain main loop"}]""", 1L, null),
+                        MessageEntity("b1", "c1", 1, "ROLE_USER", """[{"type":"text","text":"explain main loop"}]""", createdMs = 1L, model = null),
                     ),
                     decodeParts = { listOf(UiPart.Text("explain main loop")) },
                     screenLines = emptyList(),
@@ -2671,11 +2671,11 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 1L, "deepseek-v4.1"),
-                        MessageEntity("b1", "c1", 2, "ROLE_TOOL", "t1", 2L, null),
-                        MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 3L, null),
-                        MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 4L, "deepseek-v4.1"),
-                        MessageEntity("b1", "c1", 5, "ROLE_TOOL", "t2", 5L, null),
+                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", createdMs = 1L, model = "deepseek-v4.1"),
+                        MessageEntity("b1", "c1", 2, "ROLE_TOOL", "t1", createdMs = 2L, model = null),
+                        MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", createdMs = 3L, model = null),
+                        MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", createdMs = 4L, model = "deepseek-v4.1"),
+                        MessageEntity("b1", "c1", 5, "ROLE_TOOL", "t2", createdMs = 5L, model = null),
                     ),
                     streamingDraft = StreamingMessageState(active = false),
                     decodeParts = { parts[it].orEmpty() },
@@ -2740,7 +2740,7 @@ class AppUiTest {
         var sentRawInput: Pair<String, Boolean>? = null
         val qJson = """{"questions":[{"header":"Scope","question":"选择目标模块？","options":[{"label":"Server","description":"Go 后端"}]}]}"""
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5"),
+            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5"),
         )
         val parts = listOf(
             UiPart.ToolCall("tc-q1", "ask_user_question", qJson, "TOOL_CALL_STATUS_RUNNING"),
@@ -2866,7 +2866,7 @@ class AppUiTest {
                     isRpcSession = true,
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", 1L, "gpt-5")),
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")),
                     pendingRuntimeRequests = listOf(req),
                     decodeParts = { parts },
                     screenLines = emptyList(),
@@ -3131,9 +3131,9 @@ class AppUiTest {
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 1L, "claude-sonnet-4"),
-                        MessageEntity("b1", "c1", 2, "ROLE_TOOL", "t1", 2L, null),
-                        MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", 3L, "claude-sonnet-4"),
+                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", createdMs = 1L, model = "claude-sonnet-4"),
+                        MessageEntity("b1", "c1", 2, "ROLE_TOOL", "t1", createdMs = 2L, model = null),
+                        MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", createdMs = 3L, model = "claude-sonnet-4"),
                     ),
                     decodeParts = { partsByKey[it].orEmpty() },
                     screenLines = emptyList(),
@@ -3295,10 +3295,10 @@ class AppUiTest {
     @Test
     fun longPressCollapseCurrentAndAllWorkLogChainsActuallyCollapsesAndExpands() {
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
-            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", 3L, null),
-            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", 4L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gemini-3-pro"),
+            MessageEntity("b1", "c1", 3, "ROLE_USER", "u2", createdMs = 3L, model = null),
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a2", createdMs = 4L, model = "gemini-3-pro"),
         )
         val parts = mapOf(
             "u1" to listOf(UiPart.Text("第1轮问题")),
@@ -3383,7 +3383,7 @@ class AppUiTest {
             ),
         )
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 10L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "gemini-3-pro"),
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -3441,8 +3441,8 @@ class AppUiTest {
     @Config(sdk = [27])
     fun toolRowLongPressOnlyTriggersOnTitleNotExpandedOutput() {
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gemini-3-pro"),
         )
         val parts = mapOf(
             "u1" to listOf(UiPart.Text("检查测试输出")),
@@ -3517,8 +3517,8 @@ class AppUiTest {
     fun scrollToBottomButtonAppearsWhenScrolledUpAndReturnsToLatestMessageOnTap() {
         val messages = (1..20).flatMap { idx ->
             listOf(
-                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
-                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-3-pro"),
+                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", createdMs = idx * 2L, model = null),
+                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", createdMs = idx * 2L + 1L, model = "gemini-3-pro"),
             )
         }
         val parts = (1..20).associate { idx -> "u$idx" to listOf(UiPart.Text("用户问题 $idx\n" + "内容行 ".repeat(12))) } +
@@ -3655,8 +3655,8 @@ class AppUiTest {
             "第 $idx 段超长回复内容，用于验证最后一条高消息顶部已在视口内时点击回到底部按钮不会先反弹回该条消息顶部。"
         }
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gemini-3-pro"),
         )
         val parts = mapOf(
             "u1" to listOf(UiPart.Text("总结全部细节")),
@@ -3707,8 +3707,8 @@ class AppUiTest {
             ),
         )
         val messages = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-4-neon"),
+            MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+            MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gemini-4-neon"),
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
@@ -3760,7 +3760,7 @@ class AppUiTest {
 
     private fun checkDraftHandoff(merged: Boolean, cancelled: Boolean = false) {
         val history = (1..(if (merged) 10 else 9)).map { n ->
-            MessageEntity("reading", "handoff", n.toLong(), if (n % 2 == 1) "ROLE_USER" else "ROLE_ASSISTANT", "row$n", n.toLong(), null)
+            MessageEntity("reading", "handoff", n.toLong(), if (n % 2 == 1) "ROLE_USER" else "ROLE_ASSISTANT", "row$n", createdMs = n.toLong(), model = null)
         }
         val answer = (1..56).joinToString("\n\n") { "回答第 $it 段" }
         val draft = kotlinx.coroutines.flow.MutableStateFlow(StreamingMessageState(active = true, text = answer))
@@ -3793,7 +3793,7 @@ class AppUiTest {
                 return
             }
             composeRule.runOnIdle {
-                messages = history + MessageEntity("reading", "handoff", history.size + 1L, "ROLE_ASSISTANT", "final", 11L, null)
+                messages = history + MessageEntity("reading", "handoff", history.size + 1L, "ROLE_ASSISTANT", "final", createdMs = 11L, model = null)
             }
             composeRule.mainClock.advanceTimeBy(160)
         } finally {
@@ -3817,8 +3817,8 @@ class AppUiTest {
         )
         val messagesState = androidx.compose.runtime.mutableStateOf(
             listOf(
-                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", 1L, null),
-                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", 2L, "gemini-4-neon"),
+                MessageEntity("b1", "c1", 1, "ROLE_USER", "u1", createdMs = 1L, model = null),
+                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "a1", createdMs = 2L, model = "gemini-4-neon"),
             ),
         )
         composeRule.setContent {
@@ -3857,7 +3857,7 @@ class AppUiTest {
             )
             )
         messagesState.value = messagesState.value +
-            MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", 3L, "gemini-4-neon")
+            MessageEntity("b1", "c1", 3, "ROLE_ASSISTANT", "a2", createdMs = 3L, model = "gemini-4-neon")
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新实时尾行标记", substring = true).assertIsDisplayed()
@@ -3875,7 +3875,7 @@ class AppUiTest {
             )
             )
         messagesState.value = messagesState.value +
-            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a3", 4L, "gemini-4-neon")
+            MessageEntity("b1", "c1", 4, "ROLE_ASSISTANT", "a3", createdMs = 4L, model = "gemini-4-neon")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
         composeRule.onNodeWithText("开始排查工作流").assertIsDisplayed()
@@ -3893,7 +3893,7 @@ class AppUiTest {
             )
             )
         messagesState.value = messagesState.value +
-            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a4", 5L, "gemini-4-neon")
+            MessageEntity("b1", "c1", 5, "ROLE_ASSISTANT", "a4", createdMs = 5L, model = "gemini-4-neon")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("恢复跟随后的最新尾行标记", substring = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("scroll_to_bottom_button").assertCountEquals(0)
@@ -3933,10 +3933,10 @@ class AppUiTest {
         val messagesState = androidx.compose.runtime.mutableStateOf(
             (10..30).flatMap { idx ->
                 listOf(
-                    MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
-                    MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-3-pro"),
+                    MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", createdMs = idx * 2L, model = null),
+                    MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", createdMs = idx * 2L + 1L, model = "gemini-3-pro"),
                 )
-            } + MessageEntity("b1", "c1", 61L, "ROLE_USER", "u_last", 62L, null),
+            } + MessageEntity("b1", "c1", 61L, "ROLE_USER", "u_last", createdMs = 62L, model = null),
         )
         val parts = (9..30).associate { idx -> "u$idx" to listOf(UiPart.Text("用户问题 $idx\n" + "内容行 ".repeat(8))) } +
             (9..30).associate { idx -> "a$idx" to listOf(UiPart.Text("助手回复 $idx\n" + "详细说明 ".repeat(10))) } +
@@ -3971,8 +3971,8 @@ class AppUiTest {
 
         // Prepend older turn while user is reading top; must NOT snap back to bottom.
         messagesState.value = listOf(
-            MessageEntity("b1", "c1", 17L, "ROLE_USER", "u9", 17L, null),
-            MessageEntity("b1", "c1", 18L, "ROLE_ASSISTANT", "a9", 18L, "gemini-3-pro"),
+            MessageEntity("b1", "c1", 17L, "ROLE_USER", "u9", createdMs = 17L, model = null),
+            MessageEntity("b1", "c1", 18L, "ROLE_ASSISTANT", "a9", createdMs = 18L, model = "gemini-3-pro"),
         ) + messagesState.value
         composeRule.waitForIdle()
         composeRule.onNodeWithText("用户问题 10", substring = true).assertIsDisplayed()
@@ -4549,7 +4549,7 @@ class AppUiTest {
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", 10L, "claude-sonnet"),
+                        MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "a1", createdMs = 10L, model = "claude-sonnet"),
                     ),
                     decodeParts = { listOf(UiPart.Text("主线程已采用 SQLite 存储")) },
                     screenLines = emptyList(),
@@ -4661,9 +4661,9 @@ class AppUiTest {
                     structuredHistory = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(
-                        MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "s2", 10L, "gpt-5.4"),
-                        MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "s3", 20L, "gpt-5.4"),
-                        MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "s1", 30L, "gpt-5.4"),
+                        MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "s2", createdMs = 10L, model = "gpt-5.4"),
+                        MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "s3", createdMs = 20L, model = "gpt-5.4"),
+                        MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "s1", createdMs = 30L, model = "gpt-5.4"),
                     ),
                     decodeParts = { parts[it].orEmpty() },
                     screenLines = emptyList(),
@@ -4897,7 +4897,7 @@ class AppUiTest {
                 if (open.value) {
                     val rows = range.value.map { n ->
                         MessageEntity(bridge.value, "reading-chat", n.toLong(), "ROLE_USER",
-                            "第 ${n} 条记录", n.toLong(), null)
+                            "第 ${n} 条记录", createdMs = n.toLong(), model = null)
                     }
                     SessionContent(
                         title = "阅读位置", tool = "codex", structuredHistory = true,
@@ -4960,8 +4960,8 @@ class AppUiTest {
         var loadOlderCalls = 0
         val msgs = (1..20).flatMap { idx ->
             listOf(
-                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", idx * 2L, null),
-                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", idx * 2L + 1L, "gemini-4-neon"),
+                MessageEntity("b1", "c1", idx * 2 - 1L, "ROLE_USER", "u$idx", createdMs = idx * 2L, model = null),
+                MessageEntity("b1", "c1", idx * 2L, "ROLE_ASSISTANT", "a$idx", createdMs = idx * 2L + 1L, model = "gemini-4-neon"),
             )
         }
         val longTail = (1..50).joinToString("\n\n") { "第 $it 段详情：验证长会话首屏直接定位到底部且文字不重叠。" }

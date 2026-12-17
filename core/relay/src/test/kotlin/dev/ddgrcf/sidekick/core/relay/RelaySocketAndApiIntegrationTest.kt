@@ -9,6 +9,7 @@ import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretPrefsSerializer
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.proto.v1.Frame
+import dev.ddgrcf.sidekick.proto.v1.Hello
 import dev.ddgrcf.sidekick.proto.v1.HandoverSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.HandoverSessionResponse
 import dev.ddgrcf.sidekick.proto.v1.MediaKind
@@ -48,6 +49,12 @@ import java.util.Base64
 import java.util.UUID
 
 class RelaySocketAndApiIntegrationTest {
+    private fun helloReply(request: Frame) = Frame(
+        version = request.version,
+        reply_to = request.id,
+        hello = Hello(agent = "test-bridge", capabilities = listOf("chat_identity_v2")),
+    )
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -192,6 +199,7 @@ class RelaySocketAndApiIntegrationTest {
                                     val frameBytes = sess.decryptChunk(pkt) ?: return
                                     val frame = FrameCodec.decode(frameBytes) ?: return
                                     val replyFrame = when {
+                                        frame.hello != null -> helloReply(frame)
                                         frame.handover_session != null -> Frame(
                                             reply_to = frame.id,
                                             handover_session_resp = HandoverSessionResponse(
@@ -414,6 +422,7 @@ class RelaySocketAndApiIntegrationTest {
         val bridgePubB64 = Base64.getEncoder().encodeToString(bridgeKp.publicKey)
 
         val kkCount = AtomicInteger(0)
+        val helloCount = AtomicInteger(0)
         var serverSession: NoiseSession? = null
         var serverSocket: WebSocket? = null
 
@@ -453,7 +462,10 @@ class RelaySocketAndApiIntegrationTest {
                                 val sess = serverSession!!
                                 val pt = sess.decryptChunk(pkt) ?: return
                                 val req = FrameCodec.decode(pt)!!
-                                val resp = Frame(
+                                val resp = if (req.hello != null) {
+                                    helloCount.incrementAndGet()
+                                    helloReply(req)
+                                } else Frame(
                                     id = 900L + req.id,
                                     reply_to = req.id,
                                     sessions = dev.ddgrcf.sidekick.proto.v1.ListSessionsResponse(
@@ -495,6 +507,7 @@ class RelaySocketAndApiIntegrationTest {
                 assertEquals(6, results.size)
                 assertTrue(results.all { it.sessions?.sessions?.size == 1 })
                 assertEquals(1, kkCount.get())
+                assertEquals(1, helloCount.get())
             }
         } finally {
             mgr.stop()

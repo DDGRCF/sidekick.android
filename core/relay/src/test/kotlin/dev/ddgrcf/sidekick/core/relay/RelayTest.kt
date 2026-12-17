@@ -91,14 +91,16 @@ class RelayApiAndTokenTest {
     }
 
     @Test
-    fun devLoginParsesTokenPair() = runTest {
+    fun authExchangeWithoutMfaParsesTokenPair() = runTest {
         val baseUrl = server.url("").toString().trimEnd('/')
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
                 .setBody("""{"access_token":"dev-tok","refresh_token":"dev-rt","expires_at_ms":9999999,"user_id":"dev-u1","device_id":""}"""),
         )
-        val tokens = api.devLogin(baseUrl)
+        val result = api.exchangeAuthCode(baseUrl, "test-code")
+        assertEquals("/auth/token/exchange", server.takeRequest().path)
+        val tokens = (result as AuthResult.Authenticated).tokens
         assertEquals("dev-tok", tokens.access_token)
         assertEquals("dev-u1", tokens.user_id)
     }

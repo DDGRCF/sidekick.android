@@ -41,15 +41,37 @@ android {
     signingConfigs {
         if (official) {
             create("officialRelease") {
-                val credentials = File(System.getProperty("user.home"), ".config/sidekick-android/signing.properties")
-                val props = Properties().apply { credentials.inputStream().use { load(it) } }
-                fun required(name: String) = requireNotNull(props.getProperty(name)?.takeIf { it.isNotBlank() }) {
-                    "Missing OMS release signing property $name"
+                // Only use a complete source. Never mix a CI key with local passwords.
+                val env = mapOf(
+                    "storeFile" to "SIDEKICK_KEYSTORE_PATH",
+                    "storePassword" to "SIDEKICK_KEYSTORE_PASSWORD",
+                    "keyAlias" to "SIDEKICK_KEY_ALIAS",
+                    "keyPassword" to "SIDEKICK_KEY_PASSWORD",
+                ).mapValues { providers.environmentVariable(it.value).orNull }
+                val credentials = providers.environmentVariable("SIDEKICK_SIGNING_PROPS").orNull
+                    ?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+                    ?: rootProject.file("keystore.properties").takeIf { it.isFile }
+                    ?: File(System.getProperty("user.home"), ".config/sidekick-android/signing.properties")
+                val props = Properties()
+                if (env.values.any { !it.isNullOrBlank() }) {
+                    env.forEach { (key, value) ->
+                        props.setProperty(key, requireNotNull(value?.takeIf { it.isNotBlank() }) {
+                            "Incomplete OMS signing environment, missing $key"
+                        })
+                    }
+                } else if (credentials.isFile) {
+                    credentials.inputStream().use { props.load(it) }
                 }
-                storeFile = rootProject.file(required("storeFile"))
-                storePassword = required("storePassword")
-                keyAlias = required("keyAlias")
-                keyPassword = required("keyPassword")
+                // Debug and test tasks do not require a production keystore.
+                if (props.isNotEmpty()) {
+                    fun required(name: String) = requireNotNull(props.getProperty(name)?.takeIf { it.isNotBlank() }) {
+                        "Missing OMS release signing property $name"
+                    }
+                    storeFile = rootProject.file(required("storeFile"))
+                    storePassword = required("storePassword")
+                    keyAlias = required("keyAlias")
+                    keyPassword = required("keyPassword")
+                }
                 enableV2Signing = true
                 enableV3Signing = true
             }
