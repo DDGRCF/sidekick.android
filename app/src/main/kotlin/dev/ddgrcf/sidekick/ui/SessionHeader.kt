@@ -53,7 +53,6 @@ import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -288,7 +287,7 @@ internal fun SessionAdaptiveHeader(
                                 text = { Text("切换终端") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Terminal,
+                                        imageVector = TerminalIcon,
                                         contentDescription = null,
                                     )
                                 },

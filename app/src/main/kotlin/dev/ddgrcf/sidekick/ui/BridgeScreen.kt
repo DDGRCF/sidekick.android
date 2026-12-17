@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -588,7 +587,7 @@ fun BridgeContent(
                             sessions.isEmpty() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
-                                        icon = Icons.Rounded.Terminal,
+                                        icon = TerminalIcon,
                                         title = "暂无运行中会话",
                                         subtitle = if (tools.isNotEmpty()) {
                                             "新建会话，或从历史记录继续之前的对话"
@@ -845,7 +844,7 @@ fun BridgeContent(
                     onClick = { togglePin(s.pinKey()); sheetSession = null },
                 )
                 SheetActionRow(
-                    icon = Icons.Rounded.Terminal,
+                    icon = TerminalIcon,
                     label = "进入会话",
                     onClick = {
                         sheetSession = null
@@ -1494,7 +1493,7 @@ private fun StartSessionSheet(
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("start_shell_terminal_button"),
                 ) {
-                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(TerminalIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("终端", maxLines = 1, softWrap = false)
                 }

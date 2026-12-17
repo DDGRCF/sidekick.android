@@ -1,7 +1,5 @@
 package dev.ddgrcf.sidekick.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -37,7 +35,7 @@ object ToolVisuals {
         "antigravity", "agy" -> AntigravityIcon
         "grok" -> GrokIcon
         "opencode" -> OpenCodeIcon
-        else -> Icons.Rounded.Terminal
+        else -> TerminalIcon
     }
 
     fun label(tool: String): String = when (tool.lowercase()) {

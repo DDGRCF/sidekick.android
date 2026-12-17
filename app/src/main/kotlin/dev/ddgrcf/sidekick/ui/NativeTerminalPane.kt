@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Monitor
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -675,7 +674,7 @@ private fun TerminalStatusStrip(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Terminal,
+                            imageVector = TerminalIcon,
                             contentDescription = if (terminalState.streamConnected) "终端已连接" else "终端连接中",
                             tint = if (terminalState.streamConnected) TerminalConnectedGreen else TerminalConnectingAmber,
                             modifier = Modifier.size(13.dp),
