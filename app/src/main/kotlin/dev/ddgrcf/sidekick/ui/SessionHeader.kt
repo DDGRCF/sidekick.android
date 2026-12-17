@@ -170,6 +170,7 @@ internal fun SessionAdaptiveHeader(
     onOpenModelPicker: (() -> Unit)? = null,
     modelPickerLabel: String = "切换模型 (/model)",
     onOpenHandover: () -> Unit = {},
+    onRestartAgent: (() -> Unit)? = null,
     onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
@@ -296,6 +297,17 @@ internal fun SessionAdaptiveHeader(
                                     SidekickHaptics.click(view)
                                     onDismissOverflow()
                                     onToggleViewMode()
+                                },
+                            )
+                        }
+                        if (onRestartAgent != null) {
+                            DropdownMenuItem(
+                                text = { Text("重启会话") },
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                enabled = switchingMode == null,
+                                onClick = {
+                                    onDismissOverflow()
+                                    onRestartAgent()
                                 },
                             )
                         }

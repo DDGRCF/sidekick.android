@@ -849,3 +849,13 @@ internal fun formatUserFacingError(t: Throwable?, fallback: String): String {
         else -> raw
     }
 }
+
+
+data class AgentMaintenanceUi(
+    val installed: String = "",
+    val latest: String = "",
+    val updateAvailable: Boolean = false,
+    val checking: Boolean = false,
+    val error: String = "",
+    val phase: String = "",
+)

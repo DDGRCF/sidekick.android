@@ -51,10 +51,7 @@ class ChatItemOrderTest {
     }
 
     @Test
-    fun promptInterjectedIntoARunningTurnRendersAboveItsNewSteps() {
-        // The agent keeps streaming into the turn that was already open when the user interjected,
-        // so that turn's first seq never moves. Anchoring on it alone stranded the prompt at the
-        // bottom and rendered the agent's work above the message that caused it.
+    fun growingTurnCannotPullPendingPromptAboveEarlierSteps() {
         val turns = listOf(
             user("user-1", 1, "a"),
             assistant("asst-2", seq = 2, lastSeq = 9),
@@ -62,7 +59,7 @@ class ChatItemOrderTest {
         val opt = OptimisticUserMessage(id = "o1", text = "插队", afterSeq = 5)
 
         assertEquals(
-            listOf("user-1", "opt-o1", "asst-2"),
+            listOf("user-1", "asst-2", "opt-o1"),
             keys(buildChatItems(turns, listOf(opt))),
         )
     }

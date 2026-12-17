@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.vm
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withPermit
+import dev.ddgrcf.sidekick.proto.v1.AgentAction
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
@@ -449,6 +451,16 @@ class SessionViewModel @Inject constructor(
     private var gapPending = false
     private var incomingFlushJob: Job? = null
     private val detachedFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    // One sample for the next observed content, not a per-token log or a delivery receipt.
+    private var replyStartedMs: Long? = null
+
+    private fun traceNextContent(source: String) {
+        val start = replyStartedMs ?: return
+        replyStartedMs = null
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        ChatTrace.i("question.next", "sid=$sid source=$source elapsedMs=$elapsed")
+    }
+
     private var lastDraftEmitMs: Long = 0L
     private var pendingDraftJob: Job? = null
     private data class PendingDraftArgs(
@@ -928,6 +940,7 @@ class SessionViewModel @Inject constructor(
         pendingDraftJob = null
         pendingDraftArgs = null
         lastDraftEmitMs = 0L
+        replyStartedMs = null
         historyCheck?.cancel()
         gapJob?.cancel()
         gapPending = false
@@ -970,6 +983,8 @@ class SessionViewModel @Inject constructor(
         this.sessionCwd = resumeCwd
         this.structured = structuredHistory
         this.lastPromptMaxSeq = 0L
+        maintenanceJob?.cancel()
+        _maintenance.value = AgentMaintenanceUi()
         this.lastEventSeq = 0L
         this.lastDraftRevision = 0L
         this.lastDraftTurnId = ""
@@ -1418,6 +1433,9 @@ class SessionViewModel @Inject constructor(
                                     return@collect
                                 }
                             }
+                            if (replyStartedMs != null && d.active && (d.text.isNotBlank() || d.thinking.isNotBlank())) {
+                                traceNextContent("draft")
+                            }
                             onStreamingDraftEvent(d.active, d.text, d.thinking, d.status, d.model)
                         }
                         se.config_updated != null -> {
@@ -1547,6 +1565,7 @@ class SessionViewModel @Inject constructor(
                                 )
                                 return@collect
                             }
+                            if (replyStartedMs != null && msg.role.name == "ROLE_ASSISTANT") traceNextContent("assistant")
                             if (msgConv.isNotBlank() && targetCid.startsWith("_pending_")) {
                                 ChatTrace.i(
                                     "vm.event",
@@ -1605,7 +1624,7 @@ class SessionViewModel @Inject constructor(
                             _pendingRuntimeRequests.value = emptyList()
                             clearAllAnsweredRuntimeRequests()
                             updateTurnClockAndContext()
-                            if (_switchingMode.value == null && !_nativeTerminal.value.switchingToTerminal) {
+                            if (_switchingMode.value == null && !_nativeTerminal.value.switchingToTerminal && se.closed?.reason != "restarting") {
                                 _toast.value = "会话已关闭"
                             }
                         }
@@ -2376,13 +2395,12 @@ class SessionViewModel @Inject constructor(
             )
         }
         if (!active) {
-            _streamingDraft.value = StreamingMessageState(
-                active = false,
-                text = "",
-                thinking = "",
-                status = "",
-                model = model.ifBlank { _streamingDraft.value.model },
-            )
+            // A committed text segment can end before the agent finishes the turn.
+            val cleared = StreamingMessageState(model = model.ifBlank { prev.model })
+            val config = _sessionConfig.value
+            _streamingDraft.value = if (_isRpcSession.value && config?.isRunning == true &&
+                _pendingRuntimeRequests.value.isEmpty() && !_compactingInFlight.value
+            ) reconcileDraftWithRunningConfig(cleared, config) else cleared
             updateTurnClockAndContext()
             return
         }
@@ -2855,6 +2873,80 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private val _maintenance = MutableStateFlow(AgentMaintenanceUi())
+    val maintenance = _maintenance.asStateFlow()
+    private var maintenanceJob: Job? = null
+
+    fun checkAgentVersion() {
+        val session = sid
+        val bid = bridgeId
+        val cid = _activeConvId.value
+        if (maintenanceJob?.isActive == true || !_isRpcSession.value || cid.isBlank() || cid.startsWith("_pending_")) return
+        maintenanceJob = viewModelScope.launch {
+            _maintenance.value = _maintenance.value.copy(checking = true, error = "")
+            val result = runCatchingNonCancel {
+                repo.maintainAgent(bid, session, cid, AgentAction.AGENT_ACTION_CHECK)
+            }
+            if (sid != session || bridgeId != bid || _activeConvId.value != cid) return@launch
+            _maintenance.value = result.fold(
+                onSuccess = { AgentMaintenanceUi(it.installed_version, it.latest_version, it.update_available) },
+                onFailure = { AgentMaintenanceUi(error = formatUserFacingError(it, "版本检查失败")) },
+            )
+        }
+    }
+
+    fun restartAgent(target: String) {
+        if (_switchingMode.value != null || !_isRpcSession.value) return
+        val session = sid
+        val bid = bridgeId
+        val cid = _activeConvId.value
+        if (cid.isBlank() || cid.startsWith("_pending_")) {
+            _toast.value = "会话尚未建立"
+            return
+        }
+        if (_streamingDraft.value.active || _sessionConfig.value?.isRunning == true ||
+            _pendingRuntimeRequests.value.isNotEmpty() || _optimisticUserMessages.value.isNotEmpty()
+        ) {
+            _toast.value = "请先完成当前任务或回答待处理的问题"
+            return
+        }
+        maintenanceJob?.cancel()
+        maintenanceJob = viewModelScope.launch {
+            fun current() = session == sid && bid == bridgeId && cid == _activeConvId.value
+            _switchingMode.value = "restart"
+            try {
+                if (target.isNotBlank()) {
+                    _maintenance.value = _maintenance.value.copy(phase = "正在更新 Agent…", checking = false)
+                    val installed = repo.maintainAgent(bid, session, cid, AgentAction.AGENT_ACTION_INSTALL, target)
+                    if (!current()) return@launch
+                    check(installed.installed_version == target) { "安装后版本不符" }
+                    _maintenance.value = AgentMaintenanceUi(target, target)
+                }
+                _maintenance.value = _maintenance.value.copy(phase = "正在重启会话…", checking = false)
+                val reply = repo.maintainAgent(bid, session, cid, AgentAction.AGENT_ACTION_RESTART)
+                if (!current()) return@launch
+                check(reply.session != null) { "会话未恢复" }
+                lastEventSeq = 0L
+                lastDraftRevision = 0L
+                lastDraftTurnId = ""
+                coordinator.clearContentDemand(bid, session)
+                coordinator.setContentDemand(bid, session, desiredStreams(structured, _livePtyStreamEnabled.value), cid)
+                resyncAfterGap(replaceTail = true)
+                refreshSessionConfig(false)
+                _toast.value = if (target.isEmpty()) "会话已重启" else "已更新至 $target，会话已重启"
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Throwable) {
+                if (current()) _toast.value = formatUserFacingError(err, "维护未完成")
+            } finally {
+                if (current()) {
+                    _switchingMode.value = null
+                    _maintenance.value = _maintenance.value.copy(phase = "", checking = false)
+                }
+            }
+        }
+    }
+
     fun refreshAgentDefault(force: Boolean = false) {
         val key = "$bridgeId\u0000$tool"
         if (bridgeId.isBlank() || tool.isBlank() || tool.equals("shell", ignoreCase = true)) return
@@ -2997,6 +3089,8 @@ class SessionViewModel @Inject constructor(
         if (guardHandedOff()) return
         val removed = _pendingRuntimeRequests.value.filter { it.requestId == requestId }
         if (removed.isEmpty()) return
+        val started = android.os.SystemClock.elapsedRealtime()
+        replyStartedMs = if (cancelled) null else started
         ChatTrace.i("question.reply", "sid=$sid answers=${answers.size} cancelled=$cancelled")
         _pendingRuntimeRequests.update { list -> list.filterNot { it.requestId == requestId } }
         if (!cancelled) markRuntimeRequestAnswered(requestId)
@@ -3014,6 +3108,7 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             val targetSid = awaitResumeReady()
             if (targetSid == null) {
+                if (replyStartedMs == started) replyStartedMs = null
                 clearRuntimeRequestAnswered(requestId)
                 if (removed.isNotEmpty()) {
                     _pendingRuntimeRequests.update { cur ->
@@ -3027,6 +3122,7 @@ class SessionViewModel @Inject constructor(
                 }
                 return@launch
             }
+            val sent = android.os.SystemClock.elapsedRealtime()
             runCatching {
                 repo.respondRuntimeRequest(
                     bridgeId = bridgeId,
@@ -3041,7 +3137,10 @@ class SessionViewModel @Inject constructor(
                     },
                     cancelled = cancelled,
                 )
+                val elapsed = android.os.SystemClock.elapsedRealtime() - sent
+                ChatTrace.i("question.ack", "sid=$targetSid waitMs=${sent - started} roundTripMs=$elapsed")
             }.onFailure { err ->
+                if (replyStartedMs == started) replyStartedMs = null
                 clearRuntimeRequestAnswered(requestId)
                 if (removed.isNotEmpty()) {
                     _pendingRuntimeRequests.update { cur ->

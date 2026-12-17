@@ -149,9 +149,8 @@ internal sealed interface ChatItem {
 /**
  * Merges committed turns with prompts that have not reached the bridge yet.
  *
- * An optimistic prompt is anchored on the seq it was queued after, so it stays below every turn that
- * already existed at send time while anything the bridge emits afterwards — including the tail of
- * the turn the user just interjected into — lands underneath it instead of above it.
+ * A growing assistant turn cannot move a new prompt above already visible work.
+ * Only the beginning of a distinct turn can carry it below the pending prompt.
  */
 internal fun buildChatItems(turns: List<ChatTurn>, optimistic: List<OptimisticUserMessage>): List<ChatItem> {
     val out = ArrayList<ChatItem>(turns.size + optimistic.size)
@@ -159,10 +158,7 @@ internal fun buildChatItems(turns: List<ChatTurn>, optimistic: List<OptimisticUs
     for (turn in turns) {
         // afterSeq == 0 means "nothing cached yet when this was queued" — the anchor is unknown, so
         // it stays at the tail instead of jumping above a transcript that loaded afterwards.
-        // The anchor is compared against the turn's *last* seq: an assistant turn keeps its first
-        // seq while the agent streams into it, and the prompt that triggered that work belongs
-        // above it, not below it.
-        while (oi < optimistic.size && optimistic[oi].afterSeq in 1 until turn.lastSeq) {
+        while (oi < optimistic.size && optimistic[oi].afterSeq in 1 until turn.seq) {
             out += ChatItem.Optimistic(optimistic[oi])
             oi++
         }
@@ -1070,8 +1066,9 @@ private fun ModernAssistantTurn(
     val authorLabel = turn.model?.takeIf { it.isNotBlank() }
         ?: activeDraft?.model?.takeIf { it.isNotBlank() }
         ?: ToolVisuals.label(tool)
-    val liveText = remember(activeDraft?.text) {
-        sanitizeStreamingDraftText(activeDraft?.text.orEmpty())
+    val liveText = remember(activeDraft?.text, turn.questions) {
+        val text = sanitizeStreamingDraftText(activeDraft?.text.orEmpty())
+        if (turn.questions.isEmpty()) text else stripQuestionEcho(text, turn.questions)
     }
     // Only agent-reported statuses (e.g. context compaction) are shown next to
     // the model's loading spinner — synthetic "thinking/generating" labels are

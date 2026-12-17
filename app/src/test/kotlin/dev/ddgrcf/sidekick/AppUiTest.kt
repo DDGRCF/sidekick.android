@@ -2232,15 +2232,15 @@ class AppUiTest {
         composeRule.waitForIdle()
 
         // No saved pair: the action creates one from the visible model + effort.
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认").performClick()
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("设为默认").performClick()
         composeRule.waitForIdle()
         assertEquals(1, saves)
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("已默认")
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("已默认")
 
         // Changing only the current session makes the saved pair stale, but does not auto-save.
         composeRule.runOnIdle { cfg = cfg.copy(thinkingLevel = "low") }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("更新默认")
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("更新默认")
         assertEquals(1, saves)
 
         // Busy blocks a second write and is visible without explanatory copy.
@@ -2257,13 +2257,13 @@ class AppUiTest {
         composeRule.onNodeWithText("更新为当前").performClick()
         composeRule.waitForIdle()
         assertEquals(2, saves)
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("已默认").performClick()
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("已默认").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("取消默认？").assertIsDisplayed()
         composeRule.onNodeWithText("取消默认").performClick()
         composeRule.waitForIdle()
         assertEquals(1, clears)
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认")
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("设为默认")
 
         // A stale default can also be cleared from the update dialog, without first restoring it.
         composeRule.onNodeWithTag("settings_sheet_agent_default").performClick()
@@ -2277,7 +2277,7 @@ class AppUiTest {
         composeRule.onNodeWithText("取消默认").performClick()
         composeRule.waitForIdle()
         assertEquals(2, clears)
-        composeRule.onNodeWithTag("settings_sheet_agent_default").assertTextContains("设为默认")
+        composeRule.onNodeWithTag("settings_sheet_agent_default").assertContentDescriptionEquals("设为默认")
     }
 
     @Test
@@ -5475,6 +5475,7 @@ class AppUiTest {
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 SessionSettingsBottomSheet(
+                    terminalMode = true,
                     config = cfg,
                     onSelectModel = {},
                     onSelectThinking = {},

@@ -90,18 +90,10 @@ data class SessionAttachmentEntry(
 sealed interface ChatTurn {
     val key: String
 
-    /**
-     * Protocol seq of the first record in this turn. The chat list anchors optimistic prompts on
-     * it: anything the bridge emits with a larger seq belongs below that prompt, even if it is the
-     * tail of the turn the user just interjected into.
-     */
+    /** First record. This remains stable when more steps arrive. */
     val seq: Long
 
-    /**
-     * Protocol seq of the last record folded into this turn. An assistant turn keeps its first
-     * seq while the agent streams more steps into it, so anchoring an interjected prompt on [seq]
-     * alone leaves it stranded below the very work it triggered.
-     */
+    /** Last folded record, used to detect content changes, never for prompt ordering. */
     val lastSeq: Long get() = seq
 
     data class User(
@@ -256,7 +248,7 @@ fun groupMessagesIntoChatTurns(
         // for copy/quote actions, which need the answer as one string.
         val timeline = mutableListOf<TurnWorkStep>()
         val finalTexts = mutableListOf<String>()
-        rawOrder.forEach { entry ->
+        rawOrder.forEachIndexed { index, entry ->
             when (entry) {
                 is UiPart.Thinking -> timeline += TurnWorkStep.Thinking(entry.text.trim())
                 is UiPart.ToolCall -> {
@@ -268,7 +260,9 @@ fun groupMessagesIntoChatTurns(
                     }
                 }
                 is UiPart.Text -> {
-                    val t = entry.text.trim()
+                    val next = rawOrder.getOrNull(index + 1) as? UiPart.ToolCall
+                    val prompts = next?.let { questionsByCall[it] }
+                    val t = if (prompts == null) entry.text.trim() else stripQuestionEcho(entry.text, prompts)
                     if (t.isNotEmpty()) {
                         finalTexts += t
                         timeline += TurnWorkStep.Prose(t)
@@ -1098,4 +1092,31 @@ fun sanitizeStreamingDraftText(raw: String): String {
         kept.removeAt(kept.lastIndex)
     }
     return kept.joinToString("\n").trim()
+}
+
+private val optionMarker = Regex("""^(?:[-*•+]|[0-9]+[.)、])\s+""")
+
+/** Only remove a complete adjacent question and ordered list duplicated by a card. */
+internal fun stripQuestionEcho(text: String, prompts: List<ChatQuestionPrompt>): String {
+    fun plain(line: String) = line.trim().removeSurrounding("**").removeSurrounding("`").trim()
+    val lines = text.lines().toMutableList()
+    for (prompt in prompts.asReversed()) {
+        if (prompt.options.isEmpty()) continue
+        var index = lines.indexOfLast { it.isNotBlank() }
+        fun previous() {
+            do { index-- } while (index >= 0 && lines[index].isBlank())
+        }
+        val matches = prompt.options.asReversed().all { option ->
+            val line = lines.getOrNull(index)?.trim() ?: return@all false
+            if (!optionMarker.containsMatchIn(line) || plain(line.replaceFirst(optionMarker, "")) != plain(option.label)) {
+                return@all false
+            }
+            previous()
+            true
+        }
+        if (matches && index >= 0 && plain(lines[index]) == plain(prompt.question)) {
+            lines.subList(index, lines.size).clear()
+        }
+    }
+    return lines.joinToString("\n").trim()
 }

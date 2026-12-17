@@ -239,6 +239,7 @@ fun SessionScreen(
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
     val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
     val agentDefault by vm.agentDefault.collectAsStateWithLifecycle()
+    val maintenance by vm.maintenance.collectAsStateWithLifecycle()
     val agentDefaultBusy by vm.agentDefaultBusy.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
@@ -400,6 +401,9 @@ fun SessionScreen(
             sessionConfig = sessionConfig,
             agentDefault = agentDefault,
             agentDefaultBusy = agentDefaultBusy,
+            maintenance = maintenance,
+            onCheckVersion = vm::checkAgentVersion,
+            onRestartAgent = vm::restartAgent,
             pendingRuntimeRequests = pendingRuntimeRequests,
             answeredRuntimeRequestIds = answeredRuntimeRequestIds,
             optimisticUserMessages = optimisticUserMessages,
@@ -643,6 +647,9 @@ fun SessionContent(
     sessionConfig: SessionConfigUi? = null,
     agentDefault: AgentDefaultUi? = null,
     agentDefaultBusy: Boolean = false,
+    maintenance: dev.ddgrcf.sidekick.vm.AgentMaintenanceUi = dev.ddgrcf.sidekick.vm.AgentMaintenanceUi(),
+    onCheckVersion: () -> Unit = {},
+    onRestartAgent: (String) -> Unit = {},
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
     answeredRuntimeRequestIds: Set<String> = emptySet(),
     optimisticUserMessages: List<OptimisticUserMessage> = emptyList(),
@@ -777,6 +784,7 @@ fun SessionContent(
     var showAttachmentsSheet by rememberSaveable { mutableStateOf(false) }
     var showHandoverSheet by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var maintenanceTarget by remember(sessionId) { mutableStateOf<String?>(null) }
     var settingsCommand by rememberSaveable(sessionId) { mutableStateOf("") }
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
     var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
@@ -1017,6 +1025,7 @@ fun SessionContent(
                     onRefreshWorkspaceContext(true)
                 },
                 onOpenOverflow = { showOverflow = true },
+                onRestartAgent = if (live && isRpcSession && !isShellOnly) ({ maintenanceTarget = "" }) else null,
                 onDismissOverflow = { showOverflow = false },
                 attachmentCount = sessionAttachments.size,
                 onOpenAttachments = if (structuredHistory) {
@@ -1589,10 +1598,27 @@ fun SessionContent(
         )
     }
 
+    maintenanceTarget?.let { version ->
+        AgentRestartDialog(
+            tool = ToolVisuals.label(tool), version = version,
+            running = isRunning,
+            onDismiss = { maintenanceTarget = null },
+            onConfirm = { maintenanceTarget = null; onRestartAgent(version) },
+        )
+    }
+    if (maintenance.phase.isNotEmpty()) AgentProgressDialog(maintenance.phase)
+
     val activeConfig = sessionConfig
     if (showSettingsSheet && activeConfig != null) {
         SessionSettingsBottomSheet(
             config = activeConfig,
+            terminalMode = useImmersiveTerminal,
+            maintenance = maintenance.takeIf { live && isRpcSession && !isShellOnly },
+            onCheckVersion = onCheckVersion,
+            onInstallVersion = { version ->
+                showSettingsSheet = false
+                maintenanceTarget = version
+            },
             requestedUsage = settingsCommand,
             defaultPick = agentDefault,
             defaultBusy = agentDefaultBusy,

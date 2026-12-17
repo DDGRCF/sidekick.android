@@ -593,6 +593,25 @@ class SessionRepository @Inject constructor(
         db.sessionDao().upsertAll(listOf(session.toEntity(bridgeId, System.currentTimeMillis())))
     }
 
+    suspend fun maintainAgent(
+        bridgeId: String,
+        sid: String,
+        conv: String,
+        action: dev.ddgrcf.sidekick.proto.v1.AgentAction,
+        target: String = "",
+    ): dev.ddgrcf.sidekick.proto.v1.AgentMaintenanceResponse {
+        val response = socketManager.request(bridgeId, timeoutMs = 120_000L) { id ->
+            Frame(id = id, agent_maintenance = dev.ddgrcf.sidekick.proto.v1.AgentMaintenanceRequest(
+                session_id = sid, conversation_id = conv, action = action, target_version = target,
+            ))
+        }.agent_maintenance_resp ?: error("工作站没有返回维护结果")
+        response.session?.let {
+            check(it.id == sid && it.conversation?.id == conv) { "返回的会话与原会话不一致" }
+            updateSession(bridgeId, it)
+        }
+        return response
+    }
+
     suspend fun getSessionConfig(bridgeId: String, sid: String): SessionConfig? {
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, get_session_config = GetSessionConfigRequest(session_id = sid))

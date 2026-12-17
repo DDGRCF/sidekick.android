@@ -72,6 +72,8 @@ import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
@@ -948,7 +950,7 @@ private fun AgentDefaultButton(
         matches -> "已默认"
         else -> "更新默认"
     }
-    TextButton(
+    IconButton(
         onClick = {
             SidekickHaptics.click(view)
             if (!hasDefault) onSave() else if (matches) confirmClear = true else confirmUpdate = true
@@ -964,9 +966,13 @@ private fun AgentDefaultButton(
                 strokeWidth = 2.dp,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Spacer(Modifier.width(6.dp))
+        } else {
+            Icon(
+                imageVector = if (matches) Icons.Rounded.Star else Icons.Outlined.StarBorder,
+                contentDescription = label,
+                tint = if (matches) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current,
+            )
         }
-        Text(text = label, style = MaterialTheme.typography.labelLarge)
     }
     if (confirmUpdate) {
         AlertDialog(
@@ -1031,8 +1037,15 @@ fun SessionSettingsBottomSheet(
     refreshingUsage: Boolean = false,
     onTakeOverAsRpc: (() -> Unit)? = null,
     onOpenTerminalModelPicker: (() -> Unit)? = null,
+    terminalMode: Boolean = false,
+    maintenance: dev.ddgrcf.sidekick.vm.AgentMaintenanceUi? = null,
+    onCheckVersion: () -> Unit = {},
+    onInstallVersion: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    androidx.compose.runtime.LaunchedEffect(maintenance != null) {
+        if (maintenance != null && maintenance.installed.isBlank() && !maintenance.checking) onCheckVersion()
+    }
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -1105,19 +1118,8 @@ fun SessionSettingsBottomSheet(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    if (config.isRunning) {
-                        Text(
-                            text = if (config.supportsMidTurnConfig) {
-                                "运行中可实时切换参数"
-                            } else {
-                                "当前轮次执行中，更改将在下一轮自动生效"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
                 }
-                if (config.availableModels.isNotEmpty() || thinkingLevels.isNotEmpty()) {
+                if (config.model.isNotBlank() || config.availableModels.isNotEmpty() || thinkingLevels.isNotEmpty()) {
                     AgentDefaultButton(
                         config = config,
                         defaultPick = defaultPick,
@@ -1185,6 +1187,11 @@ fun SessionSettingsBottomSheet(
                     }
                 }
 
+            if (maintenance != null) {
+                item(key = "agent-version") {
+                    AgentVersionRow(maintenance, onCheckVersion, onInstallVersion)
+                }
+            }
             if (config.availableModels.isNotEmpty()) {
                 item(key = "models-search") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1309,14 +1316,14 @@ fun SessionSettingsBottomSheet(
                     }
                 }
             } else {
-                item(key = "models-terminal-summary") {
+                item(key = "models-summary") {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("settings_sheet_terminal_model_card"),
+                            .testTag(if (terminalMode) "settings_sheet_terminal_model_card" else "settings_sheet_chat_model_card"),
                     ) {
                         Column(
                             modifier = Modifier
@@ -1328,7 +1335,8 @@ fun SessionSettingsBottomSheet(
                                 config.model.isNotBlank() && config.thinkingLevel.isNotBlank() ->
                                     "${config.model} · ${config.thinkingLevel}"
                                 config.model.isNotBlank() -> config.model
-                                else -> "当前为终端模式"
+                                terminalMode -> "当前为终端模式"
+                                else -> "暂未获取到模型信息"
                             }
                             Text(
                                 text = modelTitle,
@@ -1337,12 +1345,12 @@ fun SessionSettingsBottomSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
+                            if (terminalMode) Text(
                                 text = "终端模式下切换流式或执行 /model 改模型",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (onTakeOverAsRpc != null || onOpenTerminalModelPicker != null) {
+                            if (terminalMode && (onTakeOverAsRpc != null || onOpenTerminalModelPicker != null)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),

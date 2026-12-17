@@ -17,6 +17,23 @@ import org.junit.Test
 
 class ChatTurnTranslatorTest {
     @Test
+    fun codexOnlyRemovesTheCompleteQuestionEchoBeforeItsCard() {
+        val question = """{"questions":[{"question":"哪一种？","options":[{"label":"原始 JSON"},{"label":"重复问题"},{"label":"单独回答"}]}]}"""
+        fun render(text: String): ChatTurn.Assistant {
+            val raw = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", createdMs = 1L, model = "codex"))
+            return groupMessagesIntoChatTurns(raw) {
+                listOf(UiPart.Text(text), UiPart.ToolCall("q", "request_user_input", question, "TOOL_CALL_STATUS_COMPLETED"))
+            }.single() as ChatTurn.Assistant
+        }
+        val body = "说明。\n\n哪一种？\n\n- 原始 JSON\n- 重复问题\n- 单独回答"
+        val result = render(body)
+        assertEquals(listOf("说明。"), result.textBlocks)
+        assertTrue(result.timeline.last() is TurnWorkStep.Question)
+        val different = body.replace("重复问题", "别的问题")
+        assertEquals(listOf(different), render(different).textBlocks)
+    }
+
+    @Test
     fun openCodeEditKeepsItsActionAndTargetAfterFilenameUpdate() {
         for (title in listOf("edit", "Main.kt", "/src/Main.kt")) {
             val raw = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", createdMs = 1L, model = null))
