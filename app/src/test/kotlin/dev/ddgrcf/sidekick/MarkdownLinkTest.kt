@@ -1,5 +1,9 @@
 package dev.ddgrcf.sidekick
 
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.net.Uri
+import dev.ddgrcf.sidekick.ui.openWithFallback
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +32,51 @@ class MarkdownLinkTest {
 
     private fun nextStartedActivity(): Intent? =
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
+
+    private val fallbackContext = object : ContextWrapper(context) {
+        override fun startActivity(intent: Intent) {
+            if (intent.action == Intent.ACTION_VIEW) throw ActivityNotFoundException()
+            super.startActivity(intent)
+        }
+    }
+
+    @Test
+    fun missingFileViewerOffersReadOnlyChooser() {
+        val uri = Uri.parse("content://workstation/report.pdf")
+        assertNull(openWithFallback(fallbackContext, uri, "application/pdf"))
+        val chooser = requireNotNull(nextStartedActivity())
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val target = chooser.extras?.get(Intent.EXTRA_INTENT) as Intent
+        assertEquals(Intent.ACTION_VIEW, target.action)
+        assertEquals("*/*", target.type)
+        assertEquals(uri, target.data)
+        assertTrue(target.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(0, target.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val share = chooser.getParcelableArrayExtra(Intent.EXTRA_ALTERNATE_INTENTS)!!.single() as Intent
+        assertEquals(Intent.ACTION_SEND, share.action)
+        assertEquals("application/pdf", share.type)
+        assertEquals(uri, share.clipData?.getItemAt(0)?.uri)
+    }
+
+    @Test
+    fun missingBrowserOffersSystemChooserWithLinkSharing() {
+        val url = "https://example.com/guide"
+        MarkdownLinkHandler().open(fallbackContext, url)
+        val chooser = requireNotNull(nextStartedActivity())
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val target = chooser.extras?.get(Intent.EXTRA_INTENT) as Intent
+        assertEquals(url, target.dataString)
+        val share = chooser.getParcelableArrayExtra(Intent.EXTRA_ALTERNATE_INTENTS)!!.single() as Intent
+        assertEquals(url, share.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test
+    fun noGenericChooserForApksOrRejectedSchemes() {
+        assertEquals("未找到系统安装器", openWithFallback(fallbackContext,
+            Uri.parse("content://workstation/app.apk"), "application/vnd.android.package-archive"))
+        assertEquals("不支持此链接", openWithFallback(fallbackContext, Uri.parse("file:///secret")))
+        assertNull(nextStartedActivity())
+    }
 
     @Test
     fun `scheme parsing separates http from everything else`() {

@@ -309,7 +309,15 @@ fun SessionScreen(
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, notices) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd }.ifBlank { resumeCwd },
-            onOpenWorkspaceFile = vm::downloadWorkspaceFile,
+            onOpenWorkspaceFile = { path ->
+                vm.workspaceDownload(path)?.let { req ->
+                    previewScope.launch {
+                        val local = vm.downloads.openWorkspaceLink(req) ?: return@launch
+                        openOrInstallMediaUri(context, local, inferMediaMime(req.name, req.mime), req.name)
+                            ?.let(notices.show)
+                    }
+                }
+            },
             onNotice = notices.show,
         )
     }

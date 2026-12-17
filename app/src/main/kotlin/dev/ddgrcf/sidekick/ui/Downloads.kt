@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
@@ -34,6 +36,7 @@ data class DownloadRequest(
 data class DownloadRecord(
     val request: DownloadRequest, val uri: String = "", val message: String = "",
     val cache: String = "",
+    val savedBytes: Long = 0,
     val outsideWorkspace: Boolean = false,
 ) {
     val key get() = request.key
@@ -42,6 +45,32 @@ data class DownloadRecord(
 data class DownloadRow(val record: DownloadRecord, val progress: FileDownloadUi, val status: String) {
     val request get() = record.request
     val key get() = record.key
+}
+
+// 进程重启或从历史恢复时 sid 会改变，工作站和绝对路径才标识链接目标。
+internal fun DownloadRequest.workspaceTarget(): String? = when {
+    path.isBlank() -> null
+    path.startsWith('/') -> path
+    cwd.startsWith('/') -> "${cwd.trimEnd('/')}/$path"
+    else -> null
+}
+
+internal fun DownloadRequest.matchesLink(other: DownloadRequest): Boolean {
+    if (bridge != other.bridge || path.isBlank() || other.path.isBlank()) return false
+    val target = workspaceTarget()
+    return if (target != null) target == other.workspaceTarget() else key == other.key
+}
+
+// 只读本地元数据，既不重传文件也不在每次点击时重新计算大文件哈希。
+internal fun DownloadRecord.localCopy(
+    savedSize: (String) -> Long?,
+    cacheUri: (File) -> String?,
+): String? {
+    fun valid(bytes: Long) = bytes > 0 && (savedBytes <= 0 || savedBytes == bytes)
+    if (uri.isNotBlank() && savedSize(uri)?.let(::valid) == true) return uri
+    if (cache.isBlank()) return null
+    val file = File(cache)
+    return if (file.isFile && file.canRead() && valid(file.length())) cacheUri(file) else null
 }
 
 @Singleton
@@ -67,7 +96,7 @@ class Downloads @Inject constructor(
     }
 
     private val writes = Channel<List<DownloadRow>>(Channel.CONFLATED)
-    private var restored = false
+    private val restored = CompletableDeferred<Unit>()
     private var cleared = false
 
     init {
@@ -89,7 +118,7 @@ class Downloads @Inject constructor(
                 }
             }
             if (!cleared) state.update { current -> (current + history).distinctBy { it.key } }
-            restored = true
+            restored.complete(Unit)
             persist()
         }
     }
@@ -105,7 +134,7 @@ class Downloads @Inject constructor(
     }
 
     private fun persist() {
-        if (restored) writes.trySend(state.value)
+        if (restored.isCompleted) writes.trySend(state.value)
     }
 
     private fun replace(key: String, change: (DownloadRow) -> DownloadRow) {
@@ -161,6 +190,37 @@ class Downloads @Inject constructor(
         replace(row.key) { it.copy(status = "已暂停", progress = it.progress.copy(active = false)) }
     }
 
+    // 只给聊天链接复用已下载的副本。显式下载、重试仍走 start。
+    internal suspend fun openWorkspaceLink(req: DownloadRequest): Uri? {
+        restored.await()
+        val row = state.value.firstOrNull { it.request.matchesLink(req) }
+        if (row?.progress?.active == true) return null
+        if (row != null && row.progress.error == null) {
+            val local = withContext(Dispatchers.IO) {
+                row.record.localCopy(
+                    savedSize = { raw ->
+                        runCatching {
+                            context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { fd ->
+                                if (fd.length >= 0) fd.length
+                                else fd.createInputStream().use { if (it.read() < 0) 0L else row.record.savedBytes.coerceAtLeast(1L) }
+                            }
+                        }.getOrNull()
+                    },
+                    cacheUri = { file ->
+                        runCatching {
+                            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
+                        }.getOrNull()
+                    },
+                )
+            }
+            // 校验期间可能已取消、退出账号或被另一次下载替换。
+            if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
+            if (local != null) return Uri.parse(local)
+        }
+        start(req)
+        return null
+    }
+
     fun start(req: DownloadRequest) {
         val key = req.key
         if (jobs.containsKey(key) || req.bridge.isBlank()) return
@@ -209,7 +269,7 @@ class Downloads @Inject constructor(
                     }
                     val file = fetch()
                     replace(key) { it.copy(status = "正在保存") }
-                    withContext(Dispatchers.IO) {
+                    val savedBytes = withContext(Dispatchers.IO) {
                         check(req.size <= 0 || file.length() == req.size) { "文件大小不符" }
                         if (req.hash.isNotBlank()) {
                             val digest = MessageDigest.getInstance("SHA-256")
@@ -227,10 +287,11 @@ class Downloads @Inject constructor(
                                 error("文件校验失败")
                             }
                         }
+                        file.length()
                     }
                     if (android.os.Build.VERSION.SDK_INT < 29) {
                         val msg = "已缓存，请在「附件」的「下载记录」中选择保存位置"
-                        replace(key) { it.copy(record = record.copy(cache = file.path), status = msg,
+                        replace(key) { it.copy(record = record.copy(cache = file.path, savedBytes = savedBytes), status = msg,
                             progress = it.progress.copy(active = false, localPath = file.path)) }
                         persist()
                         notifyDownload(key, msg)
@@ -238,7 +299,7 @@ class Downloads @Inject constructor(
                     }
                     val (msg, uri) = saveMediaToPublicStorageResult(context, file, inferMediaMime(req.name, req.mime), req.name)
                     checkNotNull(uri) { msg }
-                    replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path),
+                    replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path, savedBytes = savedBytes),
                         status = msg, progress = it.progress.copy(active = false, localPath = file.path)) }
                     persist()
                     notifyDownload(key)

@@ -138,14 +138,17 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
         contract,
     ) { destination -> if (destination != null) store.saveCopy(item, destination, notifyUser) }
     fun launch(share: Boolean) {
-        val intent = if (share) Intent(Intent.ACTION_SEND).apply {
+        if (!share) {
+            openOrInstallMediaUri(context, uri, mime, req.name)?.let(notifyUser)
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
-        } else Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        runCatching {
-            context.startActivity(if (share) Intent.createChooser(intent, "分享文件") else intent)
-        }.onFailure { notifyUser("无法打开，请检查文件或重新下载") }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { context.startActivity(Intent.createChooser(intent, "分享文件")) }
+            .onFailure { notifyUser("无法分享，请检查文件或重新下载") }
     }
     Column(Modifier.fillMaxWidth()) {
         Text(if (item.status == "下载中") transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
@@ -235,7 +238,16 @@ internal fun ColumnScope.DownloadList() {
         items(visible, key = { it.key }) { item ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(item.request.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(item.request.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (item.request.path.isNotEmpty() && !item.progress.active &&
+                            (item.record.uri.isNotBlank() || item.record.cache.isNotBlank())
+                        ) {
+                            IconButton({ store.start(item.request) }) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "重新下载")
+                            }
+                        }
+                    }
                     DownloadControls(store, item)
                 }
             }

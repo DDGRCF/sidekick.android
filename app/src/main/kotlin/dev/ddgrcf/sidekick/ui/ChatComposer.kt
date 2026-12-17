@@ -1198,11 +1198,7 @@ private fun PendingAttachmentChip(
     ) {
         Row(
             modifier = Modifier.padding(start = 10.dp).clickable {
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                    .setDataAndType(android.net.Uri.parse(att.uri), att.mimeType)
-                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                runCatching { previewContext.startActivity(intent) }
-                    .onFailure { notifyUser("暂时无法预览该附件") }
+                openWithFallback(previewContext, android.net.Uri.parse(att.uri), att.mimeType)?.let(notifyUser)
             },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -27,6 +27,16 @@ internal fun openOrInstallMediaFile(
     if (!file.exists() || file.length() <= 0L) {
         return "文件尚未就绪，请重新下载"
     }
+    val uri = runCatching {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrElse {
+        return "无法生成安全文件访问地址: ${it.message ?: "未知错误"}"
+    }
+
+    return openOrInstallMediaUri(context, uri, mimeType, filename)
+}
+
+internal fun openOrInstallMediaUri(context: Context, uri: Uri, mimeType: String, filename: String): String? {
     if (isApkMedia(mimeType, filename) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         !context.packageManager.canRequestPackageInstalls()
     ) {
@@ -38,25 +48,10 @@ internal fun openOrInstallMediaFile(
         return "请先开启“允许安装未知应用”，授权后再点安装"
     }
 
-    val uri = runCatching {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrElse {
-        return "无法生成安全文件访问地址: ${it.message ?: "未知错误"}"
-    }
-
     val resolvedMime = when {
         isApkMedia(mimeType, filename) -> APK_MIME_TYPE
         mimeType.isNotBlank() -> mimeType
         else -> "*/*"
     }
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, resolvedMime)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    return runCatching {
-        context.startActivity(intent)
-        null
-    }.getOrElse {
-        "未找到可打开此文件的应用: ${it.message ?: "请检查系统安装器"}"
-    }
+    return openWithFallback(context, uri, resolvedMime)
 }

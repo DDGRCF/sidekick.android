@@ -7,6 +7,11 @@ import org.junit.Test
 import dev.ddgrcf.sidekick.ui.DownloadRequest
 import dev.ddgrcf.sidekick.ui.DownloadRecord
 import dev.ddgrcf.sidekick.ui.safeDisplayName
+import dev.ddgrcf.sidekick.ui.localCopy
+import dev.ddgrcf.sidekick.ui.matchesLink
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertNotEquals
@@ -21,6 +26,48 @@ class MediaExportTest {
         assertNotEquals(req.key, req.copy(bridge = "other").key)
         assertNotEquals(req.key, req.copy(cwd = "/two").key)
         assertNotEquals(req.key, req.copy(session = "other").key)
+    }
+
+    @Test
+    fun linkMatchesRestoredConversationButNeverAnotherWorkspaceFile() {
+        val req = DownloadRequest("bridge", "s", "report.pdf", path = "out/report.pdf", cwd = "/repo/")
+        val resumed = req.copy(session = "new", remoteSid = "new")
+        assertTrue(req.matchesLink(resumed))
+        assertTrue(req.matchesLink(resumed.copy(path = "/repo/out/report.pdf", cwd = "")))
+        assertFalse(req.matchesLink(resumed.copy(cwd = "/other")))
+        assertFalse(req.matchesLink(resumed.copy(bridge = "other")))
+        assertFalse(req.matchesLink(resumed.copy(path = "other/report.pdf")))
+        assertFalse(req.matchesLink(resumed.copy(path = "", mediaId = "media")))
+        assertFalse(req.copy(cwd = "").matchesLink(resumed.copy(cwd = "")))
+    }
+
+    @Test
+    fun savedLinkSurvivesRestartAndCacheCleanup() {
+        val req = DownloadRequest("bridge", "s", "a", path = "/a")
+        val saved = DownloadRecord(req, uri = "content://test/1", savedBytes = 123)
+        val restored = Json.decodeFromString<DownloadRecord>(Json.encodeToString(saved))
+        assertEquals(saved.uri, restored.localCopy({ 123L }, { error("不应访问缓存") }))
+        assertNull(restored.localCopy({ null }, { error("无缓存") }))
+        assertNull(restored.localCopy({ 12L }, { error("无缓存") }))
+        assertNull(restored.localCopy({ 0L }, { error("无缓存") }))
+    }
+
+    @Test
+    fun missingPublicFileFallsBackToCompleteLocalCopyOnly() {
+        val file = java.io.File.createTempFile("workspace-link", ".txt")
+        try {
+            file.writeText("data")
+            val req = DownloadRequest("bridge", "s", "a", path = "/a")
+            val row = DownloadRecord(req, uri = "content://test/1", cache = file.path, savedBytes = 4)
+            fun open() = row.localCopy({ null }, { "cached" })
+            assertEquals("cached", open())
+            file.writeText("x")
+            assertNull(open())
+            file.delete()
+            assertNull(open())
+        } finally {
+            file.delete()
+        }
     }
 
     @Test

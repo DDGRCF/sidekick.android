@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -187,15 +188,59 @@ internal class MarkdownLinkHandler(
     }
 
     private fun openExternal(context: Context, url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            notifyUser(context, "没有可打开此链接的应用")
-        } catch (_: Throwable) {
-            notifyUser(context, "无法打开链接")
+        openWithFallback(context, Uri.parse(url))?.let { notifyUser(context, it) }
+    }
+}
+
+/** 精确匹配优先。找不到处理程序时，只有用户选择后才向第三方交付内容。 */
+internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null): String? {
+    val file = uri.scheme == "content"
+    if (!file && !isExternalLinkScheme(uri.scheme?.lowercase())) return "不支持此链接"
+    val view = Intent(Intent.ACTION_VIEW, uri)
+    if (file) {
+        view.setDataAndType(uri, mime?.takeIf { it.isNotBlank() } ?: "*/*")
+        view.clipData = ClipData.newRawUri(null, uri)
+        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val apk = mime == APK_MIME_TYPE
+    val generic = file && (view.type == "*/*" || view.type == "application/octet-stream")
+    try {
+        if (!generic) {
+            try {
+                context.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return null
+            } catch (_: ActivityNotFoundException) {
+                if (apk) return "未找到系统安装器"
+            }
         }
+
+        val share = Intent(Intent.ACTION_SEND)
+        val fallback = when {
+            file -> {
+                share.type = view.type
+                share.putExtra(Intent.EXTRA_STREAM, uri)
+                share.clipData = view.clipData
+                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // 分享和打开都只授予本次选择的应用对这一个文件的读取权。
+                Intent(view).setDataAndType(uri, "*/*")
+            }
+            uri.scheme.equals("tel", true) -> Intent(Intent.ACTION_DIAL, uri)
+            uri.scheme.equals("mailto", true) -> Intent(Intent.ACTION_SENDTO, uri)
+            else -> {
+                share.setType("text/plain").putExtra(Intent.EXTRA_TEXT, uri.toString())
+                view
+            }
+        }
+        val chooser = Intent.createChooser(fallback, "打开方式").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (share.type != null) chooser.putExtra(Intent.EXTRA_ALTERNATE_INTENTS, arrayOf(share))
+        context.startActivity(chooser)
+        return null
+    } catch (_: ActivityNotFoundException) {
+        return if (file) "没有可打开文件的应用，请在附件中另存为" else "没有可处理此链接的应用"
+    } catch (_: SecurityException) {
+        return "没有访问权限"
+    } catch (_: RuntimeException) {
+        return if (file) "无法打开文件" else "无法打开链接"
     }
 }
 

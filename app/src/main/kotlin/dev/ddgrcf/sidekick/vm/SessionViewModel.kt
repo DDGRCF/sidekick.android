@@ -3743,12 +3743,16 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun downloadWorkspaceFile(relPath: String) {
+    internal fun workspaceDownload(relPath: String): dev.ddgrcf.sidekick.ui.DownloadRequest? {
         val name = relPath.substringAfterLast('/')
-        if (name.isBlank() || name == "." || name == "..") return
-        downloads.start(dev.ddgrcf.sidekick.ui.DownloadRequest(
+        if (name.isBlank() || name == "." || name == "..") return null
+        return dev.ddgrcf.sidekick.ui.DownloadRequest(
             bridgeId, routeSid, name, path = relPath, cwd = fileBrowseCwd(), remoteSid = sid,
-        ))
+        )
+    }
+
+    fun downloadWorkspaceFile(relPath: String) {
+        workspaceDownload(relPath)?.let(downloads::start)
     }
 
     fun cancelFileDownload(relPath: String) {
@@ -3782,15 +3786,9 @@ class SessionViewModel @Inject constructor(
         _snackbarAction.value = null
         val uriString = action.contentUri
         if (uriString != null) {
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                setDataAndType(android.net.Uri.parse(uriString), action.mimeType.ifBlank { "*/*" })
-                addFlags(
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
-                )
-            }
-            runCatching { appContext.startActivity(intent) }
-                .onFailure { _toast.value = "无法打开保存的文件" }
+            dev.ddgrcf.sidekick.ui.openOrInstallMediaUri(
+                appContext, android.net.Uri.parse(uriString), action.mimeType, action.fileName,
+            )?.let { _toast.value = it }
             return
         }
         val file = java.io.File(action.localPath)
