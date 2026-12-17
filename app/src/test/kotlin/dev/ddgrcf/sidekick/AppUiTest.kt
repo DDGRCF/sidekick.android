@@ -357,11 +357,15 @@ class AppUiTest {
     fun staleHistorySessionIsNeverUsedForResume() {
         val entry = HistoryEntity("b", "c", "pi", "/repo", null, null, 1L, "old")
         val old = SessionEntity("b", "old", "pi", "/repo", null, "c", false, 1L, 1L)
-        fun owner(vararg rows: SessionEntity) =
-            dev.ddgrcf.sidekick.vm.resolveLiveHistory(listOf(entry), rows.toList()).single().liveSid
-        assertEquals(null, owner(old))
-        assertEquals(null, owner(old.copy(live = true, convId = "other")))
-        assertEquals("new", owner(old, old.copy(live = true, sid = "new")))
+        fun past(vararg rows: SessionEntity) =
+            dev.ddgrcf.sidekick.vm.inactiveHistory(listOf(entry), rows.toList())
+        val resumed = old.copy(live = true, sid = "new")
+        assertEquals(listOf(entry), past(old))
+        assertEquals(listOf(entry), past(old.copy(live = true, convId = "other")))
+        assertEquals(listOf(entry), past(resumed.copy(tool = "codex"), resumed.copy(bridgeId = "another")))
+        assertEquals(listOf(entry), past(resumed.copy(convId = null)))
+        assertEquals(emptyList<HistoryEntity>(), past(old, resumed))
+        assertEquals(listOf(entry), past(resumed.copy(live = false)))
     }
 
     @Test
@@ -3283,10 +3287,10 @@ class AppUiTest {
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("空闲"))
         composeRule.onNodeWithText("空闲").assertIsDisplayed()
 
-        // History tab also mirrors the live session activity instead of generic LIVE.
-        composeRule.onNodeWithText("全部历史 (1)").performClick()
+        composeRule.onNodeWithText("全部历史 (0)").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Working task").assertDoesNotExist()
+        composeRule.onNodeWithText("工作中", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -4067,6 +4071,52 @@ class AppUiTest {
             "expected minimal SpanStyles instead of per-character spans, got ${highlighted.spanStyles.size}",
             highlighted.spanStyles.size <= 4,
         )
+    }
+
+    @Test
+    fun restoredConversationMovesBetweenTabsWithoutDeletingHistory() {
+        val entry = HistoryEntity("b", "c", "pi", "/repo", "历史甲", null, 1L, null)
+        val live = SessionEntity("b", "s", "pi", "/repo", "已恢复甲", "c", true, 1L, 1L)
+        var active by mutableStateOf(emptyList<SessionEntity>())
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "test", sessions = active,
+                    history = listOf(entry, entry.copy(convId = "d", title = "历史乙")),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (2)").performClick()
+        composeRule.onNodeWithText("历史甲").assertIsDisplayed()
+        composeRule.runOnIdle { active = listOf(live) }
+        composeRule.onNodeWithText("全部历史 (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("历史甲").assertDoesNotExist()
+        composeRule.onNodeWithText("历史乙").assertIsDisplayed()
+        composeRule.runOnIdle { active = emptyList() }
+        composeRule.onNodeWithText("历史甲").assertIsDisplayed()
+    }
+
+    @Test
+    fun historyPreviewOffersEntryWhenAlreadyRestored() {
+        var entered = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Pi", tool = "pi", structuredHistory = true, historyOnly = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), decodeParts = { emptyList() }, screenLines = emptyList(),
+                    screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                    onResumeConversation = { error("不可重复恢复") },
+                    onEnterActive = { entered = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("恢复会话").assertDoesNotExist()
+        composeRule.onNodeWithText("进入会话").performClick()
+        assertEquals(true, entered)
     }
 
     @Test

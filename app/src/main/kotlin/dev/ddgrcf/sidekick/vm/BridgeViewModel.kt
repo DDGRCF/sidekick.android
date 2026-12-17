@@ -56,8 +56,7 @@ class BridgeViewModel @Inject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _history = MutableStateFlow<List<HistoryEntity>>(emptyList())
-    val history: StateFlow<List<HistoryEntity>> = combine(_history, _sessions, ::resolveLiveHistory)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val history = _history.asStateFlow()
 
     private val _tools = MutableStateFlow<List<ToolInfo>>(emptyList())
     val tools: StateFlow<List<ToolInfo>> = _tools.asStateFlow()
@@ -791,13 +790,13 @@ class BridgeViewModel @Inject constructor(
     }
 }
 
-// 历史页缓存的 sid 可能已经退出或复用，只有当前会话快照能确定归属。
-internal fun resolveLiveHistory(history: List<HistoryEntity>, sessions: List<SessionEntity>): List<HistoryEntity> {
-    val active = sessions.filter { it.live && !it.convId.isNullOrBlank() }
-        .associateBy { Triple(it.bridgeId, it.tool, it.convId) }
-    return history.map { entry ->
-        val owner = active[Triple(entry.bridgeId, entry.tool, entry.convId)]
-        val sid = owner?.takeIf { it.cwd == entry.cwd }?.sid
-        if (entry.liveSid == sid) entry else entry.copy(liveSid = sid)
-    }
+// 与 Bridge 的实时归属键一致。不要使用会复用的 sid 或工作目录判断是否同一段对话。
+internal data class ConversationKey(val bridgeId: String, val tool: String, val convId: String)
+
+internal fun SessionEntity.liveKey(): ConversationKey? =
+    convId?.takeIf { live && it.isNotBlank() }?.let { ConversationKey(bridgeId, tool, it) }
+
+internal fun inactiveHistory(history: List<HistoryEntity>, sessions: List<SessionEntity>): List<HistoryEntity> {
+    val active = sessions.mapNotNullTo(hashSetOf()) { it.liveKey() }
+    return history.filterNot { ConversationKey(it.bridgeId, it.tool, it.convId) in active }
 }

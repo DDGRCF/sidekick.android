@@ -191,6 +191,8 @@ class SessionViewModel @Inject constructor(
     private val _isRpcSession = MutableStateFlow(false)
     val isRpcSession: StateFlow<Boolean> = _isRpcSession.asStateFlow()
 
+    private val _previewOwner = MutableStateFlow<String?>(null)
+    val previewOwner = _previewOwner.asStateFlow()
     private var previewingHistory = false
     private val _sessionClosed = MutableStateFlow(false)
     val sessionClosed = _sessionClosed.asStateFlow()
@@ -1039,6 +1041,7 @@ class SessionViewModel @Inject constructor(
         this.sid = sid
         this.routeSid = sid
         previewingHistory = historyOnly
+        _previewOwner.value = null
         _sessionClosed.value = false
         this.tool = tool
         this.convId = convId
@@ -1145,7 +1148,13 @@ class SessionViewModel @Inject constructor(
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             if (historyOnly) {
-                // 仅观察缓存并拉取历史。禁止建立实时订阅、恢复进程或在重连时自动附加。
+                // 预览期间其他设备也可能恢复同一段对话。只观察本地缓存，不创建远端订阅。
+                val key = ConversationKey(bridgeId, tool, convId)
+                launch {
+                    repo.observeSessions(bridgeId).collect { rows ->
+                        _previewOwner.value = rows.firstOrNull { it.liveKey() == key }?.sid
+                    }
+                }
                 messagesJob = launch {
                     repo.observeMessages(bridgeId, convId).conflate().collect { rows ->
                         _cacheLoaded.value = true

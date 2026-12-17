@@ -97,6 +97,9 @@ import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
+import dev.ddgrcf.sidekick.vm.ConversationKey
+import dev.ddgrcf.sidekick.vm.inactiveHistory
+import dev.ddgrcf.sidekick.vm.liveKey
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import java.text.SimpleDateFormat
@@ -142,7 +145,6 @@ fun BridgeScreen(
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
     val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
     val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
-    var summaryFromHistory by rememberSaveable(bridgeId) { mutableStateOf(false) }
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val briefingSheet by vm.briefingSheet.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
@@ -168,14 +170,12 @@ fun BridgeScreen(
         onRefresh = { vm.refresh(userInitiated = true) },
         onOpenBriefing = { vm.openWorkstationBriefing(bridgeName) },
         onOpenSessionSummary = { s ->
-            summaryFromHistory = false
             val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
             vm.openSessionSummary(s.sid, s.convId.orEmpty(), s.tool, resolvedTitle, s.cwd)
         },
         onOpenHistorySummary = { h ->
-            summaryFromHistory = true
-            val resolvedTitle = aiTitlesByKey[h.convId] ?: h.liveSid?.let { aiTitlesByKey[it] } ?: (h.title ?: h.convId)
-            vm.openSessionSummary(h.liveSid ?: h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
+            val resolvedTitle = aiTitlesByKey[h.convId] ?: (h.title ?: h.convId)
+            vm.openSessionSummary(h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
         },
         onClickSession = { s ->
             val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
@@ -227,9 +227,10 @@ fun BridgeScreen(
         onRefreshSummary = vm::refreshSessionSummary,
         onOpenSession = {
             val liveMatch = sessions.firstOrNull {
-                it.sid == summarySheet.sid || (summarySheet.convId.isNotBlank() && it.convId == summarySheet.convId)
+                if (summarySheet.convId.isBlank()) it.sid == summarySheet.sid
+                else it.liveKey() == ConversationKey(bridgeId, summarySheet.tool, summarySheet.convId)
             }
-            if (!summaryFromHistory && liveMatch != null) {
+            if (liveMatch != null) {
                 val resolvedTitle = liveMatch.convId?.let { aiTitlesByKey[it] }
                     ?: aiTitlesByKey[liveMatch.sid]
                     ?: (liveMatch.title ?: liveMatch.sid)
@@ -241,10 +242,10 @@ fun BridgeScreen(
                     vm.isStructured(liveMatch.tool),
                 )
             } else {
-                val histMatch = history.firstOrNull { it.convId == summarySheet.convId }
+                val histMatch = history.firstOrNull { it.tool == summarySheet.tool && it.convId == summarySheet.convId }
                 if (histMatch != null) {
                     onOpenHistory(histMatch)
-                } else if (!summaryFromHistory) {
+                } else if (summarySheet.convId.isBlank()) {
                     onOpenSession(
                         summarySheet.sid,
                         summarySheet.tool,
@@ -348,15 +349,16 @@ fun BridgeContent(
         pinned = if (id in pinned) pinned - id else pinned + id
         prefs.edit().putStringSet("pinned", pinned).apply()
     }
-    val matches = remember(query, sessions, history, aiTitlesByKey, pinned, archived, showArchived) {
+    val pastSessions = remember(history, sessions) { inactiveHistory(history, sessions) }
+    val matches = remember(query, sessions, pastSessions, aiTitlesByKey, pinned, archived, showArchived) {
         val term = query.trim()
         fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
         val active = if (term.isEmpty()) sessions else sessions.filter {
             match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get))
         }
-        val past = history.filter {
+        val past = pastSessions.filter {
             (it.pinKey() in archived) == showArchived &&
-                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId], it.liveSid?.let(aiTitlesByKey::get))
+                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId])
         }
         if (pinned.isEmpty()) active to past else active.sortedByDescending { it.pinKey() in pinned } to
             past.sortedByDescending { it.pinKey() in pinned }
@@ -367,7 +369,7 @@ fun BridgeContent(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
-    val hasArchive = remember(history, archived) { history.any { it.pinKey() in archived } }
+    val hasArchive = remember(pastSessions, archived) { pastSessions.any { it.pinKey() in archived } }
     val searchFocus = remember { FocusRequester() }
     fun closeSearch() {
         searching = false
@@ -484,7 +486,7 @@ fun BridgeContent(
                     },
                     text = {
                         Text(
-                            if (showArchived) "已归档 (${matches.second.size})" else if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${matches.second.size})",
+                            if (showArchived) "已归档 (${matches.second.size})" else if (syncingHistory && pastSessions.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${matches.second.size})",
                         )
                     },
                 )
@@ -499,11 +501,11 @@ fun BridgeContent(
                     placeholder = { Text("搜索会话、工具或项目路径") },
                     trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } },
                 )
-                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else history.isNotEmpty() && matches.second.isEmpty())) {
+                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else pastSessions.isNotEmpty() && matches.second.isEmpty())) {
                     Text("没有匹配的会话", Modifier.padding(16.dp))
                 }
             }
-            if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
+            if (tabIdx == 1 && pastSessions.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
                 Text(if (showArchived) "暂无归档，点右上角返回历史" else "历史已归档，点右上角查看", Modifier.padding(16.dp))
             }
             val showTopProgress = !pullRefreshing && (loading || syncingHistory || startingSession)
@@ -687,7 +689,7 @@ fun BridgeContent(
                             }
                         }
                         when {
-                            (loading || syncingHistory) && history.isEmpty() -> {
+                            (loading || syncingHistory) && pastSessions.isEmpty() -> {
                                 item {
                                     Box(
                                         modifier = Modifier
@@ -703,7 +705,7 @@ fun BridgeContent(
                                     }
                                 }
                             }
-                            history.isEmpty() && error.isNullOrBlank() -> {
+                            pastSessions.isEmpty() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
                                         icon = Icons.Rounded.History,
@@ -712,7 +714,7 @@ fun BridgeContent(
                                     )
                                 }
                             }
-                            history.isNotEmpty() -> {
+                            pastSessions.isNotEmpty() -> {
                                 itemsIndexed(
                                     matches.second,
                                     key = { _, it -> it.convId },
@@ -742,14 +744,7 @@ fun BridgeContent(
                                     ) {
                                         HistoryItemRow(
                                             entry = h,
-                                            liveActivity = h.liveSid?.let { sid ->
-                                                sessionActivities[sid]
-                                                    ?: sessions.firstOrNull { it.sid == sid }?.toFallbackActivity()
-                                                    ?: SessionLiveActivity(SessionActivityState.IDLE)
-                                            },
-                                            displayTitle = aiTitlesByKey[h.convId]
-                                                ?: h.liveSid?.let { aiTitlesByKey[it] }
-                                                ?: (h.title ?: h.convId),
+                                            displayTitle = aiTitlesByKey[h.convId] ?: h.title ?: h.convId,
                                             onOpenSummary = onOpenHistorySummary?.let { cb ->
                                                 {
                                                     SidekickHaptics.tick(view)
@@ -907,6 +902,10 @@ fun BridgeContent(
     }
 
     sheetHistory?.let { h ->
+        if (pastSessions.none { it.convId == h.convId && it.tool == h.tool }) {
+            LaunchedEffect(h) { sheetHistory = null }
+            return@let
+        }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { sheetHistory = null },
@@ -922,7 +921,7 @@ fun BridgeContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = aiTitlesByKey[h.convId] ?: h.liveSid?.let { aiTitlesByKey[it] } ?: (h.title ?: h.convId),
+                    text = aiTitlesByKey[h.convId] ?: (h.title ?: h.convId),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1146,7 +1145,6 @@ private fun SessionItemRow(
 @Composable
 private fun HistoryItemRow(
     entry: HistoryEntity,
-    liveActivity: SessionLiveActivity?,
     displayTitle: String = entry.title ?: entry.convId,
     onOpenSummary: (() -> Unit)? = null,
 ) {
@@ -1167,10 +1165,6 @@ private fun HistoryItemRow(
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.weight(1f))
-            if (liveActivity != null) {
-                SessionActivityBadge(activity = liveActivity)
-                Spacer(Modifier.width(8.dp))
-            }
             Text(
                 text = formatTime(entry.updatedMs),
                 style = MaterialTheme.typography.labelSmall,

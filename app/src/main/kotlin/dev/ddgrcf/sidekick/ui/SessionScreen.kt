@@ -269,6 +269,7 @@ fun SessionScreen(
             },
         )
     }
+    val previewOwner by vm.previewOwner.collectAsStateWithLifecycle()
     val sessionClosed by vm.sessionClosed.collectAsStateWithLifecycle()
     val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
     val pendingTerminalSwitch by vm.pendingTerminalSwitch.collectAsStateWithLifecycle()
@@ -383,6 +384,9 @@ fun SessionScreen(
             sessionId = sid,
             historyOnly = historyOnly,
             live = !historyOnly && !sessionClosed,
+            onEnterActive = previewOwner?.takeIf { historyOnly }?.let { owner ->
+                { onOpenSession(owner, tool, title, convId, structuredHistory) }
+            },
             onResumeConversation = if ((sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
                 { vm.resumeConversation { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
             } else null,
@@ -642,6 +646,7 @@ fun SessionContent(
     historyOnly: Boolean = false,
     live: Boolean = !historyOnly,
     onResumeConversation: (() -> Unit)? = null,
+    onEnterActive: (() -> Unit)? = null,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
     pendingTerminalSwitch: Boolean = false,
@@ -1104,9 +1109,20 @@ fun SessionContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (historyOnly) "历史记录" else "会话已关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onResumeConversation ?: onBack, enabled = switchingMode == null) {
-                        Text(if (onResumeConversation == null) "返回" else if (switchingMode != null) "正在恢复…" else "恢复会话")
+                    val status = when {
+                        onEnterActive != null -> "会话已恢复"
+                        historyOnly -> "历史记录"
+                        else -> "会话已关闭"
+                    }
+                    Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onEnterActive ?: onResumeConversation ?: onBack, enabled = switchingMode == null) {
+                        val label = when {
+                            switchingMode != null -> "正在恢复…"
+                            onEnterActive != null -> "进入会话"
+                            onResumeConversation != null -> "恢复会话"
+                            else -> "返回"
+                        }
+                        Text(label)
                     }
                 }
             } else if (viewMode != SessionViewMode.TERMINAL) {
