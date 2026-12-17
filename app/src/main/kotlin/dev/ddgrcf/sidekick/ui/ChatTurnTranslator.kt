@@ -160,6 +160,42 @@ fun cleanUserPromptText(raw: String): String {
 fun groupMessagesIntoChatTurns(
     messages: List<MessageEntity>,
     decodeParts: (String) -> List<UiPart>,
+): List<ChatTurn> = finalizeTurns(rawTurns(messages, decodeParts))
+
+private fun finalizeTurns(turns: List<ChatTurn>) =
+    settleStaleCompactionEvents(stitchToolResultsAcrossTurns(turns))
+
+// Owned by one collector. Only cache at boundaries where flushAssistant has reset
+// all pending state. Late results and compaction still reconcile across the boundary.
+internal class IncrementalTurnGrouper(private val decodeParts: (String) -> List<UiPart>) {
+    private var prefixRows = emptyList<MessageEntity>()
+    private var prefixTurns = emptyList<ChatTurn>()
+
+    fun group(rows: List<MessageEntity>): List<ChatTurn> {
+        if (rows.size < prefixRows.size || rows.subList(0, prefixRows.size) != prefixRows) {
+            prefixRows = emptyList()
+            prefixTurns = emptyList()
+        }
+        val offset = prefixRows.size
+        var completedRows = 0
+        var completedTurns = 0
+        val tail = rawTurns(rows.subList(offset, rows.size), decodeParts) { rowCount, turnCount ->
+            completedRows = rowCount
+            completedTurns = turnCount
+        }
+        val all = if (prefixTurns.isEmpty()) tail else prefixTurns + tail
+        if (completedRows > 0) {
+            prefixRows = rows.take(offset + completedRows)
+            prefixTurns = all.take(prefixTurns.size + completedTurns)
+        }
+        return finalizeTurns(all)
+    }
+}
+
+private fun rawTurns(
+    messages: List<MessageEntity>,
+    decodeParts: (String) -> List<UiPart>,
+    onBoundary: (Int, Int) -> Unit = { _, _ -> },
 ): List<ChatTurn> {
     val turns = mutableListOf<ChatTurn>()
 
@@ -316,7 +352,7 @@ fun groupMessagesIntoChatTurns(
         rawOrder.clear()
     }
 
-    for (msg in messages) {
+    for ((index, msg) in messages.withIndex()) {
         val role = msg.role
         val parts = decodeParts(msg.partsJson)
         val systemEvents = parts.filterIsInstance<UiPart.SystemEvent>()
@@ -332,6 +368,7 @@ fun groupMessagesIntoChatTurns(
                     isError = ev.isError,
                 )
             }
+            onBoundary(index + 1, turns.size)
             continue
         }
         if (role != "ROLE_USER" && role != "ROLE_ASSISTANT" && role != "ROLE_TOOL") {
@@ -360,6 +397,7 @@ fun groupMessagesIntoChatTurns(
                 textParts = cleanedTexts,
                 mediaParts = media,
             )
+            onBoundary(index + 1, turns.size)
             continue
         }
 
@@ -408,7 +446,7 @@ fun groupMessagesIntoChatTurns(
         }
     }
     flushAssistant()
-    return settleStaleCompactionEvents(stitchToolResultsAcrossTurns(turns))
+    return turns
 }
 
 /**

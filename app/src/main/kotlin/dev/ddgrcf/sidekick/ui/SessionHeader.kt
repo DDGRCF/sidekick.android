@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
@@ -166,6 +167,7 @@ internal fun SessionAdaptiveHeader(
     onDismissOverflow: () -> Unit,
     attachmentCount: Int = 0,
     onOpenAttachments: (() -> Unit)? = null,
+    onSearchConversation: (() -> Unit)? = null,
     onOpenModelPicker: (() -> Unit)? = null,
     modelPickerLabel: String = "切换模型 (/model)",
     onOpenHandover: () -> Unit = {},
@@ -349,6 +351,17 @@ internal fun SessionAdaptiveHeader(
                             )
                         }
                         if (structuredHistory) {
+                            if (onSearchConversation != null) {
+                                DropdownMenuItem(
+                                    text = { Text("搜索对话") },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        onDismissOverflow()
+                                        onSearchConversation()
+                                    },
+                                )
+                            }
                             if (onOpenBtw != null) {
                                 DropdownMenuItem(
                                     text = { Text("旁白追问") },

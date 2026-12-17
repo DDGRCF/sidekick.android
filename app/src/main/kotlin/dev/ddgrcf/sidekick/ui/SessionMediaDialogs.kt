@@ -87,6 +87,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -842,8 +844,11 @@ internal fun SessionAttachmentsSheet(
     var query by rememberSaveable { mutableStateOf("") }
     val session = LocalDownloads.current
     val reversed = remember(attachments, query) {
-        attachments.asReversed().filter { it.media.name.contains(query.trim(), true) ||
-            it.contextExcerpt.contains(query.trim(), true) }
+        val term = query.trim()
+        val newestFirst = attachments.asReversed()
+        if (term.isEmpty()) newestFirst else newestFirst.filter {
+            it.media.name.contains(term, true) || it.contextExcerpt.contains(term, true)
+        }
     }
     val filtered = remember(reversed, filterKind) {
         when (filterKind) {
@@ -912,14 +917,23 @@ internal fun SessionAttachmentsSheet(
                             "audio" to "音频",
                             "file" to "文件",
                         )
+                        val candidates = remember(filtered, session) {
+                            if (session == null) emptyList() else filtered.asSequence()
+                                .map { it.media }.filter { it.mediaId.isNotBlank() }
+                                .map(session::request).distinctBy { it.key }.toList()
+                        }
+                        val records = session?.store?.rows?.collectAsStateWithLifecycle()
+                        val missing by remember(records, candidates) {
+                            derivedStateOf {
+                                val known = records?.value.orEmpty().mapTo(hashSetOf()) { it.key }
+                                candidates.filterNot { it.key in known }
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (session != null && filtered.isNotEmpty()) item {
-                                TextButton(onClick = {
-                                    val known = session.store.rows.value.map { it.key }.toSet()
-                                    filtered.map { it.media }.filter { it.mediaId.isNotBlank() }
-                                        .map(session::request).distinctBy { it.key }.filterNot { it.key in known }
-                                        .forEach(session.store::start)
-                                }) { Text("下载未保存项") }
+                            if (session != null && missing.isNotEmpty()) item {
+                                TextButton(onClick = { missing.forEach(session.store::start) }) {
+                                    Text("下载未保存项 (${missing.size})")
+                                }
                             }
                             items(filterOptions, key = { it.first }) { (key, label) ->
                                 FilterChip(
@@ -939,7 +953,11 @@ internal fun SessionAttachmentsSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (attachments.isEmpty()) "当前已加载的对话中暂无附件" else "该分类下暂无附件",
+                                text = when {
+                                    attachments.isEmpty() -> "当前已加载的对话中暂无附件"
+                                    query.isNotBlank() -> "未找到匹配的附件"
+                                    else -> "该分类下暂无附件"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

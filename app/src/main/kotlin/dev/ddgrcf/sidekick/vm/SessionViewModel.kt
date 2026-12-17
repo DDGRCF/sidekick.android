@@ -25,7 +25,8 @@ import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.SessionAttachmentEntry
 import dev.ddgrcf.sidekick.ui.ToolVisuals
 import dev.ddgrcf.sidekick.ui.collectSessionAttachments
-import dev.ddgrcf.sidekick.ui.groupMessagesIntoChatTurns
+import dev.ddgrcf.sidekick.ui.IncrementalTurnGrouper
+import kotlinx.coroutines.flow.flow
 import dev.ddgrcf.sidekick.ui.hasNonQuestionToolCall
 import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.proto.v1.Backend
@@ -107,13 +108,12 @@ class SessionViewModel @Inject constructor(
 
     // StateFlow already conflates snapshots. Finish the current render even
     // when tool updates arrive faster than a long transcript can be grouped.
-    val turns: StateFlow<List<ChatTurn>> = _messages
-        .map { msgs ->
-            if (msgs.isEmpty()) emptyList()
-            else withContext(Dispatchers.Default) {
-                groupMessagesIntoChatTurns(msgs, repo::decodeParts)
-            }
-        }
+    val turns: StateFlow<List<ChatTurn>> = flow {
+        val grouper = IncrementalTurnGrouper(repo::decodeParts)
+        _messages.collect { rows -> emit(grouper.group(rows)) }
+    }
+        .flowOn(Dispatchers.Default)
+        .conflate()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2_000L, 30_000L), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)

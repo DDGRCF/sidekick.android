@@ -340,6 +340,7 @@ internal fun ChatView(
     modifier: Modifier = Modifier,
     scrollToBottomSignal: Int = 0,
     precomputedTurns: List<ChatTurn>? = null,
+    searchTarget: String? = null,
     jumpToAttachmentRequest: Triple<Int, Int, String>? = null,
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
@@ -653,6 +654,10 @@ internal fun ChatView(
     }
     val downloadsByTurnKey = activePaths.groupBy({ turnByPath[it] }, { fileDownloads.getValue(it) })
 
+    LaunchedEffect(searchTarget) {
+        if (searchTarget != null) jumpToQuotedTurnRequest = ++jumpToQuotedTurnSeq to searchTarget
+    }
+
     LaunchedEffect(jumpToQuotedTurnRequest) {
         val (_, targetKey) = jumpToQuotedTurnRequest ?: return@LaunchedEffect
         val targetIndex = chatItems.indexOfFirst { it.key == targetKey }
@@ -700,7 +705,7 @@ internal fun ChatView(
                     key = { _, item -> item.key },
                     contentType = { _, item -> item.contentType },
                 ) { itemIndex, item ->
-                    val isTurnHighlighted = highlightedTurnKey != null && highlightedTurnKey == item.key
+                    val isTurnHighlighted = highlightedTurnKey == item.key || searchTarget == item.key
                     val highlightColor by animateColorAsState(
                         targetValue = if (isTurnHighlighted) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -785,7 +790,6 @@ internal fun ChatView(
                                             onCancelFileDownload = onCancelFileDownload,
                                             onSelectQuestionOption = onSelectQuestionOption,
                                             answeredByDock = answeredByDock,
-                                            turnStartedMs = turnStartedMs,
                                         )
                                     }
                                     is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
@@ -821,7 +825,6 @@ internal fun ChatView(
                         StreamingAssistantTurn(
                             tool = tool,
                             activeDraft = resolvedDraft,
-                            startedMs = turnStartedMs ?: 0L,
                             onCopyText = onCopyText,
                         )
                     }
@@ -1060,7 +1063,6 @@ private fun ModernAssistantTurn(
     onCancelFileDownload: (String) -> Unit = {},
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
     answeredByDock: Boolean = false,
-    turnStartedMs: Long? = null,
 ) {
     val activeDraft = liveDraft
     val effectiveLastEventMs = lastEventMsFlow?.collectAsStateWithLifecycle()?.value ?: lastEventMs
@@ -1073,10 +1075,6 @@ private fun ModernAssistantTurn(
         val text = sanitizeStreamingDraftText(activeDraft?.text.orEmpty())
         if (turn.questions.isEmpty()) text else stripQuestionEcho(text, turn.questions)
     }
-    // Only agent-reported statuses (e.g. context compaction) are shown next to
-    // the model's loading spinner — synthetic "thinking/generating" labels are
-    // pure noise the spinner already covers.
-    val liveStatus = activeDraft?.status.orEmpty()
     // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
     // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
     val hasVisibleQuestions = turn.questions.any { it.answered || !answeredByDock }
@@ -1126,49 +1124,7 @@ private fun ModernAssistantTurn(
                 ),
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            if (activeDraft != null && activeDraft.active) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.8.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                val waitingForFirstToken = liveText.isBlank() && activeDraft.thinking.isBlank()
-                var waitNowMs by remember(activeDraft.active) { mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(activeDraft.active, waitingForFirstToken) {
-                    if (waitingForFirstToken) {
-                        while (true) {
-                            waitNowMs = System.currentTimeMillis()
-                            delay(500L)
-                        }
-                    }
-                }
-                val elapsed = if (turnStartedMs != null && turnStartedMs > 0L) {
-                    (waitNowMs - turnStartedMs).coerceAtLeast(0L)
-                } else {
-                    0L
-                }
-                val label = buildString {
-                    if (liveStatus.isNotBlank()) append(liveStatus)
-                    else if (waitingForFirstToken) append("等待模型响应")
-                    if (elapsed >= 1000L) {
-                        append(" · ")
-                        append(formatPulseDuration(elapsed))
-                    }
-                }
-                if (label.isNotBlank()) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (elapsed > STALL_NOTICE_MS) {
-                            SidekickThemeExtras.colors.warning
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            if (activeDraft?.active == true) AssistantHeaderProgress()
         }
 
         val attachmentTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) }
@@ -1711,23 +1667,24 @@ private fun AwaitingModelLine(startedMs: Long, status: String = "") {
 }
 
 @Composable
+private fun AssistantHeaderProgress() {
+    CircularProgressIndicator(
+        modifier = Modifier.size(14.dp).testTag("assistant_header_progress"),
+        strokeWidth = 1.8.dp,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
 private fun StreamingAssistantTurn(
     tool: String,
     activeDraft: StreamingMessageState,
-    startedMs: Long = 0L,
     onCopyText: (String, String) -> Unit,
 ) {
-    val extras = SidekickThemeExtras.colors
     val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() } ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
     val liveThinking = remember(activeDraft.thinking) { activeDraft.thinking.trim() }
-    val statusLabel = activeDraft.status
-    // The wait clock anchors on the moment this bubble first became active, not on recomposition.
-    val waitAnchorMs = remember(activeDraft.active) {
-        if (startedMs > 0L) startedMs else System.currentTimeMillis()
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1748,42 +1705,7 @@ private fun StreamingAssistantTurn(
                 ),
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 1.8.dp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            // A turn that has not produced any token yet shows only a spinner and a frozen status,
-            // so the reader cannot tell a slow prefill from a stalled backend. Tick a clock beside
-            // the status for that wait only; once thinking or text arrives the real content speaks.
-            val waitingForFirstToken = liveThinking.isBlank() && visibleText.isBlank()
-            if (statusLabel.isNotBlank() || waitingForFirstToken) {
-                var waitNowMs by remember(activeDraft.active) { mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(activeDraft.active, waitingForFirstToken) {
-                    if (activeDraft.active && waitingForFirstToken) {
-                        while (true) {
-                            waitNowMs = System.currentTimeMillis()
-                            delay(500L)
-                        }
-                    }
-                }
-                val elapsed = (waitNowMs - waitAnchorMs).coerceAtLeast(0L)
-                val stalled = elapsed > STALL_NOTICE_MS
-                val label = buildString {
-                    if (statusLabel.isNotBlank()) append(statusLabel) else append("等待模型响应")
-                    if (activeDraft.active && elapsed >= 1000L) {
-                        append(" · ")
-                        append(formatPulseDuration(elapsed))
-                    }
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (stalled) extras.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            AssistantHeaderProgress()
         }
         if (liveThinking.isNotBlank()) {
             LiveThinkingBlock(

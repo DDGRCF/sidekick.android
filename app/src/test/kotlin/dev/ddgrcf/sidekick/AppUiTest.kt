@@ -1375,6 +1375,27 @@ class AppUiTest {
     }
 
     @Test
+    fun conversationSearchStartsAtLatestAndNavigatesBothWays() {
+        val target = mutableStateOf<String?>(null)
+        val turns = listOf(1L, 2L).map {
+            dev.ddgrcf.sidekick.ui.ChatTurn.User("user-$it", it, listOf(UiPart.Text("hello $it")), emptyList())
+        }
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.ConversationSearch(turns, target.value, { target.value = it }, {})
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("hello")
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitUntil(5_000L) { target.value == "user-2" }
+        composeRule.onNodeWithText("2/2").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("上一条").performClick()
+        composeRule.onNodeWithText("1/2").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("下一条").performClick()
+        composeRule.onNodeWithText("2/2").assertIsDisplayed()
+    }
+
+    @Test
     fun sessionChatStreamsMarkdownDraftProgressively() {
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -1387,6 +1408,7 @@ class AppUiTest {
                     streamingDraft = StreamingMessageState(
                         active = true,
                         text = "----working-----\nPatch applied cleanly.",
+                        status = "运行工具…",
                         model = "claude-sonnet-4",
                     ),
                     decodeParts = { emptyList() },
@@ -1403,6 +1425,8 @@ class AppUiTest {
         }
         composeRule.mainClock.advanceTimeBy(1500)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_header_progress").assertIsDisplayed()
+        composeRule.onNodeWithText("运行工具…", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("streaming_assistant_turn").assertIsDisplayed()
         composeRule.onNodeWithText("claude-sonnet-4").assertIsDisplayed()
         composeRule.onNodeWithText("Patch applied cleanly. ▍").assertIsDisplayed()
@@ -3815,8 +3839,8 @@ class AppUiTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("timeline_live_status_row").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Writing response...").assertCountEquals(2)
-        composeRule.onAllNodesWithText("Writing response...").onLast().assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_header_progress").assertIsDisplayed()
+        composeRule.onNodeWithText("Writing response...").assertIsDisplayed()
     }
 
     @Test

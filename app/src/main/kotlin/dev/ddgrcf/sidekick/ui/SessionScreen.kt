@@ -1015,6 +1015,8 @@ fun SessionContent(
         }
     }
 
+    var searching by remember(sessionId, viewMode) { mutableStateOf(false) }
+    var searchTarget by remember(sessionId, viewMode) { mutableStateOf<String?>(null) }
     val useImmersiveTerminal = viewMode == SessionViewMode.TERMINAL && !isRpcSession
     Scaffold(
         containerColor = if (useImmersiveTerminal) TerminalCanvasBg else MaterialTheme.colorScheme.background,
@@ -1022,7 +1024,18 @@ fun SessionContent(
             if (notices == null || notices.windows.isEmpty()) SnackbarHost(snackbarHostState)
         },
         topBar = {
-            SessionAdaptiveHeader(
+            if (searching) {
+                ConversationSearch(
+                    turns = turns,
+                    target = searchTarget,
+                    onTarget = { searchTarget = it },
+                    onClose = {
+                        dismissChatIme()
+                        searching = false
+                        searchTarget = null
+                    },
+                )
+            } else SessionAdaptiveHeader(
                 tool = tool,
                 sessionId = sessionId,
                 structuredHistory = structuredHistory,
@@ -1053,6 +1066,9 @@ fun SessionContent(
                 onRestartAgent = if (live && isRpcSession && !isShellOnly) ({ maintenanceTarget = "" }) else null,
                 onDismissOverflow = { showOverflow = false },
                 attachmentCount = sessionAttachments.size,
+                onSearchConversation = if (viewMode == SessionViewMode.CHAT && turns.isNotEmpty()) {
+                    { dismissChatIme(); searching = true }
+                } else null,
                 onOpenAttachments = if (structuredHistory) {
                     { showAttachmentsSheet = true }
                 } else {
@@ -1447,6 +1463,7 @@ fun SessionContent(
                     onCancelWorkspaceDownload = onCancelWorkspaceDownload,
                     scrollToBottomSignal = jumpToLatest,
                     precomputedTurns = turns,
+                    searchTarget = searchTarget,
                     jumpToAttachmentRequest = jumpToAttachmentRequest,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,

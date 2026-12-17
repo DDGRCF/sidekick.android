@@ -3,6 +3,8 @@ package dev.ddgrcf.sidekick
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.ChatTurn
+import dev.ddgrcf.sidekick.ui.IncrementalTurnGrouper
+import dev.ddgrcf.sidekick.ui.matchingTurnKeys
 import dev.ddgrcf.sidekick.ui.ToolActivityKind
 import dev.ddgrcf.sidekick.ui.TurnWorkStep
 import dev.ddgrcf.sidekick.ui.cleanUserPromptText
@@ -16,6 +18,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTurnTranslatorTest {
+    private fun row(seq: Long, role: String, body: String) =
+        MessageEntity("b", "c", seq, role, body, createdMs = seq, model = null)
+
+    @Test
+    fun incrementalGroupingReusesClosedTurnsAndInvalidatesEditedHistory() {
+        var calls = 0
+        fun decode(body: String) = listOf(UiPart.Text(body))
+        val grouper = IncrementalTurnGrouper { calls++; decode(it) }
+        val history = (1L..1001L).map {
+            row(it, if (it % 2 == 1L) "ROLE_USER" else "ROLE_ASSISTANT", "body-$it")
+        }
+        grouper.group(history)
+        calls = 0
+        val next = history + row(1002, "ROLE_ASSISTANT", "new")
+        assertEquals(groupMessagesIntoChatTurns(next, ::decode), grouper.group(next))
+        assertEquals(1, calls)
+        val edited = next.toMutableList().apply { set(1, row(2, "ROLE_ASSISTANT", "fixed")) }
+        for (rows in listOf(edited, listOf(row(0, "ROLE_USER", "older")) + edited, next.take(3), emptyList())) {
+            assertEquals(groupMessagesIntoChatTurns(rows, ::decode), grouper.group(rows))
+        }
+    }
+
+    @Test
+    fun incrementalGroupingReconcilesLateResultsWithoutMutatingHistory() {
+        fun decode(body: String): List<UiPart> = when (body) {
+            "call" -> listOf(UiPart.ToolCall("a", "read", "{}", "TOOL_CALL_STATUS_RUNNING"))
+            "result" -> listOf(UiPart.ToolResult("a", "ok", isError = false, truncated = false))
+            else -> listOf(UiPart.Text(body))
+        }
+        val grouper = IncrementalTurnGrouper(::decode)
+        val base = listOf(row(1, "ROLE_ASSISTANT", "call"), row(2, "ROLE_USER", "next"))
+        for (rows in listOf(base, base + row(3, "ROLE_TOOL", "result"), base)) {
+            assertEquals(groupMessagesIntoChatTurns(rows, ::decode), grouper.group(rows))
+        }
+    }
+
+    @Test
+    fun chatSearchMatchesOncePerTurnInOrder() {
+        val turns = groupMessagesIntoChatTurns(
+            listOf(row(1, "ROLE_USER", "Codex 部署"), row(2, "ROLE_ASSISTANT", "CODEX codex")),
+        ) { listOf(UiPart.Text(it)) }
+        assertEquals(turns.map { it.key }, matchingTurnKeys(turns, " codex "))
+        assertEquals(listOf("user-1"), matchingTurnKeys(turns, "部署"))
+        assertTrue(matchingTurnKeys(turns, " ").isEmpty())
+    }
+
     @Test
     fun codexOnlyRemovesTheCompleteQuestionEchoBeforeItsCard() {
         val question = """{"questions":[{"question":"哪一种？","options":[{"label":"原始 JSON"},{"label":"重复问题"},{"label":"单独回答"}]}]}"""
