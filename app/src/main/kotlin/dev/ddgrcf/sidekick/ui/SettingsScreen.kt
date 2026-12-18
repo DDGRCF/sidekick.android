@@ -1052,6 +1052,7 @@ private fun LocalModelSettingsPage(
                         onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
                     },
                 )
+                EngineDiagnostics(onCopyValue)
             }
         }
 

@@ -9,7 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,18 +50,25 @@ internal suspend fun copyEngine(input: InputStream, output: OutputStream, expect
 }
 
 private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+    val log = EngineLog(context)
+    log.record("读取内置校验值")
     val expected = context.assets.open("engine.sha256").bufferedReader().use { it.readText().trim() }
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_INHERIT_EXISTING)
     params.setAppPackageName(context.packageName)
+    log.record("创建安装会话")
     val id = installer.createSession(params)
+    log.record("打开安装会话 #$id")
     var committed = false
     try {
         installer.openSession(id).use { session ->
             session.openWrite("config.litert.apk", 0, -1).use { output ->
                 if (uri != null) {
-                    require(uri.scheme == "content")
+                    if (uri.scheme != "content") log.record("不支持的文件地址类型")
+                    require(uri.scheme == "content") { "请选择系统文件管理器中的引擎文件" }
+                    log.record("正在打开所选文件")
                     checkNotNull(context.contentResolver.openInputStream(uri)).use {
+                        log.record("文件已打开，开始读取")
                         copyEngine(it, output, expected, progress)
                     }
                 } else {
@@ -70,12 +77,15 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
                     try {
                         connection.connectTimeout = 15000
                         connection.readTimeout = 30000
-                        check(connection.responseCode == 200) { "当前版本的引擎暂不可下载，可导入配套文件" }
+                        val code = connection.responseCode
+                        log.record("下载响应 HTTP $code")
+                        check(code == 200) { "当前版本的引擎暂不可下载，可导入配套文件" }
                         connection.inputStream.use { copyEngine(it, output, expected, progress) }
                     } finally {
                         connection.disconnect()
                     }
                 }
+                log.record("SHA-256 校验通过，写入引擎")
                 session.fsync(output)
             }
             currentCoroutineContext().ensureActive()
@@ -84,6 +94,7 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
                 Intent(context, EngineInstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             // The system may call back before commit returns.
             engineStatus = InstallStatus(id, "文件校验通过，正在等待系统响应…")
+            log.record("提交安装会话 #$id")
             session.commit(callback.intentSender)
             committed = true
         }
@@ -107,8 +118,10 @@ internal var engineStatus by mutableStateOf<InstallStatus?>(null)
 class EngineInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        if (id < 0 || engineStatus?.session?.let { it != id } == true) return
+        val log = EngineLog(context)
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        log.record("系统安装回调 #$id，状态 $code")
+        if (id < 0 || engineStatus?.session?.let { it != id } == true) return
         if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
             if (confirmation != null) {
@@ -127,6 +140,7 @@ class EngineInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> "系统未返回安装确认窗口，请重新导入"
             else -> "引擎安装失败（错误 $code），请重新导入"
         }
+        log.record(message)
         engineStatus = InstallStatus(id, message, waiting = false)
     }
 }
@@ -142,18 +156,39 @@ internal fun EngineInstaller() {
     var bytes by remember { mutableLongStateOf(0L) }
     var pendingImport by rememberSaveable { mutableStateOf(false) }
     val status = engineStatus
+    val log = remember(context) { EngineLog(context) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (picking) log.record("页面已恢复，尚未收到选文件回调")
+        onPauseOrDispose { if (picking) log.record("选文件期间页面暂停") }
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (picking) log.record("等待文件时导入页面已销毁") }
+    }
     fun start(uri: Uri?) {
-        if (job != null) return
+        if (job != null) {
+            log.record("已有任务，忽略重复请求")
+            return
+        }
         bytes = 0
         hint = if (uri == null) "正在下载引擎…" else "正在读取并校验引擎…"
         job = scope.launch {
             try {
-                installEngine(context.applicationContext, uri) { bytes = it }
+                var next = 1L
+                installEngine(context.applicationContext, uri) {
+                    bytes = it
+                    if (it >= next) {
+                        log.record("已读取 $it 字节")
+                        next = (it / 4194304 + 1) * 4194304
+                    }
+                }
                 hint = ""
             } catch (cancelled: CancellationException) {
+                log.record("读取取消，已读 $bytes 字节")
                 hint = "已取消操作"
                 throw cancelled
             } catch (e: Exception) {
+                log.failure("安装失败，已读 $bytes 字节", e)
                 engineStatus = null
                 hint = when (e) {
                     is SecurityException -> "权限不足，请检查文件读取和安装未知应用权限"
@@ -166,26 +201,39 @@ internal fun EngineInstaller() {
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        picking = false
+        log.record(if (uri == null) "选文件回调为空或已取消" else "选文件回调已收到")
         if (uri != null) start(uri) else hint = "未选择引擎文件"
     }
     fun proceed(import: Boolean) {
         if (!import) return start(null)
         hint = "请选择与当前版本配套的引擎文件"
+        picking = true
+        log.record("请求系统文件选择器")
         runCatching { picker.launch(arrayOf("*/*")) }
-            .onFailure { hint = "无法打开系统文件选择器，请检查系统文件管理器是否启用" }
+            .onFailure {
+                picking = false
+                log.failure("打开文件选择器失败", it)
+                hint = "无法打开系统文件选择器，请检查系统文件管理器是否启用"
+            }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (context.packageManager.canRequestPackageInstalls()) proceed(pendingImport)
+        val allowed = context.packageManager.canRequestPackageInstalls()
+        log.record(if (allowed) "授权返回，允许安装" else "授权返回，未允许安装")
+        if (allowed) proceed(pendingImport)
         else hint = "未获得安装权限，请允许 Sidekick 安装未知应用后重试"
     }
     fun request(import: Boolean) {
         engineStatus = null
+        log.record(if (import) "开始手动导入" else "开始在线下载")
         if (context.packageManager.canRequestPackageInstalls()) return proceed(import)
+        log.record("请求安装权限")
         pendingImport = import
         hint = "请允许 Sidekick 安装未知应用，返回后将自动继续"
         runCatching {
             permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-        }.onFailure { hint = "无法打开权限设置，请在系统设置中允许 Sidekick 安装未知应用" }
+        }.onFailure { log.failure("启动权限设置失败", it)
+            hint = "无法打开权限设置，请在系统设置中允许 Sidekick 安装未知应用" }
     }
 
     var opened by rememberSaveable { mutableIntStateOf(-1) }
@@ -193,7 +241,9 @@ internal fun EngineInstaller() {
         val intent = current.confirmation ?: return
         if (engineStatus !== current) return
         opened = current.session
+        log.record("打开系统安装确认")
         runCatching { checkNotNull(activity).startActivity(intent) }.onFailure {
+            log.failure("打开确认失败", it)
             engineStatus = current.copy(message = "无法打开系统安装窗口，请重试或重新导入", waiting = false)
         }
     }
@@ -204,6 +254,7 @@ internal fun EngineInstaller() {
         } else {
             delay(30_000)
             if (engineStatus === status) {
+                log.record("等待系统回调超时")
                 engineStatus = status.copy(message = "系统尚未响应，请检查安装权限后重试", waiting = false)
             }
         }
@@ -218,6 +269,7 @@ internal fun EngineInstaller() {
             status?.confirmation != null -> Row {
                 Button(onClick = { confirm(status) }) { Text("打开安装确认") }
                 TextButton(onClick = {
+                    log.record("手动取消安装")
                     runCatching { context.packageManager.packageInstaller.abandonSession(status.session) }
                     engineStatus = null
                     hint = "已取消操作"

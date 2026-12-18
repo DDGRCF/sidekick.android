@@ -20,6 +20,26 @@ import org.robolectric.annotation.Config
 class EngineConfirmationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun diagnosticHistoryIsBoundedPrivateAndClearable() {
+        val app = RuntimeEnvironment.getApplication()
+        val log = EngineLog(app)
+        log.clear()
+        repeat(81) { log.record("事件 #$it") }
+        log.failure("读取失败", SecurityException("content://private/secret.apk"))
+        val saved = EngineLog(app).read()
+        assertEquals(80, saved.lines().size)
+        assertEquals(true, saved.lines().first().endsWith("读取失败 · SecurityException"))
+        assertEquals(false, saved.contains("private"))
+        var copied = ""
+        compose.setContent { EngineDiagnostics { _, value -> copied = value } }
+        compose.onNodeWithText("引擎诊断日志").performClick()
+        compose.onNodeWithText("复制日志").performClick()
+        assertEquals(saved, copied.substringAfter("\n"))
+        compose.onNodeWithText("清空").performClick()
+        compose.onNodeWithText("暂无记录", substring = true).assertIsDisplayed()
+        assertEquals("", log.read())
+    }
+
     @Test fun foregroundConfirmationCanBeRetriedAndErrorsRemainVisible() {
         val app = RuntimeEnvironment.getApplication()
         val receiver = EngineInstallReceiver()
