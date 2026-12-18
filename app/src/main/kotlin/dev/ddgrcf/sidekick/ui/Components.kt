@@ -159,6 +159,7 @@ fun ToolIcon(
 fun SessionActivityBadge(
     activity: SessionLiveActivity,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val extras = SidekickThemeExtras.colors
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -216,6 +217,16 @@ fun SessionActivityBadge(
             borderStroke = BorderStroke(0.5.dp, extras.hairline)
             label = "空闲"
         }
+    }
+
+    if (compact && (activity.state == SessionActivityState.IDLE || activity.state == SessionActivityState.WORKING)) {
+        val working = activity.state == SessionActivityState.WORKING
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (working) CircularProgressIndicator(Modifier.size(12.dp), color = extras.success, strokeWidth = 2.dp)
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                color = if (working) extras.success else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
     }
 
     Surface(

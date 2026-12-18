@@ -320,7 +320,7 @@ class AppUiTest {
             }
         }
         val pill = composeRule.onNodeWithTag("header_workspace_pill")
-        pill.performClick()
+        pill.performTouchInput { click(center) }
         composeRule.onNodeWithText("project").assertIsDisplayed()
         composeRule.onNodeWithText("工作区详情").assertDoesNotExist()
         composeRule.runOnIdle { assertEquals(1, opens) }
@@ -4675,12 +4675,42 @@ class AppUiTest {
         composeRule.runOnIdle { running = false }
         composeRule.onNodeWithTag("task_time_bar", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("1 已完成").assertIsDisplayed()
-        composeRule.onNodeWithTag("header_workspace_pill").performClick()
+        composeRule.onNodeWithTag("header_workspace_pill").performTouchInput { click(center) }
         composeRule.onNodeWithText("本轮任务 · 1").assertIsDisplayed()
         composeRule.onNodeWithText("历史任务 · 1").assertIsDisplayed()
         composeRule.onNodeWithText("审查目录").performClick()
         composeRule.runOnIdle { assertEquals(child, opened) }
         composeRule.onNodeWithText("main").assertIsDisplayed()
+    }
+
+    @Test
+    fun historyRowsAlignTimeAndKeepSummaryOnLongPress() {
+        val day = java.time.LocalDate.now()
+        fun timestamp(hour: Int) = day.atTime(hour, 10).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val root = HistoryEntity("b", "p", "codex", "/", "父会话", "[下载](https://example.org/file)", timestamp(10), null)
+        val child = root.copy(convId = "c", relation = "subagent", parentId = "p")
+        val other = root.copy(convId = "other", title = "另一条", updatedMs = timestamp(11), preview = "无关联")
+        var summary = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "test", sessions = emptyList(), history = listOf(other, root, child),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
+                    onOpenHistorySummary = { summary = it.convId }, onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (2)").performClick()
+        composeRule.onNodeWithContentDescription("查看对话概要").assertDoesNotExist()
+        composeRule.onNodeWithText("下载").assertIsDisplayed()
+        fun bounds(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds("10:10").right, bounds("11:10").right, 1f)
+        val related = composeRule.onNodeWithContentDescription("查看 1 条关联会话").fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds("10:10").center.y, related.center.y, 1f)
+        composeRule.onNodeWithText("父会话").performTouchInput { longClick() }
+        composeRule.onNodeWithText("查看对话概要").performClick()
+        composeRule.runOnIdle { assertEquals("p", summary) }
     }
 
     @Test

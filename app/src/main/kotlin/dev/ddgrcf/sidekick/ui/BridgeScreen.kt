@@ -112,9 +112,12 @@ import dev.ddgrcf.sidekick.vm.liveConversations
 import dev.ddgrcf.sidekick.vm.liveKey
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.clickable
 
 @Composable
 fun BridgeScreen(
@@ -420,6 +423,21 @@ fun BridgeContent(
         if (historyListState.isScrollInProgress) revealedKey = null
     }
 
+    val reserveCount = remember(groups) { groups.any { it.related.isNotEmpty() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(lifecycle, tabIdx) {
+        if (tabIdx != 1) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = ZonedDateTime.now()
+                today = now.toLocalDate()
+                val midnight = today.plusDays(1).atStartOfDay(now.zone)
+                kotlinx.coroutines.delay((midnight.toInstant().toEpochMilli() - now.toInstant().toEpochMilli()).coerceAtLeast(1L))
+            }
+        }
+    }
+
     val historyRow: @Composable (HistoryEntity, Int, String?) -> Unit = { h, count, groupId ->
         val rowKey = "h::${h.branchKey()}"
         SwipeRevealActionRow(
@@ -447,31 +465,22 @@ fun BridgeContent(
                 onDeleteHistory(h)
             },
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                HistoryRowContent(
-                    modifier = Modifier.weight(1f),
-                    entry = h,
-                    displayTitle = title(h),
-                    activity = liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
-                    sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
-                        else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
-                    showRelation = groupId == null,
-                    onOpenSummary = onOpenHistorySummary?.let { cb ->
-                        {
-                            SidekickHaptics.tick(view)
-                            relatedKey = null
-                            cb(h)
-                        }
-                    },
-                )
-                if (count > 0) {
-                    RelatedCount(count) {
-                        SidekickHaptics.tick(view)
-                        revealedKey = null
-                        relatedKey = h.branchKey()
-                    }
-                }
-            }
+            HistoryRowContent(
+                entry = h,
+                displayTitle = title(h),
+                activity = liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
+                sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
+                    else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
+                showRelation = groupId == null,
+                today = today,
+                count = count,
+                reserveCount = groupId == null && reserveCount,
+                onOpenRelated = {
+                    SidekickHaptics.tick(view)
+                    revealedKey = null
+                    relatedKey = h.branchKey()
+                },
+            )
         }
     }
 
@@ -1300,80 +1309,47 @@ private fun RelatedHistorySheet(
 }
 
 @Composable
-private fun RelatedCount(count: Int, onOpen: () -> Unit) {
-    Surface(
-        onClick = onOpen,
-        modifier = Modifier.padding(end = 16.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp))
-            Text(count.toString(), style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
 private fun HistoryRowContent(
     entry: HistoryEntity,
     displayTitle: String,
     sourceName: String?,
-    modifier: Modifier,
     showRelation: Boolean,
     activity: SessionLiveActivity?,
-    onOpenSummary: (() -> Unit)?,
+    today: LocalDate,
+    count: Int,
+    reserveCount: Boolean,
+    onOpenRelated: () -> Unit,
 ) {
     val isDark = SidekickThemeExtras.colors.isDark
-    Column(
-        modifier = modifier
-            .defaultMinSize(minHeight = 68.dp)
-            .padding(start = 16.dp, end = if (onOpenSummary != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToolIcon(tool = entry.tool, size = 18.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = ToolVisuals.label(entry.tool),
-                color = ToolVisuals.color(entry.tool, isDark),
-                style = MaterialTheme.typography.labelMedium,
-            )
-            if (activity != null) {
-                Spacer(Modifier.width(8.dp))
-                SessionActivityBadge(activity)
-            }
-            if (showRelation && entry.relation.isNotBlank()) {
-                val fork = entry.relation == "fork"
-                Spacer(Modifier.width(6.dp))
-                Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree, null,
-                    Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (fork) " Fork" else " 子任务", style = MaterialTheme.typography.labelSmall)
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = formatTime(entry.updatedMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (onOpenSummary != null) {
-                Spacer(Modifier.width(4.dp))
-                IconButton(
-                    onClick = onOpenSummary,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = "查看对话概要",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp),
-                    )
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToolIcon(tool = entry.tool, size = 18.dp)
+                Text(ToolVisuals.label(entry.tool), color = ToolVisuals.color(entry.tool, isDark),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (showRelation && entry.relation.isNotBlank()) {
+                    val fork = entry.relation == "fork"
+                    Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
+                        if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = muted)
                 }
+                if (activity != null) SessionActivityBadge(activity, compact = true)
+            }
+            Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelSmall,
+                color = muted, maxLines = 1)
+            if (count > 0) {
+                Row(
+                    Modifier.width(56.dp).fillMaxHeight().clickable(onClick = onOpenRelated),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                ) {
+                    val tint = MaterialTheme.colorScheme.primary
+                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
+                    Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            } else if (reserveCount) {
+                Spacer(Modifier.width(56.dp))
             }
         }
         if (sourceName != null) {
@@ -1388,17 +1364,11 @@ private fun HistoryRowContent(
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(end = if (onOpenSummary != null) 10.dp else 0.dp),
         )
-        if (!entry.preview.isNullOrBlank()) {
-            Text(
-                text = entry.preview!!,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = if (onOpenSummary != null) 10.dp else 0.dp),
-            )
+        val preview = remember(entry.preview) { historyPreview(entry.preview.orEmpty()) }
+        if (preview.isNotEmpty()) {
+            Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
@@ -1711,11 +1681,26 @@ private fun StartSessionSheet(
     }
 }
 
-private val HISTORY_TIME_FORMAT = ThreadLocal.withInitial {
-    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+private val historyClock = DateTimeFormatter.ofPattern("HH:mm")
+private val historyDate = DateTimeFormatter.ofPattern("MM-dd")
+
+internal fun historyTime(ms: Long, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): String {
+    if (ms <= 0L) return ""
+    val time = Instant.ofEpochMilli(ms).atZone(zone)
+    return when (time.toLocalDate()) {
+        today -> time.format(historyClock)
+        today.minusDays(1) -> "昨天"
+        else -> time.format(historyDate)
+    }
 }
 
-private fun formatTime(ms: Long): String {
-    if (ms <= 0L) return ""
-    return HISTORY_TIME_FORMAT.get()?.format(Date(ms)).orEmpty()
-}
+// Stored previews can end halfway through a Markdown URL. Only clean the display copy.
+private val previewLink = Regex("""!?\[([^\]\n]*)\]\((?:[^()\n]++|\([^()\n]*+\))*+\)?""")
+private val previewAddress = Regex("""(?:https?://|file:/|content://|(?<!\S)(?:~?/|[A-Za-z]:\\))[^\s，。；！？、]+""", RegexOption.IGNORE_CASE)
+private val previewSpace = Regex("""\s+""")
+
+internal fun historyPreview(raw: String): String = raw
+    .replace(previewLink) { it.groupValues[1] }
+    .replace(previewAddress, "")
+    .replace(previewSpace, " ")
+    .trim()
