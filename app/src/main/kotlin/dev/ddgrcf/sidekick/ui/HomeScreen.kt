@@ -241,6 +241,9 @@ fun HomeContent(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            AppUpdates.available?.let { release ->
+                AppUpdateHomeBanner(release) { AppUpdates.visible = true }
+            }
             if (refreshing && !pullRefreshing && bridges.isNotEmpty()) {
                 LinearProgressIndicator(
                     modifier = Modifier

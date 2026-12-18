@@ -60,12 +60,14 @@ class MainActivity : ComponentActivity() {
 
             SidekickTheme(darkTheme = darkTheme) {
                 SidekickNavHost(authViewModel = authViewModel)
+                dev.ddgrcf.sidekick.ui.AppUpdateDialog()
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        dev.ddgrcf.sidekick.ui.AppUpdates.check(applicationContext)
         dev.ddgrcf.sidekick.nav.ActiveSessionTracker.appForeground = true
         lifecycleScope.launch(Dispatchers.IO) {
             socketManagerProvider.get().onAppForeground()

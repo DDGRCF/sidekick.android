@@ -819,6 +819,7 @@ private fun SettingsHomePage(
             }
         }
 
+        if (AppUpdates.enabled) item { AppUpdateSettings() }
         item { DownloadSettings(pendingSavePaths, onNotify) }
         item {
             Spacer(Modifier.height(24.dp))
