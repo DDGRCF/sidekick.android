@@ -862,6 +862,12 @@ fun SessionContent(
     }
 
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
+    val tasks = remember(turns, childTasks, isRunning) { taskOverview(turns, childTasks, isRunning) }
+    var showTasks by remember(sessionId) { mutableStateOf(false) }
+    var reviewed by remember(sessionId) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    val taskStates = tasks.current.map { it.id to it.status }
+    val chat = viewMode == SessionViewMode.CHAT
+    val taskPill = tasks.takeIf { chat && it.current.isNotEmpty() && (it.active > 0 || reviewed != taskStates) }
     val imeVisible = WindowInsets.isImeVisible
     val connectionAttention = connectionState != ConnectionState.CONNECTED
     val showExpandedHeader = if (viewMode == SessionViewMode.TERMINAL) {
@@ -1039,10 +1045,13 @@ fun SessionContent(
                 workspaceContext = workspaceContext,
                 workspaceContextLoading = workspaceContextLoading,
                 turnStartedMs = turnStartedMs,
+                taskPill = taskPill,
+                onOpenTasks = if (chat && (tasks.current.isNotEmpty() || tasks.history.isNotEmpty())) ({
+                    showTasks = true
+                    onRefreshTasks()
+                }) else null,
                 onOpenWorkspaceSheet = if (live) ({
-                    val wcNow = workspaceContext
-                    val hasGitInfo = wcNow != null && (wcNow.gitBranch.isNotBlank() || wcNow.changedFiles.isNotEmpty() || wcNow.cwd.isNotBlank())
-                    workspaceSheetInitialTab = if (!hasGitInfo && wcNow?.nvimConnected == true) "nvim" else "diff"
+                    workspaceSheetInitialTab = "files"
                     showWorkspaceSheet = true
                     onRefreshWorkspaceContext(true)
                 }) else null,
@@ -1331,9 +1340,6 @@ fun SessionContent(
                         HairlineDivider()
                     }
                 }
-            }
-            if (viewMode == SessionViewMode.CHAT && !searching) {
-                TaskOverview(turns, childTasks, isRunning, onRefreshTasks, onOpenTask)
             }
             val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
                 ?: pendingRuntimeRequests.firstOrNull()
@@ -1756,6 +1762,12 @@ fun SessionContent(
         )
     }
 
+    if (showTasks) {
+        TaskSheet(tasks, dismiss = {
+            if (tasks.active == 0) reviewed = taskStates
+            showTasks = false
+        }, open = onOpenTask)
+    }
     if (showWorkspaceSheet) {
         WorkspaceContextSheet(
             workspaceContext = workspaceContext ?: dev.ddgrcf.sidekick.vm.WorkspaceContextUi(cwd = workspaceCwd),

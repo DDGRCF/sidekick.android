@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -30,6 +29,7 @@ internal data class BackgroundTask(
     val title: String,
     val status: String,
     val history: HistoryEntity? = null,
+    val startedMs: Long = 0,
 ) {
     val running get() = status == "进行中" || status == "启动中"
 }
@@ -73,7 +73,8 @@ internal fun backgroundTasks(
                 val title = old?.title?.takeIf(String::isNotBlank) ?: input.text("agentPath").ifBlank {
                     input.text("prompt").ifBlank { input.text("message") }
                 }
-                tasks[id] = BackgroundTask(id, title.take(160), status, old?.history)
+                tasks[id] = BackgroundTask(id, title.take(160), status, old?.history,
+                    old?.startedMs?.takeIf { it > 0 } ?: a.startedMs)
             }
         } else {
             val detached = input.text("run_in_background") == "true"
@@ -85,76 +86,92 @@ internal fun backgroundTasks(
                 detached || name == "manage_task" -> "已派发"
                 else -> "已完成"
             }
-            tasks[a.callId] = BackgroundTask(a.callId, a.target.take(160), status)
+            tasks[a.callId] = BackgroundTask(a.callId, a.target.take(160), status, startedMs = a.startedMs)
         }
     }
     return tasks.values.sortedByDescending { it.running }
 }
 
+internal data class TaskOverview(
+    val current: List<BackgroundTask>,
+    val history: List<BackgroundTask>,
+) {
+    val active = current.count { it.running }
+    val start = current.filter { it.running && it.startedMs > 0 }.minOfOrNull { it.startedMs }
+    val status = when {
+        active > 0 -> "进行中"
+        current.any { it.status == "失败" } -> "失败"
+        current.any { it.status == "已停止" } -> "已停止"
+        current.isNotEmpty() && current.all { it.status == "已完成" } -> "已完成"
+        else -> "查看记录"
+    }
+}
+
+internal fun taskOverview(turns: List<ChatTurn>, children: List<HistoryEntity>, running: Boolean): TaskOverview {
+    val boundary = turns.indexOfLast { it is ChatTurn.User }.coerceAtLeast(0)
+    fun activities(from: Int, to: Int) = turns.subList(from, to).asSequence()
+        .filterIsInstance<ChatTurn.Assistant>().flatMap { it.activities }
+    val history = backgroundTasks(activities(0, boundary), children, false).associateBy { it.id }.toMutableMap()
+    val current = backgroundTasks(activities(boundary, turns.size), emptyList(), running).map { task ->
+        val prior = history.remove(task.id)
+        task.copy(history = prior?.history, title = prior?.title?.takeIf { it.isNotBlank() } ?: task.title)
+    }
+    return TaskOverview(current, history.values.toList())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TaskOverview(
-    turns: List<ChatTurn>,
-    children: List<HistoryEntity>,
-    running: Boolean,
-    refresh: () -> Unit,
+internal fun TaskSheet(
+    overview: TaskOverview,
+    dismiss: () -> Unit,
     open: (HistoryEntity) -> Unit,
 ) {
-    val tasks = remember(turns, children, running) {
-        backgroundTasks(turns.asSequence().filterIsInstance<ChatTurn.Assistant>().flatMap { it.activities }, children, running)
-    }
-    if (tasks.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    val active = tasks.count { it.running }
     val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = { expanded = true; refresh() },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        color = if (active > 0) colors.secondaryContainer else colors.surfaceContainer,
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.AccountTree, null, Modifier.size(18.dp))
-            Text("后台任务 · ${tasks.size}", style = MaterialTheme.typography.labelLarge)
-            Text(if (active > 0) "$active 项进行中" else "查看记录", Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Rounded.ChevronRight, "查看后台任务", Modifier.size(18.dp))
-        }
-    }
-    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false }) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text("后台任务", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(tasks, key = { it.id }) { task ->
-                val history = task.history
-                val tone = when {
-                    task.running -> colors.primary
-                    task.status == "失败" -> colors.error
-                    else -> colors.onSurfaceVariant
+            for ((label, tasks) in listOf("本轮任务" to overview.current, "历史任务" to overview.history)) {
+                if (tasks.isEmpty()) continue
+                item {
+                    Text("$label · ${tasks.size}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant)
                 }
-                Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
-                    Row(Modifier.fillMaxWidth().then(if (history == null) Modifier else Modifier.clickable {
-                        expanded = false
-                        open(history)
-                    }).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        if (task.running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Icon(when (task.status) {
-                            "已完成" -> Icons.Rounded.CheckCircle
-                            "失败" -> Icons.Rounded.ErrorOutline
-                            else -> Icons.Rounded.Schedule
-                        }, null, Modifier.size(20.dp), tint = tone)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(task.title.ifBlank { "子任务 ${task.id.take(8)}" },
-                                style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(task.status + if (history != null && task.status != "只读记录") " · 查看记录" else "",
-                                color = tone, style = MaterialTheme.typography.labelMedium)
-                        }
-                        if (history != null) Icon(Icons.Rounded.ChevronRight, "查看子任务", Modifier.size(18.dp))
-                    }
+                items(tasks, key = { it.id }) { task ->
+                    TaskRow(task) { dismiss(); open(it) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val history = task.history
+    val tone = when {
+        task.running -> colors.primary
+        task.status == "失败" -> colors.error
+        else -> colors.onSurfaceVariant
+    }
+    Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
+        Row(Modifier.fillMaxWidth().then(if (history == null) Modifier else Modifier.clickable {
+            open(history)
+        }).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (task.running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(when (task.status) {
+                "已完成" -> Icons.Rounded.CheckCircle
+                "失败" -> Icons.Rounded.ErrorOutline
+                else -> Icons.Rounded.Schedule
+            }, null, Modifier.size(20.dp), tint = tone)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(task.title.ifBlank { "子任务 ${task.id.take(8)}" },
+                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(task.status + if (history != null && task.status != "只读记录") " · 查看记录" else "",
+                    color = tone, style = MaterialTheme.typography.labelMedium)
+            }
+            if (history != null) Icon(Icons.Rounded.ChevronRight, "查看子任务", Modifier.size(18.dp))
         }
     }
 }

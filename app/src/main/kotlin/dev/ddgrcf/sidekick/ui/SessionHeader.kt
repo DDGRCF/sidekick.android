@@ -72,6 +72,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -162,6 +164,8 @@ internal fun SessionAdaptiveHeader(
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     workspaceContextLoading: Boolean = false,
     turnStartedMs: Long? = null,
+    taskPill: TaskOverview? = null,
+    onOpenTasks: (() -> Unit)? = null,
     onOpenWorkspaceSheet: (() -> Unit)? = null,
     onOpenOverflow: () -> Unit,
     onDismissOverflow: () -> Unit,
@@ -242,16 +246,16 @@ internal fun SessionAdaptiveHeader(
                     )
                 }
 
-                if (onOpenWorkspaceSheet != null && !darkTerminalStyle) {
+                val pillAction = if (taskPill != null) onOpenTasks else onOpenWorkspaceSheet
+                if (pillAction != null && !darkTerminalStyle) {
                     HeaderWorkspacePill(
-                        sessionId = sessionId,
-                        menuOpen = showOverflow,
+                        tasks = taskPill,
                         workspaceContext = workspaceContext,
                         turnStartedMs = turnStartedMs,
                         loading = workspaceContextLoading,
                         onClick = {
                             SidekickHaptics.click(view)
-                            onOpenWorkspaceSheet()
+                            pillAction()
                         },
                     )
                 }
@@ -273,6 +277,20 @@ internal fun SessionAdaptiveHeader(
                         onDismissRequest = onDismissOverflow,
                     ) {
                         val inTerminal = viewMode == SessionViewMode.TERMINAL
+                        if (!inTerminal && onOpenTasks != null) {
+                            DropdownMenuItem(
+                                text = { Text("后台任务") },
+                                leadingIcon = { Icon(Icons.Rounded.AccountTree, null) },
+                                onClick = { onDismissOverflow(); onOpenTasks() },
+                            )
+                        }
+                        if (!inTerminal && taskPill != null && onOpenWorkspaceSheet != null) {
+                            DropdownMenuItem(
+                                text = { Text("工作区文件") },
+                                leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
+                                onClick = { onDismissOverflow(); onOpenWorkspaceSheet() },
+                            )
+                        }
                         if (inTerminal) {
                             val switchToRpc = onTakeOverAsRpc ?: onToggleViewMode
                             if (switchToRpc != null) {

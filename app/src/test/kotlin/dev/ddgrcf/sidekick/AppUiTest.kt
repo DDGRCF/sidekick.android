@@ -256,7 +256,7 @@ class AppUiTest {
     @Config(sdk = [30])
     fun directoryAloneNeedsNoPlaceholderOrExtraTap() {
         var opens = 0
-        var start by mutableStateOf<Long?>(System.currentTimeMillis())
+        val start = System.currentTimeMillis()
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 dev.ddgrcf.sidekick.ui.HeaderWorkspacePill(WorkspaceContextUi(cwd = "/tmp/project"), start, { opens++ })
@@ -266,14 +266,12 @@ class AppUiTest {
         pill.performClick()
         composeRule.onNodeWithText("project").assertIsDisplayed()
         composeRule.onNodeWithText("工作区详情").assertDoesNotExist()
-        composeRule.runOnIdle { start = null }
-        pill.performClick()
         composeRule.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test
     @Config(sdk = [30])
-    fun workspaceSummaryExpandsThenReturnsToBranchWithoutFetchingDiff() {
+    fun workspaceBranchOpensDirectlyWithoutExpanding() {
         var opens = 0
         val workspace = WorkspaceContextUi(cwd = "/workspace/project", gitBranch = "main")
         composeRule.setContent {
@@ -284,11 +282,9 @@ class AppUiTest {
         composeRule.onNodeWithText("main").assertIsDisplayed()
         composeRule.onNodeWithText("project").assertDoesNotExist()
         composeRule.onNodeWithTag("header_workspace_pill").performClick()
-        composeRule.onNodeWithText("project").assertIsDisplayed()
-        composeRule.mainClock.advanceTimeBy(6_000)
         composeRule.onNodeWithText("project").assertDoesNotExist()
         composeRule.onNodeWithText("main").assertIsDisplayed()
-        assertEquals(0, opens)
+        assertEquals(1, opens)
     }
 
     @Test
@@ -2367,9 +2363,8 @@ class AppUiTest {
         }
         composeRule.onNodeWithTag("sidekick_context_bar").assertDoesNotExist()
         composeRule.onNodeWithTag("header_workspace_pill").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("sidekick.nvim").assertIsDisplayed()
-        composeRule.onNodeWithTag("header_workspace_pill").performClick()
-        composeRule.onNodeWithTag("workspace_diff_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_sheet_tab_files").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_diff_sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("nvim_context_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("插入当前文件").performClick()
@@ -4538,14 +4533,39 @@ class AppUiTest {
     fun taskPanelOpensReadOnlyChild() {
         val child = HistoryEntity("b", "child", "codex", "/", "审查目录", null, 1L, null)
         var opened: HistoryEntity? = null
+        var running by mutableStateOf(true)
+        val start = System.currentTimeMillis()
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
-                dev.ddgrcf.sidekick.ui.TaskOverview(emptyList(), listOf(child), false, {}, { opened = it })
+                val activity = dev.ddgrcf.sidekick.ui.TranslatedToolActivity(
+                    "job", dev.ddgrcf.sidekick.data.ToolActivityKind.AGENT, "", "检查文件", "", running, false, startedMs = start,
+                )
+                val turn = dev.ddgrcf.sidekick.ui.ChatTurn.Assistant(
+                    "assistant", 1L, null, emptyList(), listOf(activity), textBlocks = emptyList(), mediaParts = emptyList(),
+                )
+                SessionContent(
+                    title = "测试", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED, messages = emptyList(),
+                    decodeParts = { emptyList() }, screenLines = emptyList(), screenRevision = 1L,
+                    toast = null, onClearToast = {}, onBack = {}, onSendInput = { _, _ -> },
+                    onSendKey = {}, onFocusChanged = {}, precomputedTurns = listOf(turn),
+                    sessionConfig = dev.ddgrcf.sidekick.vm.SessionConfigUi(isRunning = running),
+                    childTasks = listOf(child), onOpenTask = { opened = it },
+                    workspaceContext = WorkspaceContextUi(cwd = "/tmp/project", gitBranch = "main"),
+                )
             }
         }
-        composeRule.onNodeWithText("后台任务 · 1").performClick()
+        composeRule.onNodeWithText("1/1").assertIsDisplayed()
+        composeRule.onNodeWithTag("task_time_bar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.runOnIdle { running = false }
+        composeRule.onNodeWithTag("task_time_bar", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("1 已完成").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_workspace_pill").performClick()
+        composeRule.onNodeWithText("本轮任务 · 1").assertIsDisplayed()
+        composeRule.onNodeWithText("历史任务 · 1").assertIsDisplayed()
         composeRule.onNodeWithText("审查目录").performClick()
         composeRule.runOnIdle { assertEquals(child, opened) }
+        composeRule.onNodeWithText("main").assertIsDisplayed()
     }
 
     @Test
