@@ -39,4 +39,35 @@ class BackgroundTaskTest {
         assertEquals(child, tasks.current.single().history)
         assertEquals("上次运行中", tasks.history.single().status)
     }
+
+    @Test fun claudeLifecycleOutlivesParentAndPreservesHistoryAndStart() {
+        val child = HistoryEntity("b", "p:agent-a1", "claude", "/", "检查", null, 1L, null)
+        val call = spawn.copy(callId = "bash1", kind = ToolActivityKind.COMMAND, rawToolName = "bash",
+            detached = true, detailInput = "check", detailOutput = "", startedMs = 100)
+        fun signal(state: String) = spawn.copy(rawToolName = "background_task_state", detailOutput = "",
+            detailInput = """{"taskId":"a1","callId":"bash1","state":"$state"}""", startedMs = 500)
+        val events = listOf(call, signal("running"), signal("running"))
+        val task = backgroundTasks(events.asSequence(), listOf(child), false, events.size, true).single()
+        assertEquals(true, task.running)
+        assertEquals(100L, task.startedMs)
+        assertEquals(child, task.history)
+        assertEquals(false, backgroundTasks(events.asSequence(), listOf(child), false).single().running)
+        for ((state, expected) in mapOf("completed" to "已完成", "failed" to "失败", "stopped" to "已停止")) {
+            val finished = events + signal(state) + signal("running")
+            assertEquals(expected, backgroundTasks(finished.asSequence(), listOf(child), true).single().status)
+        }
+    }
+
+    @Test fun acpSessionAndPollingUseStableIds() {
+        val child = HistoryEntity("b", "s1", "opencode", "/", "审查", null, 1L, null)
+        val call = spawn.copy(rawToolName = "subagent", detailOutput = """{"sessionId":"s1"}""")
+        assertEquals(child, backgroundTasks(sequenceOf(call), listOf(child), true).single().history)
+        val poll = spawn.copy(rawToolName = "manage_task", detailInput = """{"TaskId":"t1","Action":"status"}""",
+            detailOutput = """{"Status":"in_progress"}""")
+        val done = poll.copy(callId = "second", detailOutput = """{"Status":"completed"}""")
+        assertEquals(true, backgroundTasks(sequenceOf(poll), emptyList(), true).single().running)
+        assertEquals("已完成", backgroundTasks(sequenceOf(poll, done), emptyList(), true).single().status)
+        val unknown = call.copy(rawToolName = "delegate_task", detached = true, detailOutput = "")
+        assertEquals("已派发", backgroundTasks(sequenceOf(unknown), emptyList(), true).single().status)
+    }
 }

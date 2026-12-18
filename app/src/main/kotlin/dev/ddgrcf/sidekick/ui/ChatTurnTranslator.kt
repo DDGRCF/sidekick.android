@@ -38,6 +38,8 @@ data class TranslatedToolActivity(
     // True for a tool result whose ToolCall lived in another turn. Those are re-attached to
     // their call by stitchToolResultsAcrossTurns instead of rendering as a detached card.
     val orphanResult: Boolean = false,
+    val detached: Boolean = false,
+    val hasResult: Boolean = false,
 )
 
 data class ChatQuestionOption(
@@ -530,6 +532,7 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
                 isRunning = false,
                 isError = owner.activity.isError || a.isError,
                 detailOutput = a.detailOutput,
+                hasResult = true,
                 endedMs = if (a.endedMs > 0) a.endedMs else owner.activity.endedMs,
             )
         }
@@ -626,7 +629,10 @@ private fun translateToolActivity(
     val obj = parseJsonObject(call.inputJson)
     val normName = toolActionName(call.name, obj)
     val statusRaw = call.status.uppercase()
-    val isRunning = !superseded && (statusRaw.contains("RUNNING") || statusRaw.contains("PENDING"))
+    val kind = classifyToolKind(normName)
+    val executionEnded = kind == ToolActivityKind.AGENT && result != null &&
+        (parseJsonObject(result.output)?.get("sidekickExecutionEnded") as? JsonPrimitive)?.content == "true"
+    val isRunning = !superseded && !executionEnded && (statusRaw.contains("RUNNING") || statusRaw.contains("PENDING"))
     val isError = (!isRunning && result?.isError == true) || statusRaw.contains("ERROR") || statusRaw.contains("FAILED")
     val statusLabel = when {
         isError -> "失败"
@@ -634,8 +640,13 @@ private fun translateToolActivity(
         else -> "完成"
     }
 
-    val kind = classifyToolKind(normName)
     val verb = when {
+        normName == "background_task_state" -> when (extractStringArg(obj, "state")) {
+            "completed" -> "后台任务完成"
+            "failed" -> "后台任务失败"
+            "stopped" -> "后台任务停止"
+            else -> "后台任务启动"
+        }
         normName == "update_steps" -> "推进步骤"
         normName == "exit_plan_mode" -> "提交计划"
         normName == "enter_plan_mode" -> "进入规划"
@@ -685,6 +696,10 @@ private fun translateToolActivity(
         detailDiff = diffText,
         detailOutput = result?.output?.trim().orEmpty(),
         rawToolName = call.name,
+        hasResult = result != null,
+        detached = listOf("run_in_background", "runInBackground", "background", "async").any {
+            (obj?.get(it) as? JsonPrimitive)?.content == "true"
+        },
         startedMs = startedMs,
         endedMs = endedMs,
     )

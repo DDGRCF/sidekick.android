@@ -21,6 +21,22 @@ class ChatTurnTranslatorTest {
     private fun row(seq: Long, role: String, body: String) =
         MessageEntity("b", "c", seq, role, body, createdMs = seq, model = null)
 
+    @Test fun backgroundCommandsKeepDispatchFlagAndPiFinishesOnlyOnExecutionEnd() {
+        val parts = mapOf(
+            "bash" to listOf(UiPart.ToolCall("c", "bash", """{"command":"test","run_in_background":true}""", "RUNNING")),
+            "dispatch" to listOf(UiPart.ToolResult("c", "started", isError = false, truncated = false)),
+            "pi" to listOf(UiPart.ToolCall("p", "subagent", """{"task":"check"}""", "RUNNING")),
+            "end" to listOf(UiPart.ToolResult("p", """{"sidekickExecutionEnded":true}""", isError = true, truncated = false)),
+        )
+        fun tasks(call: String, result: String): String {
+            val rows = listOf(row(1, "ROLE_ASSISTANT", call), row(2, "ROLE_TOOL", result))
+            val turns = groupMessagesIntoChatTurns(rows) { parts[it].orEmpty() }
+            return dev.ddgrcf.sidekick.ui.taskOverview(turns, emptyList(), true).current.single().status
+        }
+        assertEquals("已派发", tasks("bash", "dispatch"))
+        assertEquals("失败", tasks("pi", "end"))
+    }
+
     @Test
     fun incrementalGroupingReusesClosedTurnsAndInvalidatesEditedHistory() {
         var calls = 0

@@ -36,6 +36,12 @@ internal fun normalizeToolName(raw: String): String {
     return name.substringAfterLast('.')
 }
 
+internal val taskToolNames = setOf(
+    "agent", "task", "sub_agent", "spawn_agent", "wait_agent", "delegate", "delegate_task",
+    "launch_agent", "background_task", "taskoutput", "taskstop", "task_output", "task_stop",
+    "background_task_state", "manage_task", "run_subagent",
+)
+
 internal fun classifyToolKind(normName: String): ToolActivityKind = when {
     normName in setOf("bash", "sh", "shell", "exec", "exec_command", "run_command", "run_checks", "terminal") ||
         normName.contains("command") || normName.contains("shell") || normName.contains("bash") -> ToolActivityKind.COMMAND
@@ -51,7 +57,7 @@ internal fun classifyToolKind(normName: String): ToolActivityKind = when {
 
     normName.contains("web") || normName.contains("fetch") || normName.contains("browser") || normName.contains("url") -> ToolActivityKind.WEB
 
-    normName.contains("subagent") || normName in setOf("task", "agent", "spawn_agent", "wait_agent") -> ToolActivityKind.AGENT
+    normName.contains("subagent") || normName in taskToolNames -> ToolActivityKind.AGENT
 
     else -> ToolActivityKind.OTHER
 }
@@ -136,7 +142,11 @@ internal fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Js
                 ?: extractStringArg(obj, "path", "SearchPath", "DirectoryPath")?.substringAfterLast('/')
         }
         ToolActivityKind.WEB -> extractStringArg(obj, "query", "url", "Url")
-        ToolActivityKind.AGENT -> extractStringArg(obj, "Role", "role", "description", "agentPath", "prompt", "Prompt", "message")
+        ToolActivityKind.AGENT -> when (normName) {
+            "manage_task" -> extractStringArg(obj, "Action", "action") ?: "查看状态"
+            "background_task_state" -> extractStringArg(obj, "taskId")?.take(12)
+            else -> extractStringArg(obj, "Role", "role", "description", "agentPath", "prompt", "Prompt", "message", "task", "agent")
+        }
         ToolActivityKind.OTHER -> when (normName) {
             "update_steps" -> {
                 val stepArr = obj?.get("steps") as? JsonArray
@@ -155,7 +165,6 @@ internal fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Js
             }
             "exit_plan_mode" -> "开始执行"
             "enter_plan_mode" -> "分析与设计"
-            "manage_task" -> extractStringArg(obj, "Action", "action") ?: "查看状态"
             else -> extractStringArg(obj, "toolSummary", "path", "query", "command", "name")
         }
     }

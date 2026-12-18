@@ -862,7 +862,10 @@ fun SessionContent(
     }
 
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
-    val tasks = remember(turns, childTasks, isRunning) { taskOverview(turns, childTasks, isRunning) }
+    val connected = live && connectionState == ConnectionState.CONNECTED
+    val tasks = remember(turns, childTasks, isRunning, connected) {
+        taskOverview(turns, childTasks, isRunning && connected, connected)
+    }
     var showTasks by remember(sessionId) { mutableStateOf(false) }
     var reviewed by remember(sessionId) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     val taskStates = tasks.current.map { it.id to it.status }
