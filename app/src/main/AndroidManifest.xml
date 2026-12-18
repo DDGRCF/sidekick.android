@@ -79,6 +79,8 @@
                 android:value="Persistent encrypted remote-control tunnel to the user's own workstation agents" />
         </service>
 
+        <receiver android:name=".ui.EngineInstallReceiver" android:exported="false" />
+
         <receiver
             android:name=".service.NotificationActionReceiver"
             android:exported="false" />

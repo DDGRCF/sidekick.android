@@ -23,6 +23,7 @@ class AgentEventNotifierTest {
         registry.onConfigUpdated(key, true)
         registry.onDraft(key, true, "执行中")
         registry.onDraft(key, false, "")
+        assertEquals(SessionActivityState.WORKING, registry.liveActivities.value[key]?.state)
         assertFalse(registry.onSessionUpdated(key, Session(id = "s", title = "标题")))
         assertTrue(registry.onConfigUpdated(key, false))
         assertFalse(registry.onSessionUpdated(key, Session(id = "s", activity = SessionActivity.SESSION_ACTIVITY_IDLE)))

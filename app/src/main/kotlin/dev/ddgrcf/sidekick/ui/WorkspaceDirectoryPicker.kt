@@ -56,6 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -493,62 +496,66 @@ private fun HostDirRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    WorkspaceEntryRow(entry.name, Icons.Rounded.Folder, onClick, enabled, entry.is_workspace) {
+        if (entry.is_workspace) {
+            HostDirBadge(
+                label = "已添加",
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                contentColor = MaterialTheme.colorScheme.primary,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+            )
+        }
+        if (entry.is_git_repo) {
+            HostDirBadge(
+                label = "Git",
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+        DirectoryArrow("进入目录")
+    }
+}
+
+@Composable
+internal fun WorkspaceEntryRow(
+    name: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    indent: Dp = 0.dp,
+    folder: Boolean = true,
+    expanded: Boolean = false,
+    trailing: @Composable () -> Unit,
+) {
     Surface(
         onClick = onClick,
         enabled = enabled,
         color = Color.Transparent,
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp),
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = indent).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = if (entry.is_workspace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (entry.is_workspace) {
-                HostDirBadge(
-                    label = "已添加",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                )
-            }
-            if (entry.is_git_repo) {
-                HostDirBadge(
-                    label = "Git",
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "进入目录",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+            FileTypeIcon(name, icon, folder, expanded, highlighted)
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            trailing()
         }
     }
 }
 
 @Composable
-private fun HostDirBadge(
+internal fun DirectoryArrow(label: String, expanded: Boolean = false) {
+    Icon(Icons.Rounded.ChevronRight, label, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun HostDirBadge(
     label: String,
     containerColor: Color,
     contentColor: Color,

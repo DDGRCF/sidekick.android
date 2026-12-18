@@ -102,7 +102,7 @@ import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
 import dev.ddgrcf.sidekick.vm.ConversationKey
-import dev.ddgrcf.sidekick.vm.inactiveHistory
+import dev.ddgrcf.sidekick.vm.liveConversations
 import dev.ddgrcf.sidekick.vm.liveKey
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
@@ -355,14 +355,18 @@ fun BridgeContent(
         pinned = if (id in pinned) pinned - id else pinned + id
         prefs.edit().putStringSet("pinned", pinned).apply()
     }
-    val pastSessions = remember(history, sessions) { inactiveHistory(history, sessions) }
-    val matches = remember(query, sessions, pastSessions, aiTitlesByKey, pinned, archived, showArchived) {
+    val liveByKey = remember(sessions) { liveConversations(sessions) }
+    fun openEntry(entry: HistoryEntity) {
+        val live = liveByKey[entry.historyKey()]
+        if (live != null && entry.relation != "subagent") onClickSession(live) else onClickHistory(entry)
+    }
+    val matches = remember(query, sessions, history, aiTitlesByKey, pinned, archived, showArchived) {
         val term = query.trim()
         fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
         val active = if (term.isEmpty()) sessions else sessions.filter {
             match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get))
         }
-        val past = pastSessions.filter {
+        val past = history.filter {
             (it.pinKey() in archived) == showArchived &&
                 match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId])
         }
@@ -385,7 +389,7 @@ fun BridgeContent(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
-    val hasArchive = remember(pastSessions, archived) { pastSessions.any { it.pinKey() in archived } }
+    val hasArchive = remember(history, archived) { history.any { it.pinKey() in archived } }
     val searchFocus = remember { FocusRequester() }
     fun closeSearch() {
         searching = false
@@ -417,7 +421,7 @@ fun BridgeContent(
             onClick = {
                 SidekickHaptics.click(view)
                 relatedKey = null
-                onClickHistory(h)
+                openEntry(h)
             },
             onLongClick = {
                 SidekickHaptics.heavy(view)
@@ -435,6 +439,7 @@ fun BridgeContent(
                     modifier = Modifier.weight(1f),
                     entry = h,
                     displayTitle = title(h),
+                    activity = liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
                     sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
                         else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
                     showRelation = groupId == null,
@@ -555,7 +560,7 @@ fun BridgeContent(
                     },
                     text = {
                         Text(
-                            if (showArchived) "已归档 (${groups.size})" else if (syncingHistory && pastSessions.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${groups.size})",
+                            if (showArchived) "已归档 (${groups.size})" else if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${groups.size})",
                         )
                     },
                 )
@@ -570,11 +575,11 @@ fun BridgeContent(
                     placeholder = { Text("搜索会话、工具或项目路径") },
                     trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } },
                 )
-                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else pastSessions.isNotEmpty() && matches.second.isEmpty())) {
+                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else history.isNotEmpty() && matches.second.isEmpty())) {
                     Text("没有匹配的会话", Modifier.padding(16.dp))
                 }
             }
-            if (tabIdx == 1 && pastSessions.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
+            if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
                 Text(if (showArchived) "暂无归档，点右上角返回历史" else "历史已归档，点右上角查看", Modifier.padding(16.dp))
             }
             val showTopProgress = !pullRefreshing && (loading || syncingHistory || startingSession)
@@ -758,7 +763,7 @@ fun BridgeContent(
                             }
                         }
                         when {
-                            (loading || syncingHistory) && pastSessions.isEmpty() -> {
+                            (loading || syncingHistory) && history.isEmpty() -> {
                                 item {
                                     Box(
                                         modifier = Modifier
@@ -774,7 +779,7 @@ fun BridgeContent(
                                     }
                                 }
                             }
-                            pastSessions.isEmpty() && error.isNullOrBlank() -> {
+                            history.isEmpty() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
                                         icon = Icons.Rounded.History,
@@ -783,7 +788,7 @@ fun BridgeContent(
                                     )
                                 }
                             }
-                            pastSessions.isNotEmpty() -> {
+                            history.isNotEmpty() -> {
                                 itemsIndexed(
                                     groups,
                                     key = { _, group -> group.main.branchKey() },
@@ -947,7 +952,7 @@ fun BridgeContent(
     }
 
     sheetHistory?.let { h ->
-        if (pastSessions.none { it.convId == h.convId && it.tool == h.tool }) {
+        if (history.none { it.convId == h.convId && it.tool == h.tool }) {
             LaunchedEffect(h) { sheetHistory = null }
             return@let
         }
@@ -998,7 +1003,7 @@ fun BridgeContent(
                     label = if (h.resumable && h.relation != "subagent") "继续对话" else "查看历史",
                     onClick = {
                         sheetHistory = null
-                        onClickHistory(h)
+                        openEntry(h)
                     },
                 )
                 if (onOpenHistorySummary != null) {
@@ -1279,6 +1284,7 @@ private fun HistoryRowContent(
     sourceName: String?,
     modifier: Modifier,
     showRelation: Boolean,
+    activity: SessionLiveActivity?,
     onOpenSummary: (() -> Unit)?,
 ) {
     val isDark = SidekickThemeExtras.colors.isDark
@@ -1296,6 +1302,10 @@ private fun HistoryRowContent(
                 color = ToolVisuals.color(entry.tool, isDark),
                 style = MaterialTheme.typography.labelMedium,
             )
+            if (activity != null) {
+                Spacer(Modifier.width(8.dp))
+                SessionActivityBadge(activity)
+            }
             if (showRelation && entry.relation.isNotBlank()) {
                 val fork = entry.relation == "fork"
                 Spacer(Modifier.width(6.dp))

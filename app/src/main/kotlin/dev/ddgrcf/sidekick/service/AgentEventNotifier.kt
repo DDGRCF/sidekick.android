@@ -27,6 +27,7 @@ import dev.ddgrcf.sidekick.nav.ActiveSessionTracker
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
 import dev.ddgrcf.sidekick.proto.v1.Session
+import dev.ddgrcf.sidekick.vm.toUi
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -341,6 +342,10 @@ internal class LiveSessionActivityRegistry {
                 }
                 if (w.sinceMs <= 0L) w.sinceMs = nowMs
                 if (w.turnStartedMs <= 0L) w.turnStartedMs = nowMs
+            } else if (w.confirmedRunning) {
+                // A tool boundary can end the draft while the parent is still waiting.
+                w.running = true
+                if (w.baseState == SessionActivityState.WORKING) w.statusText = "正在处理…"
             } else {
                 w.running = false
                 if (w.pendingApprovals.isEmpty() &&
@@ -857,8 +862,11 @@ class AgentEventNotifier @Inject constructor(
         if (!prefs.notifyApprovals) return
 
         val notifId = approvalNotifId(key, req.request_id)
-        registry.registerApprovalNotif(key, req.request_id, notifId, req.tool_name)
         val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key)
+        val request = req.toUi()
+        val remaining = request.deadlineMs?.minus(System.currentTimeMillis())
+        if (remaining != null && remaining <= 0) return
+        registry.registerApprovalNotif(key, req.request_id, notifId, req.tool_name)
         val toolLabel = NotificationVisuals.displayToolName(tool)
         val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
         val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, sessionTitle)
@@ -878,9 +886,10 @@ class AgentEventNotifier @Inject constructor(
             builder.setSubText(subText)
         }
 
+        if (remaining != null) builder.setTimeoutAfter(remaining)
         if (isUserInput) {
             val firstQ = req.questions.firstOrNull()
-            val title = "$toolLabel · 等你回答"
+            val title = if (request.blocking) "$toolLabel · 等你回答" else "$toolLabel · 可稍后回答"
             val summaryText = firstQ?.question?.takeIf { it.isNotBlank() }
                 ?: req.title.ifBlank { "${req.questions.size.coerceAtLeast(1)} 个问题等待你的选择" }
             val bigText = buildString {
@@ -897,8 +906,8 @@ class AgentEventNotifier @Inject constructor(
                     }
                 } else {
                     append(summaryText)
-                    if (req.detail.isNotBlank() && req.detail != summaryText) {
-                        append('\n').append(req.detail)
+                    if (request.detail.isNotBlank() && request.detail != summaryText) {
+                        append('\n').append(request.detail)
                     }
                 }
             }.take(400)
@@ -931,8 +940,8 @@ class AgentEventNotifier @Inject constructor(
                 append(req.title.ifBlank { "Agent 请求执行权限" })
                 if (req.tool_name.isNotBlank()) append(" · ").append(req.tool_name)
             }
-            val bigText = if (req.detail.isNotBlank() && req.detail != req.title) {
-                "$summaryText\n${req.detail}".take(400)
+            val bigText = if (request.detail.isNotBlank() && request.detail != req.title) {
+                "$summaryText\n${request.detail}".take(400)
             } else {
                 summaryText.take(400)
             }

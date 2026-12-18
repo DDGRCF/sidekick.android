@@ -640,6 +640,13 @@ private fun translateToolActivity(
         normName == "exit_plan_mode" -> "提交计划"
         normName == "enter_plan_mode" -> "进入规划"
         normName == "manage_task" -> "后台任务"
+        normName == "subagent_activity" -> when (extractStringArg(obj, "kind")) {
+            "completed" -> "子任务结束"
+            "interrupted" -> "子任务已停止"
+            "started" -> "启动子任务"
+            else -> "联系子任务"
+        }
+        normName == "subagent_call" && extractStringArg(obj, "tool") == "wait" -> "等待子任务"
         else -> when (kind) {
             ToolActivityKind.COMMAND -> "运行命令"
             ToolActivityKind.READ -> "读取文件"

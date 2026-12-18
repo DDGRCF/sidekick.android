@@ -251,6 +251,7 @@ fun SessionScreen(
     val maintenance by vm.maintenance.collectAsStateWithLifecycle()
     val agentDefaultBusy by vm.agentDefaultBusy.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
+    val recoveredAnswer by vm.recoveredAnswer.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
     var showNvimChoice by remember(bridgeId, sid) { mutableStateOf(false) }
@@ -280,6 +281,13 @@ fun SessionScreen(
         remember(vm, bridgeId, tool, convId) { vm.historyEntry(bridgeId, tool, convId) }
             .collectAsStateWithLifecycle(initialValue = null).value
     } else null
+    val parentConversation = activeConvId.ifBlank { convId }
+    val taskHistory by remember(vm, bridgeId) { vm.taskHistory(bridgeId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val children = remember(taskHistory, parentConversation, tool) {
+        taskHistory.filter { parentConversation.isNotBlank() && it.parentId == parentConversation &&
+            it.tool == tool && it.relation == "subagent" }
+    }
     val sourceId = historyRecord?.parentId ?: parentId
     val sourceKind = historyRecord?.relation ?: relation
     val canResume = !historyOnly || (sourceKind != "subagent" && (historyRecord?.resumable ?: historyResumable))
@@ -372,6 +380,13 @@ fun SessionScreen(
                 { onOpenSession(owner, tool, title, convId, structuredHistory) }
             },
             historyRelation = sourceKind,
+            childTasks = children,
+            onOpenTask = onOpenOrigin,
+            onRefreshTasks = vm::refreshTaskHistory,
+            onFork = if (tool == "codex" && sourceKind != "subagent" && parentConversation.isNotBlank() &&
+                !parentConversation.startsWith("_pending_") && (isRpcSession || historyOnly && canResume)) {
+                { vm.forkConversation(parentConversation, historyRecord?.cwd.orEmpty(), onOpenSession) }
+            } else null,
             sourceTitle = source?.title ?: sourceId.take(12),
             onViewSource = source?.let { parent -> { onOpenOrigin(parent) } },
             onResumeConversation = if (canResume && (sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
@@ -405,6 +420,8 @@ fun SessionScreen(
             onCheckVersion = vm::checkAgentVersion,
             onRestartAgent = vm::restartAgent,
             pendingRuntimeRequests = pendingRuntimeRequests,
+            recoveredAnswer = recoveredAnswer,
+            onConsumeRecoveredAnswer = vm::consumeRecoveredAnswer,
             answeredRuntimeRequestIds = answeredRuntimeRequestIds,
             optimisticUserMessages = optimisticUserMessages,
             workspaceContext = workspaceContext,
@@ -612,6 +629,10 @@ fun SessionContent(
     onResumeConversation: (() -> Unit)? = null,
     historyRelation: String = "",
     sourceTitle: String = "",
+    childTasks: List<HistoryEntity> = emptyList(),
+    onOpenTask: (HistoryEntity) -> Unit = {},
+    onRefreshTasks: () -> Unit = {},
+    onFork: (() -> Unit)? = null,
     onViewSource: (() -> Unit)? = null,
     onEnterActive: (() -> Unit)? = null,
     isRpcSession: Boolean = false,
@@ -635,6 +656,8 @@ fun SessionContent(
     onCheckVersion: () -> Unit = {},
     onRestartAgent: (String) -> Unit = {},
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
+    recoveredAnswer: String = "",
+    onConsumeRecoveredAnswer: () -> Unit = {},
     answeredRuntimeRequestIds: Set<String> = emptySet(),
     optimisticUserMessages: List<OptimisticUserMessage> = emptyList(),
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
@@ -765,6 +788,7 @@ fun SessionContent(
     var headerExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
     var headerPinned by rememberSaveable(sessionId) { mutableStateOf(false) }
     var peekTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var confirmFork by remember(sessionId) { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
     var showAttachmentsSheet by rememberSaveable { mutableStateOf(false) }
     var showHandoverSheet by rememberSaveable { mutableStateOf(false) }
@@ -1023,6 +1047,7 @@ fun SessionContent(
                     onRefreshWorkspaceContext(true)
                 }) else null,
                 onOpenOverflow = { showOverflow = true },
+                onFork = onFork?.let { { confirmFork = true } },
                 onRestartAgent = if (live && isRpcSession && !isShellOnly) ({ maintenanceTarget = "" }) else null,
                 onDismissOverflow = { showOverflow = false },
                 attachmentCount = sessionAttachments.size,
@@ -1133,6 +1158,8 @@ fun SessionContent(
                 interruptingTurn = interruptingTurn,
                 sessionConfig = sessionConfig,
                 pendingRuntimeRequests = pendingRuntimeRequests,
+                recoveredAnswer = recoveredAnswer,
+                onConsumeRecoveredAnswer = onConsumeRecoveredAnswer,
                 expandRequestSignal = jumpToPendingSignal,
                 workspaceContext = workspaceContext,
                 turnStartedMs = turnStartedMs,
@@ -1305,12 +1332,18 @@ fun SessionContent(
                     }
                 }
             }
-            val topPendingReq = pendingRuntimeRequests.firstOrNull()
+            if (viewMode == SessionViewMode.CHAT && !searching) {
+                TaskOverview(turns, childTasks, isRunning, onRefreshTasks, onOpenTask)
+            }
+            val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
+                ?: pendingRuntimeRequests.firstOrNull()
             if (topPendingReq != null) {
                 val pendingBannerText = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) {
                     "待确认审批 · ${topPendingReq.title.ifBlank { "需要你的确认" }}"
                 } else {
-                    "待回答提问 · ${topPendingReq.title.ifBlank { "等待你的选择" }}"
+                    val mode = if (topPendingReq.blocking) "等待作答" else "可稍后回答"
+                    if (pendingRuntimeRequests.size > 1) "$mode · 共 ${pendingRuntimeRequests.size} 项"
+                    else mode
                 }
                 Surface(
                     onClick = {
@@ -1339,8 +1372,9 @@ fun SessionContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
+                            RequestCountdown(topPendingReq.deadlineMs)
                             Text(
-                                text = "前往作答",
+                                text = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) "查看审批" else "前往作答",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -1649,6 +1683,17 @@ fun SessionContent(
     }
     if (maintenance.phase.isNotEmpty()) AgentProgressDialog(maintenance.phase)
 
+    if (confirmFork && onFork != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmFork = false },
+            title = { Text("创建对话分支") },
+            text = { Text(if (isRunning) "请等本轮结束后再创建分支。" else "新分支会继承当前对话的上下文，之后的回复各自保存。两个对话共用同一工作目录。") },
+            confirmButton = {
+                TextButton(enabled = !isRunning, onClick = { confirmFork = false; onFork() }) { Text("创建并打开") }
+            },
+            dismissButton = { TextButton(onClick = { confirmFork = false }) { Text("取消") } },
+        )
+    }
     val activeConfig = sessionConfig
     if (showSettingsSheet && activeConfig != null) {
         SessionSettingsBottomSheet(

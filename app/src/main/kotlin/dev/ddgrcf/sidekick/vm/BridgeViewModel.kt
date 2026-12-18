@@ -796,7 +796,5 @@ internal data class ConversationKey(val bridgeId: String, val tool: String, val 
 internal fun SessionEntity.liveKey(): ConversationKey? =
     convId?.takeIf { live && it.isNotBlank() }?.let { ConversationKey(bridgeId, tool, it) }
 
-internal fun inactiveHistory(history: List<HistoryEntity>, sessions: List<SessionEntity>): List<HistoryEntity> {
-    val active = sessions.mapNotNullTo(hashSetOf()) { it.liveKey() }
-    return history.filterNot { ConversationKey(it.bridgeId, it.tool, it.convId) in active }
-}
+internal fun liveConversations(sessions: List<SessionEntity>): Map<ConversationKey, SessionEntity> =
+    sessions.mapNotNull { session -> session.liveKey()?.let { it to session } }.toMap()

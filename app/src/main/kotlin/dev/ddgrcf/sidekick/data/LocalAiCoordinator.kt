@@ -14,6 +14,7 @@ import dev.ddgrcf.sidekick.core.llm.LlmTaskPriority
 import dev.ddgrcf.sidekick.core.llm.LocalBackendPreference
 import dev.ddgrcf.sidekick.core.llm.LocalContextBudget
 import dev.ddgrcf.sidekick.core.llm.LocalLlmEngine
+import dev.ddgrcf.sidekick.core.llm.hasLocalEngine
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.llm.LocalModelStorage
 import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
@@ -458,7 +459,7 @@ class LocalAiCoordinator @Inject constructor(
         scope.launch {
             try {
                 val prefs = secretStore.current()
-                if (!prefs.localLlmEnabled) return@launch
+                if (!prefs.localLlmEnabled || !hasLocalEngine(context)) return@launch
                 if (!force && !prefs.localLlmAutoTitle) return@launch
                 if (!force && prefs.localLlmPauseLowBattery && engine.isLowBattery()) return@launch
                 if (storage.resolveInstalled(prefs.localLlmModelId) == null) return@launch
@@ -580,7 +581,7 @@ class LocalAiCoordinator @Inject constructor(
                 }
 
                 val installed = storage.resolveInstalled(prefs.localLlmModelId)
-                if (installed == null) {
+                if (installed == null || !hasLocalEngine(context)) {
                     send(
                         SummaryStreamState(
                             cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
@@ -589,7 +590,7 @@ class LocalAiCoordinator @Inject constructor(
                             markdown = existing?.summaryMarkdown.orEmpty(),
                             touchedFiles = cachedTouched,
                             missingModel = true,
-                            error = "尚未安装端侧模型（${LocalModelCatalog.specs.joinToString(" 或 ") { it.displayName }}），请前往设置从 HuggingFace 下载",
+                            error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "尚未安装端侧模型（${LocalModelCatalog.specs.joinToString(" 或 ") { it.displayName }}），请前往设置从 HuggingFace 下载",
                         ),
                     )
                     return@withContext
@@ -911,7 +912,7 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
-                if (installed == null) {
+                if (installed == null || !hasLocalEngine(context)) {
                     send(
                         BriefingStreamState(
                             cachedUsed = cachedMarkdown.isNotBlank(),
@@ -925,7 +926,7 @@ class LocalAiCoordinator @Inject constructor(
                             idleCount = idleCount,
                             sessions = sessions,
                             missingModel = true,
-                            error = "尚未安装端侧模型，请先在设置中从 HuggingFace 下载",
+                            error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "尚未安装端侧模型，请先在设置中从 HuggingFace 下载",
                         ),
                     )
                     return@withContext
@@ -1069,8 +1070,8 @@ class LocalAiCoordinator @Inject constructor(
             try {
                 val prefs = secretStore.current()
                 val installed = storage.resolveInstalled(prefs.localLlmModelId)
-                if (installed == null) {
-                    send(FollowUpStreamState(error = "请先安装端侧模型"))
+                if (installed == null || !hasLocalEngine(context)) {
+                    send(FollowUpStreamState(error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "请先安装端侧模型"))
                     return@withContext
                 }
 

@@ -158,6 +158,8 @@ internal fun SessionComposer(
     expandRequestSignal: Int = 0,
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     turnStartedMs: Long? = null,
+    recoveredAnswer: String = "",
+    onConsumeRecoveredAnswer: () -> Unit = {},
     pendingInsertSnippet: Pair<Int, String>? = null,
     dismissSignal: Int,
     pendingAttachments: List<PendingAttachment>,
@@ -409,7 +411,7 @@ internal fun SessionComposer(
         val payload = formatMessageWithQuote(quotedMessage, currentText)
         val pendingApproval = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
         val pendingUserInput = if (pendingApproval == null) {
-            pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
+            pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT && it.blocking }
         } else {
             null
         }
@@ -449,12 +451,16 @@ internal fun SessionComposer(
                 clearComposer()
             }
             payload.isNotEmpty() && pendingUserInput != null -> {
-                val qid = pendingUserInput.questions.firstOrNull()?.id ?: pendingUserInput.requestId
-                onRespondUserInput(
-                    pendingUserInput.requestId,
-                    listOf(RuntimeAnswerInput(questionId = qid, customText = payload.trim())),
-                    false,
-                )
+                val answers = pendingUserInput.withComposerText(payload)
+                if (answers == null || !pendingUserInput.validAnswers(answers)) {
+                    notifyUser("请先在卡片中完成选择，只剩一道文字题时可直接回复")
+                    return
+                }
+                if (pendingUserInput.deadlineMs?.let { it <= System.currentTimeMillis() } == true) {
+                    notifyUser("问题已结束，文字保留在输入框中")
+                    return
+                }
+                onRespondUserInput(pendingUserInput.requestId, answers, false)
                 livePtySlashMode = false
                 onClearQuote()
                 clearComposer()
@@ -486,6 +492,16 @@ internal fun SessionComposer(
             pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
         } else {
             null
+        }
+        if (recoveredAnswer.isNotBlank() && pendingRuntimeRequests.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("有未发送的回答", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = onConsumeRecoveredAnswer) { Text("丢弃") }
+                TextButton(onClick = {
+                    updateText(listOf(fieldState.text, recoveredAnswer).filter { it.isNotBlank() }.joinToString("\n"))
+                    onConsumeRecoveredAnswer()
+                }) { Text("取回草稿") }
+            }
         }
         if (topApproval != null) {
             DockedApprovalCard(
@@ -710,10 +726,11 @@ internal fun SessionComposer(
                         },
                         placeholder = {
                             val pendingApprovalNow = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
-                            val pendingInputNow = !pendingApprovalNow && pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
+                            val pendingInputNow = topUserInput?.blocking == true
                             Text(
                                 text = when {
                                     pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
+                                    pendingInputNow && topUserInput.composerQuestion() == null -> "请在卡片中完成作答…"
                                     pendingInputNow -> "输入文字直接回复当前提问…"
                                     isRunning -> "运行中，输入内容可插队引导…"
                                     else -> "输入指令…"

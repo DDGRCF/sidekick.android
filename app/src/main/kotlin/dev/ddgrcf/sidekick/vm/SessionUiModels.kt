@@ -1,5 +1,10 @@
 package dev.ddgrcf.sidekick.vm
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
@@ -240,7 +245,42 @@ data class RuntimeRequestUi(
     val approvalOptions: List<RuntimeRequestOptionUi> = emptyList(),
     val questions: List<RuntimeQuestionUi> = emptyList(),
     val dismissible: Boolean = true,
-)
+    val deadlineMs: Long? = null,
+    val blocking: Boolean = true,
+) {
+    // Session-owned, in memory only. Keep edits when the card leaves composition.
+    internal val selections = androidx.compose.runtime.mutableStateMapOf<String, Set<String>>()
+    internal val custom = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    internal fun answers() = questions.map { q ->
+        RuntimeAnswerInput(q.id, selections[q.id].orEmpty().toList(), custom[q.id].orEmpty())
+    }
+
+    internal fun composerQuestion(): RuntimeQuestionUi? {
+        val missing = questions.filter { selections[it.id].isNullOrEmpty() && custom[it.id].isNullOrBlank() }
+        return (missing.singleOrNull() ?: questions.singleOrNull())?.takeIf { it.allowCustomAnswer || it.options.isEmpty() }
+    }
+
+    internal fun withComposerText(text: String): List<RuntimeAnswerInput>? {
+        val q = composerQuestion() ?: return null
+        if (text.isBlank()) return null
+        return answers().map {
+            if (it.questionId == q.id) RuntimeAnswerInput(q.id, customText = text.trim()) else it
+        }
+    }
+
+    internal fun validAnswers(items: List<RuntimeAnswerInput>): Boolean =
+        items.isNotEmpty() && items.size == questions.size &&
+            items.map { it.questionId }.distinct().size == items.size && items.all { item ->
+                val q = questions.singleOrNull { it.id == item.questionId } ?: return@all false
+                val typed = item.customText.isNotBlank()
+                val count = item.selectedValues.size + if (typed) 1 else 0
+                q.id.isNotBlank() && count > 0 && (q.multiSelect || count == 1) &&
+                    (!typed || q.allowCustomAnswer || q.options.isEmpty()) &&
+                    item.selectedValues.distinct().size == item.selectedValues.size &&
+                    item.selectedValues.all { id -> q.options.any { it.id == id } }
+            }
+}
 
 data class RuntimeAnswerInput(
     val questionId: String,
@@ -316,33 +356,41 @@ internal fun SessionConfig.toUi(): SessionConfigUi = SessionConfigUi(
     turnStartedUnixMs = turn_started_unix_ms,
 )
 
-internal fun RuntimeRequest.toUi(): RuntimeRequestUi = RuntimeRequestUi(
-    requestId = request_id,
-    kind = if (kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT) {
-        RuntimeRequestKindUi.USER_INPUT
-    } else {
-        RuntimeRequestKindUi.APPROVAL
-    },
-    title = title,
-    detail = detail,
-    toolName = tool_name,
-    approvalOptions = approval_options.map {
-        RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
-    },
-    questions = questions.map { q ->
-        RuntimeQuestionUi(
-            id = q.id,
-            header = q.header_,
-            question = q.question,
-            options = q.options.map {
-                RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
-            },
-            multiSelect = q.multi_select,
-            allowCustomAnswer = q.allow_custom_answer,
-        )
-    },
-    dismissible = dismissible,
-)
+internal fun RuntimeRequest.toUi(): RuntimeRequestUi {
+    val meta = if (detail.startsWith("{") && ("sidekickDeadlineMs" in detail || "isBlocking" in detail)) {
+        runCatching { Json.parseToJsonElement(detail) as? JsonObject }.getOrNull()
+    } else null
+    val deadline = (meta?.get("sidekickDeadlineMs") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+    return RuntimeRequestUi(
+        deadlineMs = deadline,
+        blocking = (meta?.get("isBlocking") as? JsonPrimitive)?.booleanOrNull ?: !request_id.startsWith("codex-async-"),
+        requestId = request_id,
+        kind = if (kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT) {
+            RuntimeRequestKindUi.USER_INPUT
+        } else {
+            RuntimeRequestKindUi.APPROVAL
+        },
+        title = title,
+        detail = if (deadline != null) (meta?.get("message") as? JsonPrimitive)?.content ?: detail else detail,
+        toolName = tool_name,
+        approvalOptions = approval_options.map {
+            RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
+        },
+        questions = questions.map { q ->
+            RuntimeQuestionUi(
+                id = q.id,
+                header = q.header_,
+                question = q.question,
+                options = q.options.map {
+                    RuntimeRequestOptionUi(id = it.id, label = it.label, description = it.description, preview = it.preview)
+                },
+                multiSelect = q.multi_select,
+                allowCustomAnswer = q.allow_custom_answer,
+            )
+        },
+        dismissible = dismissible,
+    )
+}
 
 data class OptimisticUserMessage(
     val id: String,
@@ -389,6 +437,7 @@ data class WorkspaceTreeNode(
     val error: String? = null,
     val truncated: Boolean = false,
     val children: List<WorkspaceTreeNode> = emptyList(),
+    val isGitRepo: Boolean = false,
 )
 
 /** State of the workspace panel's read-only file tree ([loading] / [error] describe the root). */
@@ -406,6 +455,7 @@ internal fun DirEntry.toTreeNode(parentRelPath: String, depth: Int) = WorkspaceT
     relPath = if (parentRelPath.isBlank()) name else "$parentRelPath/$name",
     isDir = is_dir,
     sizeBytes = size_bytes,
+    isGitRepo = is_git_repo,
     depth = depth,
 )
 

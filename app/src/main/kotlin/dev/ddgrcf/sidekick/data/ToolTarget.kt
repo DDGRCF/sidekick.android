@@ -51,7 +51,7 @@ internal fun classifyToolKind(normName: String): ToolActivityKind = when {
 
     normName.contains("web") || normName.contains("fetch") || normName.contains("browser") || normName.contains("url") -> ToolActivityKind.WEB
 
-    normName.contains("subagent") || normName == "task" || normName == "agent" -> ToolActivityKind.AGENT
+    normName.contains("subagent") || normName in setOf("task", "agent", "spawn_agent", "wait_agent") -> ToolActivityKind.AGENT
 
     else -> ToolActivityKind.OTHER
 }
@@ -136,7 +136,7 @@ internal fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Js
                 ?: extractStringArg(obj, "path", "SearchPath", "DirectoryPath")?.substringAfterLast('/')
         }
         ToolActivityKind.WEB -> extractStringArg(obj, "query", "url", "Url")
-        ToolActivityKind.AGENT -> extractStringArg(obj, "Role", "role", "description", "Prompt")
+        ToolActivityKind.AGENT -> extractStringArg(obj, "Role", "role", "description", "agentPath", "prompt", "Prompt", "message")
         ToolActivityKind.OTHER -> when (normName) {
             "update_steps" -> {
                 val stepArr = obj?.get("steps") as? JsonArray

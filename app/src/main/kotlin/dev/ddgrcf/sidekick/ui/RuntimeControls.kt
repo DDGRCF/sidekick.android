@@ -98,7 +98,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -1894,6 +1893,24 @@ internal fun QuestionDetailHoverDialog(
     }
 }
 
+@Composable
+internal fun RequestCountdown(deadlineMs: Long?) {
+    if (deadlineMs == null) return
+    var left by remember(deadlineMs) { mutableStateOf(deadlineMs - System.currentTimeMillis()) }
+    LaunchedEffect(deadlineMs) {
+        while (left > 0) {
+            delay(left.coerceAtMost(1000L))
+            left = deadlineMs - System.currentTimeMillis()
+        }
+    }
+    val seconds = (left.coerceAtLeast(0) + 999) / 1000
+    Text(
+        if (seconds == 0L) "已结束" else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+        style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+        color = if (seconds <= 10) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DockedUserInputCard(
@@ -1907,18 +1924,21 @@ fun DockedUserInputCard(
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(220.dp, 380.dp)
+    val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(140.dp, 360.dp)
 
     var collapsed by rememberSaveable(request.requestId) { mutableStateOf(false) }
     var expandedSheet by rememberSaveable(request.requestId) { mutableStateOf(false) }
     var hoverPreview by remember { mutableStateOf<QuestionHoverPreview?>(null) }
 
-    val selectedMap = remember(request.requestId) { mutableStateMapOf<String, Set<String>>() }
-    val customMap = remember(request.requestId) { mutableStateMapOf<String, String>() }
+    val cardTitle = request.title.takeUnless {
+        it.isBlank() || it == request.questions.firstOrNull()?.question || it == "是否允许使用该工具？"
+    } ?: if (request.blocking) "请回答" else "可选提问"
+    val selectedMap = request.selections
+    val customMap = request.custom
     val answeredCount = request.questions.count { q ->
         !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
     }
-    val canSubmit = request.questions.isEmpty() || answeredCount > 0
+    val canSubmit = request.validAnswers(request.answers())
     val hasLongContent = remember(request.questions) {
         request.questions.any { q ->
             q.question.length > 60 || q.options.any { o ->
@@ -1949,22 +1969,40 @@ fun DockedUserInputCard(
             modifier = listModifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(request.questions, key = { it.id }) { q ->
+            itemsIndexed(request.questions, key = { index, _ -> index }) { index, q ->
                 val chosen = selectedMap[q.id].orEmpty()
                 val customText = customMap[q.id].orEmpty()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (q.header.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val complete = chosen.isNotEmpty() || customText.isNotBlank()
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                         ) {
-                            Text(
-                                text = q.header.trim(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
+                            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                if (complete) Icon(Icons.Rounded.Check, "已回答", Modifier.size(16.dp))
+                                else Text("${index + 1}", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
+                        Text(
+                            q.header.trim().ifBlank { if (request.questions.size > 1) "问题 ${index + 1}" else "你的回答" },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            when {
+                                q.options.isEmpty() -> "文字回答"
+                                q.multiSelect -> "多选"
+                                else -> "单选"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -2006,6 +2044,7 @@ fun DockedUserInputCard(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("docked_question_option_$optIdx")
+                                .semantics { selected = isPicked; role = if (q.multiSelect) Role.Checkbox else Role.RadioButton }
                                 .clip(RoundedCornerShape(12.dp))
                                 .combinedClickable(
                                     onClick = pickOption,
@@ -2030,12 +2069,12 @@ fun DockedUserInputCard(
                                 ),
                             shape = RoundedCornerShape(12.dp),
                             color = if (isPicked) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                             } else {
                                 MaterialTheme.colorScheme.surface
                             },
                             border = BorderStroke(
-                                width = if (isPicked) 1.dp else 0.5.dp,
+                                width = if (isPicked) 1.5.dp else 0.5.dp,
                                 color = if (isPicked) MaterialTheme.colorScheme.primary else extras.hairline,
                             ),
                         ) {
@@ -2117,8 +2156,8 @@ fun DockedUserInputCard(
                                     selectedMap.remove(q.id)
                                 }
                             },
-                            placeholder = { Text("或输入自定义回答…") },
-                            singleLine = true,
+                            placeholder = { Text(if (q.options.isEmpty()) "输入回答…" else "其他回答…") },
+                            maxLines = 4,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -2146,9 +2185,9 @@ fun DockedUserInputCard(
                     Text("取消")
                 }
             }
-            if (hasLongContent) {
+            if (!canSubmit || hasLongContent) {
                 Text(
-                    text = "长按选项可查看完整内容",
+                    text = if (!canSubmit) "还需回答 ${request.questions.size - answeredCount} 题" else "长按查看详情",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     maxLines = 1,
@@ -2162,17 +2201,10 @@ fun DockedUserInputCard(
                 enabled = canSubmit,
                 onClick = {
                     SidekickHaptics.click(view)
-                    val answers = request.questions.map { q ->
-                        RuntimeAnswerInput(
-                            questionId = q.id,
-                            selectedValues = selectedMap[q.id].orEmpty().toList(),
-                            customText = customMap[q.id].orEmpty(),
-                        )
-                    }
-                    onSubmit(answers, false)
+                    onSubmit(request.answers(), false)
                 },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text("提交回答")
             }
@@ -2206,11 +2238,13 @@ fun DockedUserInputCard(
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
                     )
                     Text(
-                        text = request.title.ifBlank { "等待你的回答" },
+                        text = cardTitle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
+                    RequestCountdown(request.deadlineMs)
                     if (request.questions.size > 1) {
                         Text(
                             text = "$answeredCount / ${request.questions.size}",
@@ -2260,7 +2294,7 @@ fun DockedUserInputCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "等待你的选择 · ${request.questions.size} 个问题",
+                    text = "继续作答 · 已完成 $answeredCount / ${request.questions.size}",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
@@ -2280,15 +2314,15 @@ fun DockedUserInputCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pending_user_input_card"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, extras.hairline),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2302,7 +2336,8 @@ fun DockedUserInputCard(
                         .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
                 )
                 Text(
-                    text = request.title.ifBlank { "等待你的回答" },
+                    text = cardTitle,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -2349,6 +2384,17 @@ fun DockedUserInputCard(
                 }
             }
 
+            if (request.questions.size > 1) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    request.questions.forEach { q ->
+                        val done = !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
+                        Box(Modifier.weight(1f).height(3.dp).background(
+                            if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(50),
+                        ))
+                    }
+                }
+            }
             QuestionsListBody(
                 listModifier = Modifier
                     .fillMaxWidth()
@@ -2810,6 +2856,8 @@ fun WorkspaceContextSheet(
                                 append(workspaceContext.gitBranch)
                             }
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -2846,6 +2894,7 @@ fun WorkspaceContextSheet(
                             SidekickHaptics.click(view)
                             if (selectedTab == "files") {
                                 onReloadFileBrowser()
+                                onRefresh(true)
                             } else {
                                 onRefresh(selectedTab == "diff")
                             }
@@ -2891,6 +2940,7 @@ fun WorkspaceContextSheet(
             } else if (selectedTab == "files") {
                 WorkspaceFileBrowser(
                     state = fileBrowser,
+                    changedFiles = workspaceContext.changedFiles,
                     onToggleDir = onToggleDir,
                     onOpenFile = onOpenFile,
                     onRetryDir = onRetryDir,

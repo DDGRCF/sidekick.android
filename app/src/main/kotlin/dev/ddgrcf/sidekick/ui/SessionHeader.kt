@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
@@ -170,6 +171,7 @@ internal fun SessionAdaptiveHeader(
     onOpenModelPicker: (() -> Unit)? = null,
     modelPickerLabel: String = "切换模型 (/model)",
     onOpenHandover: () -> Unit = {},
+    onFork: (() -> Unit)? = null,
     onRestartAgent: (() -> Unit)? = null,
     onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
@@ -300,6 +302,14 @@ internal fun SessionAdaptiveHeader(
                                     onDismissOverflow()
                                     onToggleViewMode()
                                 },
+                            )
+                        }
+                        if (onFork != null) {
+                            DropdownMenuItem(
+                                text = { Text("创建分支 · Fork") },
+                                leadingIcon = { Icon(Icons.Rounded.CallSplit, null) },
+                                enabled = switchingMode == null,
+                                onClick = { onDismissOverflow(); onFork() },
                             )
                         }
                         if (onRestartAgent != null) {

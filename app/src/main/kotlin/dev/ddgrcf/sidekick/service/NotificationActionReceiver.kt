@@ -107,7 +107,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                     sid = sid,
                                     notifId = notifId,
                                     tool = agentTool,
-                                    errorText = "回复发送失败：${err.message ?: "请点击打开会话重试"}",
+                                    errorText = when (err.message) {
+                                        "request not pending", "runtime session not found" -> "问题已结束，无法再提交"
+                                        "invalid response" -> "回答不符合要求，请打开会话检查选项"
+                                        else -> "回复发送失败：${err.message ?: "请点击打开会话重试"}"
+                                    },
                                 )
                             }
                         }

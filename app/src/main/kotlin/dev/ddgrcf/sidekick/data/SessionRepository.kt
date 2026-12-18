@@ -604,7 +604,9 @@ class SessionRepository @Inject constructor(
         cols: Int = 0,
         rows: Int = 0,
         sourceTerminalId: String = "",
+        forkFrom: String = "",
     ): Session? {
+        require(forkFrom.isEmpty() || (tool == "codex" && !attachExisting && !preferMux && resumeConvId.isEmpty() && sourceTerminalId.isEmpty()))
         if (sourceTerminalId.isNotEmpty()) {
             require(tool == "pi" && !attachExisting && !preferMux && resumeConvId.isEmpty())
             if (bridgeCapsCache[bridgeId] == null) hello(bridgeId)
@@ -620,7 +622,8 @@ class SessionRepository @Inject constructor(
                     cwd = cwd,
                     resume_conversation_id = resumeConvId,
                     attach_existing = if (attachExisting) AttachExisting() else null,
-                    native = if (!attachExisting && !preferMux && tool != "shell") NativeStart(source_terminal_id = sourceTerminalId) else null,
+                    fork = forkFrom.takeIf { it.isNotEmpty() }?.let { dev.ddgrcf.sidekick.proto.v1.ForkStart(conversation_id = it) },
+                    native = if (forkFrom.isEmpty() && !attachExisting && !preferMux && tool != "shell") NativeStart(source_terminal_id = sourceTerminalId) else null,
                     pty = if (!attachExisting && (preferMux || tool == "shell")) PtyStart(
                         cols = cols.takeIf { it > 0 } ?: 80,
                         rows = rows.takeIf { it > 0 } ?: 24,
@@ -631,7 +634,7 @@ class SessionRepository @Inject constructor(
         val sess = resp.session_started?.session
         if (sess != null) {
             updateSession(bridgeId, sess)
-            if (sess.backend == Backend.BACKEND_RPC && resumeConvId.isBlank() && sourceTerminalId.isBlank() && !attachExisting) {
+            if (sess.backend == Backend.BACKEND_RPC && forkFrom.isEmpty() && resumeConvId.isBlank() && sourceTerminalId.isBlank() && !attachExisting) {
                 freshSession.set(bridgeId to sess.id)
             }
         }

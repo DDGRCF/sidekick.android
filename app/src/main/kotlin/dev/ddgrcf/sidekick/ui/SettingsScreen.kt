@@ -999,6 +999,7 @@ private fun LocalModelSettingsPage(
 ) {
     val view = LocalView.current
     val extras = SidekickThemeExtras.colors
+    val engineReady = dev.ddgrcf.sidekick.core.llm.hasLocalEngine(LocalContext.current)
     var advancedLlmExpanded by rememberSaveable { mutableStateOf(false) }
     var detailModelId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeleteModelId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1018,10 +1019,12 @@ private fun LocalModelSettingsPage(
         item {
             SettingsSectionTitle(title = "总开关", isFirst = true)
             SettingsGroupCard {
+                if (!engineReady) EngineInstaller()
                 SettingsSwitchRow(
                     title = "启用端侧摘要与智能标题",
+                    enabled = engineReady,
                     subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
-                    checked = localLlmEnabled,
+                    checked = localLlmEnabled && engineReady,
                     onCheckedChange = { enabled ->
                         onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
                     },
@@ -1029,7 +1032,7 @@ private fun LocalModelSettingsPage(
             }
         }
 
-        if (localLlmEnabled || localModelTransfer.active) {
+        if ((localLlmEnabled && engineReady) || localModelTransfer.active) {
             if (localModelTransfer.active) {
                 item {
                     val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)

@@ -167,6 +167,8 @@ class SessionViewModel @Inject constructor(
 
     private val requests = RuntimeRequests(viewModelScope)
     val pendingRuntimeRequests = requests.pending
+    val recoveredAnswer = requests.recoveredText
+    fun consumeRecoveredAnswer() = requests.consumeRecovery()
     val answeredRuntimeRequestIds = requests.answeredIds
 
     private val _isRpcSession = MutableStateFlow(false)
@@ -474,6 +476,47 @@ class SessionViewModel @Inject constructor(
         if (err is RpcRemoteException && err.codeName == ErrorCode.ERROR_CODE_NOT_FOUND.name &&
             repo.knownIsRpcSession(bridgeId, target) == true
         ) closeChat(target)
+    }
+
+    private var forking = false
+
+    fun forkConversation(parent: String, cwd: String, open: (String, String, String, String, Boolean) -> Unit) {
+        if (forking || tool != "codex" || parent.isBlank() || parent != _activeConvId.value) return
+        val workspace = cwd.ifBlank { fileBrowseCwd() }
+        if (workspace.isBlank()) {
+            _toast.value = "工作目录尚未加载"
+            return
+        }
+        if (_streamingDraft.value.active || _sessionConfig.value?.isRunning == true) {
+            _toast.value = "请等本轮结束后再创建分支"
+            return
+        }
+        val bridge = bridgeId
+        forking = true
+        viewModelScope.launch {
+            try {
+                runCatchingNonCancel {
+                    val branch = checkNotNull(repo.startSession(bridge, "codex", workspace, forkFrom = parent))
+                    val id = branch.conversation?.id.orEmpty()
+                    check(id.isNotBlank() && id != parent)
+                    if (bridge == bridgeId && parent == _activeConvId.value) {
+                        open(branch.id, "codex", branch.title.ifBlank { "Codex 分支" }, id, true)
+                    }
+                }.onFailure { _toast.value = formatUserFacingError(it, "创建分支失败，请确认 Bridge 支持 Fork") }
+            } finally {
+                forking = false
+            }
+        }
+    }
+
+    fun taskHistory(bridge: String) = repo.observeHistory(bridge)
+
+    fun refreshTaskHistory() {
+        val bridge = bridgeId
+        if (bridge.isNotBlank()) viewModelScope.launch {
+            runCatchingNonCancel { repo.refreshHistory(bridge) }
+                .onFailure { _toast.value = "子任务历史刷新失败" }
+        }
     }
 
     fun historyEntry(bridge: String, provider: String, id: String) =
@@ -1471,6 +1514,7 @@ class SessionViewModel @Inject constructor(
                         streaming.submit(d.active, d.text, d.thinking, d.status, d.model)
                     }
                     se.config_updated != null -> {
+                        if (evSeq == 1L) requests.startSnapshot()
                         val cfg = se.config_updated!!.toUi()
                         se.config_updated!!.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
                         val nowMs = System.currentTimeMillis()
@@ -1689,14 +1733,11 @@ class SessionViewModel @Inject constructor(
                 respondApproval(pendingApproval.requestId, "decline", normalized)
                 return
             }
-            val pendingUserInput = pendingRuntimeRequests.value.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT }
+            val pendingUserInput = pendingRuntimeRequests.value.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT && it.blocking }
             if (pendingUserInput != null) {
-                val qid = pendingUserInput.questions.firstOrNull()?.id ?: pendingUserInput.requestId
-                respondUserInput(
-                    pendingUserInput.requestId,
-                    listOf(RuntimeAnswerInput(questionId = qid, customText = normalized.trim())),
-                    cancelled = false,
-                )
+                val answers = pendingUserInput.withComposerText(normalized)
+                if (answers == null) _toast.value = "请在问题卡片中完成选择"
+                else respondUserInput(pendingUserInput.requestId, answers)
                 return
             }
         }
@@ -2660,7 +2701,15 @@ class SessionViewModel @Inject constructor(
 
     fun respondUserInput(requestId: String, answers: List<RuntimeAnswerInput>, cancelled: Boolean = false) {
         val target = pendingRuntimeRequests.value.firstOrNull { it.requestId == requestId } ?: return
-        if (target.kind != RuntimeRequestKindUi.USER_INPUT || (!cancelled && answers.isEmpty())) return
+        if (target.kind != RuntimeRequestKindUi.USER_INPUT) return
+        if (!cancelled && !target.validAnswers(answers)) {
+            _toast.value = "请逐题回答，并检查选项是否有效"
+            return
+        }
+        answers.forEach { answer ->
+            target.custom[answer.questionId] = answer.customText
+            target.selections[answer.questionId] = answer.selectedValues.toSet()
+        }
         val status = if (cancelled) "已取消输入…" else "已提交回答，继续执行…"
         submitReply(target, status, continuing = !cancelled) { bridge, session ->
             repo.respondRuntimeRequest(
@@ -2688,13 +2737,15 @@ class SessionViewModel @Inject constructor(
         val question = target.kind == RuntimeRequestKindUi.USER_INPUT
         val submission = requests.begin(target, hideQuestion = question && continuing) ?: return
         val started = android.os.SystemClock.elapsedRealtime()
-        if (question) replyStartedMs = started.takeIf { continuing }
+        if (question && target.blocking) replyStartedMs = started.takeIf { continuing }
         ChatTrace.i("question.reply", "sid=$sid kind=${target.kind} continuing=$continuing")
         val previous = _streamingDraft.value
-        streaming.reset()
         val hint = previous.copy(active = previous.active || continuing, status = status)
-        if (hint.active) _streamingDraft.value = hint
-        if (continuing) {
+        if (target.blocking) {
+            streaming.reset()
+            if (hint.active) _streamingDraft.value = hint
+        }
+        if (continuing && target.blocking) {
             _lastEventMs.value = System.currentTimeMillis()
             updateTurnClockAndContext()
         }
@@ -2702,21 +2753,29 @@ class SessionViewModel @Inject constructor(
             val session = awaitResumeReady()
             if (!requests.isCurrent(submission)) return@launch
             val sent = android.os.SystemClock.elapsedRealtime()
-            val result = session?.let {
+            val result = session?.takeUnless { requests.isExpired(target) }?.let {
                 runCatchingNonCancel { send(bridge, it) }
             }
             if (result?.isSuccess == true) {
                 requests.finish(submission, success = true)
                 val elapsed = android.os.SystemClock.elapsedRealtime() - sent
                 ChatTrace.i("question.ack", "sid=$session waitMs=${sent - started} roundTripMs=$elapsed")
-            } else if (requests.finish(submission, success = false)) {
+            } else if (requests.isCurrent(submission)) {
+                val error = result?.exceptionOrNull()
+                val stale = error?.message in setOf("request not pending", "runtime session not found") ||
+                    requests.isExpired(target)
+                if (stale) requests.resolve(target.requestId, rejected = true)
+                else requests.finish(submission, success = false)
                 if (question && replyStartedMs == started) replyStartedMs = null
                 if (_streamingDraft.value === hint) {
                     _streamingDraft.value = previous
                     updateTurnClockAndContext()
                 }
-                result?.exceptionOrNull()?.let {
-                    _toast.value = it.message ?: if (question) "提交回答失败" else "提交审批失败"
+                _toast.value = when {
+                    stale -> if (question) "问题已结束，无法再提交" else "审批已结束"
+                    error?.message == "invalid response" -> if (question) "回答不符合要求，请检查每道题的选项" else "审批选项无效"
+                    error?.message == "response unsupported by driver" -> "当前 Agent 不支持这种回复"
+                    else -> formatUserFacingError(error, if (question) "提交回答失败" else "提交审批失败")
                 }
             }
         }

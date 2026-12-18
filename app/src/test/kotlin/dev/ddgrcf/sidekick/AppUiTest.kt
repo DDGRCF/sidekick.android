@@ -572,15 +572,12 @@ class AppUiTest {
     fun staleHistorySessionIsNeverUsedForResume() {
         val entry = HistoryEntity("b", "c", "pi", "/repo", null, null, 1L, "old")
         val old = SessionEntity("b", "old", "pi", "/repo", null, "c", false, 1L, 1L)
-        fun past(vararg rows: SessionEntity) =
-            dev.ddgrcf.sidekick.vm.inactiveHistory(listOf(entry), rows.toList())
+        fun target(vararg rows: SessionEntity) =
+            dev.ddgrcf.sidekick.vm.liveConversations(rows.toList())[dev.ddgrcf.sidekick.vm.ConversationKey(entry.bridgeId, entry.tool, entry.convId)]
         val resumed = old.copy(live = true, sid = "new")
-        assertEquals(listOf(entry), past(old))
-        assertEquals(listOf(entry), past(old.copy(live = true, convId = "other")))
-        assertEquals(listOf(entry), past(resumed.copy(tool = "codex"), resumed.copy(bridgeId = "another")))
-        assertEquals(listOf(entry), past(resumed.copy(convId = null)))
-        assertEquals(emptyList<HistoryEntity>(), past(old, resumed))
-        assertEquals(listOf(entry), past(resumed.copy(live = false)))
+        assertEquals(null, target(old, resumed.copy(convId = "other"), resumed.copy(tool = "codex"),
+            resumed.copy(bridgeId = "another"), resumed.copy(convId = null)))
+        assertEquals(resumed, target(old, resumed))
     }
 
     @Test
@@ -3244,12 +3241,12 @@ class AppUiTest {
         composeRule.onNodeWithTag("pending_request_jump_banner").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("pending_user_input_card").assertIsDisplayed()
 
-        // Picking an option enables submit and increments counter to 1 / 2.
+        // One of two answers must not enable partial submission.
         composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Android"))
         composeRule.onNodeWithText("Android").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1 / 2").assertExists()
-        composeRule.onNodeWithText("提交回答").assertIsEnabled()
+        composeRule.onNodeWithText("提交回答").assertIsNotEnabled()
 
         // Collapse card, then type into the bottom composer and hit send -> routes to onRespondUserInput instead of raw prompt.
         composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
@@ -3265,7 +3262,43 @@ class AppUiTest {
         assertEquals("req-rpiv-1", res.first)
         assertEquals(false, res.third)
         assertEquals("q1", res.second[0].questionId)
-        assertEquals("自定义答复内容", res.second[0].customText)
+        assertEquals(listOf("2. Android — 移动端"), res.second[0].selectedValues)
+        assertEquals("q2", res.second[1].questionId)
+        assertEquals("自定义答复内容", res.second[1].customText)
+    }
+
+    @Test
+    fun optionalQuestionLeavesComposerAvailableAndRecoveryRequiresExplicitSend() {
+        val optional = RuntimeRequestUi(
+            requestId = "async",
+            kind = RuntimeRequestKindUi.USER_INPUT,
+            questions = listOf(RuntimeQuestionUi("note", question = "补充说明")),
+            blocking = false,
+        )
+        val pending = androidx.compose.runtime.mutableStateOf(listOf(optional))
+        val sent = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Codex", tool = "codex", structuredHistory = true, isRpcSession = true,
+                    live = true, connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), pendingRuntimeRequests = pending.value,
+                    recoveredAnswer = if (pending.value.isEmpty()) "待补充" else "",
+                    decodeParts = { emptyList() }, screenLines = emptyList(), screenRevision = 1L,
+                    toast = null, onClearToast = {}, onBack = {}, onFocusChanged = {}, onSendKey = {},
+                    onSendInput = { text, _ -> sent.add(text) },
+                    onRespondUserInput = { _, _, _ -> error("普通消息不应提交到可选提问") },
+                )
+            }
+        }
+        composeRule.onNodeWithText("可稍后回答").assertExists()
+        composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("普通消息")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.runOnIdle { pending.value = emptyList() }
+        composeRule.onNodeWithText("取回草稿").performClick()
+        composeRule.onNodeWithText("待补充").assertExists()
+        assertEquals(listOf("普通消息"), sent)
     }
 
     @Test
@@ -3646,10 +3679,10 @@ class AppUiTest {
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("空闲"))
         composeRule.onNodeWithText("空闲").assertIsDisplayed()
 
-        composeRule.onNodeWithText("全部历史 (0)").performClick()
+        composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Working task").assertDoesNotExist()
-        composeRule.onNodeWithText("工作中", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Working task").assertIsDisplayed()
+        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -4433,6 +4466,89 @@ class AppUiTest {
     }
 
     @Test
+    fun forkMenuWaitsForConfirmation() {
+        var forks = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "Codex", tool = "codex", structuredHistory = true, isRpcSession = true,
+                    live = true, connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), decodeParts = { emptyList() },
+                    screenLines = emptyList(), screenRevision = 1L,
+                    toast = null, onClearToast = {}, onBack = {}, onFocusChanged = {}, onSendKey = {},
+                    onSendInput = { _, _ -> }, onFork = { forks++ },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.onNodeWithText("创建分支 · Fork").performClick()
+        composeRule.runOnIdle { assertEquals(0, forks) }
+        composeRule.onNodeWithText("创建并打开").performClick()
+        composeRule.runOnIdle { assertEquals(1, forks) }
+    }
+
+    @Test
+    fun bundledIconsPreferNamesThenCompoundExtensionsAndExpandedFolders() {
+        val theme = dev.ddgrcf.sidekick.ui.FileIconTheme(org.robolectric.RuntimeEnvironment.getApplication().assets)
+        assertEquals("docker", theme.resolve("Dockerfile", false, false, true))
+        assertEquals("test-ts", theme.resolve("client.test.ts", false, false, true))
+        assertEquals("rust", theme.resolve("main.rs", false, false, true))
+        assertEquals("folder-src-open", theme.resolve("src", true, true, true))
+        assertEquals("folder-src", theme.resolve("src", true, false, true))
+        assertEquals(null, theme.resolve("unknown.noext123", false, false, false))
+        val statuses = dev.ddgrcf.sidekick.ui.gitTreeStatus(listOf(
+            dev.ddgrcf.sidekick.vm.ChangedFileUi("src/main.rs", "M"),
+            dev.ddgrcf.sidekick.vm.ChangedFileUi("src/bin/new.rs", "??"),
+        ))
+        assertEquals("2 项", statuses["src"])
+        assertEquals("1 项", statuses["src/bin"])
+        assertEquals("??", statuses["src/bin/new.rs"])
+    }
+
+    @Test
+    fun folderRowAndFileRowKeepSeparateActions() {
+        val name = "src-very-long-directory-name-for-a-narrow-screen"
+        val dir = dev.ddgrcf.sidekick.vm.WorkspaceTreeNode(name, "src", true, depth = 1, isGitRepo = true)
+        val file = dev.ddgrcf.sidekick.vm.WorkspaceTreeNode("notes.md", "notes.md", false, depth = 1)
+        val root = dir.copy(name = "/", relPath = "", depth = 0, expanded = true, children = listOf(dir, file))
+        var opened = ""
+        var toggled = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.WorkspaceFileBrowser(
+                    dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi(root = root),
+                    { toggled = it }, { opened = it }, {}, {}, { false }, {},
+                    modifier = androidx.compose.ui.Modifier.width(288.dp),
+                    changedFiles = listOf(dev.ddgrcf.sidekick.vm.ChangedFileUi("src/file.kt", "A")),
+                )
+            }
+        }
+        composeRule.onNodeWithText("Git").assertIsDisplayed()
+        composeRule.onNodeWithText("1 项").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("展开").assertIsDisplayed()
+        composeRule.onNodeWithText(name).performClick()
+        composeRule.onNodeWithText("notes.md").performClick()
+        composeRule.runOnIdle {
+            assertEquals("src", toggled)
+            assertEquals("notes.md", opened)
+        }
+    }
+
+    @Test
+    fun taskPanelOpensReadOnlyChild() {
+        val child = HistoryEntity("b", "child", "codex", "/", "审查目录", null, 1L, null)
+        var opened: HistoryEntity? = null
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.TaskOverview(emptyList(), listOf(child), false, {}, { opened = it })
+            }
+        }
+        composeRule.onNodeWithText("后台任务 · 1").performClick()
+        composeRule.onNodeWithText("审查目录").performClick()
+        composeRule.runOnIdle { assertEquals(child, opened) }
+    }
+
+    @Test
     fun relatedHistorySheetKeepsPrimaryClickAndSearchDirect() {
         val root = HistoryEntity("b", "p", "codex", "/", "主会话", null, 1L, null)
         val child = root.copy(convId = "c", title = "uniquechild", relation = "subagent", parentId = "p")
@@ -4441,9 +4557,9 @@ class AppUiTest {
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(
-                    bridgeName = "test", sessions = emptyList(), history = listOf(child, root, fork),
+                    bridgeName = "test", sessions = listOf(SessionEntity("b", "live", "codex", "/", "主会话", "p", true, 1L, 1L)), history = listOf(child, root, fork),
                     tools = emptyList(), workspaces = emptyList(), error = null,
-                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = { opened = it.convId },
+                    onBack = {}, onRefresh = {}, onClickSession = { opened = it.sid }, onClickHistory = { opened = it.convId },
                     onStartNew = { _, _ -> },
                 )
             }
@@ -4451,7 +4567,7 @@ class AppUiTest {
         composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.onNodeWithText("uniquechild").assertDoesNotExist()
         composeRule.onNodeWithText("主会话").performClick()
-        composeRule.runOnIdle { assertEquals("p", opened) }
+        composeRule.runOnIdle { assertEquals("live", opened) }
         composeRule.onNodeWithContentDescription("查看 2 条关联会话").performClick()
         composeRule.onNodeWithText("关联会话").assertIsDisplayed()
         composeRule.onNodeWithText("独立分支").assertIsDisplayed()
@@ -4498,7 +4614,7 @@ class AppUiTest {
     }
 
     @Test
-    fun restoredConversationMovesBetweenTabsWithoutDeletingHistory() {
+    fun restoredConversationStaysInBothTabs() {
         val entry = HistoryEntity("b", "c", "pi", "/repo", "历史甲", null, 1L, null)
         val live = SessionEntity("b", "s", "pi", "/repo", "已恢复甲", "c", true, 1L, 1L)
         var active by mutableStateOf(emptyList<SessionEntity>())
@@ -4515,8 +4631,8 @@ class AppUiTest {
         composeRule.onNodeWithText("全部历史 (2)").performClick()
         composeRule.onNodeWithText("历史甲").assertIsDisplayed()
         composeRule.runOnIdle { active = listOf(live) }
-        composeRule.onNodeWithText("全部历史 (1)").assertIsDisplayed()
-        composeRule.onNodeWithText("历史甲").assertDoesNotExist()
+        composeRule.onNodeWithText("全部历史 (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("历史甲").assertIsDisplayed()
         composeRule.onNodeWithText("历史乙").assertIsDisplayed()
         composeRule.runOnIdle { active = emptyList() }
         composeRule.onNodeWithText("历史甲").assertIsDisplayed()

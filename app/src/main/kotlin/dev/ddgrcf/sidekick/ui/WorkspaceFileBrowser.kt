@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,7 +36,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -76,7 +76,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -97,6 +96,7 @@ import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
+import dev.ddgrcf.sidekick.vm.ChangedFileUi
 import dev.ddgrcf.sidekick.vm.WorkspaceTreeNode
 import dev.ddgrcf.sidekick.vm.isImageRelPath
 import dev.snipme.highlights.Highlights
@@ -174,11 +174,6 @@ internal fun iconForFilename(name: String): ImageVector {
         syntaxLanguageFor(name) != null -> Icons.Rounded.Code
         else -> Icons.Rounded.Description
     }
-}
-
-private fun workspaceFileIcon(name: String, isDir: Boolean): ImageVector {
-    if (isDir) return Icons.Rounded.Folder
-    return iconForFilename(name)
 }
 
 private fun decodeUtf8(data: ByteArray): String {
@@ -383,7 +378,9 @@ fun WorkspaceFileBrowser(
     onCollapseLastDir: () -> Boolean,
     onBackAtRoot: () -> Unit,
     modifier: Modifier = Modifier,
+    changedFiles: List<ChangedFileUi> = emptyList(),
 ) {
+    val changes = remember(changedFiles) { gitTreeStatus(changedFiles) }
     var query by remember { mutableStateOf("") }
     val filtering = query.isNotBlank()
     val rows = remember(state.root, query) { flattenWorkspaceTree(state.root, query) }
@@ -406,12 +403,12 @@ fun WorkspaceFileBrowser(
                 .testTag("workspace_files_filter"),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium,
-            placeholder = { Text("过滤已加载的节点") },
+            placeholder = { Text("筛选已加载的文件和目录") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清除过滤")
+                        Icon(Icons.Rounded.Close, contentDescription = "清除筛选")
                     }
                 }
             } else {
@@ -460,7 +457,7 @@ fun WorkspaceFileBrowser(
                         }
                     }
                 }
-                items(items = rows, key = { it.key }) { row ->
+                itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
                     val node = row.node
                     if (node == null) {
                         WorkspaceTreeNoticeRow(
@@ -472,14 +469,35 @@ fun WorkspaceFileBrowser(
                             node = node,
                             depth = row.depth,
                             expanded = node.expanded || row.forcedExpanded,
+                            status = changes[node.relPath],
                             onClick = { if (node.isDir) onToggleDir(node.relPath) else onOpenFile(node.relPath) },
                             onRetry = { onRetryDir(node.relPath) },
                         )
+                        if (index < rows.lastIndex) {
+                            HairlineDivider(Modifier.padding(start = treeIndent(row.depth) + 46.dp))
+                        }
                     }
                 }
             }
         }
     }
+}
+
+internal fun gitTreeStatus(files: List<ChangedFileUi>): Map<String, String> {
+    val result = mutableMapOf<String, String>()
+    val counts = mutableMapOf<String, Int>()
+    for (file in files) {
+        val path = file.path.trimEnd('/')
+        result[path] = file.status
+        var slash = path.indexOf('/')
+        while (slash > 0) {
+            val folder = path.substring(0, slash)
+            counts[folder] = (counts[folder] ?: 0) + 1
+            slash = path.indexOf('/', slash + 1)
+        }
+    }
+    counts.forEach { (path, count) -> result.putIfAbsent(path, "$count 项") }
+    return result
 }
 
 @Composable
@@ -487,85 +505,70 @@ private fun WorkspaceTreeNodeRow(
     node: WorkspaceTreeNode,
     depth: Int,
     expanded: Boolean,
+    status: String?,
     onClick: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    Surface(
+    WorkspaceEntryRow(
+        name = node.name,
+        icon = when {
+            !node.isDir -> iconForFilename(node.name)
+            expanded -> Icons.Rounded.FolderOpen
+            else -> Icons.Rounded.Folder
+        },
         onClick = onClick,
-        color = Color.Transparent,
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 44.dp),
+        highlighted = node.isDir && expanded,
+        indent = treeIndent(depth),
+        folder = node.isDir,
+        expanded = expanded,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The root node itself is not drawn, so top-level rows start at depth 1.
-            Spacer(modifier = Modifier.width(((depth - 1).coerceAtLeast(0) * TREE_INDENT_DP).dp))
-            if (node.isDir) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = if (expanded) "收起" else "展开",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .rotate(if (expanded) 90f else 0f),
-                )
-            } else {
-                Spacer(modifier = Modifier.size(18.dp))
+        if (!node.loading && node.error == null) {
+            if (node.isGitRepo) {
+                HostDirBadge("Git", MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.outlineVariant)
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = workspaceFileIcon(node.name, node.isDir),
-                contentDescription = null,
-                tint = if (node.isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = node.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            when {
-                node.loading -> CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-
-                node.isDir && node.error != null && expanded -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = node.error,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 120.dp),
-                    )
-                    TextButton(
-                        onClick = onRetry,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 32.dp),
-                    ) {
-                        Text("重试")
-                    }
+            if (!status.isNullOrBlank()) {
+                val tone = when (status) {
+                    "D", "UU", "AA", "DD", "AU", "UA", "UD", "DU" -> MaterialTheme.colorScheme.error
+                    "A", "??" -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.primary
                 }
-
-                !node.isDir -> Text(
-                    text = formatWorkspaceFileSize(node.sizeBytes),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                HostDirBadge(status, tone.copy(alpha = 0.09f), tone, tone.copy(alpha = 0.25f))
             }
+        }
+        when {
+            node.loading -> CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+            node.isDir && node.error != null && expanded -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = node.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp),
+                )
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 32.dp),
+                ) {
+                    Text("重试")
+                }
+            }
+            node.isDir -> DirectoryArrow(if (expanded) "收起" else "展开", expanded)
+            else -> Text(
+                text = formatWorkspaceFileSize(node.sizeBytes),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
+
+private fun treeIndent(depth: Int) = ((depth - 1).coerceIn(0, 5) * TREE_INDENT_DP).dp
 
 @Composable
 private fun WorkspaceTreeNoticeRow(text: String, depth: Int) {
@@ -576,7 +579,7 @@ private fun WorkspaceTreeNoticeRow(text: String, depth: Int) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                start = ((depth - 1).coerceAtLeast(0) * TREE_INDENT_DP).dp + 24.dp,
+                start = treeIndent(depth) + 46.dp,
                 top = 4.dp,
                 bottom = 4.dp,
             ),
@@ -966,12 +969,7 @@ private fun WorkspaceBinaryNotice(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            imageVector = iconForFilename(fileName),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(32.dp),
-        )
+        FileTypeIcon(fileName, iconForFilename(fileName), size = 32.dp)
         Text(
             text = if (fileName.endsWith(".apk", ignoreCase = true)) "Android 安装包" else "无法预览二进制文件",
             style = MaterialTheme.typography.bodyMedium,

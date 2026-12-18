@@ -38,6 +38,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 
+fun hasLocalEngine(context: Context): Boolean {
+    val info = context.applicationInfo
+    return info.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 ||
+        info.splitNames?.contains("config.litert") == true || context.packageName != "dev.ddgrcf.sidekick"
+}
+
 enum class LlmTaskPriority {
     BACKGROUND,
     FOREGROUND,
@@ -562,6 +568,7 @@ class LocalLlmEngine(
         requestedMaxTokens: Int = 0,
         onDelta: suspend (accumulatedText: String) -> Unit = {},
     ): LlmGenerationResult = withContext(Dispatchers.IO) {
+        check(hasLocalEngine(context)) { "请先在设置中安装本地推理引擎" }
         val installed = storage.resolveInstalled(modelId)
             ?: error("尚未安装端侧模型 ${LocalModelCatalog.byId(modelId).displayName}")
 
