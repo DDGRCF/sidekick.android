@@ -184,12 +184,14 @@ internal fun AssistantTimeline(
         // already committed, so a turn in progress never renders as an empty header.
         val liveThinking = liveDraft?.thinking?.trim().orEmpty()
         if (liveThinking.isNotEmpty()) {
+            // 提交后同一段成为下一条步骤，沿用用户手动选择的展开状态。
+            val liveKey = "think-${steps.size}"
             ThinkingRow(
                 text = liveThinking,
                 isStreaming = liveDraft?.active == true,
-                expanded = thinkingExpanded["think-live"] == true,
+                expanded = thinkingExpanded[liveKey] == true,
                 onToggleExpanded = {
-                    thinkingExpanded["think-live"] = thinkingExpanded["think-live"] != true
+                    thinkingExpanded[liveKey] = thinkingExpanded[liveKey] != true
                 },
                 onLongPress = { onLongPress(anyActivityExpanded, false) },
             )

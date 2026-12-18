@@ -12,6 +12,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OptimisticPromptMatcherTest {
+    @Test
+    fun queuedInputsNeverShareAnEarlierAcknowledgement() {
+        val pending = listOf(opt("a", "continue please", 1), opt("b", "continue", 1).copy(queued = true))
+        val result = matchOptimisticPrompts(pending, listOf(CommittedUserPrompt(2, "continue please")), nowMs = 5000)
+        assertEquals(listOf("b"), ids(result.remaining))
+        assertEquals(2L, result.remaining.single().afterSeq)
+        val later = matchOptimisticPrompts(result.remaining,
+            listOf(CommittedUserPrompt(2, "continue please"), CommittedUserPrompt(3, "other")), nowMs = 30000, maxAgeMs = 10 * 60_000L)
+        assertEquals(listOf("b"), ids(later.remaining))
+    }
+
+    @Test
+    fun identicalQueuedMessagesNeedSeparateConfirmations() {
+        val pending = listOf("a", "b").map { opt(it, "继续", 1).copy(queued = true) }
+        val first = listOf(CommittedUserPrompt(2, "继续"))
+        val result = matchOptimisticPrompts(pending, first, nowMs = 1000)
+        assertEquals(listOf("b"), ids(result.remaining))
+        val repeated = matchOptimisticPrompts(result.remaining, first, nowMs = 2000)
+        assertEquals(listOf("b"), ids(repeated.remaining))
+        val both = matchOptimisticPrompts(repeated.remaining, first + CommittedUserPrompt(4, "继续"), nowMs = 3000)
+        assertTrue(both.remaining.isEmpty())
+        assertEquals(4L, both.matched.single().second.seq)
+    }
+
     private fun opt(id: String, text: String, afterSeq: Long, createdMs: Long = 0L) =
         OptimisticUserMessage(id = id, text = text, afterSeq = afterSeq, createdMs = createdMs)
 

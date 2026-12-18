@@ -30,20 +30,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
-internal fun documentType(name: String, mime: String = ""): String? = when {
-    name.substringAfterLast('.', "").lowercase() in setOf("svg", "html", "htm", "xhtml", "md", "markdown") ->
-        when (name.substringAfterLast('.').lowercase()) {
-            "svg" -> "svg"
-            "md", "markdown" -> "md"
-            else -> "html"
+internal fun documentType(name: String, mime: String = ""): String? =
+    when (val ext = name.substringAfterLast('.', "").lowercase()) {
+        "svg", "json", "csv", "tsv" -> ext
+        "md", "markdown" -> "md"
+        "html", "htm", "xhtml" -> "html"
+        else -> when (mime.substringBefore(';').trim().lowercase()) {
+            "image/svg+xml" -> "svg"
+            "text/html", "application/xhtml+xml" -> "html"
+            "text/markdown" -> "md"
+            "text/csv" -> "csv"
+            "text/tab-separated-values" -> "tsv"
+            "application/json", "text/json" -> "json"
+            else -> null
         }
-    else -> when (mime.substringBefore(';').trim().lowercase()) {
-        "image/svg+xml" -> "svg"
-        "text/html", "application/xhtml+xml" -> "html"
-        "text/markdown" -> "md"
-        else -> null
     }
-}
 
 internal fun offlineDocument(html: String): String {
     val policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'">"""
@@ -152,10 +153,13 @@ internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
     ) {
         val width = constraints.maxWidth.coerceIn(1, 1080)
         val height = (width * constraints.maxHeight.toFloat() / constraints.maxWidth.coerceAtLeast(1)).toInt().coerceIn(1, 800)
-        if (lang == "md") {
+        if (lang in setOf("md", "json", "csv", "tsv")) {
             // Keep the thumbnail passive. Nested links and code actions belong to the full viewer.
-            val excerpt = remember(code) {
-                RenderCaches.getOrParseMarkdown(code.take(800)).joinToString("\n") { it.plainText() }
+            val excerpt by produceState(androidx.compose.ui.text.AnnotatedString(""), lang, code, visible) {
+                if (visible) value = withContext(Dispatchers.Default) {
+                    if (lang == "md") markdownExcerpt(code)
+                    else androidx.compose.ui.text.AnnotatedString(code.take(800))
+                }
             }
             Text(
                 excerpt, Modifier.fillMaxSize().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 36.dp),
@@ -215,7 +219,9 @@ internal fun DocumentAttachment(
         value = null
         if (path != null) value = withContext(Dispatchers.IO) {
             val file = java.io.File(path)
-            if (file.length() in 1..2097152L) runCatching { file.readText() }.getOrNull() else null
+            if (file.length() in 1..2097152L) runCatching {
+                file.inputStream().use { readPreviewBytes(it)?.decodeToString() }
+            }.getOrNull() else null
         }
         unreadable = path != null && value == null
     }
@@ -281,5 +287,9 @@ internal fun DocumentAttachment(
             }
         }
     }
-    if (expanded && text != null) HtmlPreviewDialog(lang, text, { copy() }, { expanded = false }, attachment = media)
+    if (expanded && text != null) {
+        HtmlPreviewDialog(lang, text, { copy() }, { expanded = false }, downloadAction = {
+            MediaFileMenu(media, path)
+        })
+    }
 }

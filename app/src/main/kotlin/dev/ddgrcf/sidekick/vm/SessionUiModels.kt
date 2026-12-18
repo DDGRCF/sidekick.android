@@ -58,6 +58,7 @@ data class StreamingMessageState(
     val status: String = "",
     val model: String? = null,
     val timing: dev.ddgrcf.sidekick.vm.session.OutputTiming? = null,
+    val ownerSeq: Long = 0L,
 )
 
 data class InteractiveDialogOptionUi(
@@ -165,6 +166,10 @@ data class SessionConfigUi(
     val quota: QuotaInfoUi? = null,
     val turnStartedUnixMs: Long = 0L,
 )
+
+internal fun SessionConfigUi.confirmsSelection(target: String, requestedModel: String, level: String): Boolean =
+    sessionId == target && (requestedModel.isBlank() || model == requestedModel) &&
+        (level.isBlank() || thinkingLevel == level)
 
 /** 按驱动过滤，避免把未定义的模式显示为可操作按钮。 */
 internal fun SessionConfigUi.accessModes(tool: String): List<RuntimeModeUi> =
@@ -344,6 +349,7 @@ data class OptimisticUserMessage(
     val text: String,
     val afterSeq: Long,
     val createdMs: Long = System.currentTimeMillis(),
+    val queued: Boolean = false,
 )
 
 /** How long an unconfirmed optimistic prompt may hold the running indicator open. */

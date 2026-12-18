@@ -376,9 +376,9 @@ class SessionViewModel @Inject constructor(
     private var compactCooldownJob: Job? = null
     private var lastStaleCompactRefreshSeq: Long = 0L
     private var lastPresenceSentMs = 0L
-    private var thinkingGuardGen = 0L
-    private var pendingThinkingLevel: String? = null
-    private var pendingThinkingUntilMs = 0L
+    private var selectionJob: Job? = null
+    private var selectionBackfill: Job? = null
+    private var selectionGeneration = 0L
     private val writer = MessageWriter(
         viewModelScope,
         write = { key, batch ->
@@ -533,38 +533,25 @@ class SessionViewModel @Inject constructor(
             repo.markRpcSession(bridgeId, sid)
             _isRpcSession.value = true
         }
-        val pending = pendingThinkingLevel
-        val now = System.currentTimeMillis()
-        val adjusted = if (pending != null && now < pendingThinkingUntilMs) {
-            if (incoming.thinkingLevel.equals(pending, ignoreCase = true)) {
-                pendingThinkingLevel = null
-                incoming
-            } else {
-                incoming.copy(thinkingLevel = pending)
-            }
-        } else {
-            if (pending != null) pendingThinkingLevel = null
-            incoming
-        }
-        _sessionConfig.value = adjusted.withLatestQuota(_sessionConfig.value?.quota).withLatestQuota(latestToolQuota)
-        if (adjusted.isRunning && !_streamingDraft.value.active && !_compactingInFlight.value && !isCompactingTail()) {
+        _sessionConfig.value = incoming.withLatestQuota(_sessionConfig.value?.quota).withLatestQuota(latestToolQuota)
+        if (incoming.isRunning && !_streamingDraft.value.active && !_compactingInFlight.value && !isCompactingTail()) {
             val fallbackModel = _messages.value
                 .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
                 ?.model
             _streamingDraft.value = reconcileDraftWithRunningConfig(
                 current = _streamingDraft.value,
-                config = adjusted,
+                config = incoming,
                 fallbackModel = fallbackModel,
             )
-        } else if (!adjusted.isRunning) {
+        } else if (!incoming.isRunning) {
             clearStreamingDraftIfIdle()
         }
         // Joining a turn that is already running: the bridge owns the start time, so the
         // elapsed clock continues instead of restarting here. A start time in the future
         // means the two clocks disagree — falling back to "now" keeps the timer sane
         // instead of counting from a negative offset.
-        val bridgeTurnStart = adjusted.turnStartedUnixMs
-        if (adjusted.isRunning && bridgeTurnStart > 0L && bridgeTurnStart <= System.currentTimeMillis()) {
+        val bridgeTurnStart = incoming.turnStartedUnixMs
+        if (incoming.isRunning && bridgeTurnStart > 0L && bridgeTurnStart <= System.currentTimeMillis()) {
             _turnStartedMs.value = bridgeTurnStart
         }
         updateTurnClockAndContext()
@@ -965,9 +952,9 @@ class SessionViewModel @Inject constructor(
         _ptyOutputEvents.resetReplayCache()
         _nativeTerminal.value = NativeTerminalState()
         lastSentPtyResize = null
-        thinkingGuardGen++
-        pendingThinkingLevel = null
-        pendingThinkingUntilMs = 0L
+        selectionGeneration++
+        selectionJob?.cancel()
+        selectionBackfill?.cancel()
         val freshSession = !historyOnly && !pendingResume && repo.consumeFreshSession(bridgeId, sid)
         _syncingHistory.value = !freshSession && structuredHistory && convId.isNotBlank()
         _pendingConvAwaiting.value = !freshSession && structuredHistory && convId.isBlank()
@@ -1883,6 +1870,7 @@ class SessionViewModel @Inject constructor(
         lastPromptMaxSeq = afterSeq
         lastCommittedTurnAssistantText = null
         val optId = UUID.randomUUID().toString()
+        val queued = isSerialFollowup(tool, _streamingDraft.value.active || _sessionConfig.value?.isRunning == true)
         if (!_streamingDraft.value.active && _sessionConfig.value?.isRunning != true) {
             firstOutput.start(optId, afterSeq)
             incomingTiming = null
@@ -1892,6 +1880,7 @@ class SessionViewModel @Inject constructor(
                 id = optId,
                 text = text.trim(),
                 afterSeq = afterSeq,
+                queued = queued,
             ),
         )
         ChatTrace.i(
@@ -1899,6 +1888,8 @@ class SessionViewModel @Inject constructor(
             "enqueue id=$optId chars=${text.length} afterSeq=$afterSeq pending=${optimisticUserMessages.value.size} " +
                 "sid=$sid conv=${_activeConvId.value}",
         )
+        // ACP 在上轮结束后才消费追加输入，保留当前轮的草稿和运行状态。
+        if (queued) return optId
         val curDraft = _streamingDraft.value
         val speakerModel = curDraft.model
             ?: _messages.value
@@ -2129,6 +2120,7 @@ class SessionViewModel @Inject constructor(
             status = status,
             model = effectiveModel,
             timing = incomingTiming ?: prev.timing,
+            ownerSeq = cursor.turn.toLongOrNull() ?: 0L,
         )
         incomingTiming = null
         updateTurnClockAndContext()
@@ -2168,10 +2160,13 @@ class SessionViewModel @Inject constructor(
             val signal = CompletableDeferred<Unit>()
             pendingConfigRefreshSignal = signal
             try {
-                runCatching { repo.getSessionConfig(currentBridgeId, currentSid) }
+                val startedSelection = selectionGeneration
+                runCatchingNonCancel { repo.getSessionConfig(currentBridgeId, currentSid) }
                     .onFailure { if (bridgeId == currentBridgeId) checkMissingSession(currentSid, it) }
                     .onSuccess { cfg ->
-                        if (cfg != null) {
+                        if (cfg != null && startedSelection == selectionGeneration &&
+                            bridgeId == currentBridgeId && sid == currentSid
+                        ) {
                             applyServerConfig(cfg.toUi())
                         }
                         // GetSessionConfig triggers async RefreshUsage on the bridge and pushes
@@ -2486,63 +2481,48 @@ class SessionViewModel @Inject constructor(
         sendKey(Key.KEY_ESCAPE)
     }
 
-    fun updateModel(modelId: String) {
-        if (bridgeId.isBlank() || sid.isBlank() || modelId.isBlank()) return
-        if (guardHandedOff()) return
-        val prev = _sessionConfig.value
-        if (prev != null) {
-            val pickedModel = prev.availableModels.firstOrNull { it.id == modelId }
-            val pickedLevels = pickedModel?.thinkingLevels.orEmpty()
-            val nextLevels = when {
-                pickedLevels.isNotEmpty() -> pickedLevels
-                pickedModel != null && !pickedModel.reasoning -> emptyList()
-                else -> prev.availableThinkingLevels
-            }
-            val nextThinking = if (nextLevels.isNotEmpty()) {
-                dev.ddgrcf.sidekick.ui.clampThinkingLevel(prev.thinkingLevel, nextLevels)
-            } else {
-                prev.thinkingLevel
-            }
-            _sessionConfig.value = prev.copy(
-                model = modelId,
-                thinkingLevel = nextThinking,
-                availableModels = prev.availableModels.map { it.copy(current = it.id == modelId) },
-                availableThinkingLevels = nextLevels,
-            )
-        }
-        viewModelScope.launch {
-            val targetSid = awaitResumeReady() ?: return@launch
-            runCatching { repo.setSessionConfig(bridgeId, targetSid, model = modelId) }
-                .onSuccess { cfg -> if (cfg != null) applyServerConfig(cfg.toUi()) }
-                .onFailure { _toast.value = it.message ?: "切换模型失败" }
-        }
-    }
+    fun updateModel(modelId: String) = changeSelection(model = modelId)
 
-    fun updateThinkingLevel(level: String) {
-        if (bridgeId.isBlank() || sid.isBlank() || level.isBlank()) return
-        if (guardHandedOff()) return
-        val prev = _sessionConfig.value
-        val gen = ++thinkingGuardGen
-        pendingThinkingLevel = level
-        pendingThinkingUntilMs = System.currentTimeMillis() + 3_000L
-        if (prev != null) {
-            _sessionConfig.value = prev.copy(thinkingLevel = level)
+    fun updateThinkingLevel(level: String) = changeSelection(level = level)
+
+    // 模型和思考档位共享同一份原生配置。仅接受当前会话的确认，不用旧快照回滚用量或运行状态。
+    private fun changeSelection(model: String = "", level: String = "") {
+        val bid = bridgeId
+        if (bid.isBlank() || sid.isBlank() || (model.isBlank() && level.isBlank()) || guardHandedOff()) return
+        if (selectionJob?.isActive == true) {
+            _toast.value = "正在切换，请稍后再试"
+            return
         }
-        viewModelScope.launch {
-            val targetSid = awaitResumeReady() ?: return@launch
-            runCatching { repo.setSessionConfig(bridgeId, targetSid, thinkingLevel = level) }
-                .onSuccess { cfg ->
-                    if (gen == thinkingGuardGen && cfg != null) {
-                        applyServerConfig(cfg.toUi())
-                    }
+        val gen = ++selectionGeneration
+        selectionJob = viewModelScope.launch {
+            val target = awaitResumeReady() ?: return@launch
+            fun stillCurrent() = selectionGeneration == gen && bridgeId == bid && sid == target && !_sessionClosed.value
+            if (!stillCurrent()) return@launch
+            val prior = _sessionConfig.value
+            val response = runCatchingNonCancel {
+                repo.setSessionConfig(bid, target, model = model, thinkingLevel = level)?.toUi()
+            }
+            if (!stillCurrent()) return@launch
+            val confirmed = response.getOrNull()
+            if (confirmed == null || !confirmed.confirmsSelection(target, model, level)) {
+                val fallback = if (model.isNotBlank()) "未确认模型切换" else "未确认思考强度切换"
+                _toast.value = response.exceptionOrNull()?.let { formatUserFacingError(it, fallback) } ?: fallback
+                refreshSessionConfig(userInitiated = false)
+                return@launch
+            }
+            val latest = _sessionConfig.value
+            if (latest === prior || latest == null) {
+                applyServerConfig(confirmed)
+            } else if (!latest.confirmsSelection(target, model, level)) {
+                // 并发推送可能已经包含更新的用量或运行态，重新读取，不回放旧响应。
+                refreshSessionConfig(userInitiated = false)
+            }
+            if (model.isNotBlank()) {
+                selectionBackfill?.cancel()
+                if (shouldBackfillUsage(_sessionConfig.value)) {
+                    selectionBackfill = viewModelScope.launch { backfillSessionUsage() }
                 }
-                .onFailure {
-                    if (gen == thinkingGuardGen) {
-                        pendingThinkingLevel = null
-                        if (prev != null) _sessionConfig.value = prev
-                    }
-                    _toast.value = it.message ?: "切换思考强度失败"
-                }
+            }
         }
     }
 

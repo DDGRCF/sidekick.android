@@ -134,3 +134,11 @@ internal fun decodeVideoPosterBitmap(
     }
     return null
 }
+
+internal fun decodeUriImage(context: Context, uri: Uri, maxDim: Int): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    val resolver = context.contentResolver
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth < 1 || bounds.outHeight < 1) return null
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, sampleOptions(bounds, maxDim)) }?.asImageBitmap()
+}.getOrNull()

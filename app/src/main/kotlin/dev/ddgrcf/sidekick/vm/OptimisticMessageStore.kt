@@ -89,7 +89,15 @@ internal class OptimisticMessageStore(
             val pendingIds = result.remaining.mapTo(hashSetOf()) { it.id }
             val resolved = optimistic.filterNot { it.id in pendingIds }.mapTo(hashSetOf()) { it.id }
             if (resolved.isNotEmpty()) {
-                setOptimisticUserMessages(_optimisticUserMessages.value.filterNot { it.id in resolved })
+                val remaining = result.remaining.associateBy { it.id }
+                setOptimisticUserMessages(_optimisticUserMessages.value.mapNotNull { current ->
+                    val updated = remaining[current.id]
+                    when {
+                        current.id in resolved -> null
+                        updated != null && updated.afterSeq > current.afterSeq -> updated
+                        else -> current
+                    }
+                })
             }
         }
     }

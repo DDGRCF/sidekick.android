@@ -937,6 +937,7 @@ internal fun VideoPlayerDialog(
     downloadError: String?,
     onRetryDownload: () -> Unit,
     onDismiss: () -> Unit,
+    fileActions: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val localPath = resolvedPath?.takeIf { it.isNotBlank() } ?: media.localUri?.takeIf { it.startsWith("/") }
@@ -1101,6 +1102,13 @@ internal fun VideoPlayerDialog(
                     )
                 }
 
+                if (!isLoading) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 64.dp)) {
+                        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                            if (fileActions != null) fileActions() else MediaFileMenu(media, resolvedPath)
+                        }
+                    }
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
@@ -1516,11 +1524,9 @@ internal fun MediaLightboxDialog(
     resolvedPath: String?,
     isLoading: Boolean,
     onDismiss: () -> Unit,
-    onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
+    fileActions: (@Composable () -> Unit)? = null,
 ) {
-    val notifyUser = rememberSessionNotice()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
@@ -1534,7 +1540,10 @@ internal fun MediaLightboxDialog(
         media.thumbnailB64,
     ) {
         value = withContext(Dispatchers.IO) {
-            decodeMediaBitmap(resolvedPath, media.localUri, media.thumbnailB64, maxDim = 2048)
+            val uri = media.localUri
+            if (resolvedPath == null && uri != null && uri.startsWith("content://")) {
+                decodeUriImage(context, Uri.parse(uri), 2048)
+            } else decodeMediaBitmap(resolvedPath, uri, media.thumbnailB64, maxDim = 2048)
         }
     }
 
@@ -1624,71 +1633,6 @@ internal fun MediaLightboxDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1),
                     )
-                    val session = LocalDownloads.current
-                    val exportFile = resolvedPath?.let { File(it) }
-                    val canExport = exportFile != null && exportFile.exists() && !isLoading
-                    val exportMime = inferMediaMime(media.name, media.mimeType)
-                    val exportName = media.name.ifBlank { "sidekick-image" }
-                    var pendingSave by remember { mutableStateOf(false) }
-                    LaunchedEffect(resolvedPath, isLoading) {
-                        val path = resolvedPath
-                        if (pendingSave && path != null && !isLoading) {
-                            pendingSave = false
-                            scope.launch {
-                                val (msg, uri) = saveMediaToPublicStorageResult(context, File(path), exportMime, exportName)
-                                if (uri != null) {
-                                    onMediaSaved(msg, uri, exportMime)
-                                } else {
-                                    notifyUser(msg)
-                                }
-                            }
-                        }
-                    }
-                    val actionColor = if (canExport) Color.White else Color.White.copy(alpha = 0.38f)
-                    Row(
-                        modifier = Modifier.padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                            TextButton(
-                                enabled = canExport || isLoading,
-                                onClick = {
-                                    if (session != null && media.mediaId.isNotBlank()) {
-                                        session.store.start(session.request(media))
-                                        return@TextButton
-                                    }
-                                    val file = exportFile
-                                    if (file != null && canExport) {
-                                        scope.launch {
-                                            val (msg, uri) = saveMediaToPublicStorageResult(context, file, exportMime, exportName)
-                                            if (uri != null) {
-                                                onMediaSaved(msg, uri, exportMime)
-                                            } else {
-                                                notifyUser(msg)
-                                            }
-                                        }
-                                    } else {
-                                        pendingSave = true
-                                    }
-                                },
-                            ) { Text(if (pendingSave) "保存中…" else "保存", color = actionColor) }
-                        }
-                        TextButton(
-                            enabled = canExport,
-                            onClick = {
-                                val file = exportFile ?: return@TextButton
-                                shareMediaFile(context, file, exportMime, media.name.ifBlank { "分享图片" })
-                                    ?.let { notifyUser(it) }
-                            },
-                        ) { Text("分享", color = actionColor) }
-                        TextButton(
-                            enabled = canExport,
-                            onClick = {
-                                val file = exportFile ?: return@TextButton
-                                openOrInstallMediaFile(context, file, exportMime, exportName)?.let { notifyUser(it) }
-                            },
-                        ) { Text("打开方式", color = actionColor) }
-                    }
                 }
 
                 if (isLoading) {
@@ -1702,6 +1646,13 @@ internal fun MediaLightboxDialog(
                     )
                 }
 
+                if (!isLoading) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 64.dp)) {
+                        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                            if (fileActions != null) fileActions() else MediaFileMenu(media, resolvedPath)
+                        }
+                    }
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier

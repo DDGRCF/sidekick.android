@@ -625,6 +625,16 @@ private fun WorkspaceBrowserStatus(
 @Composable
 private fun FileTransferButton(state: FileDownloadUi, download: () -> Unit, open: (String) -> Unit) {
     val saved = state.localPath.isNotEmpty()
+    if (saved) {
+        val context = LocalContext.current
+        val source = remember(state.localPath, state.name) {
+            localAttachment(context, File(state.localPath), state.name, "")
+        }
+        if (source != null) {
+            AttachmentMenu(source)
+            return
+        }
+    }
     IconButton(
         enabled = !state.active,
         onClick = { if (saved) open(state.localPath) else download() },
@@ -653,6 +663,7 @@ fun WorkspaceFileViewerDialog(
     onOpenDownloaded: (String) -> Unit = {},
     onDismissDownloadError: () -> Unit = {},
     onMediaSaved: (String, String, String) -> Unit = { _, _, _ -> },
+    fileActions: (@Composable () -> Unit)? = null,
 ) {
     if (!state.visible) return
     val notifyUser = rememberSessionNotice()
@@ -675,7 +686,7 @@ fun WorkspaceFileViewerDialog(
         HtmlPreviewDialog(
             lang = previewType,
             downloadAction = {
-                FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
+                if (fileActions != null) fileActions() else FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
             },
             code = htmlSource,
             onCopy = {
@@ -727,7 +738,7 @@ fun WorkspaceFileViewerDialog(
                         }
                         if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
                             if (!downloadState.active && downloadState.error == null) {
-                                FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
+                                if (fileActions != null) fileActions() else FileTransferButton(downloadState, { onDownloadFull(state.relPath) }, onOpenDownloaded)
                             }
                         }
                         if (showText && state.data.isNotEmpty()) {
@@ -841,7 +852,7 @@ fun WorkspaceFileViewerDialog(
 }
 
 @Composable
-private fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: String, modifier: Modifier = Modifier) {
+internal fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: String, modifier: Modifier = Modifier) {
     val extras = SidekickThemeExtras.colors
     val dark = extras.isDark
     val baseColor = extras.codeText

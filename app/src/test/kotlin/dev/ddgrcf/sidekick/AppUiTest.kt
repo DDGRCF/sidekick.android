@@ -94,6 +94,8 @@ import dev.ddgrcf.sidekick.ui.SettingsContent
 import dev.ddgrcf.sidekick.ui.WorkstationBriefingSheet
 import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
+import dev.ddgrcf.sidekick.ui.resolveActiveThinkingLevels
+import dev.ddgrcf.sidekick.vm.confirmsSelection
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.thinkingEffortAccentColor
 import dev.ddgrcf.sidekick.vm.AgentDefaultUi
@@ -139,6 +141,62 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class AppUiTest {
+    @Test
+    fun csvPreviewRendersCellsAndCopiesTheOriginalSource() {
+        val raw = "城市,标签\n广州,\"骑行,路线\""
+        var copied = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.HtmlPreviewDialog(
+                    lang = "csv", code = raw, onCopy = { copied = raw }, onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("广州").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("骑行,路线").assertExists()
+        composeRule.onNodeWithContentDescription("复制源码").performClick()
+        assertEquals(raw, copied)
+        composeRule.onNodeWithText("源码").performClick()
+        composeRule.onNodeWithTag("document_source").assertIsDisplayed()
+    }
+
+    @Test
+    fun switchedModelShowsWindowBeforeFirstUsage() {
+        var usage by mutableStateOf<ContextUsageUi?>(null)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.SessionUsageSection(
+                    usage = usage, quota = null, isRunning = false,
+                    onCompactContext = null, onRefreshUsage = null,
+                )
+            }
+        }
+        composeRule.runOnIdle { usage = ContextUsageUi(maxTokens = 200_000L) }
+        composeRule.onNodeWithText("— / 200k").assertIsDisplayed()
+        composeRule.runOnIdle { usage = ContextUsageUi(20_000L, 200_000L, 10) }
+        composeRule.onNodeWithText("20k / 200k (10%)").assertIsDisplayed()
+        composeRule.onNodeWithText("— / 200k").assertDoesNotExist()
+    }
+
+    @Test
+    fun switchingModelUsesConfirmedSessionCapabilities() {
+        val models = listOf(
+            ModelOptionUi("basic", reasoning = false, current = true),
+            ModelOptionUi("advanced", reasoning = false),
+        )
+        val old = SessionConfigUi(sessionId = "s", model = "basic", availableModels = models)
+        val next = old.copy(model = "advanced", availableThinkingLevels = listOf("low", "high"), thinkingLevel = "high")
+        assertEquals(emptyList<String>(), resolveActiveThinkingLevels(old))
+        assertEquals(listOf("low", "high"), resolveActiveThinkingLevels(next))
+        assertEquals(false, old.confirmsSelection("s", "advanced", ""))
+        assertEquals(false, next.confirmsSelection("other", "advanced", ""))
+        assertEquals(false, next.confirmsSelection("s", "", "low"))
+        assertEquals(true, next.confirmsSelection("s", "advanced", "high"))
+        assertEquals(emptyList<String>(), resolveActiveThinkingLevels(next.copy(availableThinkingLevels = emptyList())))
+    }
+
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -1794,6 +1852,36 @@ class AppUiTest {
         // Live reasoning arrives as a streaming anchor row; prose keeps the typewriter cursor.
         composeRule.onNodeWithText("正在思考").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("结论已整理完成 ▍").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun agyQueuedInputKeepsCurrentThinkingOnItsAssistant() {
+        var queued by mutableStateOf(false)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Agy", tool = "antigravity", structuredHistory = true, live = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(
+                        MessageEntity("b", "c", 1, "ROLE_USER", "u", createdMs = 1L, model = null),
+                        MessageEntity("b", "c", 2, "ROLE_ASSISTANT", "a", createdMs = 2L, model = "test-agent"),
+                    ),
+                    optimisticUserMessages = if (queued) listOf(OptimisticUserMessage("next", "第二条", 2L, queued = true)) else emptyList(),
+                    streamingDraft = StreamingMessageState(active = true, thinking = "当前轮的思考", model = "test-agent", ownerSeq = 1),
+                    decodeParts = { listOf(UiPart.Text(if (it == "u") "开始" else "第一步")) },
+                    screenLines = emptyList(), screenRevision = 1L, toast = null, onClearToast = {},
+                    onBack = {}, onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("timeline_thinking_row").performScrollTo().performClick()
+        composeRule.onNodeWithTag("timeline_thinking_body").assertExists()
+        composeRule.runOnIdle { queued = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("排队中").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("streaming_assistant_turn").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_thinking_body").assertExists()
     }
 
     @Test

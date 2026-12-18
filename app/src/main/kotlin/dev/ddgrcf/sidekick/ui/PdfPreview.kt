@@ -2,7 +2,7 @@ package dev.ddgrcf.sidekick.ui
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
+import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -22,17 +22,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.ddgrcf.sidekick.data.UiPart
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // 只栅格化当前页。长边有固定像素上限，避免超大页面按纸张尺寸分配位图。
-private fun renderPage(file: File, index: Int, edge: Int): Pair<Int, ImageBitmap> {
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+private fun renderPage(context: Context, source: AttachmentSource, index: Int, edge: Int): Pair<Int, ImageBitmap> {
+    checkNotNull(context.contentResolver.openFileDescriptor(source.uri, "r")).use { descriptor ->
         PdfRenderer(descriptor).use { pdf ->
-            val key = "pdf:${file.path}:${file.lastModified()}:$index:$edge"
+            val key = "pdf:${source.uri}:${descriptor.statSize}:$index:$edge"
             RenderCaches.getBitmap(key)?.let { return pdf.pageCount to it }
             pdf.openPage(index).use { page ->
                 val scale = edge.toDouble() / maxOf(page.width, page.height)
@@ -47,16 +45,16 @@ private fun renderPage(file: File, index: Int, edge: Int): Pair<Int, ImageBitmap
 }
 
 @Composable
-internal fun PdfPreview(file: File, media: UiPart.Media, dismiss: () -> Unit) {
+internal fun PdfPreview(source: AttachmentSource, dismiss: () -> Unit) {
     val context = LocalContext.current
     val notifyUser = rememberSessionNotice()
-    var page by remember(file) { mutableIntStateOf(0) }
-    var count by remember(file) { mutableIntStateOf(0) }
-    var failed by remember(file, page) { mutableStateOf(false) }
-    val image by produceState<ImageBitmap?>(null, file, page) {
+    var page by remember(source) { mutableIntStateOf(0) }
+    var count by remember(source) { mutableIntStateOf(0) }
+    var failed by remember(source, page) { mutableStateOf(false) }
+    val image by produceState<ImageBitmap?>(null, source, page) {
         value = null
         try {
-            val (total, bitmap) = withContext(Dispatchers.IO) { renderPage(file, page, 1920) }
+            val (total, bitmap) = withContext(Dispatchers.IO) { renderPage(context, source, page, 1920) }
             count = total
             value = bitmap
         } catch (cancel: CancellationException) {
@@ -71,14 +69,14 @@ internal fun PdfPreview(file: File, media: UiPart.Media, dismiss: () -> Unit) {
                 Column(Modifier.systemBarsPadding()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭预览") }
-                        Text(media.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        DownloadAction(media)
+                        Text(source.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AttachmentMenu(source)
                     }
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         val rendered = image
                         when {
                             failed -> TextButton({
-                                openOrInstallMediaFile(context, file, "application/pdf", media.name)?.let { notifyUser(it) }
+                                source.external(context)?.let { notifyUser(it) }
                             }) { Text("无法预览，使用其他应用打开") }
                             rendered == null -> CircularProgressIndicator()
                             else -> {

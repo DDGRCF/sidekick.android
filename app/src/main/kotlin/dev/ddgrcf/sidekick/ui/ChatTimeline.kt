@@ -147,6 +147,12 @@ internal sealed interface ChatItem {
         }
     }
 
+    // 仅标记位置，草稿正文变化不重建列表。
+    data object Live : ChatItem {
+        override val key = "streaming-assistant-draft"
+        override val contentType = "streaming_turn"
+    }
+
     data class Optimistic(val message: OptimisticUserMessage) : ChatItem {
         override val key: String get() = "opt-${message.id}"
         override val contentType: String get() = "opt_user_turn"
@@ -177,6 +183,7 @@ internal fun chatTimeLabel(previousMs: Long?, currentMs: Long, zone: ZoneId, tod
 
 // 只查询当前可见项。助手回合可能包含很多条工具消息，间隔从最后一条算起。
 private fun ChatItem.timeMs(messages: List<MessageEntity>, end: Boolean): Long = when (this) {
+    ChatItem.Live -> 0L
     is ChatItem.Optimistic -> message.createdMs
     is ChatItem.Turn -> {
         val seq = if (end) turn.lastSeq else turn.seq
@@ -190,18 +197,26 @@ private fun ChatItem.timeMs(messages: List<MessageEntity>, end: Boolean): Long =
  * A growing assistant turn cannot move a new prompt above already visible work.
  * Only the beginning of a distinct turn can carry it below the pending prompt.
  */
-internal fun buildChatItems(turns: List<ChatTurn>, optimistic: List<OptimisticUserMessage>): List<ChatItem> {
-    val out = ArrayList<ChatItem>(turns.size + optimistic.size)
+internal fun buildChatItems(
+    turns: List<ChatTurn>,
+    optimistic: List<OptimisticUserMessage>,
+    standalone: Boolean = false,
+): List<ChatItem> {
+    val out = ArrayList<ChatItem>(turns.size + optimistic.size + if (standalone) 1 else 0)
     var oi = 0
+    // ACP 追加输入只在上一轮结束后执行。新增工具和思考仍归属队列之前的轮次。
+    val queuedStart = optimistic.indexOfFirst { it.queued }.let { if (it < 0) optimistic.size else it }
     for (turn in turns) {
         // afterSeq == 0 means "nothing cached yet when this was queued" — the anchor is unknown, so
         // it stays at the tail instead of jumping above a transcript that loaded afterwards.
-        while (oi < optimistic.size && optimistic[oi].afterSeq in 1 until turn.seq) {
+        while (oi < queuedStart && optimistic[oi].afterSeq in 1 until turn.seq) {
             out += ChatItem.Optimistic(optimistic[oi])
             oi++
         }
         out += ChatItem.Turn(turn)
     }
+    while (oi < queuedStart) out += ChatItem.Optimistic(optimistic[oi++])
+    if (standalone) out += ChatItem.Live
     while (oi < optimistic.size) {
         out += ChatItem.Optimistic(optimistic[oi])
         oi++
@@ -395,7 +410,7 @@ internal fun ChatView(
     val incomingDraft = streamingDraftFlow?.collectAsStateWithLifecycle()?.value ?: streamingDraft
     val tail = turns.lastOrNull()
     val record = if (turns.isEmpty()) null else messages.firstOrNull()
-    var pausedDraft by remember(record?.bridgeId, record?.convId, tail?.lastSeq, optimisticUserMessages.lastOrNull()?.id) {
+    var pausedDraft by remember(record?.bridgeId, record?.convId, tail?.lastSeq, optimisticUserMessages.lastOrNull { !it.queued }?.id) {
         mutableStateOf<StreamingMessageState?>(null)
     }
     val hasLiveBody = incomingDraft.active && (incomingDraft.text.isNotBlank() || incomingDraft.thinking.isNotBlank())
@@ -506,8 +521,8 @@ internal fun ChatView(
     }
 
     val mergeStreamingIntoLastTurn = liveStreaming &&
-        optimisticUserMessages.isEmpty() &&
-        turns.lastOrNull() is ChatTurn.Assistant
+        optimisticUserMessages.all { it.queued } &&
+        tail is ChatTurn.Assistant && resolvedDraft.ownerSeq <= tail.lastSeq
     // Rendering a standalone turn needs real content. A status-only draft belongs to the merged
     // timeline row; painting it as its own header is exactly the empty bubble this avoids.
     val showStandaloneStreaming = resolvedDraft.active && draftHasContent && !mergeStreamingIntoLastTurn
@@ -519,8 +534,11 @@ internal fun ChatView(
     // blocks, so anything the bridge committed while the prompt was still bouncing through the
     // relay landed above the bubble the user just sent. Optimistic prompts anchor on the seq they
     // were queued after instead, which keeps them at the bottom of the transcript.
-    val chatItems = remember(turns, optimisticUserMessages) { buildChatItems(turns, optimisticUserMessages) }
-    val totalItems = chatItems.size + (if (showStandaloneStreaming) 1 else 0) + (if (showAwaitingLine) 1 else 0)
+    val standalone = showStandaloneStreaming || showAwaitingLine
+    val chatItems = remember(turns, optimisticUserMessages, standalone) {
+        buildChatItems(turns, optimisticUserMessages, standalone)
+    }
+    val totalItems = chatItems.size
 
     // Restore before measurement. A saved LazyColumn index would point at another turn
     // after history was prepended or optimistic bubbles were replaced.
@@ -755,6 +773,15 @@ internal fun ChatView(
                     key = { _, item -> item.key },
                     contentType = { _, item -> item.contentType },
                 ) { itemIndex, item ->
+                    if (item === ChatItem.Live) {
+                        if (showStandaloneStreaming) {
+                            TraceOutputFrame(resolvedDraft)
+                            StreamingAssistantTurn(tool = tool, activeDraft = resolvedDraft, onCopyText = onCopyText)
+                        } else {
+                            AwaitingModelLine(startedMs = turnStartedMs ?: 0L, status = resolvedDraft.status)
+                        }
+                        return@itemsIndexed
+                    }
                     val isTurnHighlighted = highlightedTurnKey == item.key || searchTarget == item.key
                     val highlightColor by animateColorAsState(
                         targetValue = if (isTurnHighlighted) {
@@ -789,7 +816,9 @@ internal fun ChatView(
                                 },
                             ),
                     ) {
-                        val previousMs = chatItems.getOrNull(itemIndex - 1)?.timeMs(messages, end = true)
+                        val previous = chatItems.getOrNull(itemIndex - 1)
+                        val previousMs = (if (previous === ChatItem.Live) chatItems.getOrNull(itemIndex - 2) else previous)
+                            ?.timeMs(messages, end = true)
                         val currentMs = item.timeMs(messages, end = false)
                         val zone = ZoneId.systemDefault()
                         val today = LocalDate.now(zone)
@@ -864,6 +893,7 @@ internal fun ChatView(
                                     is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
                                 }
                             }
+                            ChatItem.Live -> Unit
                             is ChatItem.Optimistic -> {
                                 UserPromptTurn(
                                     parts = listOf(UiPart.Text(item.message.text)),
@@ -881,6 +911,14 @@ internal fun ChatView(
                                     onOpenFile = onOpenFile,
                                     onCancelFileDownload = onCancelFileDownload,
                                 )
+                                if (item.message.queued) {
+                                    Text(
+                                        "排队中",
+                                        modifier = Modifier.align(Alignment.End).padding(top = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                         DownloadProgressUnderTurn(
@@ -889,26 +927,7 @@ internal fun ChatView(
                         )
                     }
                 }
-                if (showStandaloneStreaming) {
-                    item(key = "streaming-assistant-draft", contentType = "streaming_turn") {
-                        TraceOutputFrame(resolvedDraft)
-                        StreamingAssistantTurn(
-                            tool = tool,
-                            activeDraft = resolvedDraft,
-                            onCopyText = onCopyText,
-                        )
-                    }
-                }
-                // Placeholder so the wait never looks dead. It carries no model name and no spinner:
-                // the previous empty header was read as a frozen bubble, which is what this replaces.
-                if (showAwaitingLine) {
-                    item(key = "awaiting-model", contentType = "awaiting_turn") {
-                        AwaitingModelLine(
-                            startedMs = turnStartedMs ?: 0L,
-                            status = resolvedDraft.status,
-                        )
-                    }
-                }
+
             }
         }
 
@@ -2398,6 +2417,7 @@ internal fun findQuotedSourceIndex(
             }
             is ChatTurn.SystemEvent -> emptyList()
         }
+        ChatItem.Live -> emptyList()
         is ChatItem.Optimistic -> if (isUserAuthor) {
             val raw = item.message.text.trim()
             val body = parseQuotedUserPrompt(raw)?.body ?: raw

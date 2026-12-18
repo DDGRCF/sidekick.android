@@ -216,19 +216,8 @@ internal fun clampThinkingLevel(current: String, levels: List<String>): String {
 
 internal fun resolveActiveThinkingLevels(config: SessionConfigUi): List<String> {
     val activeModel = config.availableModels.firstOrNull { it.id == config.model }
-        ?: config.availableModels.firstOrNull { it.current }
-    if (activeModel != null) {
-        if (!activeModel.reasoning && activeModel.thinkingLevels.isEmpty()) {
-            return emptyList()
-        }
-        if (activeModel.thinkingLevels.isNotEmpty()) {
-            return activeModel.thinkingLevels
-        }
-    }
-    if (config.availableThinkingLevels.isNotEmpty()) {
-        return config.availableThinkingLevels
-    }
-    return listOf("off", "low", "medium", "high")
+        ?: config.availableModels.firstOrNull { config.model.isBlank() && it.current }
+    return activeModel?.thinkingLevels?.takeIf { it.isNotEmpty() } ?: config.availableThinkingLevels
 }
 
 internal fun aiPrismSpectrumColors(isDark: Boolean): List<Color> = if (isDark) {
@@ -458,12 +447,10 @@ fun ThinkingEffortSlider(
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    var optimisticIdx by remember { mutableIntStateOf(selectedIdx) }
     var lastHapticIdx by remember { mutableIntStateOf(selectedIdx) }
 
     LaunchedEffect(levels, selectedIdx) {
         if (!isDragging) {
-            optimisticIdx = selectedIdx
             lastHapticIdx = selectedIdx
         }
     }
@@ -474,7 +461,7 @@ fun ThinkingEffortSlider(
     val committedFraction = when {
         levels.size == 1 -> if (isOffThinkingLevel(levels.first())) 0f else 1f
         maxIdx == 0 -> 0f
-        else -> optimisticIdx.coerceIn(0, maxIdx).toFloat() / maxIdx.toFloat()
+        else -> selectedIdx.coerceIn(0, maxIdx).toFloat() / maxIdx.toFloat()
     }
     val targetFraction = if (isDragging) dragFraction else committedFraction
     val animatedFraction by animateFloatAsState(
@@ -490,7 +477,7 @@ fun ThinkingEffortSlider(
     val liveIdx = if (isDragging) {
         if (levels.size <= 1) 0 else (dragFraction * maxIdx).roundToInt().coerceIn(0, maxIdx)
     } else {
-        optimisticIdx.coerceIn(0, maxIdx)
+        selectedIdx.coerceIn(0, maxIdx)
     }
     val liveLevel = levels[liveIdx]
     val liveIsOff = isOffThinkingLevel(liveLevel)
@@ -624,14 +611,13 @@ fun ThinkingEffortSlider(
                 .semantics {
                     if (maxIdx > 0) {
                         progressBarRangeInfo = ProgressBarRangeInfo(
-                            current = optimisticIdx.coerceIn(0, maxIdx).toFloat(),
+                            current = selectedIdx.coerceIn(0, maxIdx).toFloat(),
                             range = 0f..maxIdx.toFloat(),
                             steps = (levels.size - 2).coerceAtLeast(0),
                         )
                         setProgress { value ->
                             val idx = value.roundToInt().coerceIn(0, maxIdx)
                             SidekickHaptics.detent(view)
-                            optimisticIdx = idx
                             onSelectLevel(levels[idx])
                             true
                         }
@@ -688,7 +674,6 @@ fun ThinkingEffortSlider(
                         if (abs(latestFraction - snappedFraction) > 0.04f) {
                             SidekickHaptics.tick(view)
                         }
-                        optimisticIdx = finalIdx
                         lastHapticIdx = finalIdx
                         dragFraction = snappedFraction
                         isDragging = false
@@ -904,7 +889,6 @@ fun ThinkingEffortSlider(
                                 SidekickHaptics.detent(view)
                             }
                             labelHapticFired = false
-                            optimisticIdx = idx
                             lastHapticIdx = idx
                             onSelectLevel(level)
                         }
@@ -1202,7 +1186,7 @@ fun SessionSettingsBottomSheet(
                     }
                 }
                 if (thinkingLevels.isNotEmpty()) {
-                    item(key = "thinking") {
+                    item(key = "thinking-${config.model}") {
                         ThinkingEffortSlider(
                             levels = thinkingLevels,
                             selectedLevel = config.thinkingLevel,
@@ -3148,7 +3132,7 @@ internal fun SessionUsageSection(
             if (usage != null) {
                 val pct = usage.percent
                 val accent = if (pct in 0..100) usageSeverityColor(pct) else MaterialTheme.colorScheme.primary
-                val usedLabel = formatCompactTokens(usage.usedTokens)
+                val usedLabel = if (usage.usedTokens == 0L && pct < 0) "—" else formatCompactTokens(usage.usedTokens)
                 val summaryText = buildString {
                     append(usedLabel)
                     if (usage.maxTokens > 0L) {

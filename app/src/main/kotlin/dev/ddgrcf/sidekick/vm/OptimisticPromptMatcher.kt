@@ -17,6 +17,12 @@ data class OptimisticMatchResult(
     val unclaimed: List<CommittedUserPrompt>,
 )
 
+internal fun isSerialFollowup(tool: String, running: Boolean): Boolean =
+    running && when (tool.trim().lowercase()) {
+        "antigravity", "agy", "opencode", "devin", "grok" -> true
+        else -> false
+    }
+
 private val WS = Regex("\\s+")
 
 private fun normalize(text: String): String = text.replace(WS, " ").trim().lowercase()
@@ -82,12 +88,17 @@ fun matchOptimisticPrompts(
     val claimed = HashSet<Int>()
     val matched = ArrayList<Pair<OptimisticUserMessage, CommittedUserPrompt>>()
     val remaining = ArrayList<OptimisticUserMessage>()
-    for (opt in optimistic) {
+    var confirmedThrough = 0L
+    for (original in optimistic) {
+        // 同一批输入可能连续发送相同文字。下一次 Room 更新不能复用刚确认的序号。
+        val opt = if (original.queued && confirmedThrough > original.afterSeq) {
+            original.copy(afterSeq = confirmedThrough)
+        } else original
         val candidates = committed.indices.filter { it !in claimed && committed[it].seq > opt.afterSeq }
         var idx = if (candidates.isNotEmpty()) {
             candidates.firstOrNull { normalize(committed[it].text) == normalize(opt.text) }
                 ?: candidates.firstOrNull { looseMatch(committed[it].text, opt.text) }
-                ?: candidates.firstOrNull { nowMs - opt.createdMs >= staleAfterMs }
+                ?: candidates.firstOrNull { !opt.queued && nowMs - opt.createdMs >= staleAfterMs }
         } else {
             null
         }
@@ -104,7 +115,7 @@ fun matchOptimisticPrompts(
         }
         // Fallback for CLIs that merge several queued prompts into one larger committed entry:
         // allow subsequent bubbles to claim the same larger commit instead of staying orphaned.
-        if (idx == null && claimed.isNotEmpty()) {
+        if (idx == null && !opt.queued && claimed.isNotEmpty()) {
             val tailWindowStart = (committed.size - 3).coerceAtLeast(0)
             val mergedCandidates = claimed
                 .filter { cIdx ->
@@ -121,6 +132,7 @@ fun matchOptimisticPrompts(
             }
             remaining += opt
         } else {
+            confirmedThrough = maxOf(confirmedThrough, committed[idx].seq)
             claimed += idx
             matched += opt to committed[idx]
         }

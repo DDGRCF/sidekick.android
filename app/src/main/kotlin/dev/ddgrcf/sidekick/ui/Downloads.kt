@@ -153,10 +153,9 @@ class Downloads @Inject constructor(
             try {
                 withContext(Dispatchers.IO) {
                     val resolver = context.contentResolver
-                    val source = if (row.record.uri.isNotEmpty()) {
-                        resolver.openInputStream(android.net.Uri.parse(row.record.uri))
-                    } else File(row.record.cache).inputStream()
-                    checkNotNull(source).use { input ->
+                    val source = checkNotNull(localUri(row.record))
+                    if (source == destination) return@withContext
+                    checkNotNull(resolver.openInputStream(source)).use { input ->
                         checkNotNull(resolver.openOutputStream(destination)).use { output ->
                             check(input.copyTo(output) > 0)
                         }
@@ -200,7 +199,15 @@ class Downloads @Inject constructor(
     internal suspend fun openWorkspaceLink(req: DownloadRequest): Uri? {
         restored.await()
         val row = state.value.firstOrNull { it.request.matchesLink(req) }
-        if (row?.progress?.active == true) return null
+        if (row?.progress?.active == true) {
+            if (isApkMedia(req.mime, req.name)) return null
+            val active = jobs[row.key] ?: return null
+            active.join()
+            if (active.isCancelled) return null
+            val saved = state.value.firstOrNull { it.key == row.key } ?: return null
+            if (saved.progress.active || saved.progress.error != null) return null
+            return cachedLink(saved, req)
+        }
         if (row != null && row.progress.error == null) cachedLink(row, req)?.let { return it }
         if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
         start(req)

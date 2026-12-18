@@ -134,7 +134,7 @@ private fun MaybeSelection(
 }
 
 @Composable
-private fun MarkdownBlocks(
+internal fun MarkdownBlocks(
     blocks: List<MdBlock>,
     textColor: Color,
     onCopyCode: (String) -> Unit,

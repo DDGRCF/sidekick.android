@@ -325,24 +325,26 @@ fun SessionScreen(
     }
     val previewScope = rememberCoroutineScope()
     val notices = remember(bridgeId, sid) { SessionNotices(previewScope) }
+    var attachment by remember(bridgeId, sid) { mutableStateOf<AttachmentSource?>(null) }
+    var openGeneration by remember(bridgeId, sid) { mutableIntStateOf(0) }
+    fun openLocal(file: File, name: String = file.name, mime: String = "") {
+        attachment = localAttachment(context, file, name, mime)
+        if (attachment == null) vm.showToast("文件不可用，请重新下载")
+    }
+    fun openWorkspaceAttachment(path: String) {
+        val req = vm.workspaceDownload(path) ?: return
+        val generation = ++openGeneration
+        previewScope.launch {
+            val local = vm.downloads.openWorkspaceLink(req) ?: return@launch
+            if (generation == openGeneration && sessionOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                attachment = AttachmentSource(local, req.name, req.mime)
+            }
+        }
+    }
     val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, resumeCwd, notices, sessionOwner, context, sid) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd }.ifBlank { resumeCwd },
-            onOpenWorkspaceFile = { path ->
-                vm.workspaceDownload(path)?.let { req ->
-                    previewScope.launch {
-                        val local = vm.downloads.openWorkspaceLink(req) ?: return@launch
-                        if (!sessionOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
-                        val mime = inferMediaMime(req.name, req.mime)
-                        val error = if (isApkMedia(mime, req.name)) {
-                            openOrInstallMediaUri(context, local, mime, req.name)
-                        } else {
-                            openWithFallback(context, local, mime, chooseApp = true)
-                        }
-                        error?.let(notices.show)
-                    }
-                }
-            },
+            onOpenWorkspaceFile = ::openWorkspaceAttachment,
             onNotice = notices.show,
         )
     }
@@ -354,57 +356,6 @@ fun SessionScreen(
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
-    var pdfAttachment by remember(bridgeId, sid) { mutableStateOf<Pair<File, UiPart.Media>?>(null) }
-    var previewHtmlAttachment by remember(bridgeId, sid) { mutableStateOf<Triple<UiPart.Media, String, String>?>(null) }
-    var previewTextAttachment by remember(bridgeId, sid) { mutableStateOf<Pair<UiPart.Media, WorkspaceFileViewerUi>?>(null) }
-
-    fun openDownloadedMedia(media: UiPart.Media, file: File) {
-        previewScope.launch {
-            val ext = media.name.substringAfterLast('.', "").lowercase()
-            val mime = media.mimeType.lowercase()
-            if (ext == "pdf" || mime.substringBefore(';') == "application/pdf") {
-                pdfAttachment = file to media
-                return@launch
-            }
-            val lang = documentType(media.name, media.mimeType)
-            if (lang != null) {
-                val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    if (file.length() in 1..2097152L) runCatching { file.readText() }.getOrNull() else null
-                }
-                if (!content.isNullOrBlank()) {
-                    previewHtmlAttachment = Triple(media, lang, content)
-                } else vm.showToast("预览仅支持 2 MiB 以内的非空文档，请下载后查看")
-                return@launch
-            }
-            val isInlineCodeOrText = mime.startsWith("text/") ||
-                mime in setOf("application/json", "application/xml") ||
-                ext in setOf(
-                    "md", "txt", "log", "json", "csv", "xml", "yaml", "yml", "toml", "ini", "conf",
-                    "kt", "kts", "java", "go", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs",
-                    "lua", "rs", "sh", "zsh", "bash", "c", "h", "cpp", "hpp", "cc",
-                    "css", "scss", "sql", "vue", "svelte", "proto", "gradle",
-                )
-            if (isInlineCodeOrText) {
-                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    if (file.length() in 1..2097152L) runCatching { file.readBytes() }.getOrNull() else null
-                }
-                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
-                    previewTextAttachment = media to WorkspaceFileViewerUi(
-                        visible = true,
-                        relPath = media.name.ifBlank { file.name },
-                        loading = false,
-                        data = bytes,
-                        totalSize = bytes.size.toLong(),
-                        eof = true,
-                        isBinary = false,
-                    )
-                    return@launch
-                }
-            }
-            openOrInstallMediaFile(context, file, media.mimeType, media.name)?.let(vm::showToast)
-        }
-    }
-
     CompositionLocalProvider(
         LocalDownloads provides sessionDownloads,
         LocalSessionNotices provides notices,
@@ -537,7 +488,12 @@ fun SessionScreen(
             onRetryDir = vm::retryDir,
             onReloadFileBrowser = vm::reloadFileBrowser,
             onCollapseLastDir = vm::collapseLastExpanded,
-            onOpenWorkspaceFile = vm::openFile,
+            onOpenWorkspaceFile = { path ->
+                when (previewKind(path, "")) {
+                    PreviewKind.PDF, PreviewKind.VIDEO, PreviewKind.AUDIO -> openWorkspaceAttachment(path)
+                    else -> vm.openFile(path)
+                }
+            },
             onDownloadWorkspaceFile = vm::downloadWorkspaceFile,
             fileDownloads = fileDownloads,
             downloadNotices = sessionDownloads.events,
@@ -559,14 +515,19 @@ fun SessionScreen(
             onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
             onRequestMedia = vm::fetchMediaIfNeeded,
             onOpenFile = { media ->
-                vm.fetchMediaAndOpen(media) { downloaded -> openDownloadedMedia(media, downloaded) }
+                val generation = ++openGeneration
+                vm.fetchMediaAndOpen(media) { downloaded ->
+                    if (generation == openGeneration && sessionOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        openLocal(downloaded, media.name, media.mimeType)
+                    }
+                }
             },
             onCancelFileDownload = vm::cancelMediaFetch,
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
             onMediaSavedToPublic = vm::onMediaSavedToPublic,
             onCancelWorkspaceDownload = vm::cancelFileDownload,
             onDismissFileDownloadError = vm::dismissFileDownloadError,
-            onOpenDownloadedFile = vm::openDownloadedFile,
+            onOpenDownloadedFile = { openGeneration++; openLocal(File(it)) },
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
             },
@@ -610,36 +571,7 @@ fun SessionScreen(
             onRefreshSummary = vm::refreshCurrentSummary,
             onOpenSettings = onOpenSettings,
         )
-        pdfAttachment?.let { (file, media) -> PdfPreview(file, media) { pdfAttachment = null } }
-        previewHtmlAttachment?.let { (media, lang, code) ->
-            val clipboard = LocalClipboardManager.current
-            HtmlPreviewDialog(
-                lang = lang,
-                code = code,
-                onCopy = {
-                    clipboard.setText(AnnotatedString(code))
-                    vm.showToast("已复制源码")
-                },
-                onDismiss = { previewHtmlAttachment = null },
-                attachment = media,
-            )
-        }
-        previewTextAttachment?.let { (media, viewerState) ->
-            val req = remember(sessionDownloads, media) { sessionDownloads.request(media) }
-            val row = downloadRows.value.find { it.key == req.key }
-            WorkspaceFileViewerDialog(
-                state = viewerState,
-                onClose = { previewTextAttachment = null },
-                onLoadMore = {},
-                onRetry = {},
-                onDownloadFull = { vm.downloads.start(req) },
-                onCancelFileDownload = { if (row != null) vm.downloads.remove(row) },
-                onOpenDownloaded = vm::openDownloadedFile,
-                onMediaSaved = vm::onMediaSavedToPublic,
-                onDismissDownloadError = { if (row != null) vm.downloads.remove(row) },
-                downloadState = row?.progress ?: FileDownloadUi(),
-            )
-        }
+        attachment?.let { source -> AttachmentPreview(source) { attachment = null } }
     }
 }
 

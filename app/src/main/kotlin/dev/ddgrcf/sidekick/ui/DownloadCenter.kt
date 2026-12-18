@@ -7,8 +7,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -43,7 +41,7 @@ internal fun DownloadAction(media: UiPart.Media) {
     }) {
         when {
             active -> {
-                val p = item!!.progress
+                val p = item.progress
                 val progressModifier = Modifier.size(24.dp).semantics { contentDescription = "查看下载进度" }
                 if (p.total > 0) CircularProgressIndicator(
                     progress = { p.percent / 100f }, modifier = progressModifier, strokeWidth = 2.dp,
@@ -133,34 +131,25 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
     val notifyUser = rememberSessionNotice()
     val p = item.progress
     val req = item.request
-    val uri = Uri.parse(item.record.uri)
     val mime = inferMediaMime(req.name, req.mime)
     val contract = remember(mime) { androidx.activity.result.contract.ActivityResultContracts.CreateDocument(mime) }
     val saveCopy = androidx.activity.compose.rememberLauncherForActivityResult(
         contract,
     ) { destination -> if (destination != null) store.saveCopy(item, destination, notifyUser) }
     val scope = rememberCoroutineScope()
+    var preview by remember(item.key) { mutableStateOf<AttachmentSource?>(null) }
+    preview?.let { source -> AttachmentPreview(source) { preview = null } }
     fun launch(share: Boolean) {
-        if (!share && isApkMedia(mime, req.name)) {
-            scope.launch install@{
-                val local = store.localUri(item.record)
-                if (store.rows.value.none { it.record == item.record }) return@install
-                if (local == null) notifyUser("安装包已失效，请重新下载")
-                else openOrInstallMediaUri(context, local, mime, req.name)?.let(notifyUser)
+        scope.launch resolve@{
+            val local = store.localUri(item.record)
+            if (store.rows.value.none { it.record == item.record }) return@resolve
+            if (local == null) {
+                notifyUser("文件已失效，请重新下载")
+                return@resolve
             }
-            return
+            val source = AttachmentSource(local, req.name, mime)
+            if (share) source.share(context)?.let(notifyUser) else preview = source
         }
-        if (!share) {
-            openOrInstallMediaUri(context, uri, mime, req.name)?.let(notifyUser)
-            return
-        }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { context.startActivity(Intent.createChooser(intent, "分享文件")) }
-            .onFailure { notifyUser("无法分享，请检查文件或重新下载") }
     }
     Column(Modifier.fillMaxWidth()) {
         Text(if (item.status == "下载中") transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
@@ -198,6 +187,7 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
                     TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("另存为") }
                 }
                 item.progress.localPath.isNotEmpty() -> {
+                    TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) "安装" else "打开") }
                     TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("选择保存位置") }
                 }
                 else -> {

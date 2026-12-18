@@ -61,7 +61,10 @@ internal data class MdListItem(
 )
 
 private val flavour = GFMFlavourDescriptor()
-private val parser = MarkdownParser(flavour, false, CancellationToken.NonCancellable)
+private val parsers = object : ThreadLocal<MarkdownParser>() {
+    override fun initialValue() = MarkdownParser(flavour, false, CancellationToken.NonCancellable)
+}
+private val parser get() = checkNotNull(parsers.get())
 
 /**
  * Parses [source] into blocks. Never throws: malformed or half-streamed Markdown degrades to

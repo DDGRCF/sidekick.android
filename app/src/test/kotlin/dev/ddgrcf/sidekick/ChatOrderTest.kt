@@ -103,4 +103,24 @@ class ChatItemOrderTest {
             keys(buildChatItems(turns, listOf(opt))),
         )
     }
+
+    @Test
+    fun serialQueueFollowsLiveDraftAndCommittedToolSteps() {
+        val pending = listOf("a", "b").map { OptimisticUserMessage(it, it, 1L, queued = true) }
+        val first = listOf(user("u", 1, "start"))
+        assertEquals(listOf("u", ChatItem.Live.key, "opt-a", "opt-b"),
+            keys(buildChatItems(first, pending, standalone = true)))
+        val committed = first + assistant("work", 2, 4)
+        assertEquals(listOf("u", "work", "opt-a", "opt-b"), keys(buildChatItems(committed, pending)))
+        assertEquals(listOf("u", "work", "next", ChatItem.Live.key, "opt-b"),
+            keys(buildChatItems(committed + user("next", 5, "a"), pending.drop(1), standalone = true)))
+    }
+
+    @Test
+    fun firstPromptStillPrecedesDraftWhenSecondIsQueued() {
+        val pending = listOf(OptimisticUserMessage("a", "start", 0L),
+            OptimisticUserMessage("b", "next", 0L, queued = true))
+        assertEquals(listOf("opt-a", ChatItem.Live.key, "opt-b"),
+            keys(buildChatItems(emptyList(), pending, standalone = true)))
+    }
 }

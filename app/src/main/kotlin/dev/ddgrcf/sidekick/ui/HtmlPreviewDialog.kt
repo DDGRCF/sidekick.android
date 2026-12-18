@@ -2,8 +2,6 @@ package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.font.FontFamily
@@ -118,16 +116,15 @@ internal fun HtmlPreviewDialog(
     onCopy: () -> Unit,
     onDismiss: () -> Unit,
     downloadAction: (@Composable () -> Unit)? = null,
-    attachment: dev.ddgrcf.sidekick.data.UiPart.Media? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val svgMode = remember(lang, code) { isSvgBlock(lang, code) }
     val dark = extras.isDark
-    val markdown = lang == "md"
+    val structured = lang in setOf("md", "json", "csv", "tsv")
     var source by remember { mutableStateOf(false) }
     var reloadGen by remember { mutableIntStateOf(0) }
-    val document by produceState("", code, svgMode, dark, markdown) {
-        if (!markdown) value = withContext(Dispatchers.Default) {
+    val document by produceState("", code, svgMode, dark, structured) {
+        if (!structured) value = withContext(Dispatchers.Default) {
             offlineDocument(buildSandboxedHtmlDocument(code, svgMode, dark))
         }
     }
@@ -172,24 +169,13 @@ internal fun HtmlPreviewDialog(
                             )
                         }
                         Text(
-                            text = when { markdown -> "Markdown"; svgMode -> "SVG"; else -> "HTML" },
+                            text = when { lang == "md" -> "Markdown"; structured -> lang.uppercase(); svgMode -> "SVG"; else -> "HTML" },
                             maxLines = 1,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { source = !source }) {
                             Text(if (source) "预览" else "源码")
-                        }
-                        if (attachment != null) {
-                            DownloadAction(attachment)
-                        } else if (downloadAction != null) {
-                            downloadAction()
-                        } else if (!source && !markdown) IconButton(onClick = { reloadGen++ }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新预览",
-                                modifier = Modifier.size(20.dp),
-                            )
                         }
                         IconButton(onClick = onCopy) {
                             Icon(
@@ -198,34 +184,20 @@ internal fun HtmlPreviewDialog(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
+                        if (downloadAction != null) {
+                            downloadAction()
+                        } else if (!source && !structured) IconButton(onClick = { reloadGen++ }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新预览",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
                     when {
-                        source -> {
-                            val lines by produceState(emptyList<String>(), code) {
-                                value = withContext(Dispatchers.Default) {
-                                    code.lineSequence().flatMap { line ->
-                                        if (line.isEmpty()) sequenceOf("") else line.chunkedSequence(4096)
-                                    }.toList()
-                                }
-                            }
-                            SelectionContainer {
-                                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("document_source")) {
-                                    items(lines.size) { index ->
-                                        Text(lines[index], fontFamily = FontFamily.Monospace,
-                                            style = MaterialTheme.typography.bodySmall, color = extras.codeText)
-                                    }
-                                }
-                            }
-                        }
-                        markdown -> {
-                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                MarkdownContent(code, MaterialTheme.colorScheme.onSurface, { text ->
-                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-                                })
-                            }
-                        }
+                        source -> DocumentSource(code)
+                        structured -> StructuredPreview(lang, code)
                         document.isNotEmpty() -> androidx.compose.runtime.key(document, reloadGen) {
                             AndroidView(
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -245,4 +217,35 @@ internal fun HtmlPreviewDialog(
         }
     }
 }
+}
+
+@Composable
+internal fun DocumentSource(code: String) {
+    val extras = SidekickThemeExtras.colors
+    val lines by produceState(emptyList<String>(), code) {
+        value = withContext(Dispatchers.Default) {
+            // Bound both the layout of a long line and the number of objects for newline-heavy files.
+            buildList {
+                var start = 0
+                var rows = 0
+                for (i in code.indices) {
+                    if (code[i] == '\n') rows++
+                    if (rows >= 32 || i - start >= 4095) {
+                        add(code.substring(start, i + 1).removeSuffix("\n"))
+                        start = i + 1
+                        rows = 0
+                    }
+                }
+                if (start < code.length) add(code.substring(start))
+            }
+        }
+    }
+    SelectionContainer {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("document_source")) {
+            items(lines.size) { index ->
+                Text(lines[index], fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall, color = extras.codeText)
+            }
+        }
+    }
 }

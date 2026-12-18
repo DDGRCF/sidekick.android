@@ -42,6 +42,7 @@ private fun turnTextAndMediaPaths(item: ChatItem): Pair<String, List<String>> = 
         is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n") to turn.mediaParts.map { it.path }
         is ChatTurn.SystemEvent -> turn.detail to emptyList()
     }
+    ChatItem.Live -> "" to emptyList()
     is ChatItem.Optimistic -> item.message.text to emptyList()
 }
 
