@@ -142,6 +142,28 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class AppUiTest {
     @Test
+    fun chatShowsBothGeminiResetsEvenWhenClaudeIsMoreDepleted() {
+        val now = java.time.Instant.now().epochSecond
+        val windows = listOf(
+            QuotaWindowUi("Claude/GPT 5h", 99, 300, now + 3600),
+            QuotaWindowUi("Gemini 5h", 0, 300, now + 18000),
+            QuotaWindowUi("Gemini 7d", 30, 10080, now + 259200),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.SessionTitleDetailsOverlay(
+                    visible = true, sessionId = "agy", connectionState = ConnectionState.CONNECTED,
+                    isDemo = false, sessionConfig = SessionConfigUi(model = "gemini", quota = QuotaInfoUi(windows = windows)),
+                )
+            }
+        }
+        windows.forEach {
+            composeRule.onNodeWithText(it.label, substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText(dev.ddgrcf.sidekick.ui.formatQuotaResetTime(it.resetsAtUnixSec)).assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun csvPreviewRendersCellsAndCopiesTheOriginalSource() {
         val raw = "城市,标签\n广州,\"骑行,路线\""
         var copied = ""

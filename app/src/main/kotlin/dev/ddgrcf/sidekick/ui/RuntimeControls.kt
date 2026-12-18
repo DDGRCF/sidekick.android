@@ -157,8 +157,9 @@ import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileBrowserUi
 import dev.ddgrcf.sidekick.vm.FileDownloadUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileViewerUi
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -290,17 +291,21 @@ internal fun formatCompactTokens(tokens: Long): String = when {
     else -> tokens.toString()
 }
 
-internal fun formatQuotaResetTime(resetsAtUnixSec: Long): String {
-    if (resetsAtUnixSec <= 0L) return ""
-    val nowMs = System.currentTimeMillis()
-    val resetMs = resetsAtUnixSec * 1000L
-    val diffMs = resetMs - nowMs
-    val fmt = if (diffMs > 24L * 3600L * 1000L) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-    } else {
-        SimpleDateFormat("HH:mm", Locale.getDefault())
+internal fun formatQuotaResetTime(
+    resetsAtUnixSec: Long,
+    now: Instant = Instant.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    if (resetsAtUnixSec !in 1..253402300799L) return ""
+    if (resetsAtUnixSec <= now.epochSecond) return "等待刷新"
+    val reset = Instant.ofEpochSecond(resetsAtUnixSec).atZone(zone)
+    val today = now.atZone(zone).toLocalDate()
+    val date = when (reset.toLocalDate()) {
+        today -> "今天"
+        today.plusDays(1) -> "明天"
+        else -> reset.format(DateTimeFormatter.ofPattern("MM-dd"))
     }
-    return fmt.format(Date(resetMs))
+    return "$date ${reset.format(DateTimeFormatter.ofPattern("HH:mm"))} 重置"
 }
 
 @Composable
@@ -3528,9 +3533,18 @@ private fun SettingsRefreshButton(
 }
 
 @Composable
-private fun QuotaWindowRow(window: QuotaWindowUi) {
+internal fun QuotaWindowRow(window: QuotaWindowUi, compact: Boolean = false) {
     val accent = usageSeverityColor(window.usedPercent)
-    val resetText = remember(window.resetsAtUnixSec) { formatQuotaResetTime(window.resetsAtUnixSec) }
+    val resetText by androidx.compose.runtime.produceState(
+        formatQuotaResetTime(window.resetsAtUnixSec), window.resetsAtUnixSec,
+    ) {
+        while (true) {
+            val now = Instant.now()
+            value = formatQuotaResetTime(window.resetsAtUnixSec, now)
+            if (value.isEmpty() || window.resetsAtUnixSec <= now.epochSecond) break
+            delay(((window.resetsAtUnixSec - now.epochSecond) * 1000L - now.nano / 1_000_000L).coerceIn(1L, 60_000L))
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3538,6 +3552,7 @@ private fun QuotaWindowRow(window: QuotaWindowUi) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
+                modifier = Modifier.weight(1f).padding(end = 6.dp),
                 text = buildString {
                     append(window.label.ifBlank { "窗口" })
                     append(" · 剩余 ")
@@ -3552,13 +3567,13 @@ private fun QuotaWindowRow(window: QuotaWindowUi) {
             )
             if (resetText.isNotBlank()) {
                 Text(
-                    text = "$resetText 重置",
+                    text = resetText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        Box(
+        if (!compact) Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)

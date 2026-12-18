@@ -12,6 +12,18 @@ import org.junit.Test
 
 class BindingWindowTest {
     @Test
+    fun quotaResetsUsePhoneCalendarAndDoNotPresentExpiredTimesAsUpcoming() {
+        val now = java.time.Instant.parse("2026-12-19T15:30:00Z")
+        val zone = java.time.ZoneId.of("Asia/Hong_Kong")
+        fun label(after: Long) = dev.ddgrcf.sidekick.ui.formatQuotaResetTime(now.epochSecond + after, now, zone)
+        assertEquals("今天 23:40 重置", label(600))
+        assertEquals("明天 00:30 重置", label(3600))
+        assertEquals("12-21 23:30 重置", label(172800))
+        assertEquals("等待刷新", label(0))
+        assertEquals("", label(-now.epochSecond))
+    }
+
+    @Test
     fun quotaPollCanFillMissingQuotaAndCannotRegressLivePush() {
         val cfg = SessionConfigUi(model = "demo", isRunning = true)
         val old = QuotaInfoUi(updatedUnixMs = 10)

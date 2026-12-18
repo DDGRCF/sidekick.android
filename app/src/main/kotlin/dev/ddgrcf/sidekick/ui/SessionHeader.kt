@@ -477,6 +477,8 @@ internal fun SessionTitleDetailsOverlay(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
+    val quotaWindows = sessionConfig?.quota?.windows.orEmpty()
+    val showQuotaGroups = quotaWindows.any { it.label.startsWith("Gemini", ignoreCase = true) }
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(200)) + fadeIn(tween(160)),
@@ -522,7 +524,7 @@ internal fun SessionTitleDetailsOverlay(
                             Text(plan.ifBlank { quota.summary }, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
-                        if (primaryQuota != null) {
+                        if (primaryQuota != null && !showQuotaGroups) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
                                 text = listOf("剩${primaryQuota.remainingPercent}%", primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
@@ -585,6 +587,12 @@ internal fun SessionTitleDetailsOverlay(
                             }
                         }
                     }
+                if (showQuotaGroups) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        quotaWindows.forEach { QuotaWindowRow(it, compact = true) }
+                    }
+                }
                 HairlineDivider()
             }
         }
