@@ -342,22 +342,31 @@ object TranscriptCompactor {
                 .trim()
                 .take(limit)
 
-        val userLines = messages.filter { it.isUser }
-            .mapNotNull { extractUserIntent(it.textParts.joinToString("\n"), 200).takeIf(String::isNotBlank) }
-        val picked = LinkedHashSet<String>()
-        userLines.takeLast(TITLE_RECENT_USER_TURNS).forEach { picked += "用户: $it" }
-        messages.lastOrNull { it.isAssistant }
-            ?.let { assistantLine(it, 160) }
-            ?.takeIf { it.isNotBlank() }
-            ?.let { picked += "助手: $it" }
-
-        val sb = StringBuilder()
-        for (line in picked) {
-            if (sb.length + line.length + 1 > maxChars && sb.isNotEmpty()) break
-            if (sb.isNotEmpty()) sb.append('\n')
-            sb.append(line)
+        // 按时间倒序分配预算，避免长开场或重复请求挤掉最新意图。
+        val users = mutableSetOf<String>()
+        val lines = mutableListOf<String>()
+        var remaining = maxChars
+        var hasAssistant = false
+        for (msg in messages.asReversed()) {
+            if (remaining <= 0 || users.size >= TITLE_RECENT_USER_TURNS) break
+            val line = when {
+                msg.isUser -> {
+                    val intent = extractUserIntent(msg.textParts.joinToString("\n"), 200)
+                    if (intent.isBlank() || !users.add(intent)) continue
+                    "用户: $intent"
+                }
+                msg.isAssistant && !hasAssistant -> {
+                    val text = assistantLine(msg, 160)
+                    if (text.isBlank()) continue
+                    hasAssistant = true
+                    "助手: $text"
+                }
+                else -> continue
+            }
+            lines += line.take(remaining)
+            remaining -= line.length + 1
         }
-        return sb.toString()
+        return lines.asReversed().joinToString("\n")
     }
 
     /**
@@ -983,6 +992,23 @@ object TranscriptCompactor {
         return true
     }
 
+    // 要求至少一个连续中文词或完整英文标识能在对话中找到，忽略角色标签。
+    private val titleTerms = Regex("""[a-zA-Z][a-zA-Z0-9_]*|[一-鿿]+""")
+
+    fun isGroundedTitle(title: String, body: String): Boolean {
+        if (!isUsableSmartTitle(title)) return false
+        val source = body.lineSequence().joinToString("\n") { it.removePrefix("用户: ").removePrefix("助手: ") }
+        val words = titleTerms.findAll(source).map { it.value.lowercase() }.toSet()
+        return titleTerms.findAll(title).any { match ->
+            val term = match.value.lowercase()
+            if (term.first().code in CJK_RANGE) {
+                term.windowed(2).any { it in source }
+            } else {
+                term.length >= 2 && term in words
+            }
+        }
+    }
+
     private fun stripTitleLeadIn(s: String): String {
         var t = s
         var guard = 0
@@ -1036,17 +1062,10 @@ object TranscriptCompactor {
 - 不写文件名、函数名、路径
 - 不要"用户正在""关于""讨论"这类开头
 - 不要标点、引号、编号、解释，只输出一行
-示例：
-内容：用户要修复聊天页翻页回退，助手改了分页查询
-标题：修复聊天翻页回退
-内容：给端侧小模型加自动标题功能
-标题：端侧模型自动标题
-内容：排查 Android 通知图标不更新
-标题：通知图标不更新"""
+- 从最近的用户请求中保留具体对象或产品名，助手回复仅用于补充背景"""
 
-    const val TITLE_RETRY_SYSTEM_PROMPT = """只输出一个中文短语，4 到 10 个字，写会话主题。
-禁止：句子、标点、引号、文件名、解释、编号。
-示例：修复聊天翻页回退 / 端侧模型自动标题 / 通知图标不更新"""
+    const val TITLE_RETRY_SYSTEM_PROMPT = """只输出一个中文短语，4 到 10 个字。
+从最近的请求中提取原文关键词，概括问题。不要写解释、编号、标点或文件路径。"""
 
     private const val SUMMARY_SYSTEM_PROMPT = """你是一个极简、精准的代码与工作会话总结助手。
 请用中文按以下 4 个小节输出，不要客套话、不要编造未出现的信息：

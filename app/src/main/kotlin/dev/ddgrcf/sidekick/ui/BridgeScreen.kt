@@ -1,6 +1,9 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -152,6 +156,7 @@ fun BridgeScreen(
 
     BridgeContent(
         bridgeName = bridgeName,
+        bridgeId = bridgeId,
         sessions = sessions,
         history = history,
         sessionActivities = sessionActivities,
@@ -327,6 +332,7 @@ fun BridgeContent(
     onToggleWorkspaceHidden: () -> Unit = {},
     onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
+    bridgeId: String = "",
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
@@ -363,6 +369,16 @@ fun BridgeContent(
         if (pinned.isEmpty()) active to past else active.sortedByDescending { it.pinKey() in pinned } to
             past.sortedByDescending { it.pinKey() in pinned }
     }
+    val groups = remember(matches.second, query.isNotBlank()) {
+        historyGroups(matches.second, searching = query.isNotBlank())
+    }
+    var relatedKey by rememberSaveable(bridgeId) { mutableStateOf<String?>(null) }
+    val relatedGroup = relatedKey?.let { key -> groups.find { it.main.branchKey() == key && it.related.isNotEmpty() } }
+    LaunchedEffect(relatedKey, relatedGroup == null) {
+        if (relatedGroup == null) relatedKey = null
+    }
+    val sources = remember(history) { history.associateBy { it.historyKey() } }
+    fun title(h: HistoryEntity) = aiTitlesByKey[h.convId] ?: h.title ?: h.convId
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val view = LocalView.current
@@ -386,6 +402,59 @@ fun BridgeContent(
     }
     LaunchedEffect(historyListState.isScrollInProgress) {
         if (historyListState.isScrollInProgress) revealedKey = null
+    }
+
+    val historyRow: @Composable (HistoryEntity, Int, String?) -> Unit = { h, count, groupId ->
+        val rowKey = "h::${h.branchKey()}"
+        SwipeRevealActionRow(
+            revealed = revealedKey == rowKey,
+            actionLabel = "移除",
+            actionContentDescription = "移除历史 ${h.convId}",
+            backgroundColor = if (groupId == null) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+            onRevealChange = { open ->
+                revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
+            },
+            onClick = {
+                SidekickHaptics.click(view)
+                relatedKey = null
+                onClickHistory(h)
+            },
+            onLongClick = {
+                SidekickHaptics.heavy(view)
+                relatedKey = null
+                sheetHistory = h
+            },
+            onAction = {
+                SidekickHaptics.heavy(view)
+                revealedKey = null
+                onDeleteHistory(h)
+            },
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HistoryRowContent(
+                    modifier = Modifier.weight(1f),
+                    entry = h,
+                    displayTitle = title(h),
+                    sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
+                        else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
+                    showRelation = groupId == null,
+                    onOpenSummary = onOpenHistorySummary?.let { cb ->
+                        {
+                            SidekickHaptics.tick(view)
+                            relatedKey = null
+                            cb(h)
+                        }
+                    },
+                )
+                if (count > 0) {
+                    RelatedCount(count) {
+                        SidekickHaptics.tick(view)
+                        revealedKey = null
+                        relatedKey = h.branchKey()
+                    }
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -486,7 +555,7 @@ fun BridgeContent(
                     },
                     text = {
                         Text(
-                            if (showArchived) "已归档 (${matches.second.size})" else if (syncingHistory && pastSessions.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${matches.second.size})",
+                            if (showArchived) "已归档 (${groups.size})" else if (syncingHistory && pastSessions.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${groups.size})",
                         )
                     },
                 )
@@ -716,44 +785,12 @@ fun BridgeContent(
                             }
                             pastSessions.isNotEmpty() -> {
                                 itemsIndexed(
-                                    matches.second,
-                                    key = { _, it -> it.convId },
+                                    groups,
+                                    key = { _, group -> group.main.branchKey() },
                                     contentType = { _, _ -> "history_entry" },
-                                ) { idx, h ->
-                                    val rowKey = "h::${h.convId}"
-                                    SwipeRevealActionRow(
-                                        revealed = revealedKey == rowKey,
-                                        actionLabel = "移除",
-                                        actionContentDescription = "移除历史 ${h.convId}",
-                                        onRevealChange = { open ->
-                                            revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
-                                        },
-                                        onClick = {
-                                            SidekickHaptics.click(view)
-                                            onClickHistory(h)
-                                        },
-                                        onLongClick = {
-                                            SidekickHaptics.heavy(view)
-                                            sheetHistory = h
-                                        },
-                                        onAction = {
-                                            SidekickHaptics.heavy(view)
-                                            revealedKey = null
-                                            onDeleteHistory(h)
-                                        },
-                                    ) {
-                                        HistoryItemRow(
-                                            entry = h,
-                                            displayTitle = aiTitlesByKey[h.convId] ?: h.title ?: h.convId,
-                                            onOpenSummary = onOpenHistorySummary?.let { cb ->
-                                                {
-                                                    SidekickHaptics.tick(view)
-                                                    cb(h)
-                                                }
-                                            },
-                                        )
-                                    }
-                                    if (idx < matches.second.lastIndex) {
+                                ) { idx, group ->
+                                    historyRow(group.main, group.related.size, null)
+                                    if (idx < groups.lastIndex) {
                                         HairlineDivider(Modifier.padding(start = 16.dp))
                                     } else {
                                         HairlineDivider()
@@ -901,6 +938,14 @@ fun BridgeContent(
         )
     }
 
+    relatedGroup?.let { group ->
+        RelatedHistorySheet(
+            group = group,
+            title = title(group.main),
+            onDismiss = { relatedKey = null; revealedKey = null },
+        ) { entry -> historyRow(entry, 0, group.main.convId) }
+    }
+
     sheetHistory?.let { h ->
         if (pastSessions.none { it.convId == h.convId && it.tool == h.tool }) {
             LaunchedEffect(h) { sheetHistory = null }
@@ -950,7 +995,7 @@ fun BridgeContent(
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.History,
-                    label = "继续对话",
+                    label = if (h.resumable && h.relation != "subagent") "继续对话" else "查看历史",
                     onClick = {
                         sheetHistory = null
                         onClickHistory(h)
@@ -990,13 +1035,34 @@ fun BridgeContent(
 
     if (showStartSheet) {
         val owner = LocalLifecycleOwner.current
-        LaunchedEffect(owner) {
+        var checking by remember { mutableStateOf(true) }
+        var refreshKey by remember { mutableStateOf(0) }
+        val candidates = remember(tools) { tools.filter { it.installed && it.name.lowercase() in quotaTools } }
+        val latestQuotas by rememberUpdatedState(toolQuotas)
+        val providers = remember(candidates) {
+            candidates.map { it.name.trim().lowercase().let { name -> if (name == "agy") "antigravity" else name } }.distinct()
+        }
+        LaunchedEffect(owner, providers, refreshKey) {
+            if (providers.isEmpty()) {
+                checking = false
+                return@LaunchedEffect
+            }
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                refreshPickerQuotas()
-                kotlinx.coroutines.delay(3_000L)
+                var manual = refreshKey != 0
+                fun needsRefresh() = providers.any { needsQuotaRefresh(latestQuotas[it], System.currentTimeMillis()) }
                 while (true) {
-                    refreshPickerQuotas()
-                    kotlinx.coroutines.delay(45_000L)
+                    if (manual || needsRefresh()) {
+                        manual = false
+                        checking = true
+                        refreshPickerQuotas()
+                        for (wait in listOf(3_000L, 10_000L)) {
+                            if (!needsRefresh()) break
+                            kotlinx.coroutines.delay(wait)
+                            if (needsRefresh()) refreshPickerQuotas()
+                        }
+                    }
+                    checking = false
+                    kotlinx.coroutines.delay(60_000L)
                 }
             }
         }
@@ -1004,6 +1070,8 @@ fun BridgeContent(
             tools = tools,
             workspaces = workspaces,
             toolQuotas = toolQuotas,
+            checking = checking,
+            onRefresh = if (candidates.isEmpty()) null else ({ refreshKey++ }),
             pickedWorkspaceSeq = pickedWorkspaceSeq,
             pickedWorkspaceCwd = pickedWorkspaceCwd,
             onOpenWorkspacePicker = onOpenWorkspacePicker,
@@ -1142,16 +1210,80 @@ private fun SessionItemRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HistoryItemRow(
+private fun RelatedHistorySheet(
+    group: HistoryGroup,
+    title: String,
+    onDismiss: () -> Unit,
+    row: @Composable (HistoryEntity) -> Unit,
+) {
+    val sections = remember(group.related) {
+        listOf("fork" to "Fork", "subagent" to "子任务 · 只读").mapNotNull { (kind, label) ->
+            val entries = group.related.filter { it.relation == kind }
+            if (entries.isEmpty()) null else label to entries
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("关联会话", style = MaterialTheme.typography.titleLarge)
+                Text(title, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭关联会话") }
+        }
+        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            for ((label, entries) in sections) {
+                item {
+                    Text("$label · ${entries.size}", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                itemsIndexed(entries, key = { _, h -> h.branchKey() }) { i, h ->
+                    if (i > 0) HairlineDivider(Modifier.padding(start = 16.dp))
+                    row(h)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelatedCount(count: Int, onOpen: () -> Unit) {
+    Surface(
+        onClick = onOpen,
+        modifier = Modifier.padding(end = 16.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp))
+            Text(count.toString(), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun HistoryRowContent(
     entry: HistoryEntity,
-    displayTitle: String = entry.title ?: entry.convId,
-    onOpenSummary: (() -> Unit)? = null,
+    displayTitle: String,
+    sourceName: String?,
+    modifier: Modifier,
+    showRelation: Boolean,
+    onOpenSummary: (() -> Unit)?,
 ) {
     val isDark = SidekickThemeExtras.colors.isDark
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .defaultMinSize(minHeight = 68.dp)
             .padding(start = 16.dp, end = if (onOpenSummary != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1164,6 +1296,13 @@ private fun HistoryItemRow(
                 color = ToolVisuals.color(entry.tool, isDark),
                 style = MaterialTheme.typography.labelMedium,
             )
+            if (showRelation && entry.relation.isNotBlank()) {
+                val fork = entry.relation == "fork"
+                Spacer(Modifier.width(6.dp))
+                Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree, null,
+                    Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (fork) " Fork" else " 子任务", style = MaterialTheme.typography.labelSmall)
+            }
             Spacer(Modifier.weight(1f))
             Text(
                 text = formatTime(entry.updatedMs),
@@ -1185,6 +1324,13 @@ private fun HistoryItemRow(
                 }
             }
         }
+        if (sourceName != null) {
+            Text(
+                (if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             text = displayTitle,
             style = MaterialTheme.typography.titleSmall,
@@ -1205,19 +1351,34 @@ private fun HistoryItemRow(
     }
 }
 
+internal val quotaTools = setOf("codex", "agy", "antigravity", "claude", "opencode", "devin", "omp", "grok")
+
+internal fun pickerQuotaText(installed: Boolean, quota: QuotaInfoUi?): String? {
+    if (!installed) return "未安装"
+    if (quota != null && quota.hasDetails) {
+        val windows = quota.windows.sortedByDescending { it.usedPercent }.map {
+            "${it.label.ifBlank { "额度" }} 剩 ${it.remainingPercent}%"
+        }
+        return (windows + quota.summary.trim()).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    }
+    return null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StartSessionSheet(
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
     toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
+    checking: Boolean,
+    onRefresh: (() -> Unit)?,
     pickedWorkspaceSeq: Int = 0,
     pickedWorkspaceCwd: String? = null,
     onOpenWorkspacePicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onStart: (String, String) -> Unit,
 ) {
-    var selectedTool by remember { mutableStateOf(tools.firstOrNull()?.name ?: "") }
+    var selectedTool by remember(tools) { mutableStateOf(tools.firstOrNull { it.installed }?.name.orEmpty()) }
     var selectedCwd by remember { mutableStateOf(workspaces.firstOrNull()?.cwd ?: "") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
@@ -1254,7 +1415,12 @@ private fun StartSessionSheet(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
             ) {
             item {
-                Text("新建会话", style = MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("新建会话", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (onRefresh != null) IconButton(onClick = onRefresh, enabled = !checking) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新 Agent 额度")
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 SectionHeader("选择 Agent", modifier = Modifier.padding(bottom = 6.dp))
                 HairlineDivider()
@@ -1262,6 +1428,7 @@ private fun StartSessionSheet(
             itemsIndexed(tools, key = { _, t -> t.name }) { idx, t ->
                 val selected = selectedTool == t.name
                 Surface(
+                    enabled = t.installed,
                     onClick = {
                         SidekickHaptics.tick(view)
                         selectedTool = t.name
@@ -1278,32 +1445,29 @@ private fun StartSessionSheet(
                         ToolIcon(tool = t.name, size = 22.dp)
                         Spacer(Modifier.width(12.dp))
                         val normTool = t.name.trim().lowercase().let { if (it == "agy") "antigravity" else it }
-                        val quota = toolQuotas[normTool]
-                        Row(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = ToolVisuals.label(t.name),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            if (quota != null && quota.plan.isNotBlank()) {
-                                Text(
-                                    text = quota.planLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
+                        val snapshot = toolQuotas[normTool]?.takeIf { t.installed }
+                        val quota = visibleQuota(snapshot)
+                        val detail = remember(t.installed, quota) { pickerQuotaText(t.installed, quota) }
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(ToolVisuals.label(t.name), style = MaterialTheme.typography.titleSmall)
+                                if (quota != null && quota.plan.isNotBlank()) {
+                                    Text(
+                                        quota.planLabel, Modifier.padding(start = 6.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                        val primaryQuota = quota?.bindingWindow
-                        if (primaryQuota != null) {
-                            val qColor = usageSeverityColor(primaryQuota.usedPercent)
-                            Text(
-                                text = "${primaryQuota.label.ifBlank { "额度" }} 剩 ${primaryQuota.remainingPercent}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (primaryQuota.usedPercent >= 60) qColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
+                            if (detail == null) {
+                                QuotaPlaceholder(loading = checking && normTool in quotaTools)
+                            } else if (detail.isNotBlank()) {
+                                val used = quota?.bindingWindow?.usedPercent ?: 0
+                                Text(detail, style = MaterialTheme.typography.labelSmall,
+                                    color = if (used >= 60) usageSeverityColor(used) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (selected) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         if (selected) {
                             Icon(

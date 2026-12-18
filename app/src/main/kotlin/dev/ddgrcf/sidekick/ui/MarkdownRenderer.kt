@@ -73,12 +73,10 @@ internal fun MarkdownContent(
     onLinkClick: ((String) -> Unit)? = null,
     mediaLinkTargets: Map<String, String> = emptyMap(),
     workspaceCwd: String = "",
-    attachmentTargets: Map<String, String> = emptyMap(),
     cacheDocument: Boolean = true,
 ) {
-    val blocks = remember(md, attachmentTargets, cacheDocument) {
-        val parsed = if (cacheDocument) RenderCaches.getOrParseMarkdown(md) else parseMarkdownBlocks(md)
-        parsed.withoutAttachmentMarkers(attachmentTargets)
+    val blocks = remember(md, cacheDocument) {
+        if (cacheDocument) RenderCaches.getOrParseMarkdown(md) else parseMarkdownBlocks(md)
     }
     if (blocks.isEmpty()) return
     // Every link must go through [MarkdownLinkHandler]: the default Compose UriHandler would turn

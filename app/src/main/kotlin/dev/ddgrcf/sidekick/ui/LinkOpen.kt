@@ -53,12 +53,7 @@ internal fun fileLinkPath(rawUrl: String): String {
  * openable on the phone at all.
  */
 internal fun workspaceRelativeLinkPath(rawUrl: String, workspaceCwd: String): String? {
-    val cwd = workspaceCwd.trim().trimEnd('/')
-    if (cwd.isEmpty()) return null
-    val path = fileLinkPath(rawUrl)
-    if (path == cwd) return ""
-    if (!path.startsWith("$cwd/")) return null
-    return path.removePrefix("$cwd/")
+    return (classifyPath(fileLinkPath(rawUrl), workspaceCwd) as? LinkKind.WorkspaceFile)?.relPath
 }
 
 internal fun toastShort(context: Context, message: String) {
@@ -84,25 +79,30 @@ internal fun classifyLink(rawUrl: String, workspaceCwd: String): LinkKind {
             if (id.isEmpty()) LinkKind.Other else LinkKind.InternalMedia(id)
         }
         "http", "https", "mailto", "tel" -> LinkKind.Web
-        "file" -> {
-            val rel = workspaceRelativeLinkPath(url, workspaceCwd)
-            if (rel != null) {
-                LinkKind.WorkspaceFile(rel)
-            } else {
-                val abs = fileLinkPath(url).trim()
-                if (abs.isEmpty()) LinkKind.UnresolvableLocal else LinkKind.AbsoluteFile(abs)
-            }
-        }
+        "file" -> classifyPath(fileLinkPath(url), workspaceCwd)
         null -> {
-            // Scheme-less Windows paths can never resolve on the phone.
             val decoded = runCatching { URI(url).path }.getOrNull() ?: url
-            if (Regex("^[A-Za-z]:\\\\").containsMatchIn(decoded) || decoded.startsWith("\\\\")) {
-                LinkKind.UnresolvableLocal
-            } else {
-                LinkKind.Other
+            when {
+                url.startsWith("//") && !url.startsWith("///") -> LinkKind.Web
+                url.startsWith("www.", ignoreCase = true) -> LinkKind.Web
+                decoded.startsWith("/") -> classifyPath(decoded, workspaceCwd)
+                '\\' in decoded || ':' in decoded.substringBefore('/') ||
+                    decoded.split('/').any { it == ".." } -> LinkKind.UnresolvableLocal
+                decoded.isBlank() || decoded == "." -> LinkKind.Other
+                else -> LinkKind.WorkspaceFile(decoded.removePrefix("./"))
             }
         }
         else -> LinkKind.Other
+    }
+}
+
+private fun classifyPath(path: String, workspaceCwd: String): LinkKind {
+    val root = workspaceCwd.trim().trimEnd('/')
+    return when {
+        path.isBlank() -> LinkKind.UnresolvableLocal
+        root.isNotEmpty() && path == root -> LinkKind.WorkspaceFile("")
+        root.isNotEmpty() && path.startsWith("$root/") -> LinkKind.WorkspaceFile(path.removePrefix("$root/"))
+        else -> LinkKind.AbsoluteFile(path)
     }
 }
 
@@ -148,42 +148,26 @@ internal class MarkdownLinkHandler(
     fun open(context: Context, rawUrl: String) {
         val url = rawUrl.trim()
         if (url.isEmpty()) return
-        when (val scheme = linkScheme(url)) {
-            null -> openExternal(context, url)
-            "sidekick-media" -> {
-                val mediaId = url.removePrefix("sidekick-media://").substringBefore('/').trim()
-                if (mediaId.isEmpty() || onOpenMediaLink == null) {
-                    notifyUser(context, "无法定位该文件")
-                } else {
-                    onOpenMediaLink(mediaId)
-                }
-            }
-            "file" -> openWorkspaceFile(context, url)
-            else ->
-                if (isExternalLinkScheme(scheme)) {
-                    openExternal(context, url)
-                } else {
-                    notifyUser(context, "不支持在手机打开 $scheme: 链接")
-                }
+        when (val target = classifyLink(url, workspaceCwd)) {
+            is LinkKind.InternalMedia -> onOpenMediaLink?.invoke(target.mediaId)
+                ?: notifyUser(context, "无法定位该文件")
+            is LinkKind.WorkspaceFile -> openWorkspaceFile(context, target.relPath)
+            is LinkKind.AbsoluteFile -> openWorkspaceFile(context, target.absPath)
+            LinkKind.Web -> openExternal(context, when {
+                url.startsWith("//") -> "https:$url"
+                linkScheme(url) == null -> "https://$url"
+                else -> url
+            })
+            LinkKind.UnresolvableLocal -> notifyUser(context, "无法定位工作区文件")
+            LinkKind.Other -> notifyUser(context, "无法在手机打开此链接")
         }
     }
 
-    private fun openWorkspaceFile(context: Context, url: String) {
-        val rel = workspaceRelativeLinkPath(url, workspaceCwd)
+    private fun openWorkspaceFile(context: Context, path: String) {
         when {
-            rel == null -> {
-                // Absolute link outside the session root: the bridge still accepts it when the
-                // path lives in another configured workspace, so hand the absolute path over.
-                val absPath = fileLinkPath(url)
-                when {
-                    onOpenWorkspaceFile == null -> notifyUser(context, "无法在手机打开该文件")
-                    absPath.isBlank() -> notifyUser(context, "该路径不在会话工作区内，手机无法打开")
-                    else -> onOpenWorkspaceFile(absPath)
-                }
-            }
-            rel.isEmpty() -> notifyUser(context, "这是工作区目录，请用文件面板浏览")
-            onOpenWorkspaceFile == null -> notifyUser(context, "无法在手机打开该文件")
-            else -> onOpenWorkspaceFile(rel)
+            path.isEmpty() || path.endsWith('/') -> notifyUser(context, "这是工作区目录，请用文件面板浏览")
+            onOpenWorkspaceFile == null -> notifyUser(context, "请在会话中打开工作区文件")
+            else -> onOpenWorkspaceFile(path)
         }
     }
 
@@ -193,7 +177,7 @@ internal class MarkdownLinkHandler(
 }
 
 /** 精确匹配优先。找不到处理程序时，只有用户选择后才向第三方交付内容。 */
-internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null): String? {
+internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null, chooseApp: Boolean = false): String? {
     val file = uri.scheme == "content"
     if (!file && !isExternalLinkScheme(uri.scheme?.lowercase())) return "不支持此链接"
     val view = Intent(Intent.ACTION_VIEW, uri)
@@ -205,7 +189,8 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null):
     val apk = mime == APK_MIME_TYPE
     val generic = file && (view.type == "*/*" || view.type == "application/octet-stream")
     try {
-        if (!generic) {
+        val showChooser = chooseApp && file && !apk
+        if (!generic && !showChooser) {
             try {
                 context.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return null
@@ -222,7 +207,7 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null):
                 share.clipData = view.clipData
                 share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 // 分享和打开都只授予本次选择的应用对这一个文件的读取权。
-                Intent(view).setDataAndType(uri, "*/*")
+                if (showChooser && !generic) view else Intent(view).setDataAndType(uri, "*/*")
             }
             uri.scheme.equals("tel", true) -> Intent(Intent.ACTION_DIAL, uri)
             uri.scheme.equals("mailto", true) -> Intent(Intent.ACTION_SENDTO, uri)
@@ -232,13 +217,18 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null):
             }
         }
         val chooser = Intent.createChooser(fallback, "打开方式").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (share.type != null) chooser.putExtra(Intent.EXTRA_ALTERNATE_INTENTS, arrayOf(share))
+        if (share.type != null) {
+            val alternatives = if (showChooser && !generic) {
+                arrayOf(Intent(view).setDataAndType(uri, "*/*"), share)
+            } else arrayOf(share)
+            chooser.putExtra(Intent.EXTRA_ALTERNATE_INTENTS, alternatives)
+        }
         context.startActivity(chooser)
         return null
     } catch (_: ActivityNotFoundException) {
         return if (file) "没有可打开文件的应用，请在附件中另存为" else "没有可处理此链接的应用"
     } catch (_: SecurityException) {
-        return "没有访问权限"
+        return if (apk) "系统拒绝打开安装包，请在文件管理器中打开已保存的 APK" else "没有访问权限"
     } catch (_: RuntimeException) {
         return if (file) "无法打开文件" else "无法打开链接"
     }

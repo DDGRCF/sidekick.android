@@ -32,7 +32,6 @@ internal data class MdSpan(
     val code: Boolean = false,
     val highlight: Boolean = false,
     val linkUrl: String? = null,
-    val attachmentEmbed: Boolean = false,
 )
 
 internal sealed interface MdBlock {
@@ -367,14 +366,13 @@ private fun collectInlineNode(node: ASTNode, text: CharSequence, style: MdStyle,
         }
         type == MarkdownElementTypes.IMAGE -> {
             val link = node.children.firstOrNull { it.type == MarkdownElementTypes.INLINE_LINK } ?: node
-            val destination = link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
-                ?.getTextInNode(text)?.toString()?.trim()?.trim('<', '>')?.takeIf { it.isNotBlank() }
+            val destination = link.imageDestination(text)
             val alt = link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
                 ?.getTextInNode(text)?.toString()?.removeSurrounding("[", "]")?.trim().orEmpty()
             val local = destination?.takeIf { it.startsWith("file://") || it.startsWith("/") }
             if (local != null) {
                 val url = if (local.startsWith("/")) "file://$local" else local
-                out += MdSpan(alt.ifBlank { pathBasename(normalizeMediaKey(url)) }, linkUrl = url, attachmentEmbed = true)
+                out += MdSpan(alt.ifBlank { pathBasename(normalizeMediaKey(url)) }, linkUrl = url)
             } else {
                 add(out, "[${alt.ifBlank { "图片" }}]", style.copy(italic = true, linkUrl = destination))
             }
@@ -450,7 +448,6 @@ private fun add(out: MutableList<MdSpan>, text: String, style: MdStyle) {
         linkUrl = style.linkUrl,
     )
     if (last != null &&
-        !last.attachmentEmbed &&
         last.bold == next.bold &&
         last.italic == next.italic &&
         last.strike == next.strike &&
@@ -503,15 +500,27 @@ internal fun MdBlock.plainText(): String = when (this) {
     is MdBlock.Html -> raw
 }
 
-internal fun List<MdBlock>.withoutAttachmentMarkers(targets: Map<String, String>): List<MdBlock> {
-    if (targets.isEmpty()) return this
-    return mapNotNull { block ->
-        if (block !is MdBlock.Paragraph || block.spans.none { it.attachmentEmbed }) return@mapNotNull block
-        val remaining = block.spans.filterNot { span ->
-            if (!span.attachmentEmbed || span.linkUrl == null) return@filterNot false
-            val key = normalizeMediaKey(span.linkUrl)
-            key in targets || pathBasename(key) in targets
+private fun ASTNode.imageDestination(source: CharSequence): String? =
+    children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
+        ?.getTextInNode(source)?.toString()?.trim()?.trim('<', '>')?.takeIf { it.isNotBlank() }
+
+/** Use source offsets so fenced examples, literal links and escaped markers stay untouched. */
+internal fun visitAttachmentMarkers(source: CharSequence, visit: (Int, Int, String, String) -> Unit) {
+    val root = runCatching { parser.buildMarkdownTreeFromString(source) }.getOrNull() ?: return
+    fun walk(node: ASTNode) {
+        when (node.type) {
+            MarkdownElementTypes.IMAGE -> {
+                val link = node.children.firstOrNull { it.type == MarkdownElementTypes.INLINE_LINK } ?: node
+                val path = link.imageDestination(source) ?: return
+                if (path.startsWith("//") || (linkScheme(path) != null && !path.startsWith("file:///"))) return
+                val alt = link.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
+                    ?.getTextInNode(source)?.toString()?.removeSurrounding("[", "]")?.trim().orEmpty()
+                visit(node.startOffset, node.endOffset, path, alt)
+            }
+            MarkdownElementTypes.INLINE_LINK, MarkdownElementTypes.CODE_FENCE,
+            MarkdownElementTypes.CODE_SPAN, MarkdownElementTypes.CODE_BLOCK -> Unit
+            else -> node.children.forEach { walk(it) }
         }
-        if (remaining.all { it.text.isBlank() }) null else MdBlock.Paragraph(remaining)
     }
+    walk(root)
 }

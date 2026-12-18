@@ -1,10 +1,13 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.ui.graphics.asImageBitmap
 import dev.ddgrcf.sidekick.ui.LocalSessionNotices
 import dev.ddgrcf.sidekick.ui.SessionNoticeLayer
 import dev.ddgrcf.sidekick.ui.SessionNotices
 import dev.ddgrcf.sidekick.ui.DownloadNotice
 import dev.ddgrcf.sidekick.ui.DownloadRow
+import dev.ddgrcf.sidekick.ui.ToolIcon
+import dev.ddgrcf.sidekick.ui.ToolVisuals
 import dev.ddgrcf.sidekick.ui.DownloadRecord
 import dev.ddgrcf.sidekick.ui.DownloadRequest
 import androidx.compose.runtime.getValue
@@ -138,6 +141,160 @@ import org.robolectric.annotation.Config
 class AppUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    @Config(sdk = [30])
+    fun agentMarksRenderAtListSizeWithoutFallingBackToShell() {
+        val names = listOf("codex", "openai", "devin", "opencode", "claude", "pi", "agy", "grok")
+        assertEquals(names.size, names.mapNotNull(ToolVisuals::brandResource).distinct().size)
+        assertEquals(ToolVisuals.brandResource("agy"), ToolVisuals.brandResource("Antigravity"))
+        assertEquals(R.drawable.ic_agent_opencode, ToolVisuals.brandResource(" OpenCode "))
+        assertNull(ToolVisuals.brandResource("shell"))
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Row {
+                    names.forEach { ToolIcon(it) }
+                }
+            }
+        }
+        names.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun workspaceEntryStaysClickableWhenContextIsLate() {
+        var clicks = 0
+        var workspace by mutableStateOf<dev.ddgrcf.sidekick.vm.WorkspaceContextUi?>(null)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.HeaderWorkspacePill(workspace, null, { clicks++ })
+            }
+        }
+        composeRule.onNodeWithTag("header_workspace_pill").assertIsDisplayed().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, clicks)
+            workspace = dev.ddgrcf.sidekick.vm.WorkspaceContextUi(cwd = "/project", gitBranch = "main")
+        }
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun quotaPlaceholderChangesWithoutShowingLoadingCopy() {
+        var loading by mutableStateOf(true)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.QuotaPlaceholder(loading)
+            }
+        }
+        composeRule.onNodeWithContentDescription("正在查询额度").assertIsDisplayed()
+        composeRule.onNodeWithText("查询中…").assertDoesNotExist()
+        composeRule.runOnIdle { loading = false }
+        composeRule.onNodeWithContentDescription("暂无额度数据").assertIsDisplayed()
+        composeRule.onNodeWithText("—", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun directoryAloneNeedsNoPlaceholderOrExtraTap() {
+        var opens = 0
+        var start by mutableStateOf<Long?>(System.currentTimeMillis())
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.HeaderWorkspacePill(WorkspaceContextUi(cwd = "/tmp/project"), start, { opens++ })
+            }
+        }
+        val pill = composeRule.onNodeWithTag("header_workspace_pill")
+        pill.performClick()
+        composeRule.onNodeWithText("project").assertIsDisplayed()
+        composeRule.onNodeWithText("工作区详情").assertDoesNotExist()
+        composeRule.runOnIdle { start = null }
+        pill.performClick()
+        composeRule.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun workspaceSummaryExpandsThenReturnsToBranchWithoutFetchingDiff() {
+        var opens = 0
+        val workspace = WorkspaceContextUi(cwd = "/workspace/project", gitBranch = "main")
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.HeaderWorkspacePill(workspace, null, { opens++ })
+            }
+        }
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+        composeRule.onNodeWithText("project").assertDoesNotExist()
+        composeRule.onNodeWithTag("header_workspace_pill").performClick()
+        composeRule.onNodeWithText("project").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(6_000)
+        composeRule.onNodeWithText("project").assertDoesNotExist()
+        composeRule.onNodeWithText("main").assertIsDisplayed()
+        assertEquals(0, opens)
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun imageCaptionReplacesFilenameAndSizeWithoutBlockingPreview() {
+        val media = UiPart.Media("gallery", "image", "image/png", "shell.png", 1024L, caption = "整体三面板布局")
+        val path = "/test/gallery-shell.png"
+        val key = requireNotNull(dev.ddgrcf.sidekick.ui.mediaBitmapCacheKey(path, null, null, 1080))
+        dev.ddgrcf.sidekick.ui.RenderCaches.putBitmap(key, android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap())
+        var opens = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.MediaPartCard(
+                    media, path, onAutoFetch = { error("cached") }, onOpenImage = { opens++ }, onOpenVideo = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("shell.png").assertDoesNotExist()
+        composeRule.onNodeWithText(dev.ddgrcf.sidekick.ui.formatByteSize(1024L)).assertDoesNotExist()
+        composeRule.onNodeWithText("整体三面板布局").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun largeVideoKeepsPlayAndDurationWithoutAutoDownloading() {
+        val media = UiPart.Media("movie", "video", "video/mp4", "demo.mp4", 4000000L,
+            durationMs = 12000L, caption = "操作演示")
+        var opens = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                dev.ddgrcf.sidekick.ui.MediaPartCard(
+                    media, null, onAutoFetch = { error("large video") }, onOpenImage = {}, onOpenVideo = { opens++ },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithText("操作演示").assertIsDisplayed()
+        composeRule.onNodeWithText("demo.mp4").assertDoesNotExist()
+        composeRule.onNodeWithText(dev.ddgrcf.sidekick.ui.formatDuration(12000L)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("视频预览").performClick()
+        composeRule.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun largeDocumentWaitsForTapAndRequestsOnce() {
+        val media = dev.ddgrcf.sidekick.data.UiPart.Media(
+            "file-doc", "file", "text/html", "gallery.html", 524289L,
+        )
+        var requests = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.DocumentAttachment(
+                    media, "html", null, false, null, { requests++ }, {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.runOnIdle { assertEquals(0, requests) }
+        composeRule.onNodeWithText("点按查看").performClick()
+        composeRule.onNodeWithText("准备好后自动打开").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, requests) }
+    }
 
     @Test
     @Config(sdk = [30])
@@ -597,6 +754,32 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w420dp-h840dp")
+    fun standaloneQuoteKeepsItsLeadingIconInsideTheStrip() {
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "quote", tool = "codex", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_ASSISTANT", "a", createdMs = 1L, model = "Codex")),
+                    decodeParts = { listOf(UiPart.Text("这是需要引用的内容")) },
+                    screenLines = emptyList(), screenRevision = 0L,
+                    toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("引用回复").performScrollTo().performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("继续")
+        val strip = composeRule.onNodeWithTag("composer_pending_strip").fetchSemanticsNode().boundsInRoot
+        val author = composeRule.onNodeWithText("引用 Codex", useUnmergedTree = true).fetchSemanticsNode()
+        val inset = with(composeRule.density) { (author.positionInRoot.x - strip.left).toDp() }
+        assertTrue("引用左侧空间不足，实际为 $inset", inset >= 31.dp)
+        composeRule.onNodeWithContentDescription("取消引用").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("composer_pending_strip").assertDoesNotExist()
+    }
+
+    @Test
     fun quoteAndMixedAttachmentsShareOneStripAndCanBeRemovedIndependently() {
         var files by mutableStateOf(MediaKind.entries.mapIndexed { index, kind ->
             PendingAttachment(id = "p$index", uri = "content://demo/$index", name = "item-$index",
@@ -636,6 +819,29 @@ class AppUiTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("一起看")
         composeRule.onNodeWithContentDescription("发送").performClick()
         assertEquals("> [Codex]: 这里是引用原文\n\n一起看", submitted)
+    }
+
+    @Test
+    fun historyShowsUploadedFileWithoutPathOrLiveSession() {
+        val sent = java.time.LocalDateTime.of(2020, 5, 6, 14, 20)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "history", tool = "codex", structuredHistory = true, historyOnly = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "old", createdMs = sent, model = null)),
+                    decodeParts = { listOf(UiPart.Text("看看截图\n\n@.sidekick/attachments/0123456789abcdef01234567_截图 1.jpg")) },
+                    screenLines = emptyList(), screenRevision = 0L, toast = null,
+                    onClearToast = {}, onBack = {}, onSendInput = { _, _ -> },
+                    onSendKey = {}, onFocusChanged = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("2020年5月6日 14:20").assertIsDisplayed()
+        composeRule.onNodeWithText("看看截图").assertIsDisplayed()
+        composeRule.onNodeWithText("截图 1.jpg").assertIsDisplayed()
+        composeRule.onNodeWithText(".sidekick/attachments", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -772,7 +978,9 @@ class AppUiTest {
         composeRule.onNodeWithText("Terminal").assertDoesNotExist()
         composeRule.onNodeWithTag("chat_list").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_list").performScrollToNode(hasText("ui_preview_render.png"))
-        composeRule.onNodeWithContentDescription("ui_preview_render.png").performClick()
+        // Thumbnail decoding happens off the composition thread and can resize the row.
+        composeRule.waitUntil(5_000L) { composeRule.onAllNodesWithText("缩略图").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithContentDescription("ui_preview_render.png").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("关闭预览").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("输入指令…").performTextInput("test demo")
         composeRule.onNodeWithContentDescription("发送").performClick()
@@ -2074,6 +2282,8 @@ class AppUiTest {
         }
         composeRule.onNodeWithTag("sidekick_context_bar").assertDoesNotExist()
         composeRule.onNodeWithTag("header_workspace_pill").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("sidekick.nvim").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_workspace_pill").performClick()
         composeRule.onNodeWithTag("workspace_diff_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("nvim_context_sheet").assertIsDisplayed()
@@ -2251,6 +2461,43 @@ class AppUiTest {
         composeRule.runOnIdle { activeSid.value = "codex s1" }
         composeRule.waitForIdle()
         composeRule.onNode(hasSetTextAction() and hasText("draft in s1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun accessRequiresConfirmationAndWaitsForNativeState() {
+        var cfg by mutableStateOf(SessionConfigUi(
+            sessionId = "codex 1",
+            runtimeMode = RuntimeModeUi.APPROVAL_REQUIRED,
+            supportedRuntimeModes = listOf(RuntimeModeUi.APPROVAL_REQUIRED, RuntimeModeUi.FULL_ACCESS),
+        ))
+        val requests = mutableListOf<RuntimeModeUi>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(
+                    config = cfg,
+                    accessTool = "codex",
+                    onSelectModel = {},
+                    onSelectThinking = {},
+                    onSelectRuntimeMode = { requests.add(it) },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("session_settings_sheet").performScrollToNode(hasText("完全访问"))
+        val full = composeRule.onNodeWithText("完全访问")
+        full.performClick()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.runOnIdle { assertEquals(0, requests.size) }
+        full.performClick()
+        composeRule.onNodeWithText("允许完全访问").performClick()
+        full.assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals(listOf(RuntimeModeUi.FULL_ACCESS), requests)
+            cfg = cfg.copy(runtimeMode = RuntimeModeUi.FULL_ACCESS)
+        }
+        full.assertIsNotEnabled()
+        composeRule.runOnIdle { cfg = cfg.copy(isRunning = true) }
+        composeRule.onNodeWithText("只读审批").assertIsNotEnabled()
     }
 
     @Test
@@ -3673,7 +3920,7 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("订阅套餐").assertIsDisplayed()
         composeRule.onNodeWithText("PRO").assertIsDisplayed()
-        composeRule.onNodeWithText("暂未获取到额度数据").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("暂无额度数据").assertDoesNotExist()
     }
 
     @Test
@@ -3692,7 +3939,7 @@ class AppUiTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("/quo")
         composeRule.onNodeWithText("终端实时 >_").assertDoesNotExist()
         composeRule.onNodeWithText("/quota").performClick()
-        composeRule.onNodeWithText("暂未获取到额度数据").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("暂无额度数据").assertIsDisplayed()
     }
 
     @Test
@@ -4095,6 +4342,71 @@ class AppUiTest {
             "expected minimal SpanStyles instead of per-character spans, got ${highlighted.spanStyles.size}",
             highlighted.spanStyles.size <= 4,
         )
+    }
+
+    @Test
+    fun relatedHistorySheetKeepsPrimaryClickAndSearchDirect() {
+        val root = HistoryEntity("b", "p", "codex", "/", "主会话", null, 1L, null)
+        val child = root.copy(convId = "c", title = "uniquechild", relation = "subagent", parentId = "p")
+        val fork = child.copy(convId = "f", title = "独立分支", relation = "fork", resumable = true)
+        var opened = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "test", sessions = emptyList(), history = listOf(child, root, fork),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = { opened = it.convId },
+                    onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (1)").performClick()
+        composeRule.onNodeWithText("uniquechild").assertDoesNotExist()
+        composeRule.onNodeWithText("主会话").performClick()
+        composeRule.runOnIdle { assertEquals("p", opened) }
+        composeRule.onNodeWithContentDescription("查看 2 条关联会话").performClick()
+        composeRule.onNodeWithText("关联会话").assertIsDisplayed()
+        composeRule.onNodeWithText("独立分支").assertIsDisplayed()
+        composeRule.onNodeWithText("uniquechild").performClick()
+        composeRule.runOnIdle { assertEquals("c", opened) }
+        composeRule.onNodeWithText("关联会话").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("查看 2 条关联会话").performClick()
+        composeRule.onNodeWithText("独立分支").performClick()
+        composeRule.runOnIdle { assertEquals("f", opened) }
+        composeRule.onNodeWithContentDescription("搜索会话").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("unique")
+        composeRule.onNodeWithText("主会话").assertDoesNotExist()
+        composeRule.onNodeWithText("uniquechild").assertIsDisplayed()
+        composeRule.onNodeWithText("独立分支").assertDoesNotExist()
+    }
+
+    @Test
+    fun historyChildOpensParentAndForkCanResume() {
+        var relation by mutableStateOf("subagent")
+        var parents = 0
+        var resumed = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Codex", tool = "codex", structuredHistory = true, historyOnly = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), decodeParts = { emptyList() }, screenLines = emptyList(),
+                    screenRevision = 0L, toast = null, onClearToast = {}, onBack = {},
+                    onSendInput = { _, _ -> }, onSendKey = {}, onFocusChanged = {},
+                    historyRelation = relation, sourceTitle = "主会话",
+                    onViewSource = { parents++ }, onResumeConversation = { resumed = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("恢复会话").assertDoesNotExist()
+        composeRule.onNodeWithText("查看上级会话").performClick()
+        composeRule.runOnIdle { relation = "fork" }
+        composeRule.onNodeWithText("派生自 主会话").performClick()
+        composeRule.onNodeWithText("恢复会话").performClick()
+        composeRule.runOnIdle {
+            assertEquals(2, parents)
+            assertEquals(true, resumed)
+        }
     }
 
     @Test

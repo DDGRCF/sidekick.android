@@ -21,7 +21,7 @@ object ChatTrace {
     // Only these metadata-only events are available for manual export. Never
     // copy arbitrary logcat output, exceptions or message bodies into the buffer.
     private val exportable = setOf(
-        "question.event", "question.card", "question.reply", "input.request", "input.ack", "input.failed", "vm.optimistic",
+        "output.first", "output.frame", "question.event", "question.card", "question.reply", "input.request", "input.ack", "input.failed", "vm.optimistic",
         "history.reset", "history.merge", "ui.timeline", "repo.incoming", "vm.incoming", "event.sequence",
     )
     private val recent = ArrayDeque<Pair<Long, String>>()

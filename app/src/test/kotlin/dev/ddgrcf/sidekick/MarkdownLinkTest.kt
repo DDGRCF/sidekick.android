@@ -41,6 +41,32 @@ class MarkdownLinkTest {
     }
 
     @Test
+    fun galleryLinksWithoutSchemeUseTheSameWorkspaceDownload() {
+        val opened = mutableListOf<String>()
+        val handler = MarkdownLinkHandler(workspaceCwd = "/repo", onOpenWorkspaceFile = { opened += it })
+        handler.open(context, "/repo/docs/gallery%20page.html#slide1")
+        handler.open(context, "./docs/gallery%20page.html")
+        handler.open(context, "docs/gallery%20page.html")
+        handler.open(context, "file:///repo/docs/gallery%20page.html")
+        assertEquals(List(4) { "docs/gallery page.html" }, opened)
+        assertNull(nextStartedActivity())
+    }
+
+    @Test
+    fun galleryOpensInReadOnlyChooserEvenWithDefaultViewer() {
+        val uri = Uri.parse("content://workstation/gallery.html")
+        val mime = dev.ddgrcf.sidekick.ui.inferMediaMime("gallery.html", "")
+        assertNull(openWithFallback(context, uri, mime, chooseApp = true))
+        val chooser = requireNotNull(nextStartedActivity())
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val view = chooser.extras?.get(Intent.EXTRA_INTENT) as Intent
+        assertEquals("text/html", view.type)
+        assertEquals(uri, view.data)
+        assertTrue(view.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(0, view.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    }
+
+    @Test
     fun missingFileViewerOffersReadOnlyChooser() {
         val uri = Uri.parse("content://workstation/report.pdf")
         assertNull(openWithFallback(fallbackContext, uri, "application/pdf"))

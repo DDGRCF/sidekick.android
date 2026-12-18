@@ -13,6 +13,21 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class DatabaseTest {
+    @Test
+    fun transcriptWindowKeepsWholeTurnsAndRestoresOldAnchors() = runTest {
+        val dao = db.messageDao()
+        val rows = (1L..1000L).map { i ->
+            MessageEntity("b", "c", i, if (i % 12 == 1L) "ROLE_USER" else "ROLE_ASSISTANT", "[]", createdMs = i, model = null)
+        }
+        dao.upsertAll(rows)
+        val start = dao.windowStart("b", "c", Long.MAX_VALUE, 99)
+        assertEquals(901L, start)
+        assertEquals(rows.takeLast(100), dao.observeWindow("b", "c", start).first())
+        assertEquals(793L, dao.windowStart("b", "c", start - 1, 99))
+        assertEquals(0L, dao.windowStart("b", "c", 75, 99))
+        assertEquals(rows, dao.observeWindow("b", "c", 1001).first())
+    }
+
     private lateinit var db: SidekickDatabase
 
     @Before
@@ -42,6 +57,10 @@ class DatabaseTest {
                 original.close()
             }
             context.openOrCreateDatabase(name, 0, null).use { sqlite ->
+                sqlite.execSQL("ALTER TABLE history DROP COLUMN parentId")
+                sqlite.execSQL("ALTER TABLE history DROP COLUMN relation")
+                sqlite.execSQL("ALTER TABLE history DROP COLUMN resumable")
+                sqlite.execSQL("ALTER TABLE session_ai_meta DROP COLUMN titleMsgSeq")
                 sqlite.execSQL("DROP TABLE messages")
                 sqlite.execSQL(
                     """CREATE TABLE messages (
@@ -73,9 +92,11 @@ class DatabaseTest {
         val one = HistoryEntity("b", "1", "pi", "/", "first", null, 1L, null)
         val other = one.copy(bridgeId = "other")
         dao.upsertAll(listOf(one, other, one.copy(convId = "2")))
-        val changed = one.copy(title = "updated")
+        val changed = one.copy(title = "updated", parentId = "p", relation = "fork", resumable = true)
         dao.replaceByBridge("b", listOf(changed))
         assertEquals(listOf(changed), dao.listByBridge("b"))
+        assertEquals(changed, dao.observeEntry("b", "pi", "1").first())
+        assertEquals(null, dao.observeEntry("b", "codex", "1").first())
         dao.replaceByBridge("b", emptyList())
         assertEquals(emptyList<HistoryEntity>(), dao.listByBridge("b"))
         assertEquals(listOf(other), dao.listByBridge("other"))
@@ -181,6 +202,14 @@ class DatabaseTest {
         )
         assertEquals("修复 pi 分页回退", aiDao.getOne("b1", "c1")?.smartTitle)
         assertEquals(1, aiDao.observeByBridge("b1").first().size)
+        val before = requireNotNull(aiDao.getOne("b1", "c1"))
+        aiDao.saveTitle(SessionAiMetaEntity("b1", "c1", smartTitle = "Agy 启动异常", titleMsgSeq = 22))
+        assertEquals(10L, aiDao.getOne("b1", "c1")?.coveredMsgSeq)
+        assertEquals("Agy 启动异常", aiDao.saveSummary(before.copy(coveredMsgSeq = 24)))
+        aiDao.saveTitle(before.copy(titleMsgSeq = 12))
+        assertEquals(22L, aiDao.getOne("b1", "c1")?.titleMsgSeq)
+        assertEquals(24L, aiDao.getOne("b1", "c1")?.coveredMsgSeq)
+        assertEquals("Agy 启动异常", aiDao.getOne("b1", "c1")?.smartTitle)
         aiDao.deleteByBridge("b1")
         assertEquals(0, aiDao.listByBridge("b1").size)
     }

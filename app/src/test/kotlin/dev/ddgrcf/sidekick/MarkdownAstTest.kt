@@ -207,18 +207,14 @@ class MarkdownAstTest {
     }
 
     @Test
-    fun attachmentMarkerOnlyDisappearsWithMatchingCard() {
+    fun unmatchedAttachmentKeepsItsLink() {
         val source = "![](file:///tmp/app-release.apk)"
-        val targets = mapOf("app-release.apk" to "id")
-        val ordinary = blocks("[点此下载](file:///tmp/app-release.apk)").withoutAttachmentMarkers(targets)
+        val ordinary = blocks("[点此下载](file:///tmp/app-release.apk)")
         val link = (ordinary.single() as MdBlock.Paragraph).spans.single()
         assertEquals("点此下载", link.text)
         assertEquals("file:///tmp/app-release.apk", link.linkUrl)
         assertEquals("app-release.apk", text(source))
-        assertTrue(blocks(source).withoutAttachmentMarkers(targets).isEmpty())
-        assertEquals(blocks(source), blocks(source).withoutAttachmentMarkers(mapOf("other.apk" to "id")))
-        assertEquals("请安装", blocks("请安装$source").withoutAttachmentMarkers(targets).single().plainText())
         assertEquals("[示例]", text("![示例](https://example.org/demo.png)"))
-        assertEquals(source, blocks("`$source`").withoutAttachmentMarkers(targets).single().plainText())
+        assertEquals(source, blocks("`$source`").single().plainText())
     }
 }

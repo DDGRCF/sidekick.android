@@ -46,6 +46,23 @@ interface SessionDao {
 
 @Dao
 interface MessageDao {
+    // Only walk the sequence index until the beginning of the oldest requested turn.
+    @Query(
+        "SELECT COALESCE((SELECT seq FROM messages WHERE bridgeId = :bridge AND convId = :conversation " +
+            "AND role = 'ROLE_USER' AND seq <= (SELECT seq FROM messages WHERE bridgeId = :bridge " +
+            "AND convId = :conversation AND seq <= :through ORDER BY seq DESC LIMIT 1 OFFSET :skip) " +
+            "ORDER BY seq DESC LIMIT 1), 0)",
+    )
+    suspend fun windowStart(bridge: String, conversation: String, through: Long, skip: Int): Long
+
+    // A reset can remove the anchor. In that case expose the replacement transcript immediately.
+    @Query(
+        "SELECT * FROM messages WHERE bridgeId = :bridge AND convId = :conversation AND seq >= " +
+            "COALESCE((SELECT seq FROM messages WHERE bridgeId = :bridge AND convId = :conversation AND seq = :start), 0) " +
+            "ORDER BY seq ASC",
+    )
+    fun observeWindow(bridge: String, conversation: String, start: Long): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId ORDER BY seq ASC")
     fun observeMessages(bridgeId: String, convId: String): Flow<List<MessageEntity>>
 
@@ -226,6 +243,10 @@ interface MessageDao {
 
 @Dao
 interface HistoryDao {
+    @Query("SELECT * FROM history WHERE bridgeId = :bridge AND convId = :id AND tool = :tool")
+    fun observeEntry(bridge: String, tool: String, id: String): Flow<HistoryEntity?>
+
+
     @Query("SELECT * FROM history WHERE bridgeId = :bridgeId ORDER BY updatedMs DESC")
     fun observeByBridge(bridgeId: String): Flow<List<HistoryEntity>>
 
@@ -271,6 +292,26 @@ interface SessionAiMetaDao {
 
     @Upsert
     suspend fun upsert(item: SessionAiMetaEntity)
+
+    // 推理在事务外进行。完成时只合并本次任务负责的字段。
+    @androidx.room3.Transaction
+    suspend fun saveTitle(item: SessionAiMetaEntity) {
+        val current = getOne(item.bridgeId, item.sessionKey)
+        if (current == null) upsert(item)
+        else if (current.titleMsgSeq <= item.titleMsgSeq) {
+            upsert(current.copy(smartTitle = item.smartTitle, titleMsgSeq = item.titleMsgSeq))
+        }
+    }
+
+    @androidx.room3.Transaction
+    suspend fun saveSummary(item: SessionAiMetaEntity): String {
+        val current = getOne(item.bridgeId, item.sessionKey)
+        val merged = if (current != null && current.titleMsgSeq > 0) {
+            item.copy(smartTitle = current.smartTitle, titleMsgSeq = current.titleMsgSeq)
+        } else item
+        upsert(merged)
+        return merged.smartTitle
+    }
 
     @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId")
     suspend fun deleteByBridge(bridgeId: String)

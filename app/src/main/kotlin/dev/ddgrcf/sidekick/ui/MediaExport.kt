@@ -42,6 +42,8 @@ internal fun inferMediaMime(name: String, fallback: String): String {
         "bmp" -> "image/bmp"
         "heic" -> "image/heic"
         "heif" -> "image/heif"
+        "html", "htm" -> "text/html"
+        "svg" -> "image/svg+xml"
         "pdf" -> "application/pdf"
         "apk" -> "application/vnd.android.package-archive"
         "zip" -> "application/zip"

@@ -47,16 +47,6 @@ internal class MediaController(
 
     private val mediaFetchJobs = mutableMapOf<String, Job>()
     private val mediaOpenWhenReady = mutableMapOf<String, (File) -> Unit>()
-    fun cachedMediaPath(media: UiPart.Media): String? {
-        val known = _fetchedMediaPaths.value[media.mediaId]
-        if (!known.isNullOrBlank() && File(known).exists()) return known
-        val disk = repo.getCachedMediaPath(bridgeId, media.mediaId, media.mimeType, media.name, media.sizeBytes)
-        if (disk != null) {
-            _fetchedMediaPaths.value = _fetchedMediaPaths.value + (media.mediaId to disk)
-        }
-        return disk
-    }
-
     fun cancelMediaFetch(mediaId: String) {
         mediaOpenWhenReady.remove(mediaId)
         mediaFetchJobs.remove(mediaId)?.cancel()
@@ -82,25 +72,30 @@ internal class MediaController(
 
     private fun startMediaFetch(media: UiPart.Media, onReady: ((File) -> Unit)?) {
         if (bridgeId.isBlank() || media.mediaId.isBlank()) return
-        val existing = cachedMediaPath(media)
-        if (existing != null) {
-            onReady?.invoke(File(existing))
-            return
-        }
+        val target = bridgeId
         if (onReady != null) mediaOpenWhenReady[media.mediaId] = onReady
         if (mediaFetchJobs[media.mediaId] != null) return
-        _loadingMediaIds.update { it + media.mediaId }
-        _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes.coerceAtLeast(0L))) }
-        _mediaDownloadError.update { it - media.mediaId }
-        lastMediaById[media.mediaId] = media
-        _mediaDownloadNames.update { it + (media.mediaId to media.name) }
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val owner = kotlin.coroutines.coroutineContext[Job] ?: return@launch
-            var lastProgressMs = 0L
             var lastBytes = -1L
             try {
+                val cached = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    repo.getCachedMediaPath(target, media.mediaId, media.mimeType, media.name, media.sizeBytes)
+                }
+                if (mediaFetchJobs[media.mediaId] !== owner || bridgeId != target) return@launch
+                if (cached != null) {
+                    _fetchedMediaPaths.update { it + (media.mediaId to cached) }
+                    _mediaDownloadError.update { it - media.mediaId }
+                    mediaOpenWhenReady.remove(media.mediaId)?.invoke(File(cached))
+                    return@launch
+                }
+                _loadingMediaIds.update { it + media.mediaId }
+                _mediaDownloadProgress.update { it + (media.mediaId to (0L to media.sizeBytes.coerceAtLeast(0L))) }
+                _mediaDownloadError.update { it - media.mediaId }
+                lastMediaById[media.mediaId] = media
+                _mediaDownloadNames.update { it + (media.mediaId to media.name) }
                 val file = repo.fetchMedia(
-                    bridgeId = bridgeId,
+                    bridgeId = target,
                     mediaId = media.mediaId,
                     mimeType = media.mimeType,
                     filename = media.name,
@@ -110,8 +105,6 @@ internal class MediaController(
                     launch(Dispatchers.Main.immediate) progress@{
                         if (mediaFetchJobs[media.mediaId] !== owner || done <= lastBytes) return@progress
                         val nowMs = android.os.SystemClock.elapsedRealtime()
-                        if (lastBytes >= 0 && done < total && nowMs - lastProgressMs < 120L) return@progress
-                        lastProgressMs = nowMs
                         lastBytes = done
                         val samples = mediaSpeedSamples.getOrPut(media.mediaId) { ArrayDeque() }
                         samples.addLast(nowMs to done)

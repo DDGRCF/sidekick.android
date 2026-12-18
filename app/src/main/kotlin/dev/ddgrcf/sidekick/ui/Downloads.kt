@@ -67,10 +67,16 @@ internal fun DownloadRecord.localCopy(
     cacheUri: (File) -> String?,
 ): String? {
     fun valid(bytes: Long) = bytes > 0 && (savedBytes <= 0 || savedBytes == bytes)
+    fun cached(): String? {
+        if (cache.isBlank()) return null
+        val file = File(cache)
+        return if (file.isFile && file.canRead() && valid(file.length())) cacheUri(file) else null
+    }
+    // 安装器需要可转授的读取权限，优先用应用自己的 FileProvider。
+    val apk = isApkMedia(request.mime, request.name)
+    if (apk) cached()?.let { return it }
     if (uri.isNotBlank() && savedSize(uri)?.let(::valid) == true) return uri
-    if (cache.isBlank()) return null
-    val file = File(cache)
-    return if (file.isFile && file.canRead() && valid(file.length())) cacheUri(file) else null
+    return if (apk) null else cached()
 }
 
 @Singleton
@@ -195,31 +201,44 @@ class Downloads @Inject constructor(
         restored.await()
         val row = state.value.firstOrNull { it.request.matchesLink(req) }
         if (row?.progress?.active == true) return null
-        if (row != null && row.progress.error == null) {
-            val local = withContext(Dispatchers.IO) {
-                row.record.localCopy(
-                    savedSize = { raw ->
-                        runCatching {
-                            context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { fd ->
-                                if (fd.length >= 0) fd.length
-                                else fd.createInputStream().use { if (it.read() < 0) 0L else row.record.savedBytes.coerceAtLeast(1L) }
-                            }
-                        }.getOrNull()
-                    },
-                    cacheUri = { file ->
-                        runCatching {
-                            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
-                        }.getOrNull()
-                    },
-                )
-            }
-            // 校验期间可能已取消、退出账号或被另一次下载替换。
-            if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
-            if (local != null) return Uri.parse(local)
-        }
+        if (row != null && row.progress.error == null) cachedLink(row, req)?.let { return it }
+        if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
         start(req)
-        return null
+        // 等待本次点击的下载，离开会话只取消等待，不中断下载。安装包仍需显式点击安装。
+        if (isApkMedia(req.mime, req.name)) return null
+        val job = jobs[req.key] ?: return null
+        job.join()
+        if (job.isCancelled) return null
+        val saved = state.value.firstOrNull { it.key == req.key } ?: return null
+        if (saved.progress.active || saved.progress.error != null) return null
+        return cachedLink(saved, req)
     }
+
+    private suspend fun cachedLink(row: DownloadRow, req: DownloadRequest): Uri? {
+        val local = localUri(row.record)
+        // 校验期间可能已取消、退出账号或被另一次下载替换。
+        if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
+        return local
+    }
+
+    internal suspend fun localUri(record: DownloadRecord): Uri? =
+        withContext(Dispatchers.IO) {
+            record.localCopy(
+                savedSize = { raw ->
+                    runCatching {
+                        context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { fd ->
+                            if (fd.length >= 0) fd.length
+                            else fd.createInputStream().use { if (it.read() < 0) 0L else record.savedBytes.coerceAtLeast(1L) }
+                        }
+                    }.getOrNull()
+                },
+                cacheUri = { file ->
+                    runCatching {
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
+                    }.getOrNull()
+                },
+            )?.let(Uri::parse)
+        }
 
     fun start(req: DownloadRequest) {
         val key = req.key

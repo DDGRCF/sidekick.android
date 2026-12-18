@@ -466,16 +466,28 @@ class LocalAiCoordinator @Inject constructor(
                 val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
                 // The caller already holds the messages of this conversation; re-reading the
                 // database could fall back to an earlier conversation of the same session.
-                val titleRows = rows ?: loadRows(bridgeId, convId, sid)
-                if (titleRows.isEmpty()) return@launch
-                val compact = toCompactMessages(titleRows)
-                val latestSeq = compact.maxOfOrNull { it.seq } ?: 0L
-                val minTurns = if (force) 1 else 2
-                val meaningfulCount = compact.count { (it.isUser || it.isAssistant) && it.textParts.isNotEmpty() }
-                if (meaningfulCount < minTurns) return@launch
-                if (!force && existing != null && existing.smartTitle.isNotBlank() && latestSeq - existing.coveredMsgSeq < 6L) {
-                    return@launch
+                val titleRows = rows ?: loadRows(bridgeId, convId, sid, limit = 96)
+                val latestSeq = titleRows.maxOfOrNull { it.seq } ?: return@launch
+                if (!force && existing != null && existing.titleMsgSeq > 0L &&
+                    latestSeq - existing.titleMsgSeq < 6L
+                ) return@launch
+
+                // 标题只需要最近几轮的文字，不解码整段历史中的工具参数、结果和附件。
+                val recent = mutableListOf<CompactMessage>()
+                var hasReply = false
+                var userCount = 0
+                for (row in titleRows.asReversed()) {
+                    val user = row.role.contains("USER", true)
+                    if (!user && (hasReply || !row.role.contains("ASSISTANT", true))) continue
+                    val texts = repo.decodeParts(row.partsJson).filterIsInstance<UiPart.Text>()
+                        .map { it.text }.filter { it.isNotBlank() }
+                    if (texts.isEmpty()) continue
+                    recent += CompactMessage(row.seq, row.role, texts)
+                    if (user) userCount++ else hasReply = true
+                    if (userCount >= TranscriptCompactor.TITLE_RECENT_USER_TURNS) break
                 }
+                val compact = recent.asReversed()
+                if (compact.none { it.isUser } || (!force && compact.size < 2)) return@launch
 
                 val promptBody = TranscriptCompactor.compactForTitle(compact)
                 if (promptBody.isBlank()) return@launch
@@ -492,7 +504,7 @@ class LocalAiCoordinator @Inject constructor(
                     requestedMaxTokens = prefs.localLlmMaxTokens,
                 )
                 var title = TranscriptCompactor.sanitizeSmartTitle(res.text)
-                if (!TranscriptCompactor.isUsableSmartTitle(title)) {
+                if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) {
                     // A 1.7B~2B model sometimes answers with a sentence; one stricter pass is cheap
                     // compared with showing a clipped half-sentence for the rest of the session.
                     val retry = runCatching {
@@ -507,20 +519,19 @@ class LocalAiCoordinator @Inject constructor(
                             maxOutputTokens = 32,
                             requestedMaxTokens = prefs.localLlmMaxTokens,
                         )
-                    }.getOrNull()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
                     title = retry?.let { TranscriptCompactor.sanitizeSmartTitle(it.text) }.orEmpty()
                 }
-                // Keep the previous title rather than persisting something unusable.
-                if (!TranscriptCompactor.isUsableSmartTitle(title)) return@launch
-                val cur = db.sessionAiMetaDao().getOne(bridgeId, key) ?: SessionAiMetaEntity(bridgeId = bridgeId, sessionKey = key)
-                db.sessionAiMetaDao().upsert(
-                    cur.copy(
+                if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) {
+                    title = recentUserGoal(compact)
+                    if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) return@launch
+                }
+                db.sessionAiMetaDao().saveTitle(
+                    SessionAiMetaEntity(
+                        bridgeId = bridgeId,
+                        sessionKey = key,
                         smartTitle = title,
-                        // Advance the shared coverage cursor like the summary path does: leaving it
-                        // pinned to the first title made the refresh gate depend on whether a
-                        // summary happened to run (title frozen after one) or not (title recomputed
-                        // on every 6th message).
-                        coveredMsgSeq = latestSeq,
+                        titleMsgSeq = latestSeq,
                         modelId = res.modelId,
                         updatedMs = System.currentTimeMillis(),
                     ),
@@ -641,17 +652,18 @@ class LocalAiCoordinator @Inject constructor(
                     )
                 }
 
-                val derivedTitle = existing?.smartTitle?.takeIf { it.isNotBlank() }
-                    ?: extractThemeTitle(res.text).takeIf { TranscriptCompactor.isUsableSmartTitle(it) }
-                    ?: firstUserGoal(compact)
+                val titleBody = TranscriptCompactor.compactForTitle(compact)
+                val summaryTitle = extractThemeTitle(res.text)
+                    .takeIf { TranscriptCompactor.isGroundedTitle(it, titleBody) }
+                    ?: recentUserGoal(compact)
                 val shortDigest = extractShortDigest(res.text)
                 val nowMs = System.currentTimeMillis()
 
-                db.sessionAiMetaDao().upsert(
+                val derivedTitle = db.sessionAiMetaDao().saveSummary(
                     SessionAiMetaEntity(
                         bridgeId = bridgeId,
                         sessionKey = key,
-                        smartTitle = derivedTitle,
+                        smartTitle = summaryTitle,
                         shortDigest = shortDigest,
                         summaryMarkdown = res.text,
                         touchedFilesCsv = compacted.touchedFiles.joinToString(","),
@@ -1153,15 +1165,12 @@ class LocalAiCoordinator @Inject constructor(
         }
     }.conflate()
 
-    private fun firstUserGoal(messages: List<CompactMessage>): String {
-        val goal = messages.firstOrNull { it.isUser }
-            ?.textParts
-            ?.joinToString(" ")
-            ?.replace(Regex("\\s+"), " ")
-            ?.trim()
-            .orEmpty()
-        return TranscriptCompactor.sanitizeSmartTitle(goal)
-    }
+    private fun recentUserGoal(messages: List<CompactMessage>): String =
+        messages.asReversed().asSequence().filter { it.isUser }
+            .take(TranscriptCompactor.TITLE_RECENT_USER_TURNS)
+            .map { TranscriptCompactor.extractUserIntent(it.textParts.joinToString("\n"), 200) }
+            .map { TranscriptCompactor.sanitizeSmartTitle(it) }
+            .firstOrNull { TranscriptCompactor.isUsableSmartTitle(it) }.orEmpty()
 
     private fun extractThemeTitle(summaryMd: String): String {
         val lines = summaryMd.lines().map { it.trim() }

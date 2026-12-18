@@ -144,7 +144,7 @@ fun ToolIcon(
     Icon(
         imageVector = ToolVisuals.icon(tool),
         contentDescription = contentDescription,
-        tint = ToolVisuals.color(tool, isDark),
+        tint = ToolVisuals.iconTint(tool, isDark),
         modifier = modifier.size(size),
     )
 }

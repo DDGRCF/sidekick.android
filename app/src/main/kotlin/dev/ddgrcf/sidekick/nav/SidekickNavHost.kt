@@ -264,6 +264,18 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         convId = route.convId,
                         structuredHistory = route.structuredHistory,
                         historyOnly = route.historyOnly,
+                        historyResumable = route.historyResumable,
+                        parentId = route.parentId,
+                        relation = route.relation,
+                        onOpenOrigin = { parent ->
+                            val destination = historyPreview(parent)
+                            val existing = backStack.indexOfLast {
+                                it is AppRoute.SessionRoute && it.bridgeId == parent.bridgeId &&
+                                    it.tool == parent.tool && it.convId == parent.convId
+                            }
+                            if (existing < 0) backStack.add(destination)
+                            else while (backStack.lastIndex > existing) backStack.removeLastOrNull()
+                        },
                         pendingResume = route.pendingResume,
                         resumeCwd = route.resumeCwd,
                         initialTerminalMode = route.initialTerminalMode || route.tool.equals("shell", ignoreCase = true),

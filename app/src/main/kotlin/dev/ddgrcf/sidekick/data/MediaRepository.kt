@@ -15,8 +15,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -33,6 +32,9 @@ internal class MediaRepository(
     private val socketManager: RelaySocketManager,
 ) {
     // 同一设备同一附件的预览和下载复用一次传输。固定数量的锁避免历史越长锁越多。
+    // 约束整个仓库的并发。每个活动文件持有一个首块，后续所有文件共享分片预算。
+    private val files = Semaphore(3)
+    private val chunks = Semaphore(MEDIA_PIPELINE_CONCURRENCY)
     private val fetchLocks = Array(64) { Mutex() }
 
     private fun mediaKey(bridgeId: String, mediaId: String): String =
@@ -67,7 +69,9 @@ internal class MediaRepository(
     ): File = withContext(Dispatchers.IO) {
         val safeId = mediaKey(bridgeId, mediaId)
         fetchLocks[safeId.hashCode() and 63].withLock {
-            fetchMediaLocked(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress, safeId)
+            files.withPermit {
+                fetchMediaLocked(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress, safeId)
+            }
         }
     }
 
@@ -94,12 +98,11 @@ internal class MediaRepository(
         val checkpoint = File(cacheDir, "$safeId.$ext.offsets")
         var resumable = false
         return try {
-            val firstResp = socketManager.request(bridgeId) { id ->
-                Frame(
-                    id = id,
-                    get_media = GetMediaRequest(media_id = mediaId, offset = 0L, limit = chunkLimit),
-                )
-            }.media ?: error("empty media response")
+            val firstResp = chunks.withPermit {
+                socketManager.request(bridgeId) { id ->
+                    Frame(id = id, get_media = GetMediaRequest(media_id = mediaId, offset = 0L, limit = chunkLimit))
+                }.media ?: error("empty media response")
+            }
 
             val firstBytes = firstResp.data_.toByteArray()
             val totalSize = firstResp.total_size.takeIf { it > 0L } ?: firstBytes.size.toLong()
@@ -124,52 +127,53 @@ internal class MediaRepository(
                     raf.seek(0L)
                     raf.write(firstBytes)
                 }
-                val downloaded = AtomicLong(firstBytes.size.toLong())
-                onProgress?.invoke(downloaded.get(), totalSize)
+                val progress = DownloadBytes(totalSize, onProgress)
+                progress.add(firstBytes.size.toLong())
 
                 if (!firstResp.eof && firstBytes.isNotEmpty() && totalSize > firstResp.next_offset) {
                     val fileMutex = Mutex()
-                    val sem = Semaphore(MEDIA_PIPELINE_CONCURRENCY)
                     val chunkStep = chunkLimit.toLong()
-                    val remainingOffsets = generateSequence(firstResp.next_offset) { it + chunkStep }
-                        .takeWhile { it < totalSize }
-                        .toList()
+                    val nextOffset = AtomicLong(firstResp.next_offset)
+                    val count = (totalSize - firstResp.next_offset + chunkStep - 1) / chunkStep
                     coroutineScope {
-                        remainingOffsets.map { chunkOff ->
-                            async {
-                                sem.withPermit {
+                        repeat(minOf(count, MEDIA_PIPELINE_CONCURRENCY.toLong()).toInt()) {
+                            launch {
+                                while (true) {
+                                    val chunkOff = nextOffset.getAndAdd(chunkStep)
+                                    if (chunkOff >= totalSize) break
                                     val expected = minOf(chunkStep, totalSize - chunkOff)
                                     if (chunkOff in completed) {
-                                        onProgress?.invoke(downloaded.addAndGet(expected), totalSize)
-                                        return@withPermit
+                                        progress.add(expected)
+                                        continue
                                     }
-                                    val resp = socketManager.request(bridgeId) { id ->
-                                        Frame(
-                                            id = id,
-                                            get_media = GetMediaRequest(
-                                                media_id = mediaId,
-                                                offset = chunkOff,
-                                                limit = chunkLimit,
-                                            ),
-                                        )
-                                    }.media ?: error("empty media chunk at $chunkOff")
-                                    val bytes = resp.data_.toByteArray()
-                                    check(bytes.size.toLong() == expected) { "附件分片不完整" }
-                                    if (bytes.isNotEmpty()) {
-                                        fileMutex.withLock {
-                                            raf.seek(chunkOff)
-                                            raf.write(bytes)
-                                            if (resumable) checkpoint.appendText("$chunkOff\n")
+                                    chunks.withPermit {
+                                        val resp = socketManager.request(bridgeId) { id ->
+                                            Frame(
+                                                id = id,
+                                                get_media = GetMediaRequest(
+                                                    media_id = mediaId,
+                                                    offset = chunkOff,
+                                                    limit = chunkLimit,
+                                                ),
+                                            )
+                                        }.media ?: error("empty media chunk at $chunkOff")
+                                        val bytes = resp.data_.toByteArray()
+                                        check(bytes.size.toLong() == expected) { "附件分片不完整" }
+                                        if (bytes.isNotEmpty()) {
+                                            fileMutex.withLock {
+                                                raf.seek(chunkOff)
+                                                raf.write(bytes)
+                                                if (resumable) checkpoint.appendText("$chunkOff\n")
+                                            }
+                                            progress.add(bytes.size.toLong())
                                         }
-                                        val done = downloaded.addAndGet(bytes.size.toLong())
-                                        onProgress?.invoke(done.coerceAtMost(totalSize), totalSize)
                                     }
                                 }
                             }
-                        }.awaitAll()
+                        }
                     }
                 }
-                check(downloaded.get() == totalSize) { "附件未传输完整" }
+                check(progress.complete) { "附件未传输完整" }
                 raf.fd.sync()
             }
 
@@ -315,10 +319,33 @@ internal class MediaRepository(
         private const val MEDIA_PIPELINE_CONCURRENCY = 4
         private const val MAX_UPLOAD_MEDIA_BYTES = 16L * 1024 * 1024
         private val SUPPORTED_MEDIA_EXTENSIONS = setOf(
-            "png", "jpg", "jpeg", "webp", "gif",
+            "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif", "bmp",
+            "html", "htm", "xhtml", "svg", "md", "markdown",
             "mp4", "mov", "webm", "mkv",
             "mp3", "m4a", "wav", "ogg", "opus", "aac", "flac",
             "apk", "zip", "pdf",
         )
+    }
+}
+
+
+/** Account for every chunk, including resumed chunks without a UI observer. */
+internal class DownloadBytes(
+    private val total: Long,
+    private val notify: ((Long, Long) -> Unit)?,
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+) {
+    private var received = 0L
+    private var lastUpdate: Long? = null
+    val complete: Boolean get() = synchronized(this) { received == total }
+
+    @Synchronized
+    fun add(bytes: Long) {
+        received += bytes
+        if (notify == null) return
+        val now = clock()
+        if (received < total && lastUpdate?.let { now - it < 120L } == true) return
+        lastUpdate = now
+        notify(received.coerceAtMost(total), total)
     }
 }

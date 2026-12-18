@@ -54,6 +54,9 @@ data class HistoryEntity(
     val preview: String?,
     val updatedMs: Long,
     val liveSid: String?,
+    @androidx.room3.ColumnInfo(defaultValue = "''") val parentId: String = "",
+    @androidx.room3.ColumnInfo(defaultValue = "''") val relation: String = "",
+    @androidx.room3.ColumnInfo(defaultValue = "0") val resumable: Boolean = false,
 )
 
 @Entity(tableName = "session_ai_meta", primaryKeys = ["bridgeId", "sessionKey"])
@@ -64,6 +67,7 @@ data class SessionAiMetaEntity(
     val shortDigest: String = "",
     val summaryMarkdown: String = "",
     val touchedFilesCsv: String = "",
+    @androidx.room3.ColumnInfo(defaultValue = "0") val titleMsgSeq: Long = 0L,
     val coveredMsgSeq: Long = 0L,
     val modelId: String = "",
     val updatedMs: Long = 0L,

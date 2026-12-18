@@ -26,7 +26,7 @@ internal class MessageWriter(
     private var timer: Job? = null
     private var lastWrite: Job? = null
 
-    suspend fun append(key: MessageTarget, message: Message) {
+    suspend fun append(key: MessageTarget, message: Message, urgent: Boolean = false) {
         val switching = target != key && buffer.isNotEmpty()
         if (target != key) {
             if (switching) drain()
@@ -35,6 +35,9 @@ internal class MessageWriter(
         buffer.add(message)
         if (buffer.size >= 64) {
             flush()
+        } else if (urgent && lastWrite?.isActive != true) {
+            // 首条实时输入和非流式回答不等批处理计时器，慢写时仍走原来的有界通道。
+            drain()
         } else if (timer == null) {
             timer = scope.launch {
                 delay(32)

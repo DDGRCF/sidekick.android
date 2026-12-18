@@ -18,6 +18,23 @@ import org.junit.Assert.assertNotEquals
 
 class MediaExportTest {
     @Test
+    fun apkPrefersCompletePrivateCopyAndFallsBackToReadableDownload() {
+        val file = java.io.File.createTempFile("install", ".apk")
+        try {
+            file.writeText("data")
+            val req = DownloadRequest("bridge", "history", "app.APK", path = "/app.APK")
+            val row = DownloadRecord(req, uri = "content://download/1", cache = file.path, savedBytes = 4)
+            assertEquals("private", row.localCopy({ error("无需访问公共文件") }, { "private" }))
+            assertEquals(row.uri, row.localCopy({ 4L }, { null }))
+            file.writeText("x")
+            assertEquals(row.uri, row.localCopy({ 4L }, { error("不完整") }))
+            assertNull(row.localCopy({ null }, { error("不完整") }))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun downloadIdentitySurvivesRestoreAndSeparatesDirectories() {
         val req = DownloadRequest("bridge", "session", "file.pdf", path = "file.pdf", cwd = "/one")
         val record = DownloadRecord(req, uri = "content://test/1")

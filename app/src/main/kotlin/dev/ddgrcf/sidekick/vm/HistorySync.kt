@@ -30,4 +30,4 @@ internal fun hasSessionEventGap(previous: Long, incoming: Long) =
     previous > 0L && incoming > previous && incoming - previous > 1L
 
 internal fun draftDelayMs(elapsedMs: Long, firstContent: Boolean): Long =
-    if (firstContent) 0L else (40L - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    if (firstContent) 0L else (16L - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(0L)

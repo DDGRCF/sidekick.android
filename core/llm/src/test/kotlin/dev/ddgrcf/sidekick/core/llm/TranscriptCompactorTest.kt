@@ -163,13 +163,34 @@ class TranscriptCompactorTest {
     }
 
     @Test
-    fun titlePromptCarriesFewShotRules() {
+    fun titlePromptAvoidsExampleLeakage() {
         val prompt = TranscriptCompactor.buildTitleUserPrompt("用户: 修复聊天翻页回退")
         assertTrue(prompt.contains("用户: 修复聊天翻页回退"))
         assertTrue(prompt.contains("只输出标题"))
         assertTrue(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("4 到 12 个字"))
-        assertTrue(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("标题：修复聊天翻页回退"))
+        assertFalse(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("示例"))
+        assertFalse(TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT.contains("示例"))
         assertTrue(TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT.contains("4 到 10 个字"))
+    }
+
+    @Test
+    fun titleRequiresConversationEvidenceWithoutBanningLegitimateTopics() {
+        val body = "用户: agy 启动不了"
+        assertFalse(TranscriptCompactor.isGroundedTitle("端侧小模型自动标题", body))
+        assertFalse(TranscriptCompactor.isGroundedTitle("通知图标不更新", body))
+        assertTrue(TranscriptCompactor.isGroundedTitle("Agy 登录故障", body))
+        assertTrue(TranscriptCompactor.isGroundedTitle("端侧小模型自动标题", "用户: 优化小模型的标题"))
+        assertFalse(TranscriptCompactor.isGroundedTitle("PI 登录异常", "用户: API 失败"))
+    }
+
+    @Test
+    fun titleKeepsLatestRequestAfterPreviousAssistant() {
+        val messages = listOf(
+            CompactMessage(seq = 1, role = "ROLE_ASSISTANT", textParts = listOf("完成升级")),
+            CompactMessage(seq = 2, role = "ROLE_USER", textParts = listOf("agy 启动不了")),
+        )
+        assertTrue(TranscriptCompactor.compactForTitle(messages).endsWith("agy 启动不了"))
+        assertEquals("用户: agy 启动不了", TranscriptCompactor.compactForTitle(messages, 12))
     }
 
     @Test

@@ -57,7 +57,9 @@ class LinkClassifyTest {
     fun `classifies everything else as other`() {
         assertEquals(LinkKind.Other, classifyLink("javascript:alert(1)", cwd))
         assertEquals(LinkKind.Other, classifyLink("", cwd))
-        assertEquals(LinkKind.Other, classifyLink("relative/path.png", cwd))
+        assertEquals(LinkKind.WorkspaceFile("relative/path.png"), classifyLink("relative/path.png", cwd))
+        assertEquals(LinkKind.UnresolvableLocal, classifyLink("%2e%2e/private", cwd))
+        assertEquals(LinkKind.Web, classifyLink("//example.org/file", cwd))
     }
 
     private fun media(id: String, name: String, path: String = "") = UiPart.Media(

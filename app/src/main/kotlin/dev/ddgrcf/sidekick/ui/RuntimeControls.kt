@@ -74,7 +74,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -99,7 +98,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,6 +151,7 @@ import dev.ddgrcf.sidekick.vm.QuotaWindowUi
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
 import dev.ddgrcf.sidekick.vm.AgentDefaultUi
 import dev.ddgrcf.sidekick.vm.RuntimeModeUi
+import dev.ddgrcf.sidekick.vm.accessModes
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
@@ -1031,6 +1030,9 @@ fun SessionSettingsBottomSheet(
     onSelectModel: (String) -> Unit,
     onSelectThinking: (String) -> Unit,
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit,
+    accessTool: String = "",
+    changingAccess: Boolean = false,
+    accessBlocked: Boolean = false,
     onCompactContext: (() -> Unit)? = null,
     isCompacting: Boolean = false,
     onRefreshUsage: (() -> Unit)? = null,
@@ -1088,8 +1090,28 @@ fun SessionSettingsBottomSheet(
     val thinkingLevels = remember(config.availableThinkingLevels, config.model, config.availableModels) {
         resolveActiveThinkingLevels(config)
     }
-    val runtimeModes = remember(config.supportedRuntimeModes) {
-        config.supportedRuntimeModes.filter { it != RuntimeModeUi.UNSPECIFIED }
+    val runtimeModes = remember(config.supportedRuntimeModes, accessTool) {
+        config.accessModes(accessTool)
+    }
+    val codex = accessTool.equals("codex", ignoreCase = true)
+    val canChange = !terminalMode && !accessBlocked && !config.isRunning && !isCompacting && !changingAccess
+    var confirmFull by remember(config.sessionId, config.runtimeMode, canChange, runtimeModes) { mutableStateOf(false) }
+    if (confirmFull && canChange && RuntimeModeUi.FULL_ACCESS in runtimeModes) {
+        AlertDialog(
+            onDismissRequest = { confirmFull = false },
+            title = { Text("允许完全访问？") },
+            text = {
+                Text(if (codex) "从下一次输入起，Codex 可在沙箱外执行命令、读写工作区以外的文件，且无需逐次确认。"
+                    else "从下一次输入起，Claude 可跳过常规权限确认，直接执行命令和修改文件。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmFull = false
+                    onSelectRuntimeMode(RuntimeModeUi.FULL_ACCESS)
+                }) { Text("允许完全访问") }
+            },
+            dismissButton = { TextButton(onClick = { confirmFull = false }) { Text("取消") } },
+        )
     }
 
     ModalBottomSheet(
@@ -1150,15 +1172,17 @@ fun SessionSettingsBottomSheet(
                     .testTag("session_settings_sheet"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val missingUsage = when {
-                    requestedUsage == "quota" && !hasQuota -> "暂未获取到额度数据"
-                    requestedUsage == "context" && config.contextUsage == null -> "暂未获取到上下文用量"
-                    else -> null
-                }
-                if (missingUsage != null) {
+                if (requestedUsage == "quota" && !hasQuota) {
+                    item(key = "missing-quota") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("额度余量", style = MaterialTheme.typography.labelLarge)
+                            QuotaPlaceholder(loading = refreshingUsage)
+                        }
+                    }
+                } else if (requestedUsage == "context" && config.contextUsage == null) {
                     item(key = "missing-usage") {
                         Text(
-                            text = if (refreshingUsage) "正在刷新用量…" else missingUsage,
+                            text = if (refreshingUsage) "正在刷新用量…" else "暂未获取到上下文用量",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1389,7 +1413,20 @@ fun SessionSettingsBottomSheet(
                 }
             }
 
-            if (runtimeModes.isNotEmpty()) {
+            if (!terminalMode && runtimeModes.isEmpty()) {
+                item(key = "managed-access") {
+                    val label = if (accessTool.equals("omp", true)) {
+                        when (config.runtimeMode) {
+                            RuntimeModeUi.FULL_ACCESS -> "OMP 启动权限 · 完全访问"
+                            RuntimeModeUi.AUTO_ACCEPT_EDITS -> "OMP 启动权限 · 允许写入"
+                            RuntimeModeUi.APPROVAL_REQUIRED -> "OMP 启动权限 · 询问并记住决定"
+                            else -> "权限由 OMP 管理"
+                        }
+                    } else "权限由 Agent 管理"
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (!terminalMode && runtimeModes.isNotEmpty()) {
             item(key = "modes-header") {
                 Row(
                     modifier = Modifier.testTag("settings_sheet_modes"),
@@ -1403,7 +1440,12 @@ fun SessionSettingsBottomSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "权限与执行模式",
+                        text = when {
+                            changingAccess -> "正在确认权限…"
+                            !canChange -> "权限 · 当前操作结束后可切换"
+                            config.runtimeMode == RuntimeModeUi.UNSPECIFIED -> "权限 · 当前策略未匹配"
+                            else -> "权限 · 下次输入生效"
+                        },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1423,8 +1465,10 @@ fun SessionSettingsBottomSheet(
                     Surface(
                         onClick = {
                             SidekickHaptics.click(view)
-                            onSelectRuntimeMode(mode)
+                            if (mode == RuntimeModeUi.FULL_ACCESS) confirmFull = true
+                            else onSelectRuntimeMode(mode)
                         },
+                        enabled = canChange && !isSelected,
                         interactionSource = modeInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1447,12 +1491,20 @@ fun SessionSettingsBottomSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = mode.label,
+                                    text = when {
+                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> "只读审批"
+                                        codex && mode == RuntimeModeUi.AUTO -> "工作区写入"
+                                        else -> mode.label
+                                    },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = mode.description,
+                                    text = when {
+                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> "默认只读，写入需申请授权"
+                                        codex && mode == RuntimeModeUi.AUTO -> "允许写入工作区，越界操作需申请授权"
+                                        else -> mode.description
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2326,139 +2378,6 @@ fun DockedUserInputCard(
 }
 
 @Composable
-fun HeaderWorkspacePill(
-    workspaceContext: WorkspaceContextUi?,
-    turnStartedMs: Long?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** True while the first workspace-context RPC is still in flight for this session. */
-    loading: Boolean = false,
-) {
-    // The pill used to stay invisible until the first GetWorkspaceContext round trip came back, so
-    // entering a session showed an empty header slot and the pill then popped in. Render a placeholder
-    // instead and let the data fill it in.
-    val pending = workspaceContext == null && turnStartedMs == null
-    val showPlaceholder = pending && loading
-    if (pending && !showPlaceholder) return
-    val extras = SidekickThemeExtras.colors
-    var nowMs by remember(turnStartedMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(turnStartedMs) {
-        if (turnStartedMs != null) {
-            while (true) {
-                nowMs = System.currentTimeMillis()
-                delay(1000L)
-            }
-        }
-    }
-
-    val showGit = workspaceContext != null &&
-        (workspaceContext.gitBranch.isNotBlank() || workspaceContext.changedFiles.isNotEmpty() || workspaceContext.cwd.isNotBlank())
-    val showNvim = workspaceContext != null && workspaceContext.nvimConnected
-    val showTimer = turnStartedMs != null
-    if (!showGit && !showNvim && !showTimer) return
-
-    val changedCount = workspaceContext?.changedFiles?.size ?: 0
-    val errCount = remember(workspaceContext?.diagnostics) {
-        workspaceContext?.diagnostics?.count { it.severity.equals("error", ignoreCase = true) } ?: 0
-    }
-    val secsText = if (turnStartedMs != null) {
-        "${((nowMs - turnStartedMs).coerceAtLeast(0L) / 1000L)}s"
-    } else {
-        ""
-    }
-    val branchBase = when {
-        workspaceContext == null -> ""
-        workspaceContext.gitBranch.isNotBlank() -> workspaceContext.gitBranch
-        workspaceContext.cwd.isNotBlank() -> workspaceContext.cwd.substringAfterLast('/')
-        showNvim -> workspaceContext.nvimFile.substringAfterLast('/').ifBlank { "Neovim" }
-        else -> ""
-    }
-    val label = if (showPlaceholder) {
-        "工作区"
-    } else {
-        buildList {
-            if (branchBase.isNotBlank()) add(branchBase)
-            if (changedCount > 0) add("$changedCount 改动")
-            if (errCount > 0) add("${errCount}错")
-            if (secsText.isNotBlank()) add(secsText)
-        }.joinToString(" · ").ifBlank { "工作区" }
-    }
-
-    val icon = when {
-        showPlaceholder -> Icons.Rounded.FolderOpen
-        errCount > 0 -> Icons.Rounded.ErrorOutline
-        changedCount > 0 || showGit -> Icons.Rounded.Edit
-        showNvim -> Icons.Rounded.Code
-        else -> Icons.Rounded.Schedule
-    }
-    val iconTint = when {
-        showPlaceholder -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-        errCount > 0 -> MaterialTheme.colorScheme.error
-        changedCount > 0 -> MaterialTheme.colorScheme.primary
-        showNvim -> extras.success
-        showTimer && !showGit -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClickLabel = "查看分支改动与 Neovim 上下文", onClick = onClick)
-            .testTag("header_workspace_pill"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(0.5.dp, extras.hairline),
-            modifier = Modifier.widthIn(max = 176.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when {
-                        showPlaceholder -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        errCount > 0 -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (showPlaceholder) {
-                    // Small inline spinner: the placeholder reads as "loading", not as a stale value.
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(11.dp),
-                        strokeWidth = 1.5.dp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    )
-                }
-                if (showNvim && errCount == 0 && (showGit || changedCount > 0)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Code,
-                        contentDescription = null,
-                        tint = extras.success,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun WorkspaceDiffContent(
     workspaceContext: WorkspaceContextUi,
     loading: Boolean,
@@ -2543,7 +2462,12 @@ private fun WorkspaceDiffContent(
             if (workspaceContext.changedFiles.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "当前工作区干净，暂无未提交改动",
+                        text = when {
+                            loading -> "正在读取工作区…"
+                            workspaceContext.cwd.isBlank() -> "暂时无法获取工作目录，请刷新"
+                            workspaceContext.gitBranch.isBlank() -> "当前目录未获取到 Git 分支"
+                            else -> "当前工作区干净，暂无未提交改动"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

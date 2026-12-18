@@ -44,8 +44,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -123,6 +129,7 @@ import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -143,6 +150,37 @@ internal sealed interface ChatItem {
     data class Optimistic(val message: OptimisticUserMessage) : ChatItem {
         override val key: String get() = "opt-${message.id}"
         override val contentType: String get() = "opt_user_turn"
+    }
+}
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
+private val dateFormat = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+private val yearFormat = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+
+internal fun chatTimeLabel(previousMs: Long?, currentMs: Long, zone: ZoneId, today: LocalDate): String? {
+    if (currentMs <= 0) return null
+    val current = Instant.ofEpochMilli(currentMs).atZone(zone)
+    val date = current.toLocalDate()
+    if (previousMs != null && previousMs > 0) {
+        if (currentMs <= previousMs) return null
+        if (currentMs - previousMs < 30 * 60_000L &&
+            Instant.ofEpochMilli(previousMs).atZone(zone).toLocalDate() == date
+        ) return null
+    }
+    return when {
+        date == today -> current.format(clockFormat)
+        date == today.minusDays(1) -> "昨天 " + current.format(clockFormat)
+        date.year == today.year -> current.format(dateFormat)
+        else -> current.format(yearFormat)
+    }
+}
+
+// 只查询当前可见项。助手回合可能包含很多条工具消息，间隔从最后一条算起。
+private fun ChatItem.timeMs(messages: List<MessageEntity>, end: Boolean): Long = when (this) {
+    is ChatItem.Optimistic -> message.createdMs
+    is ChatItem.Turn -> {
+        val seq = if (end) turn.lastSeq else turn.seq
+        messages.getOrNull(messages.binarySearchBy(seq) { it.seq })?.createdMs ?: 0L
     }
 }
 
@@ -337,6 +375,7 @@ internal fun ChatView(
     answeredByDock: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
+    onExpandTranscript: () -> Boolean = { false },
     modifier: Modifier = Modifier,
     scrollToBottomSignal: Int = 0,
     precomputedTurns: List<ChatTurn>? = null,
@@ -595,6 +634,27 @@ internal fun ChatView(
     var jumpToQuotedTurnRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var mediaLinkJumpMediaId by remember { mutableStateOf<String?>(null) }
 
+    var pendingQuote by remember(readingKey) { mutableStateOf<Pair<String, ParsedQuotedPrompt>?>(null) }
+    var fallbackQuote by remember(readingKey) { mutableStateOf<ParsedQuotedPrompt?>(null) }
+    val latestItems by rememberUpdatedState(chatItems)
+    LaunchedEffect(pendingQuote) {
+        val (key, quote) = pendingQuote ?: return@LaunchedEffect
+        val source = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+            snapshotFlow { latestItems }.first { items ->
+                val i = items.indexOfFirst { it.key == key }
+                findQuotedSourceIndex(items, i, quote) != null
+            }
+        }
+        if (source == null) fallbackQuote = quote else {
+            val i = source.indexOfFirst { it.key == key }
+            findQuotedSourceIndex(source, i, quote)?.let {
+                jumpToQuotedTurnRequest = ++jumpToQuotedTurnSeq to source[it].key
+            }
+        }
+        pendingQuote = null
+    }
+    fallbackQuote?.let { QuotePreviewDialog(it.author, it.excerpt) { fallbackQuote = null } }
+
     LaunchedEffect(jumpToAttachmentRequest) {
         val req = jumpToAttachmentRequest ?: return@LaunchedEffect
         val (_, turnIndex, mediaId) = req
@@ -642,17 +702,7 @@ internal fun ChatView(
         }
     }
     // Progress updates change the byte count, not the source of the download.
-    val activePaths = fileDownloads.filterValues { it.active }.keys
-    val turnByPath = remember(chatItems, activePaths, workspaceCwd) {
-        activePaths.associateWith { path ->
-            val download = fileDownloads.getValue(path)
-            chatItems.lastOrNull { item ->
-                val (text, paths) = turnTextAndMediaPaths(item)
-                fileDownloadMatchesTurn(download, text, paths, workspaceCwd)
-            }?.key
-        }
-    }
-    val downloadsByTurnKey = activePaths.groupBy({ turnByPath[it] }, { fileDownloads.getValue(it) })
+    val downloadsByTurnKey = rememberTurnDownloads(chatItems, fileDownloads, workspaceCwd)
 
     LaunchedEffect(searchTarget) {
         if (searchTarget != null) jumpToQuotedTurnRequest = ++jumpToQuotedTurnSeq to searchTarget
@@ -721,6 +771,9 @@ internal fun ChatView(
                             jumpToQuotedTurnSeq++
                             jumpToQuotedTurnRequest = jumpToQuotedTurnSeq to chatItems[sourceIndex].key
                             true
+                        } else if (onExpandTranscript()) {
+                            pendingQuote = item.key to quote
+                            true
                         } else {
                             false
                         }
@@ -736,6 +789,21 @@ internal fun ChatView(
                                 },
                             ),
                     ) {
+                        val previousMs = chatItems.getOrNull(itemIndex - 1)?.timeMs(messages, end = true)
+                        val currentMs = item.timeMs(messages, end = false)
+                        val zone = ZoneId.systemDefault()
+                        val today = LocalDate.now(zone)
+                        val label = remember(previousMs, currentMs, zone, today) {
+                            chatTimeLabel(previousMs, currentMs, zone, today)
+                        }
+                        if (label != null) {
+                            Text(
+                                label,
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 14.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         when (item) {
                             is ChatItem.Turn -> {
                                 val turn = item.turn
@@ -760,6 +828,7 @@ internal fun ChatView(
                                     )
                                     is ChatTurn.Assistant -> {
                                         val attachLiveFlows = mergeStreamingIntoLastTurn && isLastTurn
+                                        if (attachLiveFlows) TraceOutputFrame(resolvedDraft)
                                         ModernAssistantTurn(
                                             tool = tool,
                                             turn = turn,
@@ -822,6 +891,7 @@ internal fun ChatView(
                 }
                 if (showStandaloneStreaming) {
                     item(key = "streaming-assistant-draft", contentType = "streaming_turn") {
+                        TraceOutputFrame(resolvedDraft)
                         StreamingAssistantTurn(
                             tool = tool,
                             activeDraft = resolvedDraft,
@@ -1127,10 +1197,8 @@ private fun ModernAssistantTurn(
             if (activeDraft?.active == true) AssistantHeaderProgress()
         }
 
-        val attachmentTargets = remember(turn.mediaParts) { mediaLinkTargetsFor(turn.mediaParts) }
         if (hasWorkLog) {
             AssistantTimeline(
-                attachmentTargets = attachmentTargets,
                 steps = turn.timeline,
                 liveDraft = activeDraft,
                 lastEventMs = effectiveLastEventMs,
@@ -1204,7 +1272,6 @@ private fun ModernAssistantTurn(
             } else {
                 MarkdownContent(
                     md = mergedMd,
-                    attachmentTargets = attachmentTargets,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
                     workspaceCwd = workspaceCwd,
@@ -1964,6 +2031,54 @@ internal fun InteractiveDialogOverlay(
     }
 }
 
+internal data class UploadedPrompt(val body: String, val paths: List<String> = emptyList())
+
+private val uploadReference = Regex("""@\.sidekick/attachments/(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{24})_[^/\\\p{Cntrl}]+""")
+
+// Only the final paragraph generated by the composer is attachment metadata.
+internal fun splitUploadedPrompt(raw: String): UploadedPrompt {
+    if ("@.sidekick/attachments/" !in raw) return UploadedPrompt(raw)
+    val text = raw.replace("\r\n", "\n").trimEnd()
+    val block = text.substringAfterLast("\n\n")
+    val paths = block.lines().map { line ->
+        if (!uploadReference.matches(line)) return UploadedPrompt(raw)
+        line.drop(1)
+    }
+    return UploadedPrompt(text.dropLast(block.length).trimEnd(), paths.distinct())
+}
+
+@Composable
+private fun UploadedFileRow(path: String) {
+    val name = path.substringAfterLast('/').substringAfter('_')
+    val image = inferMediaMime(name, "").startsWith("image/")
+    val handler = LocalMarkdownLinkHandler.current ?: DefaultMarkdownLinkHandler
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier.widthIn(max = 280.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.userBubbleBorder),
+    ) {
+        Row(
+            Modifier.clickable(onClickLabel = "打开附件") {
+                handler.open(context, android.net.Uri.encode(path, "/"))
+            }.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(if (image) Icons.Rounded.Image else Icons.Rounded.Description, null,
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (image) "图片" else "附件", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserPromptTurn(
@@ -1991,14 +2106,20 @@ private fun UserPromptTurn(
     // A prompt that replies to another message carries the quote as a markdown line; render it
     // as a card so the bubble only shows what the user actually wrote.
     val quotedPrompt = remember(rawUserText) { parseQuotedUserPrompt(rawUserText) }
-    val userPlainText = quotedPrompt?.body ?: rawUserText
+    val upload = remember(rawUserText) { splitUploadedPrompt(quotedPrompt?.body ?: rawUserText) }
+    val userPlainText = upload.body
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         mediaParts.forEach { media ->
+            val original = upload.paths.firstOrNull { media.path == it || media.path.endsWith("/$it") }
+            if (original != null && media.mediaId in mediaDownloadErrors && media.mediaId !in fetchedMediaPaths) {
+                UploadedFileRow(original)
+                return@forEach
+            }
             val isHighlighted = highlightedMediaId != null && highlightedMediaId == media.mediaId
             val highlightColor by animateColorAsState(
                 targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
@@ -2025,7 +2146,10 @@ private fun UserPromptTurn(
                 )
             }
         }
-        if (textParts.isNotEmpty()) {
+        upload.paths.forEach { path ->
+            if (mediaParts.none { it.path == path || it.path.endsWith("/$path") }) UploadedFileRow(path)
+        }
+        if (quotedPrompt != null || userPlainText.isNotEmpty()) {
             Surface(
                 modifier = Modifier.widthIn(max = 320.dp),
                 shape = RoundedCornerShape(22.dp),
@@ -2496,33 +2620,6 @@ private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
     is ChatTurn.SystemEvent -> emptyList()
 }
 
-private fun turnTextAndMediaPaths(item: ChatItem): Pair<String, List<String>> = when (item) {
-    is ChatItem.Turn -> when (val turn = item.turn) {
-        is ChatTurn.User -> turn.textParts.joinToString("\n") { it.text } to turn.mediaParts.map { it.path }
-        is ChatTurn.Assistant -> turn.textBlocks.joinToString("\n") to turn.mediaParts.map { it.path }
-        is ChatTurn.SystemEvent -> turn.detail to emptyList()
-    }
-    is ChatItem.Optimistic -> item.message.text to emptyList()
-}
-
-@Composable
-private fun DownloadProgressUnderTurn(
-    downloads: List<FileDownloadUi>,
-    onCancel: (String) -> Unit,
-) {
-    for (download in downloads) {
-        androidx.compose.runtime.key(download.relPath) {
-            TransferProgressRow(
-                bytes = download.bytes,
-                total = download.total,
-                title = if (downloads.size > 1) download.name.ifBlank { download.relPath.substringAfterLast('/') } else null,
-                onCancel = { onCancel(download.relPath) },
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            )
-        }
-    }
-}
-
 @Composable
 private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent) {
     val extras = SidekickThemeExtras.colors
@@ -2604,5 +2701,17 @@ private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent) {
             }
         }
         HairlineDivider(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TraceOutputFrame(draft: StreamingMessageState) {
+    val timing = draft.timing ?: return
+    LaunchedEffect(timing) {
+        androidx.compose.runtime.withFrameNanos {
+            timing.frameDelay(android.os.SystemClock.elapsedRealtime())?.let { delay ->
+                ChatTrace.i("output.frame", "waitMs=${timing.waitMs} frameMs=$delay totalMs=${timing.waitMs + delay}")
+            }
+        }
     }
 }

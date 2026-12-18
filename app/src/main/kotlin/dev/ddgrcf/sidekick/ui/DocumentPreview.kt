@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -144,8 +145,9 @@ internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
     val dark = SidekickThemeExtras.colors.isDark
     val svg = remember(lang, code) { isSvgBlock(lang, code) }
     val inspect = LocalInspectionMode.current
+    var visible by remember { mutableStateOf(false) }
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(208.dp).clipToBounds().clickable(onClickLabel = "全屏预览", onClick = open).testTag("document_thumbnail"),
+        Modifier.fillMaxWidth().height(208.dp).onVisibilityChanged(minFractionVisible = 0.05f) { visible = it }.clipToBounds().clickable(onClickLabel = "全屏预览", onClick = open).testTag("document_thumbnail"),
         contentAlignment = Alignment.Center,
     ) {
         val width = constraints.maxWidth.coerceIn(1, 1080)
@@ -161,7 +163,7 @@ internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         } else {
-            val paused = fullPreviewCount.intValue > 0
+            val paused = !visible || fullPreviewCount.intValue > 0
             val bitmap by produceState<ImageBitmap?>(null, code, svg, dark, width to height, paused) {
                 if (paused) return@produceState
                 value = null
@@ -218,11 +220,11 @@ internal fun DocumentAttachment(
         unreadable = path != null && value == null
     }
     // 下载结束后复用同一缓存。取消预览不会因为 loading 变回 false 而重试。
-    LaunchedEffect(media.mediaId, path, saving, openWhenReady, error) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(media.mediaId, path, saving, openWhenReady, error, visible) {
         if (path == null && !saving && !loading && media.mediaId.isNotBlank() && error == null &&
-            (openWhenReady || media.sizeBytes in 1..524288L)
+            (openWhenReady || (visible && media.sizeBytes in 1..524288L))
         ) {
-            if (!openWhenReady) delay(120)
             request()
         }
     }
@@ -254,15 +256,10 @@ internal fun DocumentAttachment(
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
         notifyUser("已复制源码")
     }
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+    Surface(Modifier.fillMaxWidth().onVisibilityChanged(minDurationMs = 160L, minFractionVisible = 0.05f) { visible = it },
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(media.name.ifBlank { lang.uppercase() }, Modifier.weight(1f), maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                if (text != null) TextButton({ copy() }) { Text("复制源码") }
-                DownloadAction(media)
-            }
             if (text != null) DocumentThumbnail(lang, text, open)
             else Box(Modifier.fillMaxWidth().height(104.dp).clickable(onClick = open),
                 contentAlignment = Alignment.Center) {
@@ -271,8 +268,16 @@ internal fun DocumentAttachment(
                     saving -> "下载完成后可预览"
                     loading -> "正在准备预览…"
                     error != null -> "加载失败，点按重试"
-                    else -> "点按查看 · ${lang.uppercase()}"
+                    else -> "点按查看"
                 }, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(lang.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(media.caption.ifBlank { media.name }, Modifier.weight(1f), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                if (text != null) TextButton({ copy() }) { Text("复制源码") }
+                DownloadAction(media)
             }
         }
     }

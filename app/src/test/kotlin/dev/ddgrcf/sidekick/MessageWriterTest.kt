@@ -98,4 +98,29 @@ class MessageWriterTest {
         assertEquals(SubscriptionCursor.Event.ACCEPT, cursor.event(1))
         assertEquals(true, cursor.draft("13", 1, 13))
     }
+
+    @Test fun firstLiveWriteDoesNotWaitForBatchTimer() = runTest {
+        val saved = mutableListOf<Long>()
+        val writer = MessageWriter(this, { _, batch -> saved.addAll(batch.map { it.seq }) }, { _, e -> throw e })
+        writer.append(key, Message(seq = 1), urgent = true)
+        runCurrent()
+        assertEquals(listOf(1L), saved)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test fun firstOutputRejectsOldTurnsAndSamplesOneFrame() {
+        var now = 100L
+        val probe = FirstOutput { now }
+        probe.start("a", 10)
+        assertFalse(probe.user(10))
+        assertEquals(null, probe.receive("10"))
+        assertEquals(true, probe.user(11))
+        assertEquals(null, probe.receive("10"))
+        now += 60
+        val timing = checkNotNull(probe.receive("11"))
+        assertEquals(60L, timing.waitMs)
+        assertEquals(12L, timing.frameDelay(172))
+        assertEquals(null, timing.frameDelay(190))
+        assertEquals(null, probe.receive("11"))
+    }
 }

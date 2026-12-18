@@ -15,7 +15,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -243,6 +242,8 @@ internal fun SessionAdaptiveHeader(
 
                 if (onOpenWorkspaceSheet != null && !darkTerminalStyle) {
                     HeaderWorkspacePill(
+                        sessionId = sessionId,
+                        menuOpen = showOverflow,
                         workspaceContext = workspaceContext,
                         turnStartedMs = turnStartedMs,
                         loading = workspaceContextLoading,
@@ -489,14 +490,14 @@ internal fun SessionTitleDetailsOverlay(
                         val quota = sessionConfig?.quota
                         val primaryQuota = quota?.bindingWindow
                         val plan = quota?.planLabel.orEmpty()
-                        if (primaryQuota == null && plan.isNotBlank()) {
-                            Text(plan, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (primaryQuota == null && quota?.hasDetails == true) {
+                            Text(plan.ifBlank { quota.summary }, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
                         if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
-                                text = listOf(plan, "${primaryQuota.label.ifBlank { "额度" }} 剩${primaryQuota.remainingPercent}%").filter { it.isNotBlank() }.joinToString(" · "),
+                                text = listOf("剩${primaryQuota.remainingPercent}%", primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,
@@ -506,8 +507,7 @@ internal fun SessionTitleDetailsOverlay(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .basicMarquee(iterations = 2, initialDelayMillis = 900),
+                                    .weight(1f),
                             )
                         }
                         val shortSid = remember(sessionId) { compactSessionIdBadge(sessionId) }
@@ -523,7 +523,7 @@ internal fun SessionTitleDetailsOverlay(
                         if (isDemo) {
                             DemoTag()
                         }
-                        Spacer(Modifier.weight(1f))
+                        if (quota?.hasDetails != true) Spacer(Modifier.weight(1f))
                         if (onOpenSummary != null) {
                             IconButton(
                                 onClick = {

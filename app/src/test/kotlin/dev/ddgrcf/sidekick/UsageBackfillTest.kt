@@ -20,6 +20,12 @@ class UsageBackfillTest {
     }
 
     @Test
+    fun partialUsageStillGetsBoundedWindowRecovery() {
+        assertTrue(shouldBackfillUsage(SessionConfigUi(contextUsage = ContextUsageUi(usedTokens = 50))))
+        assertFalse(shouldBackfillUsage(SessionConfigUi(contextUsage = ContextUsageUi(maxTokens = 1000, percent = 0))))
+    }
+
+    @Test
     fun independentMetadataCannotSuppressContextRecovery() {
         assertTrue(shouldBackfillUsage(SessionConfigUi(model = "gpt-5",
             quota = dev.ddgrcf.sidekick.vm.QuotaInfoUi(plan = "plus"))))

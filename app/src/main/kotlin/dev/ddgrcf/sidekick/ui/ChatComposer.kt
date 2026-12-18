@@ -657,8 +657,7 @@ internal fun SessionComposer(
                     PendingQuoteChip(
                         quote = quotedMessage,
                         onClear = onClearQuote,
-                        modifier = Modifier.widthIn(max = 264.dp)
-                            .fillParentMaxWidth(if (pendingAttachments.isEmpty()) 0.9f else 0.68f),
+                        modifier = Modifier.fillParentMaxWidth(if (pendingAttachments.isEmpty()) 1f else 0.68f),
                     )
                 }
                 if (pendingAttachments.size > 1) item(key = "summary") {

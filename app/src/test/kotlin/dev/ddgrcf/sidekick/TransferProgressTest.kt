@@ -24,6 +24,8 @@ class TransferProgressTest {
     fun `matches by relPath in the turn text`() {
         val text = "see file:///repo/docs/report.pdf for details"
         assertTrue(fileDownloadMatchesTurn(download(), text, emptyList(), "/repo"))
+        assertTrue(fileDownloadMatchesTurn(download(), "[下载](./docs/report.pdf)", emptyList(), "/repo"))
+        assertFalse(fileDownloadMatchesTurn(download(), "[在线](https://example.org/docs/report.pdf)", emptyList(), "/repo"))
     }
 
     @Test

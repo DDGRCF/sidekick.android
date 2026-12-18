@@ -10,7 +10,7 @@ import androidx.sqlite.execSQL
 
 @Database(
     entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class, SessionAiMetaEntity::class],
-    version = 5,
+    version = 7,
     exportSchema = false,
 )
 abstract class SidekickDatabase : RoomDatabase() {
@@ -26,9 +26,23 @@ abstract class SidekickDatabase : RoomDatabase() {
             }
         }
 
+        private val separateTitleProgress = object : Migration(5, 6) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE session_ai_meta ADD COLUMN titleMsgSeq INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val historyRelations = object : Migration(6, 7) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE history ADD COLUMN parentId TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("ALTER TABLE history ADD COLUMN relation TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("ALTER TABLE history ADD COLUMN resumable INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun create(context: Context): SidekickDatabase =
             Room.databaseBuilder(context.applicationContext, SidekickDatabase::class.java, "sidekick.db")
-                .addMigrations(upgradeFromGo)
+                .addMigrations(upgradeFromGo, separateTitleProgress, historyRelations)
                 .build()
     }
 }

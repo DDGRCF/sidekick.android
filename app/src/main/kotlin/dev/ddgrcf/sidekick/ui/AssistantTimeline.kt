@@ -85,7 +85,6 @@ internal data class WorkLogDisclosure(
 
 @Composable
 internal fun AssistantTimeline(
-    attachmentTargets: Map<String, String> = emptyMap(),
     steps: List<TurnWorkStep>,
     liveDraft: StreamingMessageState?,
     lastEventMs: Long,
@@ -135,7 +134,6 @@ internal fun AssistantTimeline(
             when (step) {
                 is TurnWorkStep.Prose -> MarkdownContent(
                     md = step.text,
-                    attachmentTargets = attachmentTargets,
                     textColor = MaterialTheme.colorScheme.onBackground,
                     onCopyCode = { code -> onCopyText(code, "代码") },
                 )

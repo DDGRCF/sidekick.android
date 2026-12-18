@@ -242,7 +242,7 @@ internal fun transferRatePerSec(samples: List<Pair<Long, Long>>, nowMs: Long): L
     return if (deltaBytes <= 0L) 0L else deltaBytes * 1000L / dtMs
 }
 
-private val localDownloadLink = Regex("""(?:file:///|(?<=\()/)[^\s)<>]+""")
+private val localDownloadLink = Regex("""(?:file:///|(?<=\]\())[^\s)<>]+""")
 
 internal fun fileDownloadMatchesTurn(
     download: FileDownloadUi,
@@ -251,12 +251,31 @@ internal fun fileDownloadMatchesTurn(
     workspaceCwd: String,
 ): Boolean {
     if (!download.active && download.error == null) return false
-    val rel = download.relPath.trim()
-    if (rel.isEmpty()) return false
-    val absolute = if (rel.startsWith('/')) rel else {
-        if (workspaceCwd.isBlank()) return false
-        workspaceCwd.trimEnd('/') + "/" + rel
+    val absolute = absoluteDownloadPath(download.relPath, workspaceCwd) ?: return false
+    return absolute in turnMediaPaths || absolute in downloadLinks(turnText, workspaceCwd)
+}
+
+internal fun absoluteDownloadPath(path: String, cwd: String): String? {
+    val rel = path.trim()
+    return when {
+        rel.isEmpty() -> null
+        rel.startsWith('/') -> rel
+        cwd.isBlank() -> null
+        else -> cwd.trimEnd('/') + "/" + rel
     }
-    if (absolute in turnMediaPaths) return true
-    return localDownloadLink.findAll(turnText).any { fileLinkPath(it.value) == absolute }
+}
+
+internal fun downloadLinks(text: String, workspaceCwd: String): Sequence<String> =
+    localDownloadLink.findAll(text).mapNotNull {
+        when (val target = classifyLink(it.value, workspaceCwd)) {
+            is LinkKind.WorkspaceFile -> workspaceCwd.trimEnd('/') + "/" + target.relPath
+            is LinkKind.AbsoluteFile -> target.absPath
+            else -> null
+        }
+    }
+
+/** Keep the percentage visible even in a narrow card. Details remain in Downloads. */
+internal fun compactProgressLabel(bytes: Long, total: Long, speed: Long): String {
+    val progress = if (total > 0) "${transferPercent(bytes, total)}%" else formatByteSize(bytes)
+    return if (speed > 0L) "$progress · ${formatByteSize(speed)}/s" else progress
 }

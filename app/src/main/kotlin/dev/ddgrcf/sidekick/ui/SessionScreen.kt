@@ -94,6 +94,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.ansi.AnsiLine
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.store.MessageEntity
+import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.Key
@@ -167,6 +168,10 @@ fun SessionScreen(
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
     historyOnly: Boolean = false,
+    historyResumable: Boolean = false,
+    parentId: String = "",
+    relation: String = "",
+    onOpenOrigin: (HistoryEntity) -> Unit = {},
     pendingResume: Boolean = false,
     resumeCwd: String = "",
     initialTerminalMode: Boolean = false,
@@ -220,7 +225,6 @@ fun SessionScreen(
     val precomputedAttachments by vm.sessionAttachments.collectAsStateWithLifecycle()
     val isStreamingActive by vm.isStreamingActive.collectAsStateWithLifecycle()
     val screenLines by vm.screenLines.collectAsStateWithLifecycle()
-    val screenRev by vm.screenRevision.collectAsStateWithLifecycle()
     val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
     val sendingFiles by vm.sendingFiles.collectAsStateWithLifecycle()
     val sentAttachmentText by vm.sentAttachmentText.collectAsStateWithLifecycle()
@@ -239,8 +243,11 @@ fun SessionScreen(
     val transcriptLoadState by vm.transcriptLoadState.collectAsStateWithLifecycle()
     val loadingOlder by vm.loadingOlder.collectAsStateWithLifecycle()
     val interactiveDialog by vm.interactiveDialog.collectAsStateWithLifecycle()
-    val sessionConfig by vm.sessionConfig.collectAsStateWithLifecycle()
+    val serverConfig by vm.sessionConfig.collectAsStateWithLifecycle()
+    val quota = visibleQuota(serverConfig?.quota)
+    val sessionConfig = serverConfig?.let { if (it.quota === quota) it else it.copy(quota = quota) }
     val agentDefault by vm.agentDefault.collectAsStateWithLifecycle()
+    val changingAccess by vm.changingAccess.collectAsStateWithLifecycle()
     val maintenance by vm.maintenance.collectAsStateWithLifecycle()
     val agentDefaultBusy by vm.agentDefaultBusy.collectAsStateWithLifecycle()
     val pendingRuntimeRequests by vm.pendingRuntimeRequests.collectAsStateWithLifecycle()
@@ -269,6 +276,17 @@ fun SessionScreen(
             },
         )
     }
+    val historyRecord = if (historyOnly && convId.isNotBlank()) {
+        remember(vm, bridgeId, tool, convId) { vm.historyEntry(bridgeId, tool, convId) }
+            .collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val sourceId = historyRecord?.parentId ?: parentId
+    val sourceKind = historyRecord?.relation ?: relation
+    val canResume = !historyOnly || (sourceKind != "subagent" && (historyRecord?.resumable ?: historyResumable))
+    val source = if (historyOnly && sourceId.isNotBlank() && sourceId != convId) {
+        remember(vm, bridgeId, tool, sourceId) { vm.historyEntry(bridgeId, tool, sourceId) }
+            .collectAsStateWithLifecycle(initialValue = null).value
+    } else null
     val previewOwner by vm.previewOwner.collectAsStateWithLifecycle()
     val sessionClosed by vm.sessionClosed.collectAsStateWithLifecycle()
     val switchingMode by vm.switchingMode.collectAsStateWithLifecycle()
@@ -280,7 +298,9 @@ fun SessionScreen(
     val interruptingTurn by vm.interruptingTurn.collectAsStateWithLifecycle()
     val isCompacting by vm.isCompacting.collectAsStateWithLifecycle()
     val viewMode by vm.viewMode.collectAsStateWithLifecycle()
-    val nativeTerminal by vm.nativeTerminal.collectAsStateWithLifecycle()
+    val nativeTerminal = if (viewMode == SessionViewMode.TERMINAL) {
+        vm.nativeTerminal.collectAsStateWithLifecycle().value
+    } else NativeTerminalState()
     val fileBrowser by vm.fileBrowser.collectAsStateWithLifecycle()
     val fileViewer by vm.fileViewer.collectAsStateWithLifecycle()
     val downloadRows = vm.downloads.rows.collectAsStateWithLifecycle()
@@ -291,30 +311,35 @@ fun SessionScreen(
         }.asReversed().associate { it.request.path to it.progress } }
     }
     val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
-    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly) {
-        if (historyOnly || sessionClosed || sid.isBlank() || tool.equals("shell", true) || connState != ConnectionState.CONNECTED) return@LaunchedEffect
+    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly, isRpcSession) {
+        if (historyOnly || sessionClosed || sid.isBlank() || tool.lowercase() !in quotaTools ||
+            connState != ConnectionState.CONNECTED || !isRpcSession) return@LaunchedEffect
         sessionOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // Leave the first network round trip to the subscription and config request.
-            delay(1_500L)
-            vm.refreshToolQuotas()
+            // Entry already requests config. Updated snapshots arrive via config_updated.
             delay(5_000L)
             while (true) {
-                vm.refreshToolQuotas()
-                delay(45_000L)
+                vm.refreshCurrentQuota()
+                delay(65_000L)
             }
         }
     }
     val previewScope = rememberCoroutineScope()
     val notices = remember(bridgeId, sid) { SessionNotices(previewScope) }
-    val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, notices) {
+    val markdownLinkHandler = remember(workspaceContext?.cwd, fileBrowser.rootCwd, resumeCwd, notices, sessionOwner, context, sid) {
         MarkdownLinkHandler(
             workspaceCwd = workspaceContext?.cwd.orEmpty().ifBlank { fileBrowser.rootCwd }.ifBlank { resumeCwd },
             onOpenWorkspaceFile = { path ->
                 vm.workspaceDownload(path)?.let { req ->
                     previewScope.launch {
                         val local = vm.downloads.openWorkspaceLink(req) ?: return@launch
-                        openOrInstallMediaUri(context, local, inferMediaMime(req.name, req.mime), req.name)
-                            ?.let(notices.show)
+                        if (!sessionOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+                        val mime = inferMediaMime(req.name, req.mime)
+                        val error = if (isApkMedia(mime, req.name)) {
+                            openOrInstallMediaUri(context, local, mime, req.name)
+                        } else {
+                            openWithFallback(context, local, mime, chooseApp = true)
+                        }
+                        error?.let(notices.show)
                     }
                 }
             },
@@ -395,7 +420,10 @@ fun SessionScreen(
             onEnterActive = previewOwner?.takeIf { historyOnly }?.let { owner ->
                 { onOpenSession(owner, tool, title, convId, structuredHistory) }
             },
-            onResumeConversation = if ((sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
+            historyRelation = sourceKind,
+            sourceTitle = source?.title ?: sourceId.take(12),
+            onViewSource = source?.let { parent -> { onOpenOrigin(parent) } },
+            onResumeConversation = if (canResume && (sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
                 { vm.resumeConversation { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
             } else null,
             title = title,
@@ -414,6 +442,7 @@ fun SessionScreen(
             transcriptLoadState = transcriptLoadState,
             loadingOlder = loadingOlder,
             onLoadOlder = vm::loadOlderMessages,
+            onExpandTranscript = vm::expandTranscript,
             streamingDraft = if (isStreamingActive) StreamingMessageState(active = true) else StreamingMessageState(),
             streamingDraftFlow = vm.streamingDraft,
             lastEventMsFlow = vm.lastEventMs,
@@ -454,7 +483,7 @@ fun SessionScreen(
             nvimHandover = nvimHandover,
             decodeParts = vm::decodeParts,
             screenLines = screenLines,
-            screenRevision = screenRev,
+            screenRevision = vm.screenRevision.value,
             pendingAttachments = pendingAttachments,
             fetchedMediaPaths = fetchedMediaPaths,
             loadingMediaIds = loadingMediaIds,
@@ -488,6 +517,7 @@ fun SessionScreen(
             onSaveAgentDefault = vm::saveAgentDefault,
             onClearAgentDefault = vm::clearAgentDefault,
             onRefreshAgentDefault = { vm.refreshAgentDefault() },
+            changingAccess = changingAccess,
             onSelectRuntimeMode = vm::updateRuntimeMode,
             onRefreshSessionConfig = vm::refreshSessionConfig,
             onRespondApproval = vm::respondApproval,
@@ -529,14 +559,7 @@ fun SessionScreen(
             onToggleLivePtyStream = vm::setLivePtyStreamEnabled,
             onRequestMedia = vm::fetchMediaIfNeeded,
             onOpenFile = { media ->
-                val cached = fetchedMediaPaths[media.mediaId] ?: vm.cachedMediaPath(media)
-                if (cached != null) {
-                    openDownloadedMedia(media, File(cached))
-                } else {
-                    vm.fetchMediaAndOpen(media) { downloaded ->
-                        openDownloadedMedia(media, downloaded)
-                    }
-                }
+                vm.fetchMediaAndOpen(media) { downloaded -> openDownloadedMedia(media, downloaded) }
             },
             onCancelFileDownload = vm::cancelMediaFetch,
             onDismissMediaDownloadError = vm::dismissMediaDownloadError,
@@ -628,6 +651,7 @@ fun SessionContent(
     // Pagination hooks default to "no more history" so previews and demo flows need no wiring.
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
+    onExpandTranscript: () -> Boolean = { false },
     connectionState: ConnectionState,
     messages: List<MessageEntity>,
     decodeParts: (String) -> List<UiPart>,
@@ -654,6 +678,9 @@ fun SessionContent(
     historyOnly: Boolean = false,
     live: Boolean = !historyOnly,
     onResumeConversation: (() -> Unit)? = null,
+    historyRelation: String = "",
+    sourceTitle: String = "",
+    onViewSource: (() -> Unit)? = null,
     onEnterActive: (() -> Unit)? = null,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
@@ -726,6 +753,7 @@ fun SessionContent(
     onSaveAgentDefault: () -> Unit = {},
     onClearAgentDefault: () -> Unit = {},
     onRefreshAgentDefault: () -> Unit = {},
+    changingAccess: Boolean = false,
     onSelectRuntimeMode: (RuntimeModeUi) -> Unit = {},
     onRefreshSessionConfig: (userInitiated: Boolean) -> Unit = {},
     onRespondApproval: (requestId: String, decision: String, feedback: String) -> Unit = { _, _, _ -> },
@@ -1067,10 +1095,10 @@ fun SessionContent(
                 onDismissOverflow = { showOverflow = false },
                 attachmentCount = sessionAttachments.size,
                 onSearchConversation = if (viewMode == SessionViewMode.CHAT && turns.isNotEmpty()) {
-                    { dismissChatIme(); searching = true }
+                    { dismissChatIme(); onExpandTranscript(); searching = true }
                 } else null,
                 onOpenAttachments = if (structuredHistory) {
-                    { showAttachmentsSheet = true }
+                    { onExpandTranscript(); showAttachmentsSheet = true }
                 } else {
                     null
                 },
@@ -1133,17 +1161,32 @@ fun SessionContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val child = historyRelation == "subagent"
+                    val fork = historyRelation == "fork"
+                    val resume = onResumeConversation.takeUnless { child }
+                    val primary = onEnterActive ?: resume
                     val status = when {
+                        child -> if (sourceTitle.isBlank()) "只读子任务" else "子任务 · $sourceTitle"
+                        fork -> if (sourceTitle.isBlank()) "Fork" else "派生自 $sourceTitle"
                         onEnterActive != null -> "会话已恢复"
+                        historyOnly && resume == null -> "只读历史"
                         historyOnly -> "历史记录"
                         else -> "会话已关闭"
                     }
-                    Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onEnterActive ?: onResumeConversation ?: onBack, enabled = switchingMode == null) {
+                    if (primary != null && onViewSource != null) {
+                        TextButton(onClick = onViewSource, modifier = Modifier.weight(1f, fill = false)) {
+                            Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        Text(status, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = primary ?: onViewSource ?: onBack, enabled = switchingMode == null) {
                         val label = when {
                             switchingMode != null -> "正在恢复…"
                             onEnterActive != null -> "进入会话"
-                            onResumeConversation != null -> "恢复会话"
+                            resume != null -> "恢复会话"
+                            onViewSource != null -> if (fork) "查看来源" else "查看上级会话"
                             else -> "返回"
                         }
                         Text(label)
@@ -1467,6 +1510,7 @@ fun SessionContent(
                     jumpToAttachmentRequest = jumpToAttachmentRequest,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
+                    onExpandTranscript = onExpandTranscript,
                     // A live runtime request is answered by the docked card above the composer;
                     // the transcript must not draw a second, unreachable copy of the same question.
                     // A request answered locally stays hidden too, until its tool result arrives or
@@ -1691,6 +1735,10 @@ fun SessionContent(
             onClearAgentDefault = onClearAgentDefault,
             onSelectModel = onSelectModel,
             onSelectThinking = onSelectThinkingLevel,
+            accessTool = tool,
+            changingAccess = changingAccess,
+            accessBlocked = !live || !isRpcSession || isRunning || pendingRuntimeRequests.isNotEmpty() ||
+                optimisticUserMessages.isNotEmpty(),
             onSelectRuntimeMode = onSelectRuntimeMode,
             onCompactContext = if (live) {
                 {
@@ -1731,10 +1779,9 @@ fun SessionContent(
         )
     }
 
-    val wc = workspaceContext
-    if (showWorkspaceSheet && wc != null) {
+    if (showWorkspaceSheet) {
         WorkspaceContextSheet(
-            workspaceContext = wc,
+            workspaceContext = workspaceContext ?: dev.ddgrcf.sidekick.vm.WorkspaceContextUi(cwd = workspaceCwd),
             loading = workspaceContextLoading,
             initialTab = workspaceSheetInitialTab,
             onRefresh = onRefreshWorkspaceContext,

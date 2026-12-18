@@ -63,7 +63,8 @@ class HistorySyncTest {
 
     @Test fun firstContentAndElapsedTimeControlDraftDelay() {
         assertEquals(0L, draftDelayMs(2L, true))
-        assertEquals(8L, draftDelayMs(32L, false))
+        assertEquals(8L, draftDelayMs(8L, false))
+        assertEquals(0L, draftDelayMs(16L, false))
         assertEquals(0L, draftDelayMs(42L, false))
     }
 }

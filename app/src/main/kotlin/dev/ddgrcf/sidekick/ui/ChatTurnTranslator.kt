@@ -298,7 +298,10 @@ private fun rawTurns(
                         timeline += TurnWorkStep.Prose(t)
                     }
                 }
-                is UiPart.Media -> timeline += TurnWorkStep.Media(entry)
+                is UiPart.Media -> {
+                    if (entry.caption.isNotBlank()) finalTexts += entry.caption
+                    timeline += TurnWorkStep.Media(entry)
+                }
                 is UiPart.SystemEvent -> Unit
             }
         }
@@ -402,7 +405,8 @@ private fun rawTurns(
         if (!msg.model.isNullOrBlank()) {
             pendingModel = msg.model
         }
-        for (p in parts) {
+        val ordered = if (role == "ROLE_ASSISTANT") placeAssistantAttachments(parts) else parts
+        for (p in ordered) {
             when (p) {
                 is UiPart.Thinking -> {
                     val t = p.text.trim()
@@ -451,37 +455,26 @@ private fun rawTurns(
  * superseded spinner before later dialogue so stale spinners never persist mid-transcript.
  */
 private fun settleStaleCompactionEvents(turns: List<ChatTurn>): List<ChatTurn> {
-    if (turns.size < 2) return turns
-    val out = ArrayList<ChatTurn>(turns.size)
-    for (i in turns.indices) {
-        val turn = turns[i]
-        if (turn is ChatTurn.SystemEvent && turn.kind == "compact_started" && i < turns.lastIndex) {
-            val following = turns.subList(i + 1, turns.size)
-            val supersededByCompactOutcome = following.any { next ->
-                next is ChatTurn.SystemEvent &&
-                    (next.kind == "compact_completed" || next.kind == "compact_failed" || next.kind == "compact_started")
-            }
-            if (supersededByCompactOutcome) {
-                continue
-            }
-            val followedByDialogue = following.any { it is ChatTurn.User || it is ChatTurn.Assistant }
-            if (followedByDialogue) {
-                out += turn.copy(
-                    kind = "compact_completed",
-                    title = "上下文已压缩",
-                    detail = turn.detail,
-                    isError = false,
-                )
-                continue
-            }
-        }
-        out += turn
+    val lastStart = turns.indexOfLast { it is ChatTurn.SystemEvent && it.kind == "compact_started" }
+    if (lastStart < 0) return turns
+    val lastOutcome = turns.indexOfLast {
+        it is ChatTurn.SystemEvent && (it.kind == "compact_completed" || it.kind == "compact_failed")
     }
-    return out
+    val lastDialogue = turns.indexOfLast { it is ChatTurn.User || it is ChatTurn.Assistant }
+    return turns.mapIndexedNotNull { i, turn ->
+        when {
+            turn !is ChatTurn.SystemEvent || turn.kind != "compact_started" -> turn
+            i < lastStart || i < lastOutcome -> null
+            i < lastDialogue -> turn.copy(kind = "compact_completed", title = "上下文已压缩", isError = false)
+            else -> turn
+        }
+    }
 }
 
 private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> {
-    if (turns.size < 2) return turns
+    if (turns.size < 2 || turns.none { turn ->
+        turn is ChatTurn.Assistant && turn.activities.any { it.orphanResult && it.callId.isNotBlank() }
+    }) return turns
 
     class Slot(val turnIndex: Int, val activityIndex: Int, val activity: TranslatedToolActivity)
 
@@ -548,6 +541,9 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
     fun answer(q: ChatQuestionPrompt) = lateAnswers[q.callId]?.takeUnless { q.answered }?.let { q.withResult(it) } ?: q
     return turns.mapNotNull { turn ->
         if (turn !is ChatTurn.Assistant) return@mapNotNull turn
+        if (turn.activities.none { it in dropped || it in replaced } &&
+            turn.questions.none { it.callId in lateAnswers }
+        ) return@mapNotNull turn
         val patched = turn.copy(
             questions = turn.questions.map(::answer),
             activities = turn.activities.filterNot { it in dropped }.map(::patch),
@@ -571,62 +567,6 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
             patched.questions.isEmpty()
         if (isEmpty) null else patched
     }
-}
-
-private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
-
-private fun attachmentExcerpt(raw: String, maxChars: Int = 48): String {
-    val compact = raw.replace(WHITESPACE_COLLAPSE_REGEX, " ").trim()
-    if (compact.length <= maxChars) return compact
-    return compact.take(maxChars - 1).trimEnd() + "…"
-}
-
-fun collectSessionAttachments(
-    turns: List<ChatTurn>,
-    fallbackAssistantLabel: String = "Agent",
-): List<SessionAttachmentEntry> {
-    val out = mutableListOf<SessionAttachmentEntry>()
-    turns.forEachIndexed { turnIndex, turn ->
-        when (turn) {
-            is ChatTurn.User -> {
-                if (turn.mediaParts.isEmpty()) return@forEachIndexed
-                val excerpt = attachmentExcerpt(turn.textParts.firstOrNull { it.text.isNotBlank() }?.text.orEmpty())
-                turn.mediaParts.forEach { media ->
-                    out += SessionAttachmentEntry(
-                        turnIndex = turnIndex,
-                        turnKey = turn.key,
-                        senderLabel = "我",
-                        isUser = true,
-                        media = media,
-                        contextExcerpt = excerpt,
-                    )
-                }
-            }
-            is ChatTurn.Assistant -> {
-                val timelineMedia = turn.timeline.mapNotNull { (it as? TurnWorkStep.Media)?.media }
-                val rawMedia = if (timelineMedia.isNotEmpty()) timelineMedia else turn.mediaParts
-                if (rawMedia.isEmpty()) return@forEachIndexed
-                val sender = turn.model?.takeIf { it.isNotBlank() } ?: fallbackAssistantLabel
-                val excerpt = attachmentExcerpt(turn.textBlocks.firstOrNull { it.isNotBlank() }.orEmpty())
-                val seenIds = HashSet<String>()
-                rawMedia.forEach { media ->
-                    val dedupKey = media.mediaId.ifBlank { "${media.name}:${media.sizeBytes}" }
-                    if (seenIds.add(dedupKey)) {
-                        out += SessionAttachmentEntry(
-                            turnIndex = turnIndex,
-                            turnKey = turn.key,
-                            senderLabel = sender,
-                            isUser = false,
-                            media = media,
-                            contextExcerpt = excerpt,
-                        )
-                    }
-                }
-            }
-            is ChatTurn.SystemEvent -> Unit
-        }
-    }
-    return out
 }
 
 /**
@@ -999,3 +939,74 @@ internal fun stripQuestionEcho(text: String, prompts: List<ChatQuestionPrompt>):
     }
     return lines.joinToString("\n").trim()
 }
+
+/** Match only within one message. Bridge appends resolved files after the original Markdown. */
+internal fun placeAssistantAttachments(parts: List<UiPart>): List<UiPart> {
+    if (parts.size < 2 || parts.none { it is UiPart.Media }) return parts
+    val media = parts.filterIsInstance<UiPart.Media>()
+    val placed = mutableSetOf<UiPart.Media>()
+    val captions = mutableMapOf<UiPart.Media, String>()
+    val gallery = media.size > 1
+    val output = mutableListOf<UiPart>()
+    for (part in parts) {
+        if (part !is UiPart.Text || "![" !in part.text || part.text.length > 128 * 1024) {
+            output += part
+            continue
+        }
+        val source = part.text
+        var cursor = 0
+        fun prose(end: Int) {
+            if (cursor < end) output += UiPart.Text(source.substring(cursor, end))
+        }
+        visitAttachmentMarkers(source) { start, end, raw, alt ->
+            val path = normalizeMediaKey(raw)
+            val suffix = path.removePrefix("./")
+            val card = media.singleOrNull {
+                when {
+                    it.path.isBlank() -> it.name == pathBasename(path)
+                    path.startsWith('/') -> it.path == path
+                    else -> it.path == suffix || it.path.endsWith("/$suffix")
+                }
+            } ?: return@visitAttachmentMarkers
+            val first = placed.add(card)
+            var proseEnd = start
+            if (first) {
+                val caption = alt.takeIf { it.length in 1..100 && it != card.name && it.lowercase() !in genericAttachmentLabels && !it.contains('\n') }
+                // Only consume an adjacent short gallery label or a heading repeating the alt text.
+                val prefix = source.substring(cursor, start).trimEnd()
+                val line = prefix.substringAfterLast('\n')
+                val heading = when {
+                    line.length > 80 -> null
+                    line.startsWith("**") && line.endsWith("**") -> line.removeSurrounding("**")
+                    else -> attachmentHeading.matchEntire(line)?.groupValues?.get(1)?.trim()?.removeSurrounding("**")
+                }
+                if (heading != null && (heading == caption || (gallery && numberedCaption.matches(heading)))) {
+                    captions[card] = heading
+                    proseEnd = cursor + prefix.length - line.length
+                } else if (caption != null) {
+                    captions[card] = caption
+                }
+            }
+            prose(proseEnd)
+            if (first) output += card
+            cursor = end
+        }
+        if (cursor == 0) output += part else prose(source.length)
+    }
+    if (placed.isEmpty()) return parts
+    val seen = mutableSetOf<UiPart.Media>()
+    return output.mapNotNull { part ->
+        when {
+            part !is UiPart.Media || part !in placed -> part
+            !seen.add(part) -> null
+            else -> captions[part]?.let { part.copy(caption = it) } ?: part
+        }
+    }
+}
+
+private val genericAttachmentLabels = setOf(
+    "图", "图片", "截图", "视频", "音频", "语音", "文件", "附件", "文档", "下载",
+    "image", "screenshot", "video", "audio", "file", "attachment", "download",
+)
+private val attachmentHeading = Regex("""#{2,6}\s+(.+)""")
+private val numberedCaption = Regex("""[0-9]{1,3}[.、．)）]\s*[^\[\]\n]+""")

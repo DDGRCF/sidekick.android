@@ -30,6 +30,7 @@ import dev.ddgrcf.sidekick.proto.v1.GetWorkspaceContextRequest
 import dev.ddgrcf.sidekick.proto.v1.HandoverSessionRequest
 import dev.ddgrcf.sidekick.proto.v1.Hello
 import dev.ddgrcf.sidekick.proto.v1.HistoryEntry
+import dev.ddgrcf.sidekick.proto.v1.HistoryRelation
 import dev.ddgrcf.sidekick.proto.v1.InputRequest
 import dev.ddgrcf.sidekick.proto.v1.InterruptTurnRequest
 import dev.ddgrcf.sidekick.proto.v1.Key
@@ -122,6 +123,8 @@ sealed interface UiPart {
         val sha256Hex: String = "",
         /** Absolute path on the bridge host (empty from older bridges); enables path-exact link matching. */
         val path: String = "",
+        /** Display only. Saving, sharing and cache keys always use the original file metadata. */
+        val caption: String = "",
     ) : UiPart
 }
 
@@ -200,8 +203,14 @@ class SessionRepository @Inject constructor(
     fun observeSessions(bridgeId: String): Flow<List<SessionEntity>> =
         db.sessionDao().observeByBridge(bridgeId)
 
+    fun observeHistoryEntry(bridge: String, tool: String, id: String) =
+        db.historyDao().observeEntry(bridge, tool, id)
+
     fun observeHistory(bridgeId: String): Flow<List<HistoryEntity>> =
         db.historyDao().observeByBridge(bridgeId)
+
+    internal fun transcriptWindow(bridgeId: String, convId: String, bookmark: () -> Long?) =
+        TranscriptWindow(db.messageDao(), bridgeId, convId, bookmark)
 
     fun observeMessages(bridgeId: String, convId: String): Flow<List<MessageEntity>> =
         db.messageDao().observeMessages(bridgeId, convId)
@@ -304,7 +313,13 @@ class SessionRepository @Inject constructor(
         db.historyDao().replaceByBridge(
             bridgeId,
             entries.mapNotNull { e ->
-                val cid = e.conversation?.id ?: return@mapNotNull null
+                val conv = e.conversation ?: return@mapNotNull null
+                val cid = conv.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val kind = when (e.relation) {
+                    HistoryRelation.HISTORY_RELATION_SUBAGENT -> "subagent"
+                    HistoryRelation.HISTORY_RELATION_FORK -> "fork"
+                    else -> ""
+                }
                 if (historyHideKey(bridgeId, cid) in hidden) return@mapNotNull null
                 HistoryEntity(
                     bridgeId = bridgeId,
@@ -315,6 +330,9 @@ class SessionRepository @Inject constructor(
                     preview = e.preview.ifEmpty { null },
                     updatedMs = e.updated_unix_ms,
                     liveSid = e.session_id.ifEmpty { null },
+                    parentId = e.parent_id.takeIf { kind.isNotEmpty() && it != cid }.orEmpty(),
+                    relation = kind,
+                    resumable = conv.resumable && kind != "subagent",
                 )
             },
         )
@@ -547,6 +565,9 @@ class SessionRepository @Inject constructor(
             )
         }
     }
+
+    fun supportsNativeAccess(bridgeId: String): Boolean =
+        bridgeCapsCache[bridgeId]?.contains("native_access_v1") == true
 
     fun supportsNativePty(bridgeId: String): Boolean =
         bridgeCapsCache[bridgeId]?.contains(NATIVE_PTY_CAP) == true

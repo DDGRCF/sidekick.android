@@ -5,6 +5,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import android.content.Intent
 import android.net.Uri
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,7 +32,7 @@ internal fun DownloadAction(media: UiPart.Media) {
     val req = remember(media, session) { session.request(media) }
     val key = remember(req) { req.key }
     val store = session.store
-    val rows = store.rows.collectAsState()
+    val rows = store.rows.collectAsStateWithLifecycle()
     val row by remember(key, store) { derivedStateOf { rows.value.find { it.key == key } } }
     val item = row
     var show by remember(key) { mutableStateOf(false) }
@@ -137,7 +139,17 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
     val saveCopy = androidx.activity.compose.rememberLauncherForActivityResult(
         contract,
     ) { destination -> if (destination != null) store.saveCopy(item, destination, notifyUser) }
+    val scope = rememberCoroutineScope()
     fun launch(share: Boolean) {
+        if (!share && isApkMedia(mime, req.name)) {
+            scope.launch install@{
+                val local = store.localUri(item.record)
+                if (store.rows.value.none { it.record == item.record }) return@install
+                if (local == null) notifyUser("安装包已失效，请重新下载")
+                else openOrInstallMediaUri(context, local, mime, req.name)?.let(notifyUser)
+            }
+            return
+        }
         if (!share) {
             openOrInstallMediaUri(context, uri, mime, req.name)?.let(notifyUser)
             return
@@ -164,6 +176,9 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
                 OutlinedButton({ launch(true) }, Modifier.weight(1f)) { Text("分享") }
                 OutlinedButton({ saveCopy.launch(safeDisplayName(req.name)) }, Modifier.weight(1f)) { Text("另存为") }
             }
+            if (isApkMedia(mime, req.name)) {
+                TextButton({ store.start(req) }, Modifier.fillMaxWidth()) { Text("重新下载") }
+            }
             return@Column
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -175,6 +190,9 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
                     }
                 }
                 item.record.uri.isNotEmpty() -> {
+                    if (isApkMedia(mime, req.name)) {
+                        TextButton({ store.start(req) }) { Text("重新下载") }
+                    }
                     TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) "安装" else "打开") }
                     TextButton({ launch(true) }) { Text("分享") }
                     TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("另存为") }
@@ -197,7 +215,7 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
 internal fun ColumnScope.DownloadList() {
     val session = LocalDownloads.current ?: return
     val store = session.store
-    val rows by store.rows.collectAsState()
+    val rows by store.rows.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf("全部") }
     var query by rememberSaveable { mutableStateOf("") }
     val visible = rows.filter {

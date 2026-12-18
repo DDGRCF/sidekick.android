@@ -25,6 +25,9 @@ sealed interface AppRoute {
         val convId: String,
         val structuredHistory: Boolean,
         val historyOnly: Boolean = false,
+        val historyResumable: Boolean = false,
+        val parentId: String = "",
+        val relation: String = "",
         val pendingResume: Boolean = false,
         val resumeCwd: String = "",
         val initialTerminalMode: Boolean = false,
@@ -50,5 +53,8 @@ internal fun historyPreview(entry: dev.ddgrcf.sidekick.core.store.HistoryEntity)
         convId = entry.convId,
         structuredHistory = true,
         historyOnly = true,
+        historyResumable = entry.resumable && entry.relation != "subagent",
+        parentId = entry.parentId,
+        relation = entry.relation,
         resumeCwd = entry.cwd,
     )

@@ -57,6 +57,7 @@ data class StreamingMessageState(
     val thinking: String = "",
     val status: String = "",
     val model: String? = null,
+    val timing: dev.ddgrcf.sidekick.vm.session.OutputTiming? = null,
 )
 
 data class InteractiveDialogOptionUi(
@@ -88,11 +89,11 @@ data class ModelOptionUi(
 )
 
 enum class RuntimeModeUi(val label: String, val description: String) {
-    UNSPECIFIED("默认", ""),
-    APPROVAL_REQUIRED("受控审批", "修改与命令执行前弹窗确认"),
-    AUTO_ACCEPT_EDITS("自动接受编辑", "自动允许读写编辑，高危命令仍需确认"),
-    AUTO("智能自动", "常规操作自动放行，敏感动作确认"),
-    FULL_ACCESS("完全访问", "全部工具与命令免确认执行"),
+    UNSPECIFIED("未确认", ""),
+    APPROVAL_REQUIRED("默认审批", "按 Agent 的默认规则请求授权"),
+    AUTO_ACCEPT_EDITS("自动接受编辑", "允许自动编辑文件，其他操作按本地策略处理"),
+    AUTO("自动审批", "由 Agent 判断哪些操作需要确认"),
+    FULL_ACCESS("完全访问", "跳过常规权限确认，可修改文件和执行命令"),
 }
 
 data class ContextUsageUi(
@@ -130,7 +131,10 @@ data class QuotaInfoUi(
     val bindingWindow: QuotaWindowUi?
         get() = windows.maxByOrNull { it.usedPercent }
 
-    val planLabel: String get() = plan.trim().uppercase(java.util.Locale.ROOT)
+    val planLabel: String get() = when (val label = plan.trim().uppercase(java.util.Locale.ROOT)) {
+        "NONE", "UNSUBSCRIBED", "NO_SUBSCRIPTION" -> "未订阅"
+        else -> label
+    }
     val hasDetails: Boolean get() = plan.isNotBlank() || windows.isNotEmpty() || summary.isNotBlank()
 }
 
@@ -149,7 +153,7 @@ data class SessionConfigUi(
     val sessionId: String = "",
     val model: String = "",
     val thinkingLevel: String = "",
-    val runtimeMode: RuntimeModeUi = RuntimeModeUi.APPROVAL_REQUIRED,
+    val runtimeMode: RuntimeModeUi = RuntimeModeUi.UNSPECIFIED,
     val availableModels: List<ModelOptionUi> = emptyList(),
     val availableThinkingLevels: List<String> = emptyList(),
     val supportedRuntimeModes: List<RuntimeModeUi> = emptyList(),
@@ -161,6 +165,16 @@ data class SessionConfigUi(
     val quota: QuotaInfoUi? = null,
     val turnStartedUnixMs: Long = 0L,
 )
+
+/** 按驱动过滤，避免把未定义的模式显示为可操作按钮。 */
+internal fun SessionConfigUi.accessModes(tool: String): List<RuntimeModeUi> =
+    supportedRuntimeModes.distinct().filter { mode ->
+        mode != RuntimeModeUi.UNSPECIFIED && when (tool.lowercase()) {
+            "codex" -> mode != RuntimeModeUi.AUTO_ACCEPT_EDITS
+            "claude" -> true
+            else -> false
+        }
+    }
 
 enum class RuntimeRequestKindUi {
     APPROVAL,
@@ -805,7 +819,8 @@ internal const val RESUME_RETRY_DELAY_MS = 6_000L
 internal val USAGE_BACKFILL_DELAYS_MS = listOf(700L, 1_500L, 1_500L)
 
 // Model and quota can arrive before the session usage event. Retries are bounded by USAGE_BACKFILL_DELAYS_MS.
-internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean = config?.contextUsage == null
+internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean =
+    config?.contextUsage?.percent !in 0..100
 
 /**
  * Whether a failed `start_session` on the resume path is worth retrying once.

@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick
 
+import dev.ddgrcf.sidekick.ui.pickerQuotaText
+import dev.ddgrcf.sidekick.ui.quotaLifetimeMs
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.withLatestQuota
@@ -16,6 +18,36 @@ class BindingWindowTest {
         val fresh = QuotaInfoUi(updatedUnixMs = 20)
         assertEquals(cfg.copy(quota = fresh), cfg.withLatestQuota(old).withLatestQuota(fresh))
         assertEquals(cfg.copy(quota = fresh), cfg.withLatestQuota(fresh).withLatestQuota(old))
+    }
+
+    @Test
+    fun pickerDistinguishesNoSubscriptionFromMissingData() {
+        assertEquals("未订阅", QuotaInfoUi(plan = "none").planLabel)
+        assertEquals("FREE", QuotaInfoUi(plan = "free").planLabel)
+        assertEquals("未安装", pickerQuotaText(false, null))
+        assertNull(pickerQuotaText(true, null))
+        assertNull(pickerQuotaText(true, QuotaInfoUi()))
+        assertEquals("", pickerQuotaText(true, QuotaInfoUi(plan = "none")))
+        assertEquals("5h 剩 0%", pickerQuotaText(true, QuotaInfoUi(windows = listOf(w("5h", 100)))))
+        val q = QuotaInfoUi(windows = listOf(w("5h", 20), w("7d", 88)), summary = "余量")
+        assertEquals("7d 剩 12% · 5h 剩 80% · 余量", pickerQuotaText(true, q))
+    }
+
+    @Test
+    fun subscriptionChangesReplaceOldPlansWithoutStaleReplays() {
+        val none = QuotaInfoUi(plan = "none", updatedUnixMs = 1000)
+        val paid = QuotaInfoUi(plan = "pro", updatedUnixMs = 62000, windows = listOf(w("7d", 50)))
+        val first = SessionConfigUi().withLatestQuota(none)
+        assertEquals("未订阅", first.quota?.planLabel)
+        val second = first.withLatestQuota(paid).withLatestQuota(none)
+        assertEquals("PRO", second.quota?.planLabel)
+        assertEquals(50, second.quota?.bindingWindow?.remainingPercent)
+        assertEquals(60000L, quotaLifetimeMs(paid.updatedUnixMs, 182000L))
+        assertEquals(0L, quotaLifetimeMs(paid.updatedUnixMs, 242000L))
+        val cancelled = second.withLatestQuota(none.copy(updatedUnixMs = 243000))
+        assertEquals("未订阅", cancelled.quota?.planLabel)
+        assertNull(cancelled.quota?.bindingWindow)
+        assertEquals("PRO", cancelled.withLatestQuota(paid.copy(updatedUnixMs = 300000)).quota?.planLabel)
     }
 
     private fun w(label: String, used: Int) = QuotaWindowUi(label = label, usedPercent = used)
