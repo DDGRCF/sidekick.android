@@ -1207,35 +1207,12 @@ fun SessionSettingsBottomSheet(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        OutlinedTextField(
+                        SidekickSearchField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("搜索模型或提供商…") },
-                            singleLine = true,
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                {
-                                    IconButton(
-                                        onClick = {
-                                            SidekickHaptics.tick(view)
-                                            searchQuery = ""
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "清空搜索",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_sheet_model_search"),
+                            placeholder = "搜索模型或提供商…",
+                            clearContentDescription = "清空搜索",
+                            fieldTestTag = "settings_sheet_model_search",
                         )
                     }
                 }
@@ -3385,9 +3362,7 @@ internal fun SessionUsageSection(
                         }
                     }
 
-                    activeQuota.windows.forEach { w ->
-                        QuotaWindowRow(window = w)
-                    }
+                    QuotaWindowRows(activeQuota.windows)
                 }
             }
         }
@@ -3533,18 +3508,35 @@ private fun SettingsRefreshButton(
 }
 
 @Composable
-internal fun QuotaWindowRow(window: QuotaWindowUi, compact: Boolean = false) {
-    val accent = usageSeverityColor(window.usedPercent)
-    val resetText by androidx.compose.runtime.produceState(
-        formatQuotaResetTime(window.resetsAtUnixSec), window.resetsAtUnixSec,
-    ) {
-        while (true) {
-            val now = Instant.now()
-            value = formatQuotaResetTime(window.resetsAtUnixSec, now)
-            if (value.isEmpty() || window.resetsAtUnixSec <= now.epochSecond) break
-            delay(((window.resetsAtUnixSec - now.epochSecond) * 1000L - now.nano / 1_000_000L).coerceIn(1L, 60_000L))
+private fun QuotaWindowRows(windows: List<QuotaWindowUi>) {
+    // Agy changes group order with the active model. Keep the rows still and
+    // compute text from each snapshot directly, never from the previous row.
+    val ordered = remember(windows) {
+        windows.sortedBy {
+            when {
+                it.label.startsWith("Gemini ") -> 0
+                it.label.startsWith("Claude/GPT ") -> 1
+                else -> 2
+            }
         }
     }
+    val now by androidx.compose.runtime.produceState(Instant.now(), ordered) {
+        while (true) {
+            val instant = Instant.now()
+            value = instant
+            val next = ordered.map { it.resetsAtUnixSec }
+                .filter { it > instant.epochSecond && it <= 253402300799L }.minOrNull() ?: break
+            delay(((next - instant.epochSecond) * 1000L - instant.nano / 1_000_000L).coerceIn(1L, 60_000L))
+        }
+    }
+    ordered.forEach { window ->
+        QuotaWindowRow(window, formatQuotaResetTime(window.resetsAtUnixSec, now))
+    }
+}
+
+@Composable
+private fun QuotaWindowRow(window: QuotaWindowUi, resetText: String) {
+    val accent = usageSeverityColor(window.usedPercent)
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3573,7 +3565,7 @@ internal fun QuotaWindowRow(window: QuotaWindowUi, compact: Boolean = false) {
                 )
             }
         }
-        if (!compact) Box(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)

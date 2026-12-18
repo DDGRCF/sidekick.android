@@ -1,17 +1,16 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,10 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,15 +49,17 @@ internal fun ConversationSearch(
     target: String?,
     onTarget: (String?) -> Unit,
     onClose: () -> Unit,
+    active: Boolean = true,
 ) {
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf(emptyList<String>()) }
     val latestTurns by rememberUpdatedState(turns)
     val currentTarget by rememberUpdatedState(target)
     val focus = remember { FocusRequester() }
-    BackHandler(onBack = onClose)
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(query) {
+    BackHandler(enabled = active, onBack = onClose)
+    LaunchedEffect(active) { if (active) focus.requestFocus() }
+    LaunchedEffect(query, active) {
+        if (!active) return@LaunchedEffect
         val term = query.trim()
         if (term.isEmpty()) return@LaunchedEffect
         delay(180)
@@ -70,28 +70,48 @@ internal fun ConversationSearch(
         }
     }
     val index = hits.indexOf(target)
-    Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = {
+    Column(Modifier.fillMaxWidth()) {
+        SidekickTopSearchBar(
+            query = query,
+            barHeight = 52.dp,
+            onSearch = { if (hits.isNotEmpty()) onTarget(hits.getOrNull(index - 1) ?: hits.last()) },
+            onQueryChange = {
                 query = it
                 hits = emptyList()
                 onTarget(null)
             },
-            singleLine = true,
-            placeholder = { Text("搜索已加载消息", maxLines = 1) },
-            modifier = Modifier.weight(1f).focusRequester(focus),
+            placeholder = "搜索已加载消息",
+            onClose = onClose,
+            focusRequester = focus,
+            fieldTrailingContent = if (query.isNotBlank()) {
+                {
+                    Text(
+                        text = "${if (hits.isEmpty()) 0 else index + 1}/${hits.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+            } else {
+                null
+            },
+            actions = {
+                IconButton(
+                    enabled = index > 0,
+                    onClick = { hits.getOrNull(index - 1)?.let(onTarget) },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, "上一条")
+                }
+                IconButton(
+                    enabled = index >= 0 && index < hits.lastIndex,
+                    onClick = { hits.getOrNull(index + 1)?.let(onTarget) },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, "下一条")
+                }
+            },
         )
-        if (query.isNotBlank()) Text("${index + 1}/${hits.size}", Modifier.padding(start = 6.dp))
-        IconButton(enabled = index > 0, onClick = { onTarget(hits[index - 1]) }) {
-            Icon(Icons.Rounded.KeyboardArrowUp, "上一条")
-        }
-        IconButton(enabled = index >= 0 && index < hits.lastIndex, onClick = { onTarget(hits[index + 1]) }) {
-            Icon(Icons.Rounded.KeyboardArrowDown, "下一条")
-        }
-        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "关闭搜索") }
+        HairlineDivider()
     }
 }

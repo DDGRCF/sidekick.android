@@ -268,11 +268,13 @@ private fun ConversationLoadingSkeleton(
     tool: String,
     modifier: Modifier = Modifier,
 ) {
+    val pulseAlpha = rememberSkeletonPulseAlpha()
     val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val subtleColor = MaterialTheme.colorScheme.surfaceContainer
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .alpha(pulseAlpha)
             .padding(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -1897,40 +1899,15 @@ internal fun InteractiveDialogOverlay(
             }
 
             if (dialog.searchable) {
-                OutlinedTextField(
+                SidekickSearchField(
                     value = localQuery,
                     onValueChange = {
                         localQuery = it
                         onSearchChanged(it)
                     },
-                    placeholder = { Text("搜索过滤选项…") },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = if (localQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = {
-                                localQuery = ""
-                                onSearchChanged("")
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清除搜索",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("interactive_dialog_search"),
+                    placeholder = "搜索过滤选项…",
+                    clearContentDescription = "清除搜索",
+                    fieldTestTag = "interactive_dialog_search",
                 )
             }
 

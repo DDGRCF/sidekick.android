@@ -101,6 +101,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -316,6 +317,7 @@ fun SettingsContent(
     var crashLog by remember { mutableStateOf(SidekickApp.readLastCrashLog(context)) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -345,27 +347,33 @@ fun SettingsContent(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = { Text(currentPage.title) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (currentPage == SettingsPage.HOME) onBack() else currentPage = SettingsPage.HOME
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (currentPage == SettingsPage.HOME) "返回" else "返回设置",
-                        )
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    title = { Text(currentPage.title) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                if (currentPage == SettingsPage.HOME) onBack() else currentPage = SettingsPage.HOME
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (currentPage == SettingsPage.HOME) "返回" else "返回设置",
+                            )
+                        }
+                    },
+                )
+                HairlineDivider()
+            }
         },
     ) { padding ->
         AnimatedContent(
@@ -642,8 +650,21 @@ private fun SettingsHomePage(
     onCopyValue: (String, String) -> Unit,
     onRequestLogout: () -> Unit,
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     val extras = SidekickThemeExtras.colors
+    val terminalFontLabel by produceState(
+        initialValue = if (terminalFontId.isBlank()) "系统等宽（默认）" else "自定义字体",
+        key1 = terminalFontId,
+    ) {
+        value = if (terminalFontId.isBlank()) {
+            "系统等宽（默认）"
+        } else {
+            withContext(Dispatchers.IO) {
+                TerminalFonts.find(context, terminalFontId)?.displayName ?: "自定义字体"
+            }
+        }
+    }
     val onlineCount = devices.count { it.online }
     val devicesSummary = if (devices.isEmpty()) {
         "暂无已注册设备"
@@ -678,7 +699,9 @@ private fun SettingsHomePage(
                                 },
                                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = ThemeMode.entries.size),
                                 icon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    if (currentTheme == mode) {
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
                                 },
                             ) {
                                 Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
@@ -690,7 +713,7 @@ private fun SettingsHomePage(
                 SettingsNavigationRow(
                     icon = Icons.Rounded.FontDownload,
                     title = "终端字体",
-                    subtitle = if (terminalFontId.isBlank()) "系统等宽（默认）" else "自定义字体",
+                    subtitle = terminalFontLabel,
                     onClick = onOpenTerminalFont,
                 )
             }
@@ -2132,7 +2155,7 @@ private fun ModelDetailRow(
         if (onCopy != null) {
             IconButton(
                 onClick = onCopy,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,

@@ -477,8 +477,6 @@ internal fun SessionTitleDetailsOverlay(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val quotaWindows = sessionConfig?.quota?.windows.orEmpty()
-    val showQuotaGroups = quotaWindows.any { it.label.startsWith("Gemini", ignoreCase = true) }
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(200)) + fadeIn(tween(160)),
@@ -494,11 +492,18 @@ internal fun SessionTitleDetailsOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
+                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
                         .testTag("session_details_meta_row"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         ConnectionStatusPill(
                             state = connectionState,
                             compact = connectionState == ConnectionState.CONNECTED,
@@ -518,13 +523,18 @@ internal fun SessionTitleDetailsOverlay(
                             )
                         }
                         val quota = sessionConfig?.quota
-                        val primaryQuota = quota?.bindingWindow
+                        val primaryQuota = quota?.windowForModel(sessionConfig?.model.orEmpty())
                         val plan = quota?.planLabel.orEmpty()
                         if (primaryQuota == null && quota?.hasDetails == true) {
-                            Text(plan.ifBlank { quota.summary }, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(
+                                text = plan.ifBlank { quota.summary },
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
                         }
-                        if (primaryQuota != null && !showQuotaGroups) {
+                        if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
                                 text = listOf("剩${primaryQuota.remainingPercent}%", primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
@@ -536,8 +546,7 @@ internal fun SessionTitleDetailsOverlay(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f),
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                         }
                         val shortSid = remember(sessionId) { compactSessionIdBadge(sessionId) }
@@ -553,44 +562,42 @@ internal fun SessionTitleDetailsOverlay(
                         if (isDemo) {
                             DemoTag()
                         }
-                        if (quota?.hasDetails != true) Spacer(Modifier.weight(1f))
-                        if (onOpenSummary != null) {
-                            IconButton(
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onOpenSummary()
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = "查看对话概要",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        if (onRegenerateSmartTitle != null) {
-                            IconButton(
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onRegenerateSmartTitle()
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "重新提炼标题",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
                     }
-                if (showQuotaGroups) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        quotaWindows.forEach { QuotaWindowRow(it, compact = true) }
+                    if (onOpenSummary != null || onRegenerateSmartTitle != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onOpenSummary != null) {
+                                IconButton(
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        onOpenSummary()
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = "查看对话概要",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            if (onRegenerateSmartTitle != null) {
+                                IconButton(
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        onRegenerateSmartTitle()
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "重新提炼标题",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 HairlineDivider()

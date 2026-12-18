@@ -262,24 +262,25 @@ internal fun MediaPartCard(
                         // as a child of the full-image Box it positioned from the image corner.
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp),
+                                .align(Alignment.TopEnd),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.45f),
-                                modifier = Modifier.size(36.dp),
+                            IconButton(
+                                onClick = { showImageMenu = true },
+                                modifier = Modifier.size(48.dp),
                             ) {
-                                IconButton(
-                                    onClick = { showImageMenu = true },
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.45f),
                                     modifier = Modifier.size(36.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "更多操作",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "更多操作",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                             DropdownMenu(expanded = showImageMenu, onDismissRequest = { showImageMenu = false }) {
@@ -697,9 +698,11 @@ internal fun SessionAttachmentsSheet(
                         return@SaveableStateProvider
                     }
                     if (attachments.isNotEmpty()) {
-                        androidx.compose.material3.OutlinedTextField(
-                            value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text("搜索文件名或消息") }, modifier = Modifier.fillMaxWidth(),
+                        SidekickSearchField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = "搜索文件名或消息",
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         val filterOptions = listOf(
                             "all" to "全部",

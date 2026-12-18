@@ -297,19 +297,11 @@ fun WorkspaceDirectoryPickerDialog(
                 }
 
                 if (state.dirs.isNotEmpty() || filterQuery.isNotEmpty()) {
-                    OutlinedTextField(
+                    SidekickSearchField(
                         value = filterQuery,
                         onValueChange = { filterQuery = it },
-                        singleLine = true,
-                        placeholder = { Text("筛选当前目录") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (filterQuery.isNotEmpty()) {
-                                IconButton(onClick = { filterQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清除筛选")
-                                }
-                            }
-                        },
+                        placeholder = "筛选当前目录",
+                        clearContentDescription = "清除筛选",
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),

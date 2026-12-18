@@ -1017,18 +1017,20 @@ fun SessionContent(
             if (notices == null || notices.windows.isEmpty()) SnackbarHost(snackbarHostState)
         },
         topBar = {
-            if (searching) {
-                ConversationSearch(
-                    turns = turns,
-                    target = searchTarget,
-                    onTarget = { searchTarget = it },
-                    onClose = {
-                        dismissChatIme()
-                        searching = false
-                        searchTarget = null
-                    },
-                )
-            } else SessionAdaptiveHeader(
+            SearchBarTransition(searching) { isSearching ->
+                if (isSearching) {
+                    ConversationSearch(
+                        active = searching,
+                        turns = turns,
+                        target = searchTarget,
+                        onTarget = { searchTarget = it },
+                        onClose = {
+                            dismissChatIme()
+                            searching = false
+                            searchTarget = null
+                        },
+                    )
+                } else SessionAdaptiveHeader(
                 tool = tool,
                 sessionId = sessionId,
                 structuredHistory = structuredHistory,
@@ -1064,7 +1066,7 @@ fun SessionContent(
                 onDismissOverflow = { showOverflow = false },
                 attachmentCount = sessionAttachments.size,
                 onSearchConversation = if (viewMode == SessionViewMode.CHAT && turns.isNotEmpty()) {
-                    { dismissChatIme(); onExpandTranscript(); searching = true }
+                    { searching = true; onExpandTranscript() }
                 } else null,
                 onOpenAttachments = if (structuredHistory) {
                     { onExpandTranscript(); showAttachmentsSheet = true }
@@ -1122,6 +1124,7 @@ fun SessionContent(
                     null
                 },
             )
+            }
         },
         bottomBar = {
             if (!live && !isDemo) {

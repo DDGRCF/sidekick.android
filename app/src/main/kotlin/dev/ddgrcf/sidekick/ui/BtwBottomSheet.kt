@@ -759,7 +759,7 @@ private fun BtwComposerRow(
                                     SidekickHaptics.tick(view)
                                     onClearQuote()
                                 },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,

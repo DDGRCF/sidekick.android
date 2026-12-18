@@ -497,29 +497,11 @@ fun ChatAppFileExplorerSheet(
                 }
             }
 
-            OutlinedTextField(
+            SidekickSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索微信 / QQ / 飞书文件名…") },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "清空搜索",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                },
+                placeholder = "搜索微信 / QQ / 飞书文件名…",
+                clearContentDescription = "清空搜索",
                 modifier = Modifier.fillMaxWidth(),
             )
 

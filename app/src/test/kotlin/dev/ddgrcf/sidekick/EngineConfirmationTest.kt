@@ -1,0 +1,48 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30])
+class EngineConfirmationTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun foregroundConfirmationCanBeRetriedAndErrorsRemainVisible() {
+        val app = RuntimeEnvironment.getApplication()
+        val receiver = EngineInstallReceiver()
+        fun report(status: Int, confirmation: Intent? = null, session: Int = 42) {
+            compose.runOnIdle {
+                receiver.onReceive(app, Intent()
+                    .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, status)
+                    .putExtra(Intent.EXTRA_INTENT, confirmation))
+            }
+        }
+        compose.setContent { EngineInstaller() }
+        report(PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("test.install"))
+        compose.onNodeWithText("打开安装确认").assertIsDisplayed()
+        assertEquals("test.install", shadowOf(app).nextStartedActivity.action)
+        report(PackageInstaller.STATUS_FAILURE_ABORTED, session = 41)
+        compose.onNodeWithText("打开安装确认").performClick()
+        assertEquals("test.install", shadowOf(app).nextStartedActivity.action)
+        report(PackageInstaller.STATUS_FAILURE_STORAGE)
+        compose.onNodeWithText("存储空间不足，请清理后重试").assertIsDisplayed()
+        compose.onNodeWithText("打开安装确认").assertDoesNotExist()
+        compose.onNodeWithText("导入引擎").assertIsDisplayed()
+        report(PackageInstaller.STATUS_PENDING_USER_ACTION)
+        compose.onNodeWithText("系统未返回安装确认窗口，请重新导入").assertIsDisplayed()
+    }
+}

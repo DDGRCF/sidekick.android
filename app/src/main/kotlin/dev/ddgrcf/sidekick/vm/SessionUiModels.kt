@@ -137,6 +137,16 @@ data class QuotaInfoUi(
     val bindingWindow: QuotaWindowUi?
         get() = windows.maxByOrNull { it.usedPercent }
 
+    fun windowForModel(model: String): QuotaWindowUi? {
+        val family = when {
+            model.contains("gemini", ignoreCase = true) -> "Gemini "
+            model.contains("claude", ignoreCase = true) || model.contains("gpt", ignoreCase = true) -> "Claude/GPT "
+            else -> return bindingWindow
+        }
+        if (windows.none { it.label.startsWith("Gemini ") || it.label.startsWith("Claude/GPT ") }) return bindingWindow
+        return windows.filter { it.label.startsWith(family) }.maxByOrNull { it.usedPercent }
+    }
+
     val planLabel: String get() = when (val label = plan.trim().uppercase(java.util.Locale.ROOT)) {
         "NONE", "UNSUBSCRIBED", "NO_SUBSCRIPTION" -> "未订阅"
         else -> label

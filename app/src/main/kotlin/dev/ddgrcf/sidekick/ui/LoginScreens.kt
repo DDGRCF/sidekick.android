@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Language
@@ -134,18 +137,44 @@ fun LoginContent(
             )
 
             Spacer(Modifier.height(28.dp))
-            OutlinedTextField(
-                value = relayUrl,
-                onValueChange = onRelayUrlChange,
-                readOnly = true,
-                label = { Text("中继服务器") },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Language, contentDescription = null)
-                },
-                singleLine = true,
+            Surface(
                 shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "中继服务器",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = relayUrl,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             var code by remember { mutableStateOf("") }
             if (!official) {
                 Spacer(Modifier.height(12.dp))
@@ -155,6 +184,12 @@ fun LoginContent(
                     singleLine = true,
                     label = { Text("一次性连接码") },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (!loading && code.isNotEmpty()) onConnect(code)
+                        },
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -284,7 +319,15 @@ fun TotpContent(
                     OtpDigitsInput(
                         value = code,
                         onValueChange = { raw ->
-                            code = raw.filter { it.isDigit() }.take(6)
+                            val next = raw.filter { it.isDigit() }.take(6)
+                            val reachedSix = next.length == 6 && code.length < 6
+                            code = next
+                            if (reachedSix && !loading) {
+                                onVerify(next)
+                            }
+                        },
+                        onDone = {
+                            if (!loading && code.length == 6) onVerify(code)
                         },
                     )
                 } else {
@@ -294,7 +337,15 @@ fun TotpContent(
                         label = { Text("恢复码") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (!loading && code.isNotBlank()) onVerify(code)
+                            },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -340,6 +391,7 @@ fun TotpContent(
 private fun OtpDigitsInput(
     value: String,
     onValueChange: (String) -> Unit,
+    onDone: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
     val extras = SidekickThemeExtras.colors
@@ -348,7 +400,11 @@ private fun OtpDigitsInput(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = Modifier
             .fillMaxWidth()

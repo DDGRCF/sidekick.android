@@ -217,7 +217,12 @@ internal fun ColumnScope.DownloadList() {
             else -> true
         }
     }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("搜索文件名") })
+    SidekickSearchField(
+        value = query,
+        onValueChange = { query = it },
+        placeholder = "搜索文件名",
+        modifier = Modifier.fillMaxWidth(),
+    )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(listOf("全部", "本会话", "下载中", "待处理", "已完成")) {
             FilterChip(filter == it, { filter = it }, { Text(it) })

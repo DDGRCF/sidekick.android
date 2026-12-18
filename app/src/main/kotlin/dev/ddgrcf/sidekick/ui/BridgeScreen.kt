@@ -54,7 +54,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.PrimaryTabRow
@@ -385,9 +391,15 @@ fun BridgeContent(
     fun title(h: HistoryEntity) = aiTitlesByKey[h.convId] ?: h.title ?: h.convId
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    fun showNotice(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
 
     val hasArchive = remember(history, archived) { history.any { it.pinKey() in archived } }
     val searchFocus = remember { FocusRequester() }
@@ -414,6 +426,9 @@ fun BridgeContent(
             revealed = revealedKey == rowKey,
             actionLabel = "移除",
             actionContentDescription = "移除历史 ${h.convId}",
+            actionIcon = Icons.Rounded.VisibilityOff,
+            actionContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            actionContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             backgroundColor = if (groupId == null) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
             onRevealChange = { open ->
                 revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
@@ -424,12 +439,10 @@ fun BridgeContent(
                 openEntry(h)
             },
             onLongClick = {
-                SidekickHaptics.heavy(view)
                 relatedKey = null
                 sheetHistory = h
             },
             onAction = {
-                SidekickHaptics.heavy(view)
                 revealedKey = null
                 onDeleteHistory(h)
             },
@@ -463,59 +476,75 @@ fun BridgeContent(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(bridgeName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (isDemo) DemoTag()
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        SidekickHaptics.tick(view)
-                        when {
-                            searching -> closeSearch()
-                            tabIdx == 1 && showArchived -> showArchived = false
-                            else -> onBack()
-                        }
-                    }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    if (tabIdx == 1 && (hasArchive || showArchived)) {
-                        IconButton({ showArchived = !showArchived }) {
-                            Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
-                        }
-                    }
-                    IconButton({
-                        searching = !searching
-                        if (!searching) query = ""
-                    }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, contentDescription = if (searching) "关闭搜索" else "搜索会话") }
-                    if (!searching && onOpenBriefing != null && sessions.isNotEmpty()) {
-                        IconButton(onClick = {
-                            SidekickHaptics.click(view)
-                            onOpenBriefing()
-                        }) {
-                            Icon(Icons.Rounded.Description, contentDescription = "工作站简报")
-                        }
-                    }
-                    IconButton(onClick = {
-                        SidekickHaptics.tick(view)
-                        onRefresh()
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
-                    }
-                },
-            )
+            SearchBarTransition(searching) { isSearching ->
+                if (isSearching) {
+                    LaunchedEffect(searching) { if (searching) searchFocus.requestFocus() }
+                    SidekickTopSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "搜索会话、工具或项目路径",
+                        onClose = { closeSearch() },
+                        focusRequester = searchFocus,
+                    )
+                } else {
+                    TopAppBar(
+                        scrollBehavior = scrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(bridgeName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (isDemo) DemoTag()
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = {
+                                SidekickHaptics.tick(view)
+                                when {
+                                    tabIdx == 1 && showArchived -> showArchived = false
+                                    else -> onBack()
+                                }
+                            }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            if (tabIdx == 1 && (hasArchive || showArchived)) {
+                                IconButton({ showArchived = !showArchived }) {
+                                    Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
+                                }
+                            }
+                            IconButton({
+                                SidekickHaptics.tick(view)
+                                searching = true
+                            }) { Icon(Icons.Rounded.Search, contentDescription = "搜索会话") }
+                            if (onOpenBriefing != null && sessions.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    SidekickHaptics.click(view)
+                                    onOpenBriefing()
+                                }) {
+                                    Icon(Icons.Rounded.Description, contentDescription = "工作站简报")
+                                }
+                            }
+                            IconButton(onClick = {
+                                SidekickHaptics.tick(view)
+                                onRefresh()
+                            }) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                            }
+                        },
+                    )
+                }
+            }
         },
         floatingActionButton = {
             if (tools.isNotEmpty() && !searching && !(tabIdx == 0 && sessions.isEmpty() && !loading && error.isNullOrBlank())) {
@@ -560,7 +589,9 @@ fun BridgeContent(
                     },
                     text = {
                         Text(
-                            if (showArchived) "已归档 (${groups.size})" else if (syncingHistory && history.isEmpty()) "全部历史 (同步中…)" else "全部历史 (${groups.size})",
+                            text = if (showArchived) "已归档 (${groups.size})" else "全部历史 (${groups.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                 )
@@ -568,19 +599,39 @@ fun BridgeContent(
             androidx.activity.compose.BackHandler(enabled = !searching && tabIdx == 1 && showArchived) { showArchived = false }
             if (searching) {
                 androidx.activity.compose.BackHandler { closeSearch() }
-                LaunchedEffect(Unit) { searchFocus.requestFocus() }
-                androidx.compose.material3.OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).focusRequester(searchFocus),
-                    placeholder = { Text("搜索会话、工具或项目路径") },
-                    trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } },
-                )
-                if (query.isNotBlank() && (if (tabIdx == 0) sessions.isNotEmpty() && matches.first.isEmpty() else history.isNotEmpty() && matches.second.isEmpty())) {
-                    Text("没有匹配的会话", Modifier.padding(16.dp))
+                val onSessionsEmpty = tabIdx == 0 && matches.first.isEmpty() && (sessions.isNotEmpty() || !loading)
+                val onHistoryEmpty = tabIdx == 1 && matches.second.isEmpty() && (history.isNotEmpty() || (!loading && !syncingHistory))
+                if (query.isNotBlank() && error.isNullOrBlank() && (onSessionsEmpty || onHistoryEmpty)) {
+                    val otherCount = if (tabIdx == 0) groups.size else matches.first.size
+                    val otherLabel = if (tabIdx == 1) "会话" else if (showArchived) "已归档" else "全部历史"
+                    EmptyStateView(
+                        icon = Icons.Rounded.Search,
+                        title = "没有匹配的会话",
+                        subtitle = if (otherCount > 0) {
+                            "当前标签无结果，但在「$otherLabel」中找到 $otherCount 条匹配"
+                        } else {
+                            "尝试更换关键词，或清空搜索条件"
+                        },
+                        actionLabel = if (otherCount > 0) "查看$otherLabel ($otherCount)" else "清空搜索",
+                        onAction = if (otherCount > 0) {
+                            {
+                                SidekickHaptics.tick(view)
+                                tabIdx = if (tabIdx == 0) 1 else 0
+                            }
+                        } else {
+                            { query = "" }
+                        },
+                    )
                 }
             }
             if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
-                Text(if (showArchived) "暂无归档，点右上角返回历史" else "历史已归档，点右上角查看", Modifier.padding(16.dp))
+                EmptyStateView(
+                    icon = if (showArchived) Icons.Rounded.Archive else Icons.Rounded.History,
+                    title = if (showArchived) "暂无归档" else "历史已归档",
+                    subtitle = if (showArchived) "长按任意历史记录即可归档" else "已归档的历史可在归档视图中查看",
+                    actionLabel = if (showArchived) "返回历史" else "查看归档",
+                    onAction = { showArchived = !showArchived },
+                )
             }
             val showTopProgress = !pullRefreshing && (loading || syncingHistory || startingSession)
             if (showTopProgress) {
@@ -631,21 +682,10 @@ fun BridgeContent(
                         when {
                             loading && sessions.isEmpty() -> {
                                 item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 24.dp, vertical = 48.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "正在同步运行中的会话…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                                    ListRowSkeleton(count = 4)
                                 }
                             }
-                            sessions.isEmpty() && error.isNullOrBlank() -> {
+                            sessions.isEmpty() && query.isBlank() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
                                         icon = TerminalIcon,
@@ -673,6 +713,7 @@ fun BridgeContent(
                                         revealed = revealedKey == rowKey,
                                         actionLabel = if (s.live) "停止" else "移除",
                                         actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
+                                        actionIcon = if (s.live) Icons.Rounded.StopCircle else Icons.Rounded.DeleteOutline,
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
@@ -681,11 +722,9 @@ fun BridgeContent(
                                             onClickSession(s)
                                         },
                                         onLongClick = {
-                                            SidekickHaptics.heavy(view)
                                             sheetSession = s
                                         },
                                         onAction = {
-                                            SidekickHaptics.heavy(view)
                                             revealedKey = null
                                             if (s.live) {
                                                 pendingStopSession = s
@@ -765,21 +804,10 @@ fun BridgeContent(
                         when {
                             (loading || syncingHistory) && history.isEmpty() -> {
                                 item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 24.dp, vertical = 48.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "正在后台索引工作站历史记录…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                                    ListRowSkeleton(count = 4)
                                 }
                             }
-                            history.isEmpty() && error.isNullOrBlank() -> {
+                            history.isEmpty() && query.isBlank() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
                                         icon = Icons.Rounded.History,
@@ -863,7 +891,12 @@ fun BridgeContent(
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (s.pinKey() in pinned) "取消置顶" else "置顶会话",
-                    onClick = { togglePin(s.pinKey()); sheetSession = null },
+                    onClick = {
+                        val wasPinned = s.pinKey() in pinned
+                        togglePin(s.pinKey())
+                        sheetSession = null
+                        showNotice(if (wasPinned) "已取消置顶" else "已置顶会话")
+                    },
                 )
                 SheetActionRow(
                     icon = TerminalIcon,
@@ -889,6 +922,7 @@ fun BridgeContent(
                     onClick = {
                         clipboard.setText(AnnotatedString(s.sid))
                         sheetSession = null
+                        showNotice("已复制会话 ID")
                     },
                 )
                 if (s.live && (tools.isNotEmpty() || sessions.any { it.live && it.sid != s.sid })) {
@@ -987,15 +1021,22 @@ fun BridgeContent(
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (h.pinKey() in pinned) "取消置顶" else "置顶会话",
-                    onClick = { togglePin(h.pinKey()); sheetHistory = null },
+                    onClick = {
+                        val wasPinned = h.pinKey() in pinned
+                        togglePin(h.pinKey())
+                        sheetHistory = null
+                        showNotice(if (wasPinned) "已取消置顶" else "已置顶会话")
+                    },
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.Archive,
                     label = if (showArchived) "移出归档" else "归档历史",
                     onClick = {
-                        archived = if (showArchived) archived - h.pinKey() else archived + h.pinKey()
+                        val unarchive = showArchived
+                        archived = if (unarchive) archived - h.pinKey() else archived + h.pinKey()
                         prefs.edit().putStringSet("archived", archived).apply()
                         sheetHistory = null
+                        showNotice(if (unarchive) "已移出归档" else "已归档历史")
                     },
                 )
                 SheetActionRow(
@@ -1022,6 +1063,7 @@ fun BridgeContent(
                     onClick = {
                         clipboard.setText(AnnotatedString(h.convId))
                         sheetHistory = null
+                        showNotice("已复制对话 ID")
                     },
                 )
                 SheetActionRow(
@@ -1201,7 +1243,7 @@ private fun SessionItemRow(
                 Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onOpenSummary,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Description,
@@ -1323,7 +1365,7 @@ private fun HistoryRowContent(
                 Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = onOpenSummary,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Description,

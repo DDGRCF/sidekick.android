@@ -395,25 +395,12 @@ fun WorkspaceFileBrowser(
         modifier = modifier.testTag("workspace_files_tree"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
+        SidekickSearchField(
             value = query,
             onValueChange = { query = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("workspace_files_filter"),
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            placeholder = { Text("筛选已加载的文件和目录") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清除筛选")
-                    }
-                }
-            } else {
-                null
-            },
+            placeholder = "筛选已加载的文件和目录",
+            clearContentDescription = "清除筛选",
+            fieldTestTag = "workspace_files_filter",
         )
 
         when {
@@ -884,17 +871,46 @@ internal fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: Strin
             }
         }
     }
+    fun nextHit() {
+        if (hits.isNotEmpty()) index = (index + 1) % hits.size
+    }
     val selected = hits.getOrNull(index)
     LaunchedEffect(selected) { if (selected != null) scroll.scrollToItem(selected) }
     Column(modifier) {
-        if (find) Row(verticalAlignment = Alignment.CenterVertically) {
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            androidx.compose.material3.OutlinedTextField(term, { term = it }, Modifier.weight(1f).focusRequester(focus),
-                singleLine = true, placeholder = { Text("搜索或 #行号") })
-            TextButton({ index = (index + 1) % hits.size }, enabled = hits.isNotEmpty()) {
-                Text(if (hits.isEmpty()) "0" else "${index + 1}/${hits.size} ›")
+        androidx.compose.animation.AnimatedVisibility(visible = find) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                SidekickSearchField(
+                    value = term,
+                    onValueChange = { term = it },
+                    placeholder = "搜索或 #行号",
+                    onSearch = ::nextHit,
+                    focusRequester = focus,
+                    modifier = Modifier.weight(1f),
+                    trailingContent = if (term.isNotBlank()) {
+                        {
+                            Text(
+                                text = if (hits.isEmpty()) "0" else "${index + 1}/${hits.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+                TextButton(::nextHit, enabled = hits.isNotEmpty()) {
+                    Text("下一个")
+                }
+                TextButton({ wrap = !wrap }) { Text(if (wrap) "不换行" else "换行") }
             }
-            TextButton({ wrap = !wrap }) { Text(if (wrap) "不换行" else "换行") }
         }
         Surface(Modifier.weight(1f), color = extras.codeBg, border = BorderStroke(0.5.dp, extras.codeBorder)) {
             LazyColumn(

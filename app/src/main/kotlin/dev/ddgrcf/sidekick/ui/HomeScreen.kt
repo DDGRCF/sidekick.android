@@ -57,7 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -161,47 +161,59 @@ fun HomeContent(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) revealedKey = null
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("我的电脑")
-                        ConnectionStatusPill(connectionState)
-                        if (isDemo) {
-                            DemoTag()
+            Column {
+                TopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "我的电脑",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            ConnectionStatusPill(connectionState)
+                            if (isDemo) {
+                                DemoTag()
+                            }
                         }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        SidekickHaptics.tick(view)
-                        onRefresh()
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
-                    }
-                    IconButton(onClick = {
-                        SidekickHaptics.tick(view)
-                        onOpenSettings()
-                    }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
-                    }
-                },
-            )
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            SidekickHaptics.tick(view)
+                            onRefresh()
+                        }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                        }
+                        IconButton(onClick = {
+                            SidekickHaptics.tick(view)
+                            onOpenSettings()
+                        }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                        }
+                    },
+                )
+                HairlineDivider()
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -262,20 +274,7 @@ fun HomeContent(
                     when {
                         refreshing && !pullRefreshing && bridges.isEmpty() -> {
                             item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.2.dp)
-                                    Text(
-                                        text = "正在获取工作站列表…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                ListRowSkeleton(count = 3)
                             }
                         }
                         pairedBridges.isEmpty() && unpairedBridges.isEmpty() && error.isNullOrBlank() -> {
@@ -323,7 +322,6 @@ fun HomeContent(
                                             onOpenBridge(dev)
                                         },
                                         onLongClick = {
-                                            SidekickHaptics.heavy(view)
                                             sheetTarget = dev to true
                                         },
                                         onAction = {
@@ -384,7 +382,6 @@ fun HomeContent(
                                             onOpenPair()
                                         },
                                         onLongClick = {
-                                            SidekickHaptics.heavy(view)
                                             sheetTarget = dev to false
                                         },
                                         onAction = {
@@ -565,7 +562,7 @@ fun HomeContent(
 internal fun DemoTag(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(6.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Text(

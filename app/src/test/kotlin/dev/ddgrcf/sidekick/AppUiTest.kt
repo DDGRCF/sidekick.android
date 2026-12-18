@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -142,12 +143,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class AppUiTest {
     @Test
-    fun chatShowsBothGeminiResetsEvenWhenClaudeIsMoreDepleted() {
-        val now = java.time.Instant.now().epochSecond
+    fun chatKeepsOneSummaryLineForTheActiveModel() {
         val windows = listOf(
-            QuotaWindowUi("Claude/GPT 5h", 99, 300, now + 3600),
-            QuotaWindowUi("Gemini 5h", 0, 300, now + 18000),
-            QuotaWindowUi("Gemini 7d", 30, 10080, now + 259200),
+            QuotaWindowUi("Claude/GPT 5h", 99, 300, 1900000000L),
+            QuotaWindowUi("Gemini 5h", 0, 300, 1890000000L),
+            QuotaWindowUi("Gemini 7d", 30, 10080, 1890500000L),
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -157,9 +157,44 @@ class AppUiTest {
                 )
             }
         }
-        windows.forEach {
-            composeRule.onNodeWithText(it.label, substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText(dev.ddgrcf.sidekick.ui.formatQuotaResetTime(it.resetsAtUnixSec)).assertIsDisplayed()
+        composeRule.onNodeWithText("剩70% · Gemini 7d").assertIsDisplayed()
+        composeRule.onNodeWithText("重置", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Claude/GPT", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun modelPickerKeepsResetTimesWithTheirWindowsAfterReordering() {
+        val now = java.time.Instant.now().epochSecond
+        val gemini = listOf(
+            QuotaWindowUi("Gemini 5h", 0, 300, now + 18000),
+            QuotaWindowUi("Gemini 7d", 94, 10080, now + 259200),
+        )
+        val other = listOf(
+            QuotaWindowUi("Claude/GPT 5h", 20, 300, now + 3600),
+            QuotaWindowUi("Claude/GPT 7d", 50, 10080, now + 432000),
+        )
+        var cfg by mutableStateOf(SessionConfigUi(model = "claude", quota = QuotaInfoUi(windows = other + gemini)))
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionSettingsBottomSheet(config = cfg, onSelectModel = {}, onSelectThinking = {},
+                    onSelectRuntimeMode = {}, onDismiss = {})
+            }
+        }
+        fun checkRow(window: QuotaWindowUi) {
+            val label = composeRule.onNodeWithText(window.label, substring = true).fetchSemanticsNode().boundsInRoot
+            val reset = dev.ddgrcf.sidekick.ui.formatQuotaResetTime(window.resetsAtUnixSec)
+            val time = composeRule.onNodeWithText(reset).fetchSemanticsNode().boundsInRoot
+            assertEquals(window.label, label.center.y, time.center.y, 2f)
+        }
+        (gemini + other).forEach(::checkRow)
+        composeRule.runOnIdle {
+            cfg = cfg.copy(model = "gemini", quota = QuotaInfoUi(windows = gemini + other.map {
+                it.copy(usedPercent = 0, resetsAtUnixSec = 0)
+            }))
+        }
+        gemini.forEach(::checkRow)
+        other.forEach {
+            composeRule.onNodeWithText(dev.ddgrcf.sidekick.ui.formatQuotaResetTime(it.resetsAtUnixSec)).assertDoesNotExist()
         }
     }
 
@@ -1656,6 +1691,60 @@ class AppUiTest {
     }
 
     @Test
+    fun emptySessionTabOffersMatchingHistory() {
+        val child = HistoryEntity("b", "c", "codex", "/", "samplefinder", null, 1L, null)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "test", sessions = emptyList(), history = listOf(child),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
+                    onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("搜索会话").performClick()
+        composeRule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("sample")
+        composeRule.onNodeWithText("暂无运行中会话").assertDoesNotExist()
+        composeRule.onNodeWithText("查看全部历史 (1)").performClick()
+        composeRule.onNodeWithText("samplefinder").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatSearchKeepsHeaderHeightAcrossTransition() {
+        var searching by mutableStateOf(false)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    dev.ddgrcf.sidekick.ui.SearchBarTransition(searching) { show ->
+                        if (show) dev.ddgrcf.sidekick.ui.ConversationSearch(emptyList(), null, {}, {})
+                        else dev.ddgrcf.sidekick.ui.SessionAdaptiveHeader(
+                            tool = "codex", sessionId = "s", structuredHistory = true,
+                            expanded = false, showOverflow = false, onToggleExpanded = {}, onBack = {},
+                            onOpenOverflow = {}, onDismissOverflow = {}, onCopySessionId = {},
+                        )
+                    }
+                    androidx.compose.material3.Text("timeline")
+                }
+            }
+        }
+        fun top() = composeRule.onNodeWithText("timeline").fetchSemanticsNode().boundsInRoot.top
+        val baseline = top()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            for (show in listOf(true, false)) {
+                composeRule.runOnIdle { searching = show }
+                for (step in listOf(32L, 64L, 120L)) {
+                    composeRule.mainClock.advanceTimeBy(step)
+                    assertEquals(baseline, top(), 1f)
+                }
+            }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun conversationSearchStartsAtLatestAndNavigatesBothWays() {
         val target = mutableStateOf<String?>(null)
         val turns = listOf(1L, 2L).map {
@@ -1674,6 +1763,10 @@ class AppUiTest {
         composeRule.onNodeWithText("1/2").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("下一条").performClick()
         composeRule.onNodeWithText("2/2").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performImeAction()
+        composeRule.onNodeWithText("1/2").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("清空搜索").performClick()
+        composeRule.runOnIdle { assertEquals(null, target.value) }
     }
 
     @Test

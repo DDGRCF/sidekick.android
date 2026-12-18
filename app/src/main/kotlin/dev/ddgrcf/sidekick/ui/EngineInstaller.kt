@@ -7,7 +7,11 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.provider.Settings
-import android.widget.Toast
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -78,6 +82,8 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
             // PackageInstaller checks the base package name, version and signing certificate.
             val callback = PendingIntent.getBroadcast(context, id,
                 Intent(context, EngineInstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+            // The system may call back before commit returns.
+            engineStatus = InstallStatus(id, "文件校验通过，正在等待系统响应…")
             session.commit(callback.intentSender)
             committed = true
         }
@@ -86,70 +92,146 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
     }
 }
 
+internal data class InstallStatus(
+    val session: Int,
+    val message: String,
+    val confirmation: Intent? = null,
+    val waiting: Boolean = true,
+)
+
+// Keep the system intent in memory across activity recreation. Only the foreground
+// installer UI should open it, never the background receiver.
+internal var engineStatus by mutableStateOf<InstallStatus?>(null)
+    private set
+
 class EngineInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (id < 0 || engineStatus?.session?.let { it != id } == true) return
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-            if (confirmation != null && runCatching {
-                context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.isSuccess) return
+            if (confirmation != null) {
+                engineStatus = InstallStatus(id, "请在系统弹窗中确认安装。若未弹出，可手动打开。", confirmation)
+                return
+            }
         }
         val message = when (code) {
             PackageInstaller.STATUS_SUCCESS -> "推理引擎安装完成，请重新打开应用"
             PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消引擎安装"
-            else -> "引擎安装失败，请检查安装权限和存储空间"
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查 Sidekick 的安装未知应用权限"
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，请清理后重试"
+            PackageInstaller.STATUS_FAILURE_INVALID, PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                "系统拒绝了引擎分包，请检查主程序和引擎版本（错误 $code）"
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "此设备不兼容该引擎"
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> "系统未返回安装确认窗口，请重新导入"
+            else -> "引擎安装失败（错误 $code），请重新导入"
         }
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        engineStatus = InstallStatus(id, message, waiting = false)
     }
 }
 
 @Composable
 internal fun EngineInstaller() {
     val context = LocalContext.current
+    val activity = LocalActivity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    var hint by remember { mutableStateOf("") }
+    var hint by rememberSaveable { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     var bytes by remember { mutableLongStateOf(0L) }
+    var pendingImport by rememberSaveable { mutableStateOf(false) }
+    val status = engineStatus
     fun start(uri: Uri?) {
         if (job != null) return
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            hint = "请允许安装应用，再返回此处重试"
-            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
-            return
-        }
         bytes = 0
-        hint = ""
+        hint = if (uri == null) "正在下载引擎…" else "正在读取并校验引擎…"
         job = scope.launch {
             try {
                 installEngine(context.applicationContext, uri) { bytes = it }
-                hint = "请在系统提示中确认安装，完成后重新打开应用"
+                hint = ""
             } catch (cancelled: CancellationException) {
+                hint = "已取消操作"
                 throw cancelled
             } catch (e: Exception) {
-                hint = if (e is IllegalArgumentException || e is IllegalStateException) e.message.orEmpty()
-                    else "无法读取引擎，请检查网络、文件和可用空间"
+                engineStatus = null
+                hint = when (e) {
+                    is SecurityException -> "权限不足，请检查文件读取和安装未知应用权限"
+                    is IllegalArgumentException, is IllegalStateException -> e.message ?: "无法安装引擎，请重新导入"
+                    else -> "无法读取引擎，请检查网络、文件和可用空间"
+                }
             } finally {
                 job = null
             }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) start(uri)
+        if (uri != null) start(uri) else hint = "未选择引擎文件"
+    }
+    fun proceed(import: Boolean) {
+        if (!import) return start(null)
+        hint = "请选择与当前版本配套的引擎文件"
+        runCatching { picker.launch(arrayOf("*/*")) }
+            .onFailure { hint = "无法打开系统文件选择器，请检查系统文件管理器是否启用" }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (context.packageManager.canRequestPackageInstalls()) proceed(pendingImport)
+        else hint = "未获得安装权限，请允许 Sidekick 安装未知应用后重试"
+    }
+    fun request(import: Boolean) {
+        engineStatus = null
+        if (context.packageManager.canRequestPackageInstalls()) return proceed(import)
+        pendingImport = import
+        hint = "请允许 Sidekick 安装未知应用，返回后将自动继续"
+        runCatching {
+            permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+        }.onFailure { hint = "无法打开权限设置，请在系统设置中允许 Sidekick 安装未知应用" }
+    }
+
+    var opened by rememberSaveable { mutableIntStateOf(-1) }
+    fun confirm(current: InstallStatus) {
+        val intent = current.confirmation ?: return
+        if (engineStatus !== current) return
+        opened = current.session
+        runCatching { checkNotNull(activity).startActivity(intent) }.onFailure {
+            engineStatus = current.copy(message = "无法打开系统安装窗口，请重试或重新导入", waiting = false)
+        }
+    }
+    LaunchedEffect(status) {
+        if (status == null || !status.waiting) return@LaunchedEffect
+        if (status.confirmation != null) {
+            lifecycle.withResumed { if (opened != status.session) confirm(status) }
+        } else {
+            delay(30_000)
+            if (engineStatus === status) {
+                engineStatus = status.copy(message = "系统尚未响应，请检查安装权限后重试", waiting = false)
+            }
+        }
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("本地推理引擎", style = MaterialTheme.typography.titleMedium)
-        Text("仅端侧摘要、智能标题和简报需要。引擎约 19 MB，模型另行下载。安装时应用可能重启。",
+        Text("仅端侧摘要、智能标题和简报需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (job == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { start(null) }) { Text("下载并安装") }
-                TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("导入引擎") }
+        val message = status?.message ?: hint
+        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+        when {
+            status?.confirmation != null -> Row {
+                Button(onClick = { confirm(status) }) { Text("打开安装确认") }
+                TextButton(onClick = {
+                    runCatching { context.packageManager.packageInstaller.abandonSession(status.session) }
+                    engineStatus = null
+                    hint = "已取消操作"
+                }) { Text("取消") }
             }
-        } else {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick = { job?.cancel() }) { Text("取消 · 已读取 ${humanSize(bytes)}") }
+            status?.waiting == true -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            job != null -> {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                TextButton(onClick = { job?.cancel() }) { Text("取消 · 已读取 ${humanSize(bytes)}") }
+            }
+            else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { request(false) }) { Text("下载并安装") }
+                TextButton(onClick = { request(true) }) { Text("导入引擎") }
+            }
         }
-        if (hint.isNotBlank()) Text(hint, style = MaterialTheme.typography.bodySmall)
     }
 }

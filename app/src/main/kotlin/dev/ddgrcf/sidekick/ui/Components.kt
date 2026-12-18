@@ -1,7 +1,13 @@
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -390,6 +396,9 @@ internal fun SwipeRevealActionRow(
     onAction: () -> Unit,
     clickEnabled: Boolean = true,
     backgroundColor: Color = MaterialTheme.colorScheme.background,
+    actionIcon: ImageVector = Icons.Rounded.DeleteOutline,
+    actionContainerColor: Color = MaterialTheme.colorScheme.error,
+    actionContentColor: Color = MaterialTheme.colorScheme.onError,
     content: @Composable () -> Unit,
 ) {
     val actionWidthDp = 84.dp
@@ -397,7 +406,6 @@ internal fun SwipeRevealActionRow(
     val offsetX = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
     val view = LocalView.current
 
     LaunchedEffect(revealed, isDragging) {
@@ -421,7 +429,7 @@ internal fun SwipeRevealActionRow(
                     .align(Alignment.CenterEnd)
                     .width(actionWidthDp)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.error)
+                    .background(actionContainerColor)
                     .clickable(enabled = revealed || offsetX.value <= -actionWidthPx * 0.45f) {
                         SidekickHaptics.heavy(view)
                         onAction()
@@ -434,15 +442,15 @@ internal fun SwipeRevealActionRow(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        imageVector = actionIcon,
                         contentDescription = actionContentDescription,
-                        tint = MaterialTheme.colorScheme.onError,
+                        tint = actionContentColor,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = actionLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onError,
+                        color = actionContentColor,
                     )
                 }
             }
@@ -483,12 +491,88 @@ internal fun SwipeRevealActionRow(
                         if (revealed) {
                             onRevealChange(false)
                         }
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        SidekickHaptics.heavy(view)
                         onLongClick()
                     },
                 ),
         ) {
             content()
+        }
+    }
+}
+
+@Composable
+internal fun rememberSkeletonPulseAlpha(): Float {
+    val transition = rememberInfiniteTransition(label = "skeleton_pulse")
+    val alpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "skeleton_alpha",
+    )
+    return alpha
+}
+
+@Composable
+internal fun ListRowSkeleton(
+    count: Int = 3,
+    modifier: Modifier = Modifier,
+) {
+    val alpha = rememberSkeletonPulseAlpha()
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val subtleColor = MaterialTheme.colorScheme.surfaceContainer
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(alpha),
+    ) {
+        repeat(count) { idx ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 68.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .background(barColor, CircleShape),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx % 2 == 0) 0.56f else 0.42f)
+                            .height(14.dp)
+                            .background(barColor, RoundedCornerShape(6.dp)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx % 2 == 0) 0.78f else 0.64f)
+                            .height(11.dp)
+                            .background(subtleColor, RoundedCornerShape(6.dp)),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(18.dp)
+                        .background(subtleColor, RoundedCornerShape(6.dp)),
+                )
+            }
+            if (idx < count - 1) {
+                HairlineDivider(Modifier.padding(start = 52.dp))
+            } else {
+                HairlineDivider()
+            }
         }
     }
 }

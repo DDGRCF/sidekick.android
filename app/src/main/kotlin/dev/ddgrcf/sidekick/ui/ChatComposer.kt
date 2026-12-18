@@ -621,9 +621,9 @@ internal fun SessionComposer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(start = 12.dp, end = 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "上下文已用 $highCtxPercent%，建议压缩释放空间",
@@ -645,7 +645,7 @@ internal fun SessionComposer(
                     }
                     IconButton(
                         onClick = { highContextNudgeDismissed = true },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
