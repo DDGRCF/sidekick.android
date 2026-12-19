@@ -9,9 +9,6 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -63,17 +60,13 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -84,7 +77,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -378,7 +370,7 @@ fun SettingsContent(
     ) { padding ->
         AnimatedContent(
             targetState = currentPage,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = { SidekickMotion.page(back = targetState == SettingsPage.HOME) },
             label = "settings_page",
             modifier = Modifier
                 .fillMaxSize()
@@ -540,17 +532,18 @@ fun SettingsContent(
             title = { Text("吊销设备？") },
             text = { Text("确定吊销「${target.name}」吗？该设备将立即断开并无法再访问中继。") },
             confirmButton = {
-                TextButton(
+                SettingsButton(
+                    SettingsAction.Destructive,
                     onClick = {
                         deviceToRevoke = null
                         onRevokeDevice(target.id)
                     },
                 ) {
-                    Text("确认吊销", color = MaterialTheme.colorScheme.error)
+                    Text("确认吊销")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deviceToRevoke = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { deviceToRevoke = null }) { Text("取消") }
             },
         )
     }
@@ -561,17 +554,18 @@ fun SettingsContent(
             title = { Text("退出登录？") },
             text = { Text("退出后将清除本机访问令牌与设备 pin 记录（主题偏好保留）。") },
             confirmButton = {
-                TextButton(
+                SettingsButton(
+                    SettingsAction.Destructive,
                     onClick = {
                         confirmLogout = false
                         onLogout()
                     },
                 ) {
-                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+                    Text("退出登录")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { confirmLogout = false }) { Text("取消") }
             },
         )
     }
@@ -616,7 +610,7 @@ fun SettingsContent(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissRecoveryCodes) { Text("我已保存") }
+                SettingsButton(SettingsAction.Primary, onClick = onDismissRecoveryCodes) { Text("我已保存") }
             },
         )
     }
@@ -823,21 +817,15 @@ private fun SettingsHomePage(
         item { DownloadSettings(pendingSavePaths, onNotify) }
         item {
             Spacer(Modifier.height(24.dp))
-            OutlinedButton(
+            SettingsButton(
+                SettingsAction.Destructive,
                 onClick = {
                     SidekickHaptics.heavy(view)
                     onRequestLogout()
                 },
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                shape = SettingsTokens.ControlShape,
-                contentPadding = SettingsTokens.ButtonContentPadding,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = SettingsTokens.HorizontalMargin)
-                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                    .padding(horizontal = SettingsTokens.HorizontalMargin),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Logout,
@@ -1053,6 +1041,7 @@ private fun LocalModelSettingsPage(
                         onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
                     },
                 )
+                SettingsRowDivider()
                 EngineDiagnostics(onCopyValue)
             }
         }
@@ -1078,9 +1067,9 @@ private fun LocalModelSettingsPage(
                                     style = MaterialTheme.typography.titleSmall,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(
+                                SettingsButton(
+                                    SettingsAction.Quiet,
                                     onClick = onCancelLocalModelTransfer,
-                                    shape = SettingsTokens.ControlShape,
                                 ) {
                                     Text("取消")
                                 }
@@ -1205,32 +1194,28 @@ private fun LocalModelSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (selectedInstalled == null) {
-                            Button(
+                            SettingsButton(
+                                SettingsAction.Primary,
                                 onClick = {
                                     downloadDialogModelId = selectedSpec.id
                                     downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
                                         .ifBlank { selectedSpec.defaultDownloadUrl }
                                 },
                                 enabled = !localModelTransfer.active,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.ButtonContentPadding,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                                    .weight(1f),
                             ) {
                                 Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("下载模型", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         } else {
-                            FilledTonalButton(
+                            SettingsButton(
+                                SettingsAction.Secondary,
                                 onClick = { onBenchmarkLocalModel(selectedSpec.id) },
                                 enabled = !localLlmBenchmark.running,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.ButtonContentPadding,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                                    .weight(1f),
                             ) {
                                 Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1241,13 +1226,11 @@ private fun LocalModelSettingsPage(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            OutlinedButton(
+                            SettingsButton(
+                                SettingsAction.Secondary,
                                 onClick = { detailModelId = selectedSpec.id },
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.ButtonContentPadding,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                                    .weight(1f),
                             ) {
                                 Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1296,12 +1279,11 @@ private fun LocalModelSettingsPage(
                                             modifier = Modifier.weight(1f),
                                         )
                                     if (!localLlmEngineStatus.loading) {
-                                        TextButton(
+                                        SettingsButton(
+                                            SettingsAction.Secondary,
                                             onClick = onUnloadLocalModel,
-                                            shape = SettingsTokens.ControlShape,
-                                            contentPadding = SettingsTokens.TextButtonContentPadding,
                                         ) {
-                                            Text("释放", maxLines = 1, softWrap = false)
+                                            Text("释放内存", maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -1641,7 +1623,8 @@ private fun LocalModelSettingsPage(
                 }
 
                 if (installed == null) {
-                    Button(
+                    SettingsButton(
+                        SettingsAction.Primary,
                         onClick = {
                             detailModelId = null
                             downloadDialogModelId = spec.id
@@ -1649,11 +1632,8 @@ private fun LocalModelSettingsPage(
                                 .ifBlank { spec.defaultDownloadUrl }
                         },
                         enabled = !localModelTransfer.active,
-                        shape = SettingsTokens.ControlShape,
-                        contentPadding = SettingsTokens.ButtonContentPadding,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                            .fillMaxWidth(),
                     ) {
                         Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1666,25 +1646,18 @@ private fun LocalModelSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (isLoaded) {
-                            OutlinedButton(
+                            SettingsButton(
+                                SettingsAction.Secondary,
                                 onClick = onUnloadLocalModel,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.ButtonContentPadding,
-                                modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
                             ) {
                                 Text("释放内存", maxLines = 1, softWrap = false)
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        TextButton(
+                        SettingsButton(
+                            SettingsAction.Destructive,
                             onClick = { confirmDeleteModelId = spec.id },
                             enabled = !localModelTransfer.active,
-                            shape = SettingsTokens.ControlShape,
-                            contentPadding = SettingsTokens.TextButtonContentPadding,
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                            modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
@@ -1707,18 +1680,19 @@ private fun LocalModelSettingsPage(
             title = { Text("删除 ${spec.displayName}？") },
             text = { Text("将删除本地 ${spec.filename} 文件以释放存储空间，后续使用需重新从 HuggingFace 下载。") },
             confirmButton = {
-                TextButton(
+                SettingsButton(
+                    SettingsAction.Destructive,
                     onClick = {
                         confirmDeleteModelId = null
                         detailModelId = null
                         onDeleteLocalModel(targetId)
                     },
                 ) {
-                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                    Text("确认删除")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteModelId = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { confirmDeleteModelId = null }) { Text("取消") }
             },
         )
     }
@@ -1767,7 +1741,8 @@ private fun LocalModelSettingsPage(
                 }
             },
             confirmButton = {
-                TextButton(
+                SettingsButton(
+                    SettingsAction.Primary,
                     onClick = {
                         val url = downloadDialogUrl.trim()
                         downloadDialogModelId = null
@@ -1780,7 +1755,7 @@ private fun LocalModelSettingsPage(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { downloadDialogModelId = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { downloadDialogModelId = null }) { Text("取消") }
             },
         )
     }
@@ -1942,13 +1917,11 @@ private fun TotpSetupSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (otpauthUri == null) {
-                FilledTonalButton(
+                SettingsButton(
+                    SettingsAction.Secondary,
                     onClick = onEnrollTotp,
-                    shape = SettingsTokens.ControlShape,
-                    contentPadding = SettingsTokens.ButtonContentPadding,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                        .fillMaxWidth(),
                 ) {
                     Text("绑定 / 重置", maxLines = 1, softWrap = false)
                 }
@@ -1980,18 +1953,16 @@ private fun TotpSetupSheet(
                     shape = SettingsTokens.ControlShape,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
+                SettingsButton(
+                    SettingsAction.Primary,
                     onClick = {
                         val submitted = totpCode
                         totpCode = ""
                         onConfirmTotp(submitted)
                     },
                     enabled = totpCode.isNotBlank(),
-                    shape = SettingsTokens.ControlShape,
-                    contentPadding = SettingsTokens.ButtonContentPadding,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                        .fillMaxWidth(),
                 ) {
                     Text("确认激活", maxLines = 1, softWrap = false)
                 }
@@ -2002,10 +1973,11 @@ private fun TotpSetupSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiagnosticLogSheet(
+internal fun DiagnosticLogSheet(
     title: String,
     log: String,
     crash: Boolean = false,
+    hasEntries: Boolean = true,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onClear: () -> Unit,
@@ -2052,24 +2024,21 @@ private fun DiagnosticLogSheet(
                 horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalButton(
+                SettingsButton(
+                    SettingsAction.Secondary,
                     onClick = onCopy,
-                    shape = SettingsTokens.ControlShape,
-                    contentPadding = SettingsTokens.ButtonContentPadding,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                    enabled = hasEntries,
+                    modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("复制", maxLines = 1, softWrap = false)
                 }
-                TextButton(
+                SettingsButton(
+                    SettingsAction.Destructive,
                     onClick = onClear,
-                    shape = SettingsTokens.ControlShape,
-                    contentPadding = SettingsTokens.TextButtonContentPadding,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                    enabled = hasEntries,
+                    modifier = Modifier.weight(1f),
                 ) {
                     Text("清除", maxLines = 1, softWrap = false)
                 }

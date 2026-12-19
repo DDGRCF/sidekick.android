@@ -692,6 +692,8 @@ class SessionRepository @Inject constructor(
         return sess
     }
 
+    internal val handoverInbox = HandoverInbox()
+
     suspend fun handoverSession(
         bridgeId: String,
         sourceSid: String,
@@ -700,7 +702,7 @@ class SessionRepository @Inject constructor(
         handoverNote: String,
         includeContext: Boolean = true,
     ): Session? {
-        val resp = socketManager.request(bridgeId) { id ->
+        val resp = socketManager.request(bridgeId, timeoutMs = 120_000L) { id ->
             Frame(
                 id = id,
                 handover_session = HandoverSessionRequest(
@@ -712,10 +714,10 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        val target = resp.handover_session_resp?.target_session
-        if (target != null) {
-            updateSession(bridgeId, target)
-        }
+        val response = resp.handover_session_resp ?: return null
+        val target = response.target_session ?: return null
+        updateSession(bridgeId, target)
+        handoverInbox.put(bridgeId, target.id, HandoverReceipt(response.handed_over_prompt, includeContext, handoverNote))
         return target
     }
 

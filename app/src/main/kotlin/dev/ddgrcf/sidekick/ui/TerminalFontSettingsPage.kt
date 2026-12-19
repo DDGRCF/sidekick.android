@@ -36,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -234,7 +233,8 @@ internal fun TerminalFontSettingsPage(
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
+                        SettingsButton(
+                            SettingsAction.Secondary,
                             onClick = { picker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream", "*/*")) },
                             enabled = busyLabel == null,
                         ) {
@@ -261,7 +261,8 @@ internal fun TerminalFontSettingsPage(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
+                        SettingsButton(
+                            SettingsAction.Primary,
                             onClick = { startDownload(url) },
                             enabled = busyLabel == null && url.isNotBlank(),
                         ) { Text("下载并启用") }

@@ -25,11 +25,8 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +37,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -211,14 +207,13 @@ internal fun OfflinePushSettingsPage(
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
+                            SettingsButton(
+                                SettingsAction.Secondary,
                                 onClick = {
                                     SidekickHaptics.tick(view)
                                     onRefreshDistributors()
                                 },
                                 enabled = !pushBusy,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.TextButtonContentPadding,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
@@ -242,14 +237,13 @@ internal fun OfflinePushSettingsPage(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(
+                                SettingsButton(
+                                    SettingsAction.Secondary,
                                     onClick = {
                                         SidekickHaptics.tick(view)
                                         selectedMode = UnifiedPushManager.MODE_NTFY
                                     },
                                     enabled = !pushBusy,
-                                    shape = SettingsTokens.ControlShape,
-                                    contentPadding = SettingsTokens.TextButtonContentPadding,
                                 ) {
                                     Text("切到 ntfy 直连", maxLines = 1, softWrap = false)
                                 }
@@ -327,17 +321,15 @@ internal fun OfflinePushSettingsPage(
                             shape = SettingsTokens.ControlShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(
+                        SettingsButton(
+                            SettingsAction.Primary,
                             onClick = {
                                 SidekickHaptics.confirm(view)
                                 onSaveDirectNtfyUrl(ntfyUrlInput.trim())
                             },
                             enabled = !pushBusy && ntfyUrlInput.trim().startsWith("https://"),
-                            shape = SettingsTokens.ControlShape,
-                            contentPadding = SettingsTokens.ButtonContentPadding,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                                .fillMaxWidth(),
                         ) {
                             if (pushBusy) {
                                 CircularProgressIndicator(
@@ -381,17 +373,15 @@ internal fun OfflinePushSettingsPage(
                                 .fillMaxWidth()
                                 .padding(SettingsTokens.CardContentPadding),
                         ) {
-                            FilledTonalButton(
+                            SettingsButton(
+                                SettingsAction.Secondary,
                                 onClick = {
                                     SidekickHaptics.tick(view)
                                     onSendTestPush()
                                 },
                                 enabled = !pushBusy,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.ButtonContentPadding,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
+                                    .weight(1f),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
@@ -402,21 +392,13 @@ internal fun OfflinePushSettingsPage(
                                 Text("测试推送", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
 
-                            // Low-weight error TextButton: disabling clears the endpoint, unregisters
-                            // the distributor and wipes the ntfy cursor, so it must not read as a
-                            // peer of the harmless test push.
-                            TextButton(
+                            SettingsButton(
+                                SettingsAction.Destructive,
                                 onClick = {
                                     SidekickHaptics.heavy(view)
                                     onDisablePush()
                                 },
                                 enabled = !pushBusy,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.TextButtonContentPadding,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                                modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsOff,
@@ -441,18 +423,13 @@ internal fun OfflinePushSettingsPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
+                            SettingsButton(
+                                SettingsAction.Destructive,
                                 onClick = {
                                     SidekickHaptics.heavy(view)
                                     onDisablePush()
                                 },
                                 enabled = !pushBusy,
-                                shape = SettingsTokens.ControlShape,
-                                contentPadding = SettingsTokens.TextButtonContentPadding,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                                modifier = Modifier.defaultMinSize(minHeight = SettingsTokens.MinActionHeight),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsOff,
@@ -479,7 +456,7 @@ internal fun OfflinePushSettingsPage(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showSecurityInfo = false }) {
+                SettingsButton(SettingsAction.Quiet, onClick = { showSecurityInfo = false }) {
                     Text("知道了")
                 }
             },

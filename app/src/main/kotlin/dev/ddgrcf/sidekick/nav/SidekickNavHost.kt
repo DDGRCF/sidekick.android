@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.nav
 
+import dev.ddgrcf.sidekick.ui.SidekickMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -188,6 +189,8 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
 
     NavDisplay(
         backStack = backStack,
+        transitionSpec = { SidekickMotion.page(back = false) },
+        popTransitionSpec = { SidekickMotion.page(back = true) },
         onBack = popBack,
         entryProvider = entryProvider {
             entry<AppRoute.LoginRoute> {

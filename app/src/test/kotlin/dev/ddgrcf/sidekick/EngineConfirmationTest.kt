@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick.ui
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,10 +34,12 @@ class EngineConfirmationTest {
         var copied = ""
         compose.setContent { EngineDiagnostics { _, value -> copied = value } }
         compose.onNodeWithText("引擎诊断日志").performClick()
-        compose.onNodeWithText("复制日志").performClick()
+        compose.onNodeWithText("复制").performClick()
         assertEquals(saved, copied.substringAfter("\n"))
-        compose.onNodeWithText("清空").performClick()
+        compose.onNodeWithText("清除").performClick()
         compose.onNodeWithText("暂无记录", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("复制").assertIsNotEnabled()
+        compose.onNodeWithText("清除").assertIsNotEnabled()
         assertEquals("", log.read())
     }
 

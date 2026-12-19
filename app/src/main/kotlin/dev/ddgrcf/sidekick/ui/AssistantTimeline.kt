@@ -1,5 +1,12 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -411,45 +418,56 @@ private fun ToolActivityRow(
             }
         }
 
-        if (rowExpanded && activity.detailOutput.isNotBlank()) {
-            GutteredOutput(
-                output = activity.detailOutput,
-                isError = activity.isError,
-                expanded = outputExpanded,
-                onToggleExpanded = { outputExpanded = !outputExpanded },
-                modifier = Modifier.padding(start = 21.dp, top = 3.dp),
-            )
-        }
+        // Restored/open history renders immediately. Animate only an explicit disclosure change.
+        val disclosure = remember(activity.callId) { MutableTransitionState(rowExpanded) }
+        disclosure.targetState = rowExpanded
+        AnimatedVisibility(
+            visibleState = disclosure,
+            enter = expandVertically(tween(SidekickMotion.Disclosure), expandFrom = Alignment.Top) + fadeIn(tween(SidekickMotion.Control)),
+            exit = shrinkVertically(tween(SidekickMotion.Disclosure), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+        ) {
+            Column {
+                if (activity.detailOutput.isNotBlank()) {
+                    GutteredOutput(
+                        output = activity.detailOutput,
+                        isError = activity.isError,
+                        expanded = outputExpanded,
+                        onToggleExpanded = { outputExpanded = !outputExpanded },
+                        modifier = Modifier.padding(start = 21.dp, top = 3.dp),
+                    )
+                }
 
-        if (rowExpanded && activity.detailDiff.isNotBlank()) {
-            DiffDisclosure(
-                diff = activity.detailDiff,
-                expanded = diffExpanded,
-                onToggleExpanded = { diffExpanded = !diffExpanded },
-                onCopyText = onCopyText,
-                modifier = Modifier.padding(start = 21.dp, top = 3.dp),
-            )
-        }
+                if (activity.detailDiff.isNotBlank()) {
+                    DiffDisclosure(
+                        diff = activity.detailDiff,
+                        expanded = diffExpanded,
+                        onToggleExpanded = { diffExpanded = !diffExpanded },
+                        onCopyText = onCopyText,
+                        modifier = Modifier.padding(start = 21.dp, top = 3.dp),
+                    )
+                }
 
-        if (rowExpanded && activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && activity.detailOutput.isBlank()) {
-            // Commands that produced no output still need their invocation visible, otherwise a
-            // failed run shows a verb and a target with no explanation of what it actually ran.
-            SelectionContainer(modifier = Modifier.padding(start = 21.dp, top = 3.dp)) {
-                Text(
-                    text = if (activity.kind == ToolActivityKind.COMMAND) {
-                        "$ ${activity.detailInput.take(240)}"
-                    } else {
-                        activity.detailInput.take(240)
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (activity.detailInput.isNotBlank() && activity.detailDiff.isBlank() && activity.detailOutput.isBlank()) {
+                    // Commands that produced no output still need their invocation visible, otherwise a
+                    // failed run shows a verb and a target with no explanation of what it actually ran.
+                    SelectionContainer(modifier = Modifier.padding(start = 21.dp, top = 3.dp)) {
+                        Text(
+                            text = if (activity.kind == ToolActivityKind.COMMAND) {
+                                "$ ${activity.detailInput.take(240)}"
+                            } else {
+                                activity.detailInput.take(240)
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

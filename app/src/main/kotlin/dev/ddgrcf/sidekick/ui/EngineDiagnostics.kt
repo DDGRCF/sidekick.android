@@ -3,15 +3,10 @@ package dev.ddgrcf.sidekick.ui
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.BuildConfig
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -40,7 +35,12 @@ internal class EngineLog(context: Context) {
 @Composable
 internal fun EngineDiagnostics(onCopy: (String, String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
-    TextButton(onClick = { visible = true }) { Text("引擎诊断日志") }
+    SettingsNavigationRow(
+        icon = Icons.Rounded.Info,
+        title = "引擎诊断日志",
+        subtitle = "仅在本机保留最近 80 条导入与安装记录",
+        onClick = { visible = true },
+    )
     if (!visible) return
     val context = LocalContext.current
     val log = remember(context) { EngineLog(context) }
@@ -52,22 +52,12 @@ internal fun EngineDiagnostics(onCopy: (String, String) -> Unit) {
         onDispose { log.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val version = "Sidekick ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android API ${Build.VERSION.SDK_INT}"
-    AlertDialog(
-        onDismissRequest = { visible = false },
-        title = { Text("引擎诊断日志") },
-        text = {
-            Text("$version\n仅保存在本机，最近 80 条，最新在前\n\n" + entries.ifEmpty { "暂无记录" },
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                style = MaterialTheme.typography.bodySmall)
-        },
-        confirmButton = {
-            TextButton(enabled = entries.isNotEmpty(), onClick = { onCopy("引擎诊断日志", "$version\n$entries") }) {
-                Text("复制日志")
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = entries.isNotEmpty(), onClick = { log.clear() }) { Text("清空") }
-            TextButton(onClick = { visible = false }) { Text("关闭") }
-        },
+    DiagnosticLogSheet(
+        title = "引擎诊断日志",
+        log = "$version\n\n" + entries.ifEmpty { "暂无记录" },
+        hasEntries = entries.isNotEmpty(),
+        onCopy = { onCopy("引擎诊断日志", "$version\n$entries") },
+        onClear = { log.clear() },
+        onDismiss = { visible = false },
     )
 }

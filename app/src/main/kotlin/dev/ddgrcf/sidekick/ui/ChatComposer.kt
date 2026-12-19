@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -694,20 +697,44 @@ internal fun SessionComposer(
         // lines can never lift it into the air.
         val composerExpanded = composerFocused || text.isNotEmpty() ||
             pendingAttachments.isNotEmpty() || quotedMessage != null
+        val composerBorder by animateColorAsState(
+            if (composerFocused) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else extras.hairline,
+            tween(SidekickMotion.Control), label = "composerFocus",
+        )
+        val attachmentButton: @Composable () -> Unit = {
+            IconButton(enabled = busyPicker == null && !resolving, onClick = {
+                SidekickHaptics.click(view)
+                keyboardController?.hide()
+                showMediaSheet = true
+            }) {
+                val hint = pickerHint
+                if (hint != null) {
+                    CircularProgressIndicator(
+                        Modifier.size(20.dp).semantics { contentDescription = hint },
+                        strokeWidth = 2.dp,
+                    )
+                } else Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "添加附件",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(0.5.dp, extras.hairline),
+            border = BorderStroke(1.dp, composerBorder),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                val hasPayloadNow = !resolving && busyPicker == null && (text.isNotEmpty() || quotedMessage != null || pendingAttachments.isNotEmpty())
+                val hasPayloadNow = !resolving && busyPicker == null && (text.isNotBlank() || quotedMessage != null || pendingAttachments.isNotEmpty())
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 4.dp, end = 4.dp, top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (!composerExpanded) attachmentButton()
                     TextField(
                         value = fieldState,
                         onValueChange = { next ->
@@ -732,10 +759,12 @@ internal fun SessionComposer(
                                     pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
                                     pendingInputNow && topUserInput.composerQuestion() == null -> "请在卡片中完成作答…"
                                     pendingInputNow -> "输入文字直接回复当前提问…"
-                                    isRunning -> "运行中，输入内容可插队引导…"
+                                    isRunning -> "继续补充要求…"
                                     else -> "输入指令…"
                                 },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                                maxLines = if (composerExpanded) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
@@ -755,7 +784,7 @@ internal fun SessionComposer(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp, max = 112.dp)
-                            .padding(start = 8.dp, end = if (composerExpanded) 8.dp else 0.dp, top = 2.dp)
+                            .padding(horizontal = if (composerExpanded) 4.dp else 0.dp)
                             .focusRequester(composerFocusRequester)
                             .onFocusChanged {
                                 if (it.isFocused) autocompleteDismissed = false
@@ -777,9 +806,9 @@ internal fun SessionComposer(
 
                 AnimatedVisibility(
                     visible = composerExpanded,
-                    enter = expandVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                    enter = expandVertically(animationSpec = tween(SidekickMotion.Swap, easing = FastOutSlowInEasing)) +
                         fadeIn(animationSpec = tween(160)),
-                    exit = shrinkVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                    exit = shrinkVertically(animationSpec = tween(SidekickMotion.Control, easing = FastOutSlowInEasing)) +
                         fadeOut(animationSpec = tween(120)),
                 ) {
                     Row(
@@ -788,30 +817,14 @@ internal fun SessionComposer(
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(enabled = busyPicker == null && !resolving, onClick = {
-                            SidekickHaptics.click(view)
-                            keyboardController?.hide()
-                            showMediaSheet = true
-                        }) {
-                            val hint = pickerHint
-                            if (hint != null) {
-                                CircularProgressIndicator(
-                                    Modifier.size(20.dp).semantics { contentDescription = hint },
-                                    strokeWidth = 2.dp,
-                                )
-                            } else Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "添加附件",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        attachmentButton()
                         if (sessionConfig != null) {
                             ComposerConfigIcon(
                                 config = sessionConfig,
+                                modifier = Modifier.weight(1f),
                                 onClick = { onOpenSettingsSheet("") },
                             )
-                        }
-                        Spacer(Modifier.weight(1f))
+                        } else Spacer(Modifier.weight(1f))
                         if (sendingFiles) {
                             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 androidx.compose.material3.CircularProgressIndicator(
@@ -977,8 +990,11 @@ private fun ComposerTrailingControls(
 ) {
     if (isRunning) {
         ComposerStopButton(interrupting = interrupting, onClick = onInterrupt)
-        if (hasPayload) {
-            Spacer(Modifier.width(4.dp))
+        AnimatedVisibility(
+            visible = hasPayload,
+            enter = expandHorizontally(tween(SidekickMotion.Control)) + fadeIn(tween(SidekickMotion.Control)),
+            exit = shrinkHorizontally(tween(120)) + fadeOut(tween(100)),
+        ) {
             val view = LocalView.current
             val steerInteraction = remember { MutableInteractionSource() }
             val steerPressed by steerInteraction.collectIsPressedAsState()
@@ -990,11 +1006,8 @@ private fun ComposerTrailingControls(
                 }
             }
             val steerScale by animateFloatAsState(
-                targetValue = if (steerPressed) 0.92f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessHigh,
-                ),
+                targetValue = if (steerPressed) 0.95f else 1f,
+                animationSpec = tween(SidekickMotion.Press),
                 label = "composer_steer_scale",
             )
             Surface(
@@ -1005,11 +1018,12 @@ private fun ComposerTrailingControls(
                     steerHapticFired = false
                     onSend()
                 },
+                enabled = hasPayload,
                 interactionSource = steerInteraction,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .graphicsLayer {
                         scaleX = steerScale
                         scaleY = steerScale
@@ -1064,11 +1078,8 @@ private fun ComposerSendButton(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.88f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        targetValue = if (pressed && enabled) 0.95f else 1f,
+        animationSpec = tween(SidekickMotion.Press),
         label = "composer_send_scale",
     )
 
@@ -1076,7 +1087,7 @@ private fun ComposerSendButton(
     val fg = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1133,16 +1144,13 @@ private fun ComposerStopButton(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = tween(SidekickMotion.Press),
         label = "composer_stop_scale",
     )
 
     Box(
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(48.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (interrupting) {
@@ -1156,7 +1164,7 @@ private fun ComposerStopButton(
         }
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .testTag("composer_stop_button")
                 .clickable(
@@ -1306,7 +1314,7 @@ private fun KeycapChip(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
+        targetValue = if (pressed) 0.95f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
         label = "keycap_scale",
     )

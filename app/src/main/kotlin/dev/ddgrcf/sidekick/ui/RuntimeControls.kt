@@ -310,10 +310,9 @@ internal fun formatQuotaResetTime(
 
 @Composable
 internal fun usageSeverityColor(percent: Int): Color {
-    val isDark = SidekickThemeExtras.colors.isDark
     return when {
         percent >= 85 -> MaterialTheme.colorScheme.error
-        percent >= 60 -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        percent >= 60 -> SidekickThemeExtras.colors.warning
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     }
 }
@@ -356,72 +355,89 @@ fun ComposerConfigIcon(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = tween(SidekickMotion.Press),
         label = "composerConfigIconScale",
     )
-
-    IconButton(
-        onClick = {
-            if (!hapticFiredOnPress) {
-                SidekickHaptics.click(view)
-            }
-            hapticFiredOnPress = false
-            onClick()
-        },
-        interactionSource = interactionSource,
-        modifier = modifier.testTag("composer_config_pill"),
-    ) {
-        Box(
+    val modelLabel = config.availableModels.firstOrNull { it.id == config.model }?.name
+        ?.takeIf { it.isNotBlank() } ?: shortenModelLabel(config.model)
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        Row(
             modifier = Modifier
-                .size(32.dp)
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                },
-            contentAlignment = Alignment.Center,
+                .testTag("composer_config_pill")
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                ) {
+                    if (!hapticFiredOnPress) SidekickHaptics.click(view)
+                    hapticFiredOnPress = false
+                    onClick()
+                }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (showRing) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 2.dp.toPx()
-                    val inset = strokePx / 2f + 1.dp.toPx()
-                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                    val topLeft = Offset(inset, inset)
-                    drawArc(
-                        color = trackColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                    )
-                    val sweep = (ctxPercent.coerceIn(0, 100) / 100f) * 360f
-                    if (sweep > 0f) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (showRing) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 2.dp.toPx()
+                        val inset = strokePx / 2f + 1.dp.toPx()
+                        val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                        val topLeft = Offset(inset, inset)
                         drawArc(
-                            color = ringColor,
+                            color = trackColor,
                             startAngle = -90f,
-                            sweepAngle = sweep,
+                            sweepAngle = 360f,
                             useCenter = false,
                             topLeft = topLeft,
                             size = arcSize,
                             style = Stroke(width = strokePx, cap = StrokeCap.Round),
                         )
+                        val sweep = (ctxPercent.coerceIn(0, 100) / 100f) * 360f
+                        if (sweep > 0f) {
+                            drawArc(
+                                color = ringColor,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                            )
+                        }
                     }
                 }
+                Icon(
+                    imageVector = Icons.Rounded.Psychology,
+                    contentDescription = if (showRing) "模型与思考设置（上下文 $ctxPercent%）" else "模型与思考设置",
+                    tint = when {
+                        isThinkingActive -> thinkingAccent
+                        nonDefaultMode -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            Icon(
-                imageVector = Icons.Rounded.Psychology,
-                contentDescription = if (showRing) "模型与思考设置（上下文 $ctxPercent%）" else "模型与思考设置",
-                tint = when {
-                    isThinkingActive -> thinkingAccent
-                    nonDefaultMode -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(20.dp),
+            Text(
+                modelLabel, modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (isThinkingActive) Text(
+                thinking, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                modifier = Modifier.widthIn(max = 56.dp), overflow = TextOverflow.Ellipsis,
             )
         }
     }

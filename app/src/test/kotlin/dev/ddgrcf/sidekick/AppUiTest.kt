@@ -1,9 +1,13 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.ddgrcf.sidekick.ui.LocalSessionNotices
 import dev.ddgrcf.sidekick.ui.SessionNoticeLayer
 import dev.ddgrcf.sidekick.ui.SessionNotices
+import dev.ddgrcf.sidekick.ui.HandoverFeedback
+import dev.ddgrcf.sidekick.data.HandoverInbox
+import dev.ddgrcf.sidekick.data.HandoverReceipt
 import dev.ddgrcf.sidekick.ui.DownloadNotice
 import dev.ddgrcf.sidekick.ui.DownloadRow
 import dev.ddgrcf.sidekick.ui.ToolIcon
@@ -55,6 +59,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
@@ -143,7 +148,43 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class AppUiTest {
     @Test
+    fun inkThemeKeepsTextAndControlsReadableInBothModes() {
+        val dark = androidx.compose.runtime.mutableStateOf(false)
+        lateinit var colors: androidx.compose.material3.ColorScheme
+        lateinit var extras: dev.ddgrcf.sidekick.ui.theme.SidekickExtendedColors
+        composeRule.setContent {
+            SidekickTheme(darkTheme = dark.value) {
+                colors = androidx.compose.material3.MaterialTheme.colorScheme
+                extras = dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras.colors
+            }
+        }
+        for (night in listOf(false, true)) {
+            composeRule.runOnIdle { dark.value = night }
+            composeRule.runOnIdle {
+                assertEquals(night, extras.isDark)
+                assertEquals(androidx.compose.ui.graphics.Color(if (night) 0xFF131416 else 0xFFFBFAF7), colors.background)
+                val pairs = listOf(
+                    colors.onBackground to colors.background,
+                    colors.onPrimary to colors.primary,
+                    colors.secondary to colors.background,
+                    colors.onSecondaryContainer to colors.secondaryContainer,
+                    colors.onSurfaceVariant to colors.surfaceContainerLow,
+                    colors.onErrorContainer to colors.errorContainer,
+                    extras.onUserBubble to extras.userBubble,
+                    extras.codeText to extras.codeBg,
+                )
+                for ((text, surface) in pairs) {
+                    val a = text.luminance() + 0.05f
+                    val b = surface.luminance() + 0.05f
+                    assertTrue("$text on $surface", maxOf(a, b) / minOf(a, b) >= 4.5f)
+                }
+            }
+        }
+    }
+
+    @Test
     fun chatKeepsOneSummaryLineForTheActiveModel() {
+        var opened = false
         val windows = listOf(
             QuotaWindowUi("Claude/GPT 5h", 99, 300, 1900000000L),
             QuotaWindowUi("Gemini 5h", 0, 300, 1890000000L),
@@ -153,11 +194,13 @@ class AppUiTest {
             SidekickTheme(darkTheme = false) {
                 dev.ddgrcf.sidekick.ui.SessionTitleDetailsOverlay(
                     visible = true, sessionId = "agy", connectionState = ConnectionState.CONNECTED,
+                    onOpenUsage = { opened = true },
                     isDemo = false, sessionConfig = SessionConfigUi(model = "gemini", quota = QuotaInfoUi(windows = windows)),
                 )
             }
         }
-        composeRule.onNodeWithText("剩70% · Gemini 7d").assertIsDisplayed()
+        composeRule.onNodeWithText("5h 剩100% · 7d 剩70%").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertTrue(opened) }
         composeRule.onNodeWithText("重置", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Claude/GPT", substring = true).assertDoesNotExist()
     }
@@ -528,6 +571,68 @@ class AppUiTest {
         composeRule.onNodeWithText("尚未配对电脑").assertIsDisplayed()
         composeRule.onNodeWithText("扫码添加电脑").performClick()
         assertTrue(pairClicked)
+    }
+
+    @Test
+    fun sessionRefreshKeepsListAndHeaderInPlaceAcrossSyncAndReordering() {
+        fun session(i: Int) = SessionEntity("b", "sid$i", "codex", "/repo", "Task $i", "c$i", true, 1000L, 1000L)
+        var sessions by mutableStateOf(List(80, ::session))
+        var loading by mutableStateOf(false)
+        var syncing by mutableStateOf(false)
+        var pulling by mutableStateOf(false)
+        var pulls = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "workstation", sessions = sessions, history = emptyList(),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    loading = loading, syncingHistory = syncing, pullRefreshing = pulling,
+                    onBack = {}, onRefresh = { pulls++; pulling = true; loading = true; syncing = true },
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                )
+            }
+        }
+        fun top(label: String) = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.top
+        val list = composeRule.onNode(hasScrollToIndexAction())
+        val header = top("workstation")
+        val first = top("Task 0")
+        list.performTouchInput { swipeDown() }
+        composeRule.runOnIdle { assertEquals(1, pulls) }
+        assertEquals(first, top("Task 0"), 0.1f)
+        composeRule.runOnIdle { loading = false; pulling = false }
+        assertEquals(first, top("Task 0"), 0.1f)
+        composeRule.runOnIdle { sessions = listOf(session(80)) + sessions; syncing = false }
+        assertEquals(first, top("Task 80"), 0.1f)
+        composeRule.runOnIdle { loading = true }
+        assertEquals(first, top("Task 80"), 0.1f)
+        composeRule.runOnIdle { loading = false }
+        list.performScrollToIndex(22)
+        val anchor = top("Task 20")
+        composeRule.runOnIdle { sessions = listOf(session(81)) + sessions; syncing = true }
+        assertEquals(anchor, top("Task 20"), 0.1f)
+        assertEquals(header, top("workstation"), 0.1f)
+    }
+
+    @Test
+    fun historySyncIndicatorDoesNotMoveTheFirstRow() {
+        var syncing by mutableStateOf(false)
+        val history = List(40) { HistoryEntity("b", "id$it", "codex", "/repo", "History $it", null, 1000L, null) }
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BridgeContent(
+                    bridgeName = "workstation", sessions = emptyList(), history = history,
+                    tools = emptyList(), workspaces = emptyList(), error = null, syncingHistory = syncing,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (40)").performClick()
+        fun first() = composeRule.onNodeWithText("History 0").fetchSemanticsNode().boundsInRoot.top
+        val baseline = first()
+        composeRule.runOnIdle { syncing = true }
+        assertEquals(baseline, first(), 0.1f)
+        composeRule.runOnIdle { syncing = false }
+        assertEquals(baseline, first(), 0.1f)
     }
 
     @Test
@@ -1157,6 +1262,45 @@ class AppUiTest {
     }
 
     @Test
+    fun handoverReceiptFollowsTheTargetAndShowsOnlyWhatWasSent() {
+        val prompt = "[Sidekick Handover]\nsource_agent: pi\nsource_session_id: source\n" +
+            "source_workspace: /tmp/example\n\n[最近上下文，仅供参考]\n[USER] 上一条\n\n[移交指令]\n继续"
+        val inbox = HandoverInbox()
+        inbox.put("bridge", "new", HandoverReceipt(prompt, true, "继续"))
+        assertNull(inbox.take("other", "new"))
+        assertNull(inbox.take("bridge", "source"))
+        composeRule.setContent {
+            SidekickTheme {
+                val host = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+                androidx.compose.material3.SnackbarHost(host)
+                HandoverFeedback(host) { inbox.take("bridge", "new") }
+            }
+        }
+        composeRule.onNodeWithText("已移交，附带来源和近期上下文").assertIsDisplayed()
+        composeRule.onNodeWithText("查看").performClick()
+        composeRule.onNodeWithText("实际移交内容").assertIsDisplayed()
+        composeRule.onNodeWithText(prompt).assertExists()
+        composeRule.onNodeWithText("关闭").performClick()
+        assertNull(inbox.take("bridge", "new"))
+    }
+
+    @Test
+    fun handoverReceiptDistinguishesOldBridgeMissingAndExpiredContext() {
+        val note = "继续"
+        val old = HandoverReceipt(note, true, note)
+        assertEquals("仅发送了指令，未附带来源和近期上下文", old.message)
+        assertEquals("已发送近期上下文，未附带来源信息", HandoverReceipt("继续\n\n[USER] 你好", true, note).message)
+        val prompt = "[Sidekick Handover]\nsource_agent: pi\nsource_session_id: s\n" +
+            "source_workspace: /tmp/example\n\n[移交指令]\n继续"
+        assertEquals("已发送来源和指令，未获取到近期上下文", HandoverReceipt(prompt, true, note).message)
+        assertEquals("已移交，附带来源和指令", HandoverReceipt(prompt, false, note).message)
+        assertEquals("已切换会话，Bridge 未返回移交内容", HandoverReceipt("", false, note).message)
+        val inbox = HandoverInbox()
+        inbox.put("bridge", "target", old, now = 0)
+        assertNull(inbox.take("bridge", "target", now = 61_000_000_000L))
+    }
+
+    @Test
     fun demoPreviewFlowSupportsHandoverToAnotherAgentWithNote() {
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
@@ -1581,6 +1725,30 @@ class AppUiTest {
 
         assertEquals(listOf("b-on"), unpairedIds)
         assertEquals(listOf("b-off"), deletedIds)
+    }
+
+    @Test
+    fun settingsActionsShareTouchHeightAndRespectDisabledState() {
+        var clicks = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    dev.ddgrcf.sidekick.ui.SettingsAction.entries.forEach { action ->
+                        dev.ddgrcf.sidekick.ui.SettingsButton(
+                            action, onClick = { clicks++ },
+                            enabled = action != dev.ddgrcf.sidekick.ui.SettingsAction.Destructive,
+                        ) { androidx.compose.material3.Text(action.name) }
+                    }
+                }
+            }
+        }
+        val heights = dev.ddgrcf.sidekick.ui.SettingsAction.entries.map {
+            composeRule.onNodeWithText(it.name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.height
+        }
+        assertEquals(1, heights.distinct().size)
+        composeRule.onNodeWithText("Destructive").assertIsNotEnabled()
+        composeRule.onNodeWithText("Primary").performClick()
+        composeRule.runOnIdle { assertEquals(1, clicks) }
     }
 
     @Test
@@ -3481,6 +3649,7 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h720dp")
     fun sessionComposerSupportsRunningStopAndMidTurnSteerButton() {
         var interrupted = false
         var sentSteer: Pair<String, Boolean>? = null
@@ -3488,6 +3657,10 @@ class AppUiTest {
             SidekickTheme(darkTheme = true) {
                 SessionContent(
                     title = "pi rpc",
+                    sessionConfig = SessionConfigUi(
+                        model = "provider/long-model-name-preview-2026",
+                        thinkingLevel = "high", availableThinkingLevels = listOf("low", "high"), isRunning = true,
+                    ),
                     tool = "pi",
                     structuredHistory = true,
                     isRpcSession = true,
@@ -3512,11 +3685,14 @@ class AppUiTest {
         // Empty composer while running shows Stop; typing reveals Steer button beside Stop.
         composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
         composeRule.onNodeWithTag("composer_steer_button").assertDoesNotExist()
-        composeRule.onNodeWithText("运行中，输入内容可插队引导…").assertExists()
+        composeRule.onNodeWithText("继续补充要求…").assertExists()
 
         composeRule.onNode(hasSetTextAction()).performTextInput("改用方案B\n补充测试")
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
+        val model = composeRule.onNodeWithTag("composer_config_pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val stop = composeRule.onNodeWithTag("composer_stop_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("long model name must not displace stop", model.right <= stop.left + 1f)
         composeRule.onNodeWithTag("composer_steer_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -3554,7 +3730,7 @@ class AppUiTest {
         // Idle composer is a single line: field + send, no action row to waste vertical space.
         composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("发送").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("添加附件").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("添加附件").assertIsDisplayed()
         val idleField = composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val idleSend = composeRule.onNodeWithTag("composer_send_button").fetchSemanticsNode().boundsInRoot
         assertTrue("idle send rides the field row", kotlin.math.abs(idleSend.top - idleField.top) < 24f)
@@ -3677,16 +3853,11 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
-        // Regression: an unweighted config pill with a long pi-style model label
-        // squashed the fixed-size send affordance at the row's right edge —
-        // Row measures trailing non-weighted children with progressively less
-        // remaining width, so the icon collapsed below its 19dp intrinsic size
-        // and visually vanished. The semantics merge onto the 48dp clickable box,
-        // so assert the full 44dp affordance width instead of mere visibility. The send button
-        // now lives in the first row, opposite the field, so the pill cannot compete for width.
-        composeRule.onNodeWithContentDescription("发送")
-            .assertIsDisplayed()
-            .assertWidthIsEqualTo(44.dp)
+        // Both rows reserve the full send target, even when the active model has a long name.
+        composeRule.onNodeWithContentDescription("发送").assertIsDisplayed().assertWidthIsEqualTo(48.dp)
+        composeRule.onNode(hasSetTextAction()).performTextInput("hello")
+        composeRule.onNodeWithTag("composer_config_pill").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("发送").assertIsDisplayed().assertWidthIsEqualTo(48.dp)
     }
 
     @Test
@@ -4707,7 +4878,9 @@ class AppUiTest {
         fun bounds(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(bounds("10:10").right, bounds("11:10").right, 1f)
         val related = composeRule.onNodeWithContentDescription("查看 1 条关联会话").fetchSemanticsNode().boundsInRoot
-        assertEquals(bounds("10:10").center.y, related.center.y, 1f)
+        assertEquals(bounds("10:10").center.y, bounds("父会话").center.y, 1f)
+        assertTrue("child count sits below time", related.center.y > bounds("10:10").center.y)
+        assertTrue("title is the first line", bounds("父会话").bottom <= bounds("下载").top)
         composeRule.onNodeWithText("父会话").performTouchInput { longClick() }
         composeRule.onNodeWithText("查看对话概要").performClick()
         composeRule.runOnIdle { assertEquals("p", summary) }

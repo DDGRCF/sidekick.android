@@ -266,9 +266,9 @@ internal fun EngineInstaller() {
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         when {
-            status?.confirmation != null -> Row {
-                Button(onClick = { confirm(status) }) { Text("打开安装确认") }
-                TextButton(onClick = {
+            status?.confirmation != null -> Row(horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing)) {
+                SettingsButton(SettingsAction.Primary, onClick = { confirm(status) }) { Text("打开安装确认") }
+                SettingsButton(SettingsAction.Quiet, onClick = {
                     log.record("手动取消安装")
                     runCatching { context.packageManager.packageInstaller.abandonSession(status.session) }
                     engineStatus = null
@@ -278,11 +278,11 @@ internal fun EngineInstaller() {
             status?.waiting == true -> LinearProgressIndicator(Modifier.fillMaxWidth())
             job != null -> {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                TextButton(onClick = { job?.cancel() }) { Text("取消 · 已读取 ${humanSize(bytes)}") }
+                SettingsButton(SettingsAction.Quiet, onClick = { job?.cancel() }) { Text("取消 · 已读取 ${humanSize(bytes)}") }
             }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { request(false) }) { Text("下载并安装") }
-                TextButton(onClick = { request(true) }) { Text("导入引擎") }
+                SettingsButton(SettingsAction.Primary, onClick = { request(false) }) { Text("下载并安装") }
+                SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text("导入引擎") }
             }
         }
     }

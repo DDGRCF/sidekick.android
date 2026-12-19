@@ -73,7 +73,7 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("清理附件缓存？") },
         text = { Text("只清理超过 24 小时的应用缓存。保留已保存的文件、待另存的下载和未完成的分片。") },
-        confirmButton = { TextButton({
+        confirmButton = { SettingsButton(SettingsAction.Destructive, {
             confirm = false
             cleaning = true
             scope.launch {
@@ -84,5 +84,5 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
                 onNotify("已清理 $removed 个缓存文件")
             }
         }) { Text("清理") } },
-        dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+        dismissButton = { SettingsButton(SettingsAction.Quiet, { confirm = false }) { Text("取消") } })
 }

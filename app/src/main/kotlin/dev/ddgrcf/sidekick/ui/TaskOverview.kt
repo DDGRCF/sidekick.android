@@ -205,7 +205,7 @@ private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val history = task.history
     val tone = when {
-        task.running -> colors.primary
+        task.running -> colors.secondary
         task.status == "失败" -> colors.error
         else -> colors.onSurfaceVariant
     }
@@ -214,7 +214,7 @@ private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
             open(history)
         }).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (task.running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            if (task.running) CircularProgressIndicator(Modifier.size(20.dp), color = tone, strokeWidth = 2.dp)
             else Icon(when (task.status) {
                 "已完成" -> Icons.Rounded.CheckCircle
                 "失败" -> Icons.Rounded.ErrorOutline

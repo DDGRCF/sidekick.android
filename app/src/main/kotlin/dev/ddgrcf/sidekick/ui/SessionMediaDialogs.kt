@@ -1446,7 +1446,7 @@ internal fun HandoverBottomSheet(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("附带最近对话上下文", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "同步发送近期对话或终端输出",
+                        text = if (includeContext) "最多附带最近 6 条对话或 20 行终端输出" else "关闭时仅发送来源信息和填写的指令",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

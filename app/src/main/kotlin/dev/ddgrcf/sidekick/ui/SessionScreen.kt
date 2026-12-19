@@ -11,6 +11,9 @@ import android.view.inputmethod.InputMethodManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import dev.ddgrcf.sidekick.data.HandoverReceipt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -153,6 +156,32 @@ internal object SessionDraftCache {
     fun put(key: String, text: String) {
         if (key.isBlank()) return
         if (text.isEmpty()) map.remove(key) else map[key] = text
+    }
+}
+
+@Composable
+internal fun HandoverFeedback(host: SnackbarHostState, takeReceipt: () -> HandoverReceipt?) {
+    var detail by remember(host) { mutableStateOf<String?>(null) }
+    LaunchedEffect(host) {
+        val receipt = takeReceipt() ?: return@LaunchedEffect
+        val result = host.showSnackbar(
+            message = receipt.message,
+            actionLabel = if (receipt.prompt.isNotBlank()) "查看" else null,
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) detail = receipt.prompt
+    }
+    detail?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { detail = null },
+            title = { Text("实际移交内容") },
+            text = {
+                SelectionContainer {
+                    Text(prompt, Modifier.verticalScroll(rememberScrollState()))
+                }
+            },
+            confirmButton = { TextButton(onClick = { detail = null }) { Text("关闭") } },
+        )
     }
 }
 
@@ -333,6 +362,9 @@ fun SessionScreen(
     }
     val previewScope = rememberCoroutineScope()
     val notices = remember(bridgeId, sid) { SessionNotices(previewScope) }
+    if (!historyOnly && !pendingResume) {
+        HandoverFeedback(notices.host) { vm.takeHandoverReceipt(bridgeId, sid) }
+    }
     var attachment by remember(bridgeId, sid) { mutableStateOf<AttachmentSource?>(null) }
     var openGeneration by remember(bridgeId, sid) { mutableIntStateOf(0) }
     fun openLocal(file: File, name: String = file.name, mime: String = "") {
@@ -795,6 +827,12 @@ fun SessionContent(
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var maintenanceTarget by remember(sessionId) { mutableStateOf<String?>(null) }
     var settingsCommand by rememberSaveable(sessionId) { mutableStateOf("") }
+    fun openSessionSettings(command: String) {
+        settingsCommand = command
+        showSettingsSheet = true
+        onRefreshAgentDefault()
+        if (live) onRefreshSessionConfig(false)
+    }
     var showWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
     var workspaceSheetInitialTab by rememberSaveable { mutableStateOf("diff") }
     var jumpToAttachmentRequest by remember(sessionId, viewMode) { mutableStateOf<Triple<Int, Int, String>?>(null) }
@@ -1215,14 +1253,7 @@ fun SessionContent(
                 onSendKey = onSendKey,
                 onInterruptTurn = onInterruptTurn,
                 onToggleLivePtyStream = onToggleLivePtyStream,
-                onOpenSettingsSheet = { command ->
-                    settingsCommand = command
-                    showSettingsSheet = true
-                    onRefreshAgentDefault()
-                    if (live) {
-                        onRefreshSessionConfig(false)
-                    }
-                },
+                onOpenSettingsSheet = ::openSessionSettings,
                 onOpenBtw = onOpenBtw,
                 onCompactSession = onCompactSession,
                 onRespondApproval = onRespondApproval,
@@ -1519,6 +1550,7 @@ fun SessionContent(
                     connectionState = connectionState,
                     isDemo = isDemo,
                     sessionConfig = sessionConfig,
+                    onOpenUsage = { openSessionSettings("quota") },
                     onOpenSummary = onOpenSummary,
                     onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -1576,6 +1608,7 @@ fun SessionContent(
                         connectionState = connectionState,
                         isDemo = isDemo,
                         sessionConfig = sessionConfig,
+                        onOpenUsage = { openSessionSettings("quota") },
                         onOpenSummary = onOpenSummary,
                         onRegenerateSmartTitle = onRegenerateSmartTitle,
                         modifier = Modifier

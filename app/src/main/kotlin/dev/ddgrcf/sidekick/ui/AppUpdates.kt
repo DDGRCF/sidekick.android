@@ -214,13 +214,13 @@ internal fun AppUpdateDialog() {
         },
         confirmButton = {
             when {
-                pending != null -> TextButton(onClick = ::confirm) { Text("打开安装确认") }
-                !busy && !updates.checking && release != null -> Button(onClick = ::install) { Text("下载并更新") }
-                !busy && !updates.checking -> TextButton(onClick = { updates.check(activity, true) }) { Text("重新检查") }
+                pending != null -> SettingsButton(SettingsAction.Primary, onClick = ::confirm) { Text("打开安装确认") }
+                !busy && !updates.checking && release != null -> SettingsButton(SettingsAction.Primary, onClick = ::install) { Text("下载并更新") }
+                !busy && !updates.checking -> SettingsButton(SettingsAction.Secondary, onClick = { updates.check(activity, true) }) { Text("重新检查") }
             }
         },
         dismissButton = {
-            TextButton(onClick = { if (busy) updates.cancel(activity) else updates.visible = false }) {
+            SettingsButton(SettingsAction.Quiet, onClick = { if (busy) updates.cancel(activity) else updates.visible = false }) {
                 Text(if (busy) "取消" else "关闭")
             }
         },

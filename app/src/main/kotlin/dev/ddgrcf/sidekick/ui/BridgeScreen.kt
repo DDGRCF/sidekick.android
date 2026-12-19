@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Layers
@@ -46,7 +47,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -59,7 +59,6 @@ import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -396,7 +395,6 @@ fun BridgeContent(
     val historyListState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val view = LocalView.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -423,7 +421,6 @@ fun BridgeContent(
         if (historyListState.isScrollInProgress) revealedKey = null
     }
 
-    val reserveCount = remember(groups) { groups.any { it.related.isNotEmpty() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(lifecycle, tabIdx) {
@@ -474,7 +471,6 @@ fun BridgeContent(
                 showRelation = groupId == null,
                 today = today,
                 count = count,
-                reserveCount = groupId == null && reserveCount,
                 onOpenRelated = {
                     SidekickHaptics.tick(view)
                     revealedKey = null
@@ -485,7 +481,6 @@ fun BridgeContent(
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -501,10 +496,8 @@ fun BridgeContent(
                     )
                 } else {
                     TopAppBar(
-                        scrollBehavior = scrollBehavior,
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
-                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
                         title = {
                             Row(
@@ -579,10 +572,19 @@ fun BridgeContent(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             PrimaryTabRow(
                 selectedTabIndex = tabIdx,
+                contentColor = MaterialTheme.colorScheme.secondary,
+                indicator = {
+                    TabRowDefaults.PrimaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabIdx, matchContentSize = true),
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                },
                 containerColor = MaterialTheme.colorScheme.background,
                 divider = { HairlineDivider() },
             ) {
                 Tab(
+                    selectedContentColor = MaterialTheme.colorScheme.secondary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     selected = tabIdx == 0,
                     onClick = {
                         if (tabIdx != 0) SidekickHaptics.tick(view)
@@ -591,6 +593,8 @@ fun BridgeContent(
                     text = { Text("会话 (${matches.first.size})") },
                 )
                 Tab(
+                    selectedContentColor = MaterialTheme.colorScheme.secondary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     selected = tabIdx == 1,
                     onClick = {
                         if (tabIdx != 1) SidekickHaptics.tick(view)
@@ -642,14 +646,6 @@ fun BridgeContent(
                     onAction = { showArchived = !showArchived },
                 )
             }
-            val showTopProgress = !pullRefreshing && (loading || syncingHistory || startingSession)
-            if (showTopProgress) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                )
-            }
             if (startingSession) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -676,10 +672,9 @@ fun BridgeContent(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 if (tabIdx == 0) {
-                    LazyColumn(
+                    RefreshListColumn(
                         state = sessionsListState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
+                        showProgress = !pullRefreshing && (loading || startingSession),
                     ) {
                         if (!error.isNullOrBlank()) {
                             item {
@@ -766,10 +761,9 @@ fun BridgeContent(
                         }
                     }
                 } else {
-                    LazyColumn(
+                    RefreshListColumn(
                         state = historyListState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
+                        showProgress = !pullRefreshing && (syncingHistory || startingSession),
                     ) {
                         if (!error.isNullOrBlank()) {
                             item {
@@ -1317,58 +1311,60 @@ private fun HistoryRowContent(
     activity: SessionLiveActivity?,
     today: LocalDate,
     count: Int,
-    reserveCount: Boolean,
     onOpenRelated: () -> Unit,
 ) {
-    val isDark = SidekickThemeExtras.colors.isDark
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToolIcon(tool = entry.tool, size = 18.dp)
-                Text(ToolVisuals.label(entry.tool), color = ToolVisuals.color(entry.tool, isDark),
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (showRelation && entry.relation.isNotBlank()) {
-                    val fork = entry.relation == "fork"
-                    Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
-                        if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = muted)
-                }
-                if (activity != null) SessionActivityBadge(activity, compact = true)
+    val preview = remember(entry.preview) { historyPreview(entry.preview.orEmpty()) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                ToolIcon(tool = entry.tool, size = 20.dp)
             }
-            Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelSmall,
-                color = muted, maxLines = 1)
-            if (count > 0) {
-                Row(
-                    Modifier.width(56.dp).fillMaxHeight().clickable(onClick = onOpenRelated),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                ) {
-                    val tint = MaterialTheme.colorScheme.primary
-                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
-                    Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(displayTitle, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(ToolVisuals.label(entry.tool), color = muted, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (showRelation && entry.relation.isNotBlank()) {
+                        val fork = entry.relation == "fork"
+                        Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
+                            if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = muted)
+                    }
+                    if (activity != null && activity.state != SessionActivityState.IDLE) {
+                        SessionActivityBadge(activity, compact = true)
+                    }
                 }
-            } else if (reserveCount) {
-                Spacer(Modifier.width(56.dp))
+            }
+            // A single trailing column keeps the time fixed even when other rows have children.
+            Column(
+                Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.titleMedium.lineHeight),
+                    color = muted, maxLines = 1)
+                if (count > 0) {
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val tint = MaterialTheme.colorScheme.secondary
+                        Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
+                        Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
             }
         }
         if (sourceName != null) {
-            Text(
-                (if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text((if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
+                modifier = Modifier.padding(start = 36.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall, color = muted)
         }
-        Text(
-            text = displayTitle,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val preview = remember(entry.preview) { historyPreview(entry.preview.orEmpty()) }
         if (preview.isNotEmpty()) {
             Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(top = 4.dp))
+                overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(start = 36.dp, top = 4.dp))
         }
     }
 }

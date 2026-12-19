@@ -2894,6 +2894,9 @@ class SessionViewModel @Inject constructor(
         _toast.value = null
     }
 
+    internal fun takeHandoverReceipt(bridge: String, targetSid: String) =
+        repo.handoverInbox.take(bridge, targetSid)
+
     fun handover(
         targetTool: String,
         targetSid: String?,
@@ -2921,7 +2924,6 @@ class SessionViewModel @Inject constructor(
                     val targetStructured = _availableTools.value
                         .firstOrNull { it.name.equals(target.tool, ignoreCase = true) }
                         ?.structured_history ?: true
-                    _toast.value = "已移交工作至 ${target.tool}"
                     onNavigated(
                         target.id,
                         target.tool,

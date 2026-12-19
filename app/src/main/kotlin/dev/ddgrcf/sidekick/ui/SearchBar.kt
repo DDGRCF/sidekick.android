@@ -1,6 +1,11 @@
 package dev.ddgrcf.sidekick.ui
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -58,13 +63,18 @@ import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 // Keep both bars measured at their final width while the IME animates.
 @Composable
 internal fun SearchBarTransition(searching: Boolean, content: @Composable (Boolean) -> Unit) {
-    Crossfade(
+    AnimatedContent(
         targetState = searching,
         modifier = Modifier.fillMaxWidth(),
-        animationSpec = tween(170),
+        transitionSpec = {
+            val sign = if (targetState) 1 else -1
+            val enter = fadeIn(tween(SidekickMotion.Swap)) +
+                slideInHorizontally(tween(SidekickMotion.Swap)) { sign * it / 40 }
+            val exit = fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -sign * it / 40 }
+            (enter togetherWith exit).using(null)
+        },
         label = "searchBar",
-        content = content,
-    )
+    ) { active -> content(active) }
 }
 
 /**
@@ -103,7 +113,7 @@ internal fun SidekickSearchField(
         MaterialTheme.colorScheme.surfaceContainerLow
     }
     val borderColor by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else extras.hairline,
+        targetValue = if (focused) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else extras.hairline,
         animationSpec = tween(150),
         label = "search_border_color",
     )
@@ -113,7 +123,7 @@ internal fun SidekickSearchField(
         label = "search_border_width",
     )
     val iconTint by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (focused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(150),
         label = "search_icon_tint",
     )
@@ -170,7 +180,7 @@ internal fun SidekickSearchField(
                     onValueChange = onValueChange,
                     singleLine = true,
                     textStyle = textStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = { if (onSearch != null) onSearch() else keyboardController?.hide() },

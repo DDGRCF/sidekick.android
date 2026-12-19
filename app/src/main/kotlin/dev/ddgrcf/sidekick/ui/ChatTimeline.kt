@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -807,9 +809,20 @@ internal fun ChatView(
                             false
                         }
                     }
+                    // Only locally sent prompts enter. Never animate a history page or a draft revision.
+                    val arrival = remember(item.key) {
+                        if (item is ChatItem.Optimistic && followBottom &&
+                            System.currentTimeMillis() - item.message.createdMs in 0L..300L
+                        ) Animatable(0f) else null
+                    }
+                    if (arrival != null) LaunchedEffect(arrival) { arrival.animateTo(1f, tween(150)) }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (arrival == null) Modifier else Modifier.graphicsLayer {
+                                alpha = arrival.value
+                                translationY = (1f - arrival.value) * 6.dp.toPx()
+                            })
                             .then(
                                 if (highlightColor.alpha > 0f) {
                                     Modifier.background(highlightColor, RoundedCornerShape(18.dp))

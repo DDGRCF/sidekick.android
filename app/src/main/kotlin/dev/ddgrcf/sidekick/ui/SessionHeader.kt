@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -472,6 +475,7 @@ internal fun SessionTitleDetailsOverlay(
     connectionState: ConnectionState,
     isDemo: Boolean,
     sessionConfig: SessionConfigUi? = null,
+    onOpenUsage: (() -> Unit)? = null,
     onOpenSummary: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -500,6 +504,10 @@ internal fun SessionTitleDetailsOverlay(
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .then(if (onOpenUsage != null && sessionConfig != null)
+                                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "查看用量与额度", onClick = onOpenUsage)
+                            else Modifier)
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -523,7 +531,11 @@ internal fun SessionTitleDetailsOverlay(
                             )
                         }
                         val quota = sessionConfig?.quota
-                        val primaryQuota = quota?.windowForModel(sessionConfig?.model.orEmpty())
+                        val windows = quota?.windowsForModel(sessionConfig.model).orEmpty()
+                        val primaryQuota = windows.maxByOrNull { it.usedPercent }
+                        val periods = windows.filter { it.windowMinutes == 300L || it.windowMinutes == 10080L }
+                        val showPeriods = periods.size == 2 && periods[0].windowMinutes != periods[1].windowMinutes &&
+                            primaryQuota in periods
                         val plan = quota?.planLabel.orEmpty()
                         if (primaryQuota == null && quota?.hasDetails == true) {
                             Text(
@@ -534,7 +546,25 @@ internal fun SessionTitleDetailsOverlay(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         }
-                        if (primaryQuota != null) {
+                        if (showPeriods) {
+                            val sorted = periods.sortedBy { it.windowMinutes }
+                            val tints = sorted.map {
+                                if (it.usedPercent >= 60) usageSeverityColor(it.usedPercent) else MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    sorted.forEachIndexed { i, window ->
+                                        if (i > 0) append(" · ")
+                                        val duration = if (window.windowMinutes == 300L) "5h" else "7d"
+                                        withStyle(SpanStyle(color = tints[i])) { append("$duration 剩${window.remainingPercent}%") }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        } else if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
                                 text = listOf("剩${primaryQuota.remainingPercent}%", primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
@@ -550,7 +580,7 @@ internal fun SessionTitleDetailsOverlay(
                             )
                         }
                         val shortSid = remember(sessionId) { compactSessionIdBadge(sessionId) }
-                        if (shortSid.isNotEmpty()) {
+                        if (!showPeriods && shortSid.isNotEmpty()) {
                             Text(
                                 text = shortSid,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),

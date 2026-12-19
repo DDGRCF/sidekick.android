@@ -1,5 +1,9 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,22 +42,50 @@ import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 /**
  * Shared visual grammar for every screen and sub-page under Settings.
  *
- * One card shape (14dp), one control/button corner radius (10dp), one touch-target floor (48dp),
+ * One card shape (14dp), one control/button corner radius (12dp), one touch-target floor (48dp),
  * and one grouped-container rhythm keep top-level rows, switches, copy rows, and action buttons
  * visually consistent across every settings sub-section.
  */
 internal object SettingsTokens {
     val CardShape = RoundedCornerShape(14.dp)
-    val ControlShape = RoundedCornerShape(10.dp)
+    val ControlShape = RoundedCornerShape(12.dp)
     val MinActionHeight = 48.dp
     val HorizontalMargin = 16.dp
     val RowHorizontalPadding = 16.dp
     val CardContentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-    val ActionRowSpacing = 10.dp
-    val ButtonContentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-    val TextButtonContentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    val ActionRowSpacing = 8.dp
+    val ButtonContentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     val LeadingIconSize = 20.dp
     val ButtonIconSize = 18.dp
+}
+
+internal enum class SettingsAction { Primary, Secondary, Quiet, Destructive }
+
+@Composable
+internal fun SettingsButton(
+    action: SettingsAction,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val target = modifier.heightIn(min = SettingsTokens.MinActionHeight)
+    val palette = when (action) {
+        SettingsAction.Primary -> ButtonDefaults.buttonColors()
+        SettingsAction.Quiet -> ButtonDefaults.textButtonColors()
+        SettingsAction.Destructive -> ButtonDefaults.buttonColors(
+            containerColor = colors.errorContainer, contentColor = colors.onErrorContainer,
+        )
+        SettingsAction.Secondary -> ButtonDefaults.buttonColors(
+            containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer,
+        )
+    }
+    Button(
+        onClick = onClick, modifier = target, enabled = enabled,
+        shape = SettingsTokens.ControlShape, contentPadding = SettingsTokens.ButtonContentPadding,
+        elevation = null, colors = palette, content = content,
+    )
 }
 
 @Composable
@@ -96,7 +128,7 @@ internal fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surface,
         shape = SettingsTokens.CardShape,
         border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
         modifier = modifier
@@ -126,7 +158,7 @@ internal fun SettingsNavigationRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     trailingIcon: ImageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
     trailingBadge: String? = null,
-    trailingBadgeColor: Color = MaterialTheme.colorScheme.primary,
+    trailingBadgeColor: Color = MaterialTheme.colorScheme.secondary,
     onClick: () -> Unit,
 ) {
     val view = LocalView.current
