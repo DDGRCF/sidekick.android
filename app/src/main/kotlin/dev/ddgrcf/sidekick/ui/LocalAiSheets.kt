@@ -127,9 +127,9 @@ fun ConversationSummarySheet(
                 }
                 IconButton(
                     onClick = onRefreshSummary,
-                    enabled = !state.streaming && !state.loadingModel,
+                    enabled = !state.streaming && !state.loadingModel && !state.fetchingMessages,
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "重新生成概要", tint = MaterialTheme.colorScheme.secondary)
+                    Icon(Icons.Rounded.Refresh, contentDescription = "重新生成标题和概要", tint = MaterialTheme.colorScheme.secondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "关闭")
@@ -171,7 +171,7 @@ fun ConversationSummarySheet(
                     }
                 }
 
-                if (state.cachedUsed && !state.streaming) {
+                if (state.cachedUsed && !state.streaming && !state.fetchingMessages && state.error == null) {
                     val timeLabel = formatAiTime(state.updatedMs)
                     val timeSuffix = if (timeLabel.isNotBlank()) "（$timeLabel）" else ""
                     item {

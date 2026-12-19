@@ -186,7 +186,6 @@ internal fun SessionAdaptiveHeader(
     onCopySessionId: () -> Unit,
     onOpenBtw: (() -> Unit)? = null,
     smartTitle: String = "",
-    onOpenSummary: (() -> Unit)? = null,
     viewMode: SessionViewMode = SessionViewMode.CHAT,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
@@ -334,7 +333,7 @@ internal fun SessionAdaptiveHeader(
                         if (onFork != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("创建分支 · Fork") },
+                                text = { Text("创建分支") },
                                 leadingIcon = { Icon(Icons.Rounded.CallSplit, null) },
                                 enabled = switchingMode == null,
                                 onClick = { onDismissOverflow(); onFork() },
@@ -377,7 +376,8 @@ internal fun SessionAdaptiveHeader(
                             )
                         }
                         if ((onOpenInNvim != null || onTakeOverAsRpc != null || canHandover) &&
-                            (onOpenModelPicker != null || structuredHistory || sessionId.isNotBlank())
+                            (onOpenModelPicker != null || sessionId.isNotBlank() ||
+                                (structuredHistory && (onSearchConversation != null || onOpenBtw != null || onOpenAttachments != null)))
                         ) {
                             HairlineDivider()
                         }
@@ -415,18 +415,6 @@ internal fun SessionAdaptiveHeader(
                                         SidekickHaptics.tick(view)
                                         onDismissOverflow()
                                         onOpenBtw()
-                                    },
-                                )
-                            }
-                            if (onOpenSummary != null) {
-                                DropdownMenuItem(
-                                    colors = menuColors,
-                                    text = { Text("对话概要") },
-                                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                                    onClick = {
-                                        SidekickHaptics.tick(view)
-                                        onDismissOverflow()
-                                        onOpenSummary()
                                     },
                                 )
                             }
@@ -637,7 +625,7 @@ internal fun SessionTitleDetailsOverlay(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "重新提炼标题",
+                                        contentDescription = "重新生成标题和概要",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )

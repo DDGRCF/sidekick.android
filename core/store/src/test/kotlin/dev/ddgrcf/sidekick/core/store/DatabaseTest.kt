@@ -14,6 +14,27 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class DatabaseTest {
     @Test
+    fun replayedCompactionProgressCannotUndoAnOutcome() = runTest {
+        val dao = db.messageDao()
+        for (outcome in listOf("compact_completed", "compact_failed")) {
+            fun event(kind: String) = MessageEntity(
+                "b", outcome, 1, "ROLE_SYSTEM", """[{"kind":"$kind"}]""",
+                messageId = "compact-1", createdMs = 7L, model = null,
+            )
+            val start = event("compact_started")
+            val done = event(outcome)
+            assertEquals(1, dao.saveChanged("b", outcome, listOf(start)))
+            assertEquals(1, dao.saveChanged("b", outcome, listOf(done, start)))
+            assertEquals(0, dao.saveChanged("b", outcome, listOf(start)))
+            for (reset in listOf(true, false)) {
+                dao.mergeHistoryPage("b", outcome, 1, listOf(start), reset, null)
+                assertEquals(done, dao.latestMessages("b", outcome, 1).single())
+            }
+            assertEquals(1, dao.saveChanged("b", outcome, listOf(start.copy(messageId = "compact-2"))))
+        }
+    }
+
+    @Test
     fun transcriptWindowKeepsWholeTurnsAndRestoresOldAnchors() = runTest {
         val dao = db.messageDao()
         val rows = (1L..1000L).map { i ->
@@ -207,13 +228,17 @@ class DatabaseTest {
         assertEquals("修复 pi 分页回退", aiDao.getOne("b1", "c1")?.smartTitle)
         assertEquals(1, aiDao.observeByBridge("b1").first().size)
         val before = requireNotNull(aiDao.getOne("b1", "c1"))
-        aiDao.saveTitle(SessionAiMetaEntity("b1", "c1", smartTitle = "Agy 启动异常", titleMsgSeq = 22))
-        assertEquals(10L, aiDao.getOne("b1", "c1")?.coveredMsgSeq)
-        assertEquals("Agy 启动异常", aiDao.saveSummary(before.copy(coveredMsgSeq = 24)))
-        aiDao.saveTitle(before.copy(titleMsgSeq = 12))
-        assertEquals(22L, aiDao.getOne("b1", "c1")?.titleMsgSeq)
-        assertEquals(24L, aiDao.getOne("b1", "c1")?.coveredMsgSeq)
-        assertEquals("Agy 启动异常", aiDao.getOne("b1", "c1")?.smartTitle)
+        // 模拟旧版本单独更新过标题的缓存。
+        aiDao.upsert(before.copy(smartTitle = "Agy 启动异常", titleMsgSeq = 22))
+        val refreshed = before.copy(smartTitle = "聊天翻页修复", summaryMarkdown = "### 主题\n聊天翻页修复\n\n已完成", coveredMsgSeq = 24)
+        val saved = aiDao.saveSummary(refreshed)
+        assertEquals(refreshed.copy(titleMsgSeq = 24), saved)
+        assertEquals(saved, aiDao.getOne("b1", "c1"))
+        assertEquals(saved, aiDao.saveSummary(before))
+        assertEquals(saved, aiDao.getOne("b1", "c1"))
+        val manual = aiDao.saveSummary(refreshed.copy(smartTitle = "重新提炼标题", summaryMarkdown = "### 主题\n重新提炼标题\n\n已验证"))
+        assertEquals("重新提炼标题", manual.smartTitle)
+        assertEquals(manual, aiDao.getOne("b1", "c1"))
         aiDao.deleteByBridge("b1")
         assertEquals(0, aiDao.listByBridge("b1").size)
     }

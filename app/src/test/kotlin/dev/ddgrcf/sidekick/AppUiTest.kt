@@ -3118,6 +3118,15 @@ class AppUiTest {
                 )
             }
         }
+        composeRule.onNodeWithText("Live task").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("停止").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("停止会话 live-1").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("停止并移除会话？").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.waitForIdle()
+        assertTrue(deletedSessions.isEmpty())
+
         // Long-press live session -> bottom sheet -> stop & remove -> confirmation dialog
         composeRule.onNodeWithText("Live task").performTouchInput { longClick() }
         composeRule.onNodeWithText("停止并移除会话").assertIsDisplayed().performClick()
@@ -4757,6 +4766,28 @@ class AppUiTest {
     }
 
     @Test
+    fun summaryOpensFromSessionDetailsAndIsAbsentFromOverflow() {
+        var opened = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Codex", tool = "codex", sessionId = "summary-test", structuredHistory = true,
+                    connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), decodeParts = { emptyList() },
+                    screenLines = emptyList(), screenRevision = 1L,
+                    toast = null, onClearToast = {}, onBack = {}, onFocusChanged = {},
+                    onSendInput = { _, _ -> }, onSendKey = {}, onOpenSummary = { opened++ },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("查看对话概要").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(1, opened) }
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.onNodeWithText("复制 ID").assertExists()
+        composeRule.onNodeWithText("对话概要").assertDoesNotExist()
+    }
+
+    @Test
     fun forkMenuWaitsForConfirmation() {
         var forks = 0
         composeRule.setContent {
@@ -4772,7 +4803,7 @@ class AppUiTest {
             }
         }
         composeRule.onNodeWithContentDescription("更多操作").performClick()
-        composeRule.onNodeWithText("创建分支 · Fork").performClick()
+        composeRule.onNodeWithText("创建分支").assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertEquals(0, forks) }
         composeRule.onNodeWithText("创建并打开").performClick()
         composeRule.runOnIdle { assertEquals(1, forks) }
@@ -4885,12 +4916,14 @@ class AppUiTest {
         composeRule.onNodeWithText("全部历史 (2)").performClick()
         composeRule.onNodeWithContentDescription("查看对话概要").assertDoesNotExist()
         composeRule.onNodeWithText("下载").assertIsDisplayed()
+        composeRule.onNodeWithText(ToolVisuals.label("codex"), useUnmergedTree = true).assertDoesNotExist()
         fun bounds(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(bounds("10:10").right, bounds("11:10").right, 1f)
         val related = composeRule.onNodeWithContentDescription("查看 1 条关联会话").fetchSemanticsNode().boundsInRoot
         assertEquals(bounds("10:10").center.y, bounds("父会话").center.y, 1f)
         assertTrue("child count sits below time", related.center.y > bounds("10:10").center.y)
-        assertTrue("title is the first line", bounds("父会话").bottom <= bounds("下载").top)
+        val gap = bounds("下载").top - bounds("父会话").bottom
+        assertTrue("preview follows the title without an agent row", gap >= 0f && gap < bounds("下载").height)
         composeRule.onNodeWithText("父会话").performTouchInput { longClick() }
         composeRule.onNodeWithText("查看对话概要").performClick()
         composeRule.runOnIdle { assertEquals("p", summary) }
@@ -4914,6 +4947,9 @@ class AppUiTest {
         }
         composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.onNodeWithText("uniquechild").assertDoesNotExist()
+        val title = composeRule.onNodeWithText("主会话", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val count = composeRule.onNodeWithContentDescription("查看 2 条关联会话").fetchSemanticsNode().boundsInRoot
+        assertEquals("no preview keeps the count on the title line", title.center.y, count.center.y, 1f)
         composeRule.onNodeWithText("主会话").performClick()
         composeRule.runOnIdle { assertEquals("live", opened) }
         composeRule.onNodeWithContentDescription("查看 2 条关联会话").performClick()
@@ -5430,6 +5466,7 @@ class AppUiTest {
 
     @Test
     fun sessionSystemEventDividersAndCompactFocusCommandWorkCleanly() {
+        val compacting = androidx.compose.runtime.mutableStateOf(true)
         val compactCalls = mutableListOf<String>()
         val sentInputs = mutableListOf<String>()
         val parts = mapOf(
@@ -5457,6 +5494,7 @@ class AppUiTest {
                     onBack = {},
                     onSendInput = { t, _ -> sentInputs += t },
                     onSendKey = {},
+                    isCompacting = compacting.value,
                     onCompactSession = { compactCalls += it },
                     onFocusChanged = {},
                 )
@@ -5467,6 +5505,10 @@ class AppUiTest {
         composeRule.onNodeWithTag("system_event_row_compact_completed").assertIsDisplayed()
         composeRule.onNodeWithTag("system_event_row_compact_failed").assertIsDisplayed()
         composeRule.onNodeWithText("84k → 18k").assertIsDisplayed()
+        compacting.value = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("system_event_row_compact_started").assertDoesNotExist()
+        composeRule.onNodeWithText("压缩结果未确认").assertIsDisplayed()
 
         composeRule.onNode(hasSetTextAction()).performTextInput("/compact 保留接口改动")
         composeRule.onNodeWithContentDescription("发送").performClick()

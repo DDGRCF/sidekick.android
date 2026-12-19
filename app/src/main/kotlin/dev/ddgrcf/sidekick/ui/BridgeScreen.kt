@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -688,9 +687,11 @@ internal fun BridgeContent(
                                     val rowKey = "s::${s.sid}"
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
-                                        actionLabel = if (s.live) "停止" else "移除",
+                                        actionLabel = if (s.live) null else "移除",
                                         actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
-                                        actionIcon = if (s.live) Icons.Rounded.StopCircle else Icons.Rounded.DeleteOutline,
+                                        actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
+                                        actionContainerColor = if (s.live) SessionStopStyle.background else MaterialTheme.colorScheme.error,
+                                        actionContentColor = if (s.live) SessionStopStyle.foreground else MaterialTheme.colorScheme.onError,
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
@@ -1276,55 +1277,59 @@ private fun HistoryRowContent(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val preview = remember(entry.preview) { historyPreview(entry.preview.orEmpty()) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                ToolIcon(tool = entry.tool, size = 20.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(displayTitle, style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(ToolVisuals.label(entry.tool), color = muted, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (showRelation && entry.relation.isNotBlank()) {
-                        val fork = entry.relation == "fork"
-                        Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
-                            if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
-                    }
-                    SessionActivityBadge(activity, restoreStatus, compact = true)
-                }
-            }
-            // A single trailing column keeps the time fixed even when other rows have children.
-            Column(
-                Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                horizontalAlignment = Alignment.End,
+    val hasDetail = sourceName != null || preview.isNotEmpty()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            ToolIcon(tool = entry.tool, size = 20.dp, contentDescription = ToolVisuals.label(entry.tool))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Text(displayTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (showRelation && entry.relation.isNotBlank()) {
+                    val fork = entry.relation == "fork"
+                    Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
+                        if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                }
+                SessionActivityBadge(activity, restoreStatus, compact = true)
+            }
+            if (sourceName != null) {
+                Text((if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
+                    modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = muted)
+            }
+            if (preview.isNotEmpty()) {
+                Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        // 有预览时数量与预览同行。没有预览时放到时间左侧，避免单独撑高一行。
+        Column(
+            Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
+                .defaultMinSize(minWidth = 48.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (count > 0 && !hasDetail) RelatedHistoryCount(count)
                 Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelMedium.copy(
                     fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.titleMedium.lineHeight),
                     color = muted, maxLines = 1)
-                if (count > 0) {
-                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val tint = MaterialTheme.colorScheme.secondary
-                        Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
-                        Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    }
-                }
             }
+            if (count > 0 && hasDetail) RelatedHistoryCount(count, Modifier.padding(top = 4.dp))
         }
-        if (sourceName != null) {
-            Text((if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
-                modifier = Modifier.padding(start = 36.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall, color = muted)
-        }
-        if (preview.isNotEmpty()) {
-            Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(start = 36.dp, top = 4.dp))
-        }
+    }
+}
+
+@Composable
+private fun RelatedHistoryCount(count: Int, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val tint = MaterialTheme.colorScheme.secondary
+        Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
+        Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

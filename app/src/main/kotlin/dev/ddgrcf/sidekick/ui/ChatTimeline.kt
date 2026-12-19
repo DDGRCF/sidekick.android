@@ -403,6 +403,7 @@ internal fun ChatView(
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
     turnStartedMs: Long? = null,
+    showCompactionProgress: Boolean = false,
 ) {
     val turns = precomputedTurns ?: remember(messages, decodeParts) {
         groupMessagesIntoChatTurns(messages, decodeParts)
@@ -905,7 +906,7 @@ internal fun ChatView(
                                             answeredByDock = answeredByDock,
                                         )
                                     }
-                                    is ChatTurn.SystemEvent -> SystemEventDividerRow(turn = turn)
+                                    is ChatTurn.SystemEvent -> SystemEventDividerRow(turn, showCompactionProgress)
                                 }
                             }
                             ChatItem.Live -> Unit
@@ -2631,7 +2632,17 @@ private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
 }
 
 @Composable
-private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent) {
+private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProgress: Boolean) {
+    if (turn.kind == "compact_started" && !showCompactionProgress) {
+        Text(
+            text = "压缩结果未确认",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        return
+    }
     val extras = SidekickThemeExtras.colors
     val isPending = turn.kind == "compact_started"
     val borderColor = when {

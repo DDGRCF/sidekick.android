@@ -160,14 +160,20 @@ class TranscriptCompactorTest {
     }
 
     @Test
-    fun titlePromptAvoidsExampleLeakage() {
-        val prompt = TranscriptCompactor.buildTitleUserPrompt("用户: 修复聊天翻页回退")
-        assertTrue(prompt.contains("用户: 修复聊天翻页回退"))
-        assertTrue(prompt.contains("只输出标题"))
-        assertTrue(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("4 到 12 个字"))
-        assertFalse(TranscriptCompactor.TITLE_SYSTEM_PROMPT.contains("示例"))
-        assertFalse(TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT.contains("示例"))
-        assertTrue(TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT.contains("4 到 10 个字"))
+    fun oneGenerationYieldsMatchingTitleAndSummary() {
+        val messages = listOf(CompactMessage(1, "USER", listOf("修复聊天翻页回退")))
+        val prompt = TranscriptCompactor.compactForSummary(messages)
+        assertTrue(prompt.systemPrompt.contains("4 到 12 个字"))
+        assertTrue(prompt.systemPrompt.contains("### 当前状态"))
+        val output = TranscriptCompactor.linkedSummary("### 主题：聊天翻页回退\n### 当前状态\n已修复", messages)
+        assertEquals("聊天翻页回退", output.title)
+        assertEquals(output.title, TranscriptCompactor.summaryTitle(output.markdown))
+        val fallback = TranscriptCompactor.linkedSummary("### 主题\n通知权限异常\n### 当前状态\n等待验证", messages)
+        assertEquals("修复聊天翻页回退", fallback.title)
+        assertFalse(fallback.markdown.contains("通知权限"))
+        assertTrue(fallback.markdown.contains("等待验证"))
+        assertTrue(runCatching { TranscriptCompactor.linkedSummary("### 主题\n聊天翻页回退", messages) }.isFailure)
+        assertTrue(runCatching { TranscriptCompactor.linkedSummary("<think>推理中", messages) }.isFailure)
     }
 
     @Test

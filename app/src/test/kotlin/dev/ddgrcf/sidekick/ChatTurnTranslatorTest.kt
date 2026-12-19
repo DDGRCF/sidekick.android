@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick
 
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.ui.ChatTurn
 import dev.ddgrcf.sidekick.ui.IncrementalTurnGrouper
 import dev.ddgrcf.sidekick.ui.matchingTurnKeys
@@ -20,6 +21,100 @@ import org.junit.Test
 class ChatTurnTranslatorTest {
     private fun row(seq: Long, role: String, body: String) =
         MessageEntity("b", "c", seq, role, body, createdMs = seq, model = null)
+
+    @Test
+    fun laterDialogueDoesNotConfirmCompactionAndSupersededStartsAreDropped() {
+        val partsByKey = mapOf(
+            "c_start_dup" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+            "c_done" to listOf(
+                UiPart.SystemEvent(kind = "compact_completed", title = "上下文已压缩", detail = "60k → 12k"),
+            ),
+            "c_start_stale" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+            "u1" to listOf(UiPart.Text("继续修复 bug")),
+            "c_start_tail" to listOf(
+                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
+            ),
+        )
+        val rawWithLaterDialogue = listOf(
+            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "c_start_dup", createdMs = 10L, model = "antigravity"),
+            MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "c_done", createdMs = 20L, model = "antigravity"),
+            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "c_start_stale", createdMs = 30L, model = "antigravity"),
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
+        )
+        val turns = groupMessagesIntoChatTurns(rawWithLaterDialogue) { partsByKey[it].orEmpty() }
+        // 只丢弃被后续压缩事件取代的占位符。
+        assertEquals(3, turns.size)
+        val first = turns[0] as ChatTurn.SystemEvent
+        assertEquals("compact_completed", first.kind)
+        assertEquals("60k → 12k", first.detail)
+        val pending = turns[1] as ChatTurn.SystemEvent
+        assertEquals("compact_started", pending.kind)
+        assertEquals("正在压缩上下文…", pending.title)
+        assertEquals(listOf("继续修复 bug"), (turns[2] as ChatTurn.User).textParts.map { it.text })
+
+        // A compact_started at the very tail still renders as pending while compaction is live.
+        val rawWithActiveTail = listOf(
+            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
+            MessageEntity("b1", "c1", 5, "ROLE_SYSTEM", "c_start_tail", createdMs = 50L, model = "antigravity"),
+        )
+        val activeTurns = groupMessagesIntoChatTurns(rawWithActiveTail) { partsByKey[it].orEmpty() }
+        assertEquals(2, activeTurns.size)
+        assertEquals("compact_started", (activeTurns[1] as ChatTurn.SystemEvent).kind)
+    }
+
+    @Test
+    fun compactionWaitsForSameSequenceResultEvenWithInterleavedMessages() {
+        for (outcome in listOf("compact_failed", "compact_completed")) {
+            val grouper = IncrementalTurnGrouper { key ->
+                if (key.startsWith("compact_")) listOf(UiPart.SystemEvent(key, key, isError = key == "compact_failed"))
+                else listOf(UiPart.Text(key))
+            }
+            fun render(kind: String) = grouper.group(listOf(
+                row(1, "ROLE_SYSTEM", kind),
+                row(2, "ROLE_ASSISTANT", "执行中"),
+                row(3, "ROLE_USER", "继续"),
+            )).filterIsInstance<ChatTurn.SystemEvent>().single()
+            val pending = render("compact_started")
+            assertEquals("compact_started", pending.kind)
+            val final = render(outcome)
+            assertEquals(pending.key, final.key)
+            assertEquals(outcome, final.kind)
+            assertEquals(outcome == "compact_failed", final.isError)
+        }
+    }
+
+    @Test
+    fun legacyCodexManualCompactionHasOnlyOneProgressRow() {
+        val parts = mapOf(
+            "start" to UiPart.SystemEvent("compact_started", "正在压缩上下文…"),
+            "end" to UiPart.SystemEvent("compact_completed", "上下文已压缩"),
+            "contextCompaction" to UiPart.ToolCall("item", "contextCompaction", "{}", "RUNNING"),
+            "result" to UiPart.ToolResult("item", "", false, false),
+            "user" to UiPart.Text("继续修复"),
+        )
+        val grouper = IncrementalTurnGrouper { listOf(parts.getValue(it)) }
+        val pending = row(1, "ROLE_SYSTEM", "start")
+        val tool = row(2, "ROLE_ASSISTANT", "contextCompaction")
+        val result = row(3, "ROLE_TOOL", "result")
+        fun tail(rows: List<MessageEntity>) = compactionTail(rows) { listOf(parts.getValue(it)) }
+        assertEquals(1L to "compact_started", tail(listOf(pending, tool)))
+        assertEquals(1L to "compact_started", tail(listOf(pending, tool, result)))
+        assertEquals(null, tail(listOf(tool)))
+        assertEquals(1, grouper.group(listOf(pending)).size)
+        assertEquals("compact_started", (grouper.group(listOf(pending, tool)).single() as ChatTurn.SystemEvent).kind)
+        val done = pending.copy(partsJson = "end")
+        val rows = listOf(done, tool, result)
+        assertEquals(1L to "compact_completed", tail(rows))
+        assertEquals(null, tail(rows + row(4, "ROLE_USER", "user")))
+        assertEquals("compact_completed", (grouper.group(rows).single() as ChatTurn.SystemEvent).kind)
+        val next = grouper.group(rows + row(4, "ROLE_USER", "user") + tool.copy(seq = 5))
+        assertEquals(1, (next.last() as ChatTurn.Assistant).activities.size)
+        assertEquals(1, (grouper.group(listOf(tool)).single() as ChatTurn.Assistant).activities.size)
+    }
 
     @Test fun backgroundCommandsKeepDispatchFlagAndPiFinishesOnlyOnExecutionEnd() {
         val parts = mapOf(
@@ -723,51 +818,6 @@ class PulseAndCurrentActionTest {
         assertEquals("上下文已压缩", sys.title)
         assertEquals("84k → 18k", sys.detail)
         assertEquals(listOf("压缩后继续回复"), secondAsst.textBlocks)
-    }
-
-    @Test
-    fun settlesStaleCompactStartedBeforeLaterDialogueAndDropsSupersededDuplicates() {
-        val partsByKey = mapOf(
-            "c_start_dup" to listOf(
-                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
-            ),
-            "c_done" to listOf(
-                UiPart.SystemEvent(kind = "compact_completed", title = "上下文已压缩", detail = "60k → 12k"),
-            ),
-            "c_start_stale" to listOf(
-                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
-            ),
-            "u1" to listOf(UiPart.Text("继续修复 bug")),
-            "c_start_tail" to listOf(
-                UiPart.SystemEvent(kind = "compact_started", title = "正在压缩上下文…"),
-            ),
-        )
-        val rawWithLaterDialogue = listOf(
-            MessageEntity("b1", "c1", 1, "ROLE_SYSTEM", "c_start_dup", createdMs = 10L, model = "antigravity"),
-            MessageEntity("b1", "c1", 2, "ROLE_SYSTEM", "c_done", createdMs = 20L, model = "antigravity"),
-            MessageEntity("b1", "c1", 3, "ROLE_SYSTEM", "c_start_stale", createdMs = 30L, model = "antigravity"),
-            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
-        )
-        val turns = groupMessagesIntoChatTurns(rawWithLaterDialogue) { partsByKey[it].orEmpty() }
-        // c_start_dup is dropped because c_done follows; c_start_stale is settled because u1 follows.
-        assertEquals(3, turns.size)
-        val first = turns[0] as ChatTurn.SystemEvent
-        assertEquals("compact_completed", first.kind)
-        assertEquals("60k → 12k", first.detail)
-        val settled = turns[1] as ChatTurn.SystemEvent
-        assertEquals("compact_completed", settled.kind)
-        assertEquals("上下文已压缩", settled.title)
-        assertEquals("", settled.detail)
-        assertEquals(listOf("继续修复 bug"), (turns[2] as ChatTurn.User).textParts.map { it.text })
-
-        // A compact_started at the very tail still renders as pending while compaction is live.
-        val rawWithActiveTail = listOf(
-            MessageEntity("b1", "c1", 4, "ROLE_USER", "u1", createdMs = 40L, model = null),
-            MessageEntity("b1", "c1", 5, "ROLE_SYSTEM", "c_start_tail", createdMs = 50L, model = "antigravity"),
-        )
-        val activeTurns = groupMessagesIntoChatTurns(rawWithActiveTail) { partsByKey[it].orEmpty() }
-        assertEquals(2, activeTurns.size)
-        assertEquals("compact_started", (activeTurns[1] as ChatTurn.SystemEvent).kind)
     }
 
     @Test

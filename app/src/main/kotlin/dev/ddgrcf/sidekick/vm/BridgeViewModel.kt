@@ -387,10 +387,9 @@ class BridgeViewModel @Inject constructor(
     ) {
         val bid = _bridgeId.value
         if (bid.isBlank()) return
-        // A summary that kept generating after the sheet was closed is still the freshest thing
-        // there is: show it instead of starting a second run over the stale cache.
+        // 同一会话的面板还在观察缓存时，复用现有订阅。
         val cur = _summarySheet.value
-        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && cur.sid == sid && cur.convId == convId) {
+        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && cur.bridgeId == bid && cur.sid == sid && cur.convId == convId) {
             _summarySheet.update { it.copy(visible = true, fallbackTitle = fallbackTitle, cwd = cwd) }
             return
         }
@@ -406,12 +405,11 @@ class BridgeViewModel @Inject constructor(
         )
         summaryJob = viewModelScope.launch {
             try {
-                localAi.streamConversationSummary(
+                localAi.observeSummarySheet(
                     bridgeId = bid,
                     sid = sid,
                     tool = tool,
                     convId = convId,
-                    cwd = cwd,
                     mode = mode,
                 ).collect { st ->
                     _summarySheet.update { it.copy(state = st) }
@@ -460,8 +458,8 @@ class BridgeViewModel @Inject constructor(
     }
 
     fun dismissSessionSummary() {
-        // Closing the sheet must not throw away a summary that is half generated: the run keeps
-        // going and stores its result, so the next open shows a finished summary.
+        // 页面只负责观察，关闭后应用内的生成任务仍继续写入缓存。
+        summaryJob?.cancel()
         _summarySheet.update { it.copy(visible = false) }
     }
 

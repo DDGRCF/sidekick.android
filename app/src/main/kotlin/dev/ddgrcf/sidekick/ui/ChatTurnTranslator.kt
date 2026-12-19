@@ -194,6 +194,8 @@ private fun rawTurns(
     onBoundary: (Int, Int) -> Unit = { _, _ -> },
 ): List<ChatTurn> {
     val turns = mutableListOf<ChatTurn>()
+    var awaitingNativeCompaction = false
+    var hiddenCompactionId: String? = null
 
     var pendingStartSeq: Long? = null
     var pendingLastSeq: Long = 0L
@@ -367,7 +369,12 @@ private fun rawTurns(
                     isError = ev.isError,
                 )
             }
-            onBoundary(index + 1, turns.size)
+            // 旧 Bridge 还会紧跟一条 Codex 原生工具。增量分组需保留这条分隔线作为判断依据。
+            awaitingNativeCompaction = systemEvents.any {
+                it.kind == "compact_started" || it.kind == "compact_completed" || it.kind == "compact_failed"
+            }
+            hiddenCompactionId = null
+            if (!awaitingNativeCompaction) onBoundary(index + 1, turns.size)
             continue
         }
         if (role != "ROLE_USER" && role != "ROLE_ASSISTANT" && role != "ROLE_TOOL") {
@@ -376,6 +383,8 @@ private fun rawTurns(
         if (parts.isEmpty()) continue
 
         if (role == "ROLE_USER") {
+            awaitingNativeCompaction = false
+            hiddenCompactionId = null
             val cleanedTexts = parts.filterIsInstance<UiPart.Text>()
                 .mapNotNull { tp ->
                     val cleaned = cleanUserPromptText(tp.text)
@@ -409,6 +418,16 @@ private fun rawTurns(
         }
         val ordered = if (role == "ROLE_ASSISTANT") placeAssistantAttachments(parts) else parts
         for (p in ordered) {
+            if (awaitingNativeCompaction && p is UiPart.ToolCall && p.name == "contextCompaction") {
+                awaitingNativeCompaction = false
+                hiddenCompactionId = p.callId
+                continue
+            }
+            if (p is UiPart.ToolResult && hiddenCompactionId == p.callId) {
+                hiddenCompactionId = null
+                continue
+            }
+            awaitingNativeCompaction = false
             when (p) {
                 is UiPart.Thinking -> {
                     val t = p.text.trim()
@@ -449,27 +468,15 @@ private fun rawTurns(
     return turns
 }
 
-/**
- * A `compact_started` system event is rewritten in place by the bridge to `compact_completed` or
- * `compact_failed` on the same seq. If an older cache still contains a `compact_started` row that
- * is already followed by newer turns (new dialogue or a later compaction result), it can no longer
- * be actively running: drop duplicates superseded by a later compaction event, and settle any
- * superseded spinner before later dialogue so stale spinners never persist mid-transcript.
- */
+// Bridge 在同一序号上回写压缩结果。后续对话可能只是排队输入，不能据此推断成功。
 private fun settleStaleCompactionEvents(turns: List<ChatTurn>): List<ChatTurn> {
-    val lastStart = turns.indexOfLast { it is ChatTurn.SystemEvent && it.kind == "compact_started" }
-    if (lastStart < 0) return turns
-    val lastOutcome = turns.indexOfLast {
-        it is ChatTurn.SystemEvent && (it.kind == "compact_completed" || it.kind == "compact_failed")
+    val last = turns.indexOfLast {
+        it is ChatTurn.SystemEvent &&
+            (it.kind == "compact_started" || it.kind == "compact_completed" || it.kind == "compact_failed")
     }
-    val lastDialogue = turns.indexOfLast { it is ChatTurn.User || it is ChatTurn.Assistant }
-    return turns.mapIndexedNotNull { i, turn ->
-        when {
-            turn !is ChatTurn.SystemEvent || turn.kind != "compact_started" -> turn
-            i < lastStart || i < lastOutcome -> null
-            i < lastDialogue -> turn.copy(kind = "compact_completed", title = "上下文已压缩", isError = false)
-            else -> turn
-        }
+    if (last <= 0) return turns
+    return turns.filterIndexed { index, turn ->
+        index >= last || turn !is ChatTurn.SystemEvent || turn.kind != "compact_started"
     }
 }
 

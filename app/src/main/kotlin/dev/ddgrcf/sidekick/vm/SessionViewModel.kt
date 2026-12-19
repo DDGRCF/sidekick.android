@@ -18,6 +18,7 @@ import dev.ddgrcf.sidekick.data.RestoreKey
 import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.proto.v1.AgentAction
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.ErrorCode
@@ -71,6 +72,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -341,6 +343,8 @@ class SessionViewModel @Inject constructor(
     val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
 
     private var summaryJob: Job? = null
+    private var autoSummaryJob: Job? = null
+    private var manualSummaryJob: Job? = null
 
     private var bridgeId: String = ""
     private var sid: String = ""
@@ -377,7 +381,7 @@ class SessionViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private var compactGuardUntilMs: Long = 0L
     private var compactSawRunning: Boolean = false
-    private var compactCooldownJob: Job? = null
+    private var compactRequestJob: Job? = null
     private var lastStaleCompactRefreshSeq: Long = 0L
     private var lastPresenceSentMs = 0L
     private var selectionJob: Job? = null
@@ -459,11 +463,9 @@ class SessionViewModel @Inject constructor(
             _nativeTerminal.value.switchingToTerminal || _nvimHandover.value.active || _stoppingSession.value
         ) return
         _sessionClosed.value = true
-        _compactingInFlight.value = false
-        compactGuardUntilMs = 0L
-        compactSawRunning = false
-        compactCooldownJob?.cancel()
-        compactCooldownJob = null
+        clearCompaction()
+        compactRequestJob?.cancel()
+        compactRequestJob = null
         optimistic.clearOptimisticUserMessages()
         _streamingDraft.value = StreamingMessageState()
         _interactiveDialog.value = null
@@ -904,6 +906,8 @@ class SessionViewModel @Inject constructor(
         // Every attach starts fresh collectors. Without cancelling the previous ones they piled
         // up per session switch, each still writing `_messages` for its own conversation, so the
         // transcript could be overwritten by a stale observer.
+        autoSummaryJob?.cancel()
+        manualSummaryJob?.cancel()
         resumeJob?.cancel()
         resumeJob = null
         resumeError = null
@@ -958,11 +962,9 @@ class SessionViewModel @Inject constructor(
             summaryJob = null
             _summarySheet.value = SummarySheetHostState()
             btw.reset()
-            _compactingInFlight.value = false
-            compactGuardUntilMs = 0L
-            compactSawRunning = false
-            compactCooldownJob?.cancel()
-            compactCooldownJob = null
+            clearCompaction()
+            compactRequestJob?.cancel()
+            compactRequestJob = null
             lastStaleCompactRefreshSeq = 0L
         }
         optimistic.bind(historyOnly)
@@ -1023,6 +1025,19 @@ class SessionViewModel @Inject constructor(
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
+            if (structuredHistory || historyOnly) {
+                launch {
+                    _activeConvId
+                        .flatMapLatest { cid ->
+                            val cleanCid = if (cid.startsWith("_pending_")) "" else cid
+                            localAi.observeMetaForSession(bridgeId, cleanCid, sid)
+                        }
+                        .collect { meta ->
+                            _smartTitle.value = meta?.smartTitle.orEmpty()
+                            _sessionSummary.value = meta?.summaryMarkdown.orEmpty()
+                        }
+                }
+            }
             if (historyOnly) {
                 // 预览期间其他设备也可能恢复同一段对话。只观察本地缓存，不创建远端订阅。
                 val key = ConversationKey(bridgeId, tool, convId)
@@ -1163,17 +1178,6 @@ class SessionViewModel @Inject constructor(
                 }
             }
             if (structuredHistory) {
-                launch {
-                    _activeConvId
-                        .flatMapLatest { cid ->
-                            val cleanCid = if (cid.startsWith("_pending_")) "" else cid
-                            localAi.observeMetaForSession(bridgeId, cleanCid, sid)
-                        }
-                        .collect { meta ->
-                            _smartTitle.value = meta?.smartTitle.orEmpty()
-                            _sessionSummary.value = meta?.summaryMarkdown.orEmpty()
-                        }
-                }
                 messagesJob = observeTranscript(bridgeId, sid)
             } else {
                 _cacheLoaded.value = true
@@ -1317,7 +1321,7 @@ class SessionViewModel @Inject constructor(
                     _cacheLoaded.value = true
                     _messages.value = msgs
                     reconcileStreamingWithMessages(msgs)
-                    maybeTriggerSmartTitle(msgs)
+                    maybeUpdateSummary(msgs)
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     throw c
                 } catch (t: Throwable) {
@@ -1496,6 +1500,10 @@ class SessionViewModel @Inject constructor(
                         if (replyStartedMs != null && d.active && (d.text.isNotBlank() || d.thinking.isNotBlank())) {
                             traceNextContent("draft")
                         }
+                        // 压缩已有独立进度行，状态草稿不能再画一行“思考中”。
+                        if (d.active && d.text.isBlank() && d.thinking.isBlank() &&
+                            (_compactingInFlight.value || isCompactingTail())
+                        ) return@collect
                         streaming.submit(d.active, d.text, d.thinking, d.status, d.model)
                     }
                     se.config_updated != null -> {
@@ -1509,9 +1517,7 @@ class SessionViewModel @Inject constructor(
                             }
                         } else {
                             if (_compactingInFlight.value && (compactSawRunning || nowMs >= compactGuardUntilMs)) {
-                                _compactingInFlight.value = false
-                                compactGuardUntilMs = 0L
-                                compactSawRunning = false
+                                clearCompaction()
                             }
                             // Self-heal: if the local transcript tail is still stuck on `compact_started`
                             // while the bridge reports idle outside our launch guard window, pull the tail
@@ -1576,20 +1582,6 @@ class SessionViewModel @Inject constructor(
                     se.message != null && structuredHistory -> {
                         _pendingConvAwaiting.value = false
                         val msg = se.message!!
-                        val sysEvents = msg.parts.mapNotNull { it.system_event }
-                        if (sysEvents.any { it.kind == "compact_started" }) {
-                            _compactingInFlight.value = true
-                            compactSawRunning = true
-                            compactGuardUntilMs = 0L
-                            val draft = _streamingDraft.value
-                            if (draft.active && draft.text.isBlank() && draft.thinking.isBlank()) {
-                                _streamingDraft.value = StreamingMessageState()
-                            }
-                        } else if (sysEvents.any { it.kind == "compact_completed" || it.kind == "compact_failed" }) {
-                            _compactingInFlight.value = false
-                            compactGuardUntilMs = 0L
-                            compactSawRunning = false
-                        }
                         val targetCid = _activeConvId.value.ifBlank { "_pending_$sid" }
                         ChatTrace.i(
                             "vm.event",
@@ -1619,6 +1611,32 @@ class SessionViewModel @Inject constructor(
                                     "while showing conv=$targetCid sid=$sid",
                             )
                             return@collect
+                        }
+                        // 仅允许通过会话校验的事件改变压缩状态。旧快照不能重启已结束的进度。
+                        val compactEvent = msg.parts.firstNotNullOfOrNull { it.system_event?.kind }
+                        when (compactEvent) {
+                            "compact_started" -> {
+                                val cached = _messages.value.lastOrNull { it.seq == msg.seq }
+                                if (cached != null && cached.convId == msgConv && cached.messageId == msg.id &&
+                                    cached.role == "ROLE_SYSTEM" && repo.decodeParts(cached.partsJson).any {
+                                        it is UiPart.SystemEvent && (it.kind == "compact_completed" || it.kind == "compact_failed")
+                                    }
+                                ) return@collect
+                                _compactingInFlight.value = true
+                                compactSawRunning = true
+                                compactGuardUntilMs = 0L
+                                val draft = _streamingDraft.value
+                                if (draft.active && draft.text.isBlank() && draft.thinking.isBlank()) {
+                                    streaming.reset()
+                                    _streamingDraft.value = StreamingMessageState()
+                                }
+                            }
+                            "compact_completed", "compact_failed" -> {
+                                // Bridge 先改写消息，再清草稿，最后发空闲配置。不要在这两帧之间补出“思考中”。
+                                compactGuardUntilMs = 0L
+                                compactSawRunning = _compactingInFlight.value && _sessionConfig.value?.isRunning == true
+                                _compactingInFlight.value = compactSawRunning
+                            }
                         }
                         if (replyStartedMs != null && msg.role.name == "ROLE_ASSISTANT") traceNextContent("assistant")
                         if (msgConv.isNotBlank() && targetCid.startsWith("_pending_")) {
@@ -1672,7 +1690,7 @@ class SessionViewModel @Inject constructor(
                                 }
                             } finally {
                                 _syncingHistory.value = false
-                                maybeTriggerSmartTitle()
+                                maybeUpdateSummary()
                             }
                         }
                     }
@@ -1961,18 +1979,11 @@ class SessionViewModel @Inject constructor(
         return pendingCompactTailSeq(msgs) != null
     }
 
-    private fun pendingCompactTailSeq(msgs: List<MessageEntity> = _messages.value): Long? {
-        val tail = msgs.lastOrNull() ?: return null
-        val pending = repo.decodeParts(tail.partsJson)
-            .any { it is UiPart.SystemEvent && it.kind == "compact_started" }
-        return if (pending) tail.seq else null
-    }
+    private fun pendingCompactTailSeq(msgs: List<MessageEntity> = _messages.value): Long? =
+        compactionTail(msgs, repo::decodeParts)?.takeIf { it.second == "compact_started" }?.first
 
-    private fun isJustCompactedTail(msgs: List<MessageEntity> = _messages.value): Boolean {
-        val tail = msgs.lastOrNull() ?: return false
-        return repo.decodeParts(tail.partsJson)
-            .any { it is UiPart.SystemEvent && it.kind == "compact_completed" }
-    }
+    private fun isJustCompactedTail(): Boolean =
+        compactionTail(_messages.value, repo::decodeParts)?.second == "compact_completed"
 
     fun openBtwSheet(quote: QuotedMessage? = null, autoSubmitQuestion: String? = null) = btw.openBtwSheet(quote, autoSubmitQuestion)
     fun dismissBtwSheet() = btw.dismissBtwSheet()
@@ -1981,6 +1992,12 @@ class SessionViewModel @Inject constructor(
     fun cancelBtwQuery() = btw.cancelBtwQuery()
     fun sendBtwQuestion(rawQuestion: String) = btw.sendBtwQuestion(rawQuestion)
     fun retryBtwTurn(turnId: String) = btw.retryBtwTurn(turnId)
+
+    private fun clearCompaction() {
+        _compactingInFlight.value = false
+        compactGuardUntilMs = 0L
+        compactSawRunning = false
+    }
 
     fun compactSession(instructions: String = "") {
         if (bridgeId.isBlank() || sid.isBlank()) return
@@ -2002,37 +2019,30 @@ class SessionViewModel @Inject constructor(
         _compactingInFlight.value = true
         compactSawRunning = false
         compactGuardUntilMs = System.currentTimeMillis() + 5_000L
-        compactCooldownJob?.cancel()
-        compactCooldownJob = null
-        viewModelScope.launch {
+        compactRequestJob?.cancel()
+        compactRequestJob = viewModelScope.launch {
             val targetSid = awaitResumeReady()
             if (targetSid == null) {
-                _compactingInFlight.value = false
-                compactGuardUntilMs = 0L
+                clearCompaction()
                 return@launch
             }
             val effectiveRpc = isRpc || repo.isRpcSession(bridgeId, targetSid)
-            runCatching { repo.compactSession(bridgeId, targetSid, trimmed) }
-                .onSuccess { resp ->
-                    if (!effectiveRpc) {
-                        if (resp.status.isNotBlank()) {
-                            _toast.value = resp.status
-                        }
-                        // PTY sessions do not emit structured compact_completed events; hold a short
-                        // anti-double-tap guard so repeated clicks cannot flood /compact.
-                        compactCooldownJob = viewModelScope.launch {
-                            delay(3_000L)
-                            _compactingInFlight.value = false
-                            compactGuardUntilMs = 0L
-                        }
-                    }
-                }
-                .onFailure { err ->
-                    _compactingInFlight.value = false
-                    compactGuardUntilMs = 0L
-                    compactSawRunning = false
-                    _toast.value = err.message ?: "上下文压缩失败"
-                }
+            val result = runCatchingNonCancel { repo.compactSession(bridgeId, targetSid, trimmed) }
+            // 进度事件可能先于受理回执到达，此时保留事件指示的实际状态。
+            if (targetSid != sid || compactGuardUntilMs == 0L) return@launch
+            val resp = result.getOrElse { err ->
+                clearCompaction()
+                _toast.value = err.message ?: "上下文压缩失败"
+                return@launch
+            }
+            if (!resp.started) {
+                clearCompaction()
+                _toast.value = resp.status.ifBlank { "未能启动上下文压缩，请稍后重试" }
+            } else if (!effectiveRpc) {
+                if (resp.status.isNotBlank()) _toast.value = resp.status
+                delay(3_000L)
+                if (compactGuardUntilMs != 0L) clearCompaction()
+            }
         }
     }
 
@@ -2048,7 +2058,7 @@ class SessionViewModel @Inject constructor(
             _historyExhausted.value = false
             reanchorOptimisticAfterReset()
         },
-        onReady = { maybeTriggerSmartTitle() },
+        onReady = { maybeUpdateSummary() },
     )
 
     private fun resyncAfterGap(replaceTail: Boolean = false) = historySync.resyncAfterGap(replaceTail)
@@ -2117,7 +2127,7 @@ class SessionViewModel @Inject constructor(
             val cleared = StreamingMessageState(model = model.ifBlank { prev.model })
             val config = _sessionConfig.value
             _streamingDraft.value = if (_isRpcSession.value && config?.isRunning == true &&
-                pendingRuntimeRequests.value.isEmpty() && !_compactingInFlight.value
+                pendingRuntimeRequests.value.isEmpty() && !_compactingInFlight.value && !isCompactingTail()
             ) reconcileDraftWithRunningConfig(cleared, config) else cleared
             updateTurnClockAndContext()
             return
@@ -2161,6 +2171,7 @@ class SessionViewModel @Inject constructor(
             _interruptingTurn.value = false
         }
         if (nowRunning && !wasRunning) {
+            autoSummaryJob?.cancel()
             val nowMs = System.currentTimeMillis()
             _turnStartedMs.value = _sessionConfig.value
                 ?.turnStartedUnixMs
@@ -2169,7 +2180,7 @@ class SessionViewModel @Inject constructor(
         } else if (!nowRunning && wasRunning) {
             _turnStartedMs.value = null
             refreshWorkspaceContext(includeDiff = false)
-            maybeTriggerSmartTitle()
+            maybeUpdateSummary()
         }
     }
 
@@ -3019,10 +3030,13 @@ class SessionViewModel @Inject constructor(
     fun openCurrentSummary(mode: AiRefreshMode = AiRefreshMode.OPEN) {
         val bid = bridgeId
         val s = sid
+        val cid = convId
         if (bid.isBlank() || s.isBlank()) return
-        // A summary that kept generating after the sheet was closed is still the freshest thing
-        // there is: show it instead of starting a second run over the stale cache.
-        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && _summarySheet.value.sid == s) {
+        // 同一会话的面板还在观察缓存时，复用现有订阅。
+        val cur = _summarySheet.value
+        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true &&
+            cur.bridgeId == bid && cur.sid == s && cur.convId == cid
+        ) {
             _summarySheet.update { it.copy(visible = true) }
             return
         }
@@ -3038,12 +3052,11 @@ class SessionViewModel @Inject constructor(
         )
         summaryJob = viewModelScope.launch {
             try {
-                localAi.streamConversationSummary(
+                localAi.observeSummarySheet(
                     bridgeId = bid,
                     sid = s,
                     tool = tool,
-                    convId = convId,
-                    cwd = sessionCwd,
+                    convId = cid,
                     mode = mode,
                 ).collect { st ->
                     _summarySheet.update { it.copy(state = st) }
@@ -3074,41 +3087,46 @@ class SessionViewModel @Inject constructor(
     }
 
     fun dismissCurrentSummary() {
-        // Closing the sheet must not throw away a summary that is half generated: the run keeps
-        // going and stores its result, so the next open shows a finished summary.
+        // 页面只负责观察，关闭后应用内的生成任务仍继续写入缓存。
+        summaryJob?.cancel()
         _summarySheet.update { it.copy(visible = false) }
     }
 
     fun regenerateSmartTitle() {
         val bid = bridgeId
         val s = sid
-        if (bid.isBlank() || s.isBlank()) return
-        if (localAi.installedModels.value.isEmpty()) {
-            _toast.value = "尚未安装端侧模型，请先在设置中从 HuggingFace 下载"
-            return
+        val cid = convId
+        if (bid.isBlank() || s.isBlank() || manualSummaryJob?.isActive == true) return
+        autoSummaryJob?.cancel()
+        _toast.value = "正在更新标题和概要…"
+        manualSummaryJob = viewModelScope.launch {
+            val result = runCatchingNonCancel {
+                localAi.streamConversationSummary(bid, s, tool, cid, AiRefreshMode.FULL).last()
+            }
+            if (bridgeId == bid && sid == s && convId == cid) {
+                _toast.value = result.fold(
+                    onSuccess = { it.error ?: "标题和概要已更新" },
+                    onFailure = { formatUserFacingError(it, "更新标题和概要失败") },
+                )
+            }
         }
-        _toast.value = "正在使用端侧模型提炼标题…"
-        localAi.requestSmartTitleAsync(
-            bridgeId = bid,
-            sid = s,
-            tool = tool,
-            convId = convId,
-            force = true,
-            rows = _messages.value.takeIf { it.isNotEmpty() },
-        )
     }
 
-    private fun maybeTriggerSmartTitle(msgs: List<MessageEntity> = _messages.value) {
-        if (previewingHistory) return
-        if (!structured || _syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true || msgs.size < 2) return
-        localAi.requestSmartTitleAsync(
-            bridgeId = bridgeId,
-            sid = sid,
-            tool = tool,
-            convId = convId,
-            force = false,
-            rows = msgs,
-        )
+    private fun maybeUpdateSummary(msgs: List<MessageEntity> = _messages.value) {
+        autoSummaryJob?.cancel()
+        if (previewingHistory || !structured || msgs.size < 2 || bridgeId.isBlank() || sid.isBlank()) return
+        if (_syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true) return
+        val bid = bridgeId
+        val s = sid
+        val cid = convId
+        autoSummaryJob = viewModelScope.launch {
+            delay(1500L)
+            if (bridgeId != bid || sid != s || convId != cid || previewingHistory ||
+                _syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true
+            ) return@launch
+            runCatchingNonCancel { localAi.updateSummaryIfNeeded(bid, s, tool, cid) }
+                .onFailure { android.util.Log.w("SidekickLlm", "自动更新概要失败", it) }
+        }
     }
 
     fun detach(expectedBridgeId: String = bridgeId, expectedSid: String = sid) {
@@ -3117,6 +3135,8 @@ class SessionViewModel @Inject constructor(
         historySync.cancel()
         requests.reset()
         writer.drain()
+        autoSummaryJob?.cancel()
+        manualSummaryJob?.cancel()
         summaryJob?.cancel()
         nvimHandoverJob?.cancel()
         eventsJob?.cancel()
@@ -3128,6 +3148,8 @@ class SessionViewModel @Inject constructor(
         // Baselines belong to one subscription generation; a reused ViewModel (handover, route
         // replacement) must not judge the next generation's events against them.
         resetEvents()
+        compactRequestJob?.cancel()
+        clearCompaction()
         val curSid = sid
         if (!previewingHistory && curSid.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(expectedBridgeId, curSid)

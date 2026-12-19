@@ -71,7 +71,6 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -1046,9 +1045,9 @@ private fun ComposerTrailingControls(
             }
             ComposerAction(
                 tag = "composer_stop", description = "停止生成", faceSize = faceSize,
-                background = colors.errorContainer, heavy = true, onClick = onInterrupt,
+                background = SessionStopStyle.background, heavy = true, onClick = onInterrupt,
             ) {
-                Icon(Icons.Rounded.Stop, null, Modifier.size(20.dp), tint = colors.onErrorContainer)
+                Icon(SessionStopStyle.icon, null, Modifier.size(20.dp), tint = SessionStopStyle.foreground)
             }
         }
         AnimatedVisibility(

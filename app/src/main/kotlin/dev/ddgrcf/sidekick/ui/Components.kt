@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -333,11 +334,17 @@ fun ErrorBanner(
     }
 }
 
+internal object SessionStopStyle {
+    val icon get() = Icons.Rounded.Stop
+    val background: Color @Composable get() = MaterialTheme.colorScheme.errorContainer
+    val foreground: Color @Composable get() = MaterialTheme.colorScheme.onErrorContainer
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SwipeRevealActionRow(
     revealed: Boolean,
-    actionLabel: String,
+    actionLabel: String?,
     actionContentDescription: String,
     onRevealChange: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -350,14 +357,14 @@ internal fun SwipeRevealActionRow(
     actionContentColor: Color = MaterialTheme.colorScheme.onError,
     content: @Composable () -> Unit,
 ) {
-    val actionWidthDp = 84.dp
+    val actionWidthDp = if (actionLabel == null) 64.dp else 84.dp
     val actionWidthPx = with(LocalDensity.current) { actionWidthDp.toPx() }
     val offsetX = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
 
-    LaunchedEffect(revealed, isDragging) {
+    LaunchedEffect(revealed, isDragging, actionWidthPx) {
         if (isDragging) return@LaunchedEffect
         val target = if (revealed) -actionWidthPx else 0f
         if (abs(offsetX.value - target) > 0.5f) {
@@ -378,7 +385,7 @@ internal fun SwipeRevealActionRow(
                     .align(Alignment.CenterEnd)
                     .width(actionWidthDp)
                     .fillMaxHeight()
-                    .background(actionContainerColor)
+                    .background(if (actionLabel == null) backgroundColor else actionContainerColor)
                     .clickable(enabled = revealed || offsetX.value <= -actionWidthPx * 0.45f) {
                         SidekickHaptics.heavy(view)
                         onAction()
@@ -394,9 +401,11 @@ internal fun SwipeRevealActionRow(
                         imageVector = actionIcon,
                         contentDescription = actionContentDescription,
                         tint = actionContentColor,
-                        modifier = Modifier.size(20.dp),
+                        modifier = if (actionLabel == null) {
+                            Modifier.size(36.dp).background(actionContainerColor, CircleShape).padding(8.dp)
+                        } else Modifier.size(20.dp),
                     )
-                    Text(
+                    if (actionLabel != null) Text(
                         text = actionLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = actionContentColor,

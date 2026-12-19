@@ -46,6 +46,14 @@ interface SessionDao {
 
 data class MessageSize(val seq: Long, val bytes: Long)
 
+// 同一次压缩只允许由进行中转为完成或失败。重连快照可能晚于实时结果落库。
+private fun MessageEntity.isStaleStartAfter(old: MessageEntity): Boolean =
+    role == "ROLE_SYSTEM" && old.role == role && messageId == old.messageId &&
+        (messageId.isNotBlank() || createdMs == old.createdMs) &&
+        partsJson.contains("\"kind\":\"compact_started\"") &&
+        (old.partsJson.contains("\"kind\":\"compact_completed\"") ||
+            old.partsJson.contains("\"kind\":\"compact_failed\""))
+
 @Dao
 interface MessageDao {
     @Query(
@@ -186,11 +194,15 @@ interface MessageDao {
     // History and live replay can overlap. Avoid invalidating the whole transcript on identical rows.
     @androidx.room3.Transaction
     suspend fun saveChanged(bridgeId: String, convId: String, items: List<MessageEntity>): Int {
-        val latest = items.associateBy { it.seq }
-        val changed = latest.toMutableMap()
-        for (keys in latest.keys.chunked(500)) {
+        val changed = mutableMapOf<Long, MessageEntity>()
+        for (item in items) {
+            val previous = changed[item.seq]
+            if (previous == null || !item.isStaleStartAfter(previous)) changed[item.seq] = item
+        }
+        for (keys in changed.keys.chunked(500)) {
             for (row in rowsAt(bridgeId, convId, keys)) {
-                if (latest[row.seq] == row) changed.remove(row.seq)
+                val next = changed.getValue(row.seq)
+                if (next == row || next.isStaleStartAfter(row)) changed.remove(row.seq)
             }
         }
         if (changed.isNotEmpty()) upsertAll(changed.values.toList())
@@ -231,7 +243,7 @@ interface MessageDao {
             ) return false
         }
         if (items.isNotEmpty()) {
-            if (reset || items.all { it.seq > expectedMax }) upsertAll(items)
+            if (items.all { it.seq > expectedMax }) upsertAll(items)
             else saveChanged(bridgeId, convId, items)
         }
         if (pruneAfter != null) deleteMessagesAfterSeq(bridgeId, convId, pruneAfter)
@@ -311,24 +323,15 @@ interface SessionAiMetaDao {
     @Upsert
     suspend fun upsert(item: SessionAiMetaEntity)
 
-    // 推理在事务外进行。完成时只合并本次任务负责的字段。
+    // 同一批消息只发布一份完整结果。过时的推理不能覆盖新进展，手动刷新允许重写同一批消息。
     @androidx.room3.Transaction
-    suspend fun saveTitle(item: SessionAiMetaEntity) {
+    suspend fun saveSummary(item: SessionAiMetaEntity): SessionAiMetaEntity {
+        require(item.smartTitle.isNotBlank() && item.summaryMarkdown.isNotBlank())
         val current = getOne(item.bridgeId, item.sessionKey)
-        if (current == null) upsert(item)
-        else if (current.titleMsgSeq <= item.titleMsgSeq) {
-            upsert(current.copy(smartTitle = item.smartTitle, titleMsgSeq = item.titleMsgSeq))
-        }
-    }
-
-    @androidx.room3.Transaction
-    suspend fun saveSummary(item: SessionAiMetaEntity): String {
-        val current = getOne(item.bridgeId, item.sessionKey)
-        val merged = if (current != null && current.titleMsgSeq > 0) {
-            item.copy(smartTitle = current.smartTitle, titleMsgSeq = current.titleMsgSeq)
-        } else item
-        upsert(merged)
-        return merged.smartTitle
+        if (current != null && maxOf(current.coveredMsgSeq, current.titleMsgSeq) > item.coveredMsgSeq) return current
+        val linked = item.copy(titleMsgSeq = item.coveredMsgSeq)
+        upsert(linked)
+        return linked
     }
 
     @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId")

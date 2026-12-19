@@ -19,6 +19,30 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+// 旧版 Bridge 在分隔线后还会写入一对原生工具消息。重连时仍应识别同一次手动压缩。
+internal fun compactionTail(
+    rows: List<MessageEntity>,
+    decode: (String) -> List<UiPart>,
+): Pair<Long, String>? {
+    var index = rows.lastIndex
+    val tail = rows.lastOrNull() ?: return null
+    if (tail.role != "ROLE_SYSTEM") {
+        val hasResult = tail.role == "ROLE_TOOL"
+        val call = rows.getOrNull(if (hasResult) index - 1 else index) ?: return null
+        if (call.role != "ROLE_ASSISTANT" || !call.partsJson.contains("contextCompaction")) return null
+        val tool = decode(call.partsJson).singleOrNull() as? UiPart.ToolCall ?: return null
+        if (tool.name != "contextCompaction") return null
+        if (hasResult) {
+            val result = decode(tail.partsJson).singleOrNull() as? UiPart.ToolResult ?: return null
+            if (result.callId != tool.callId) return null
+        }
+        index -= if (hasResult) 2 else 1
+    }
+    val row = rows.getOrNull(index)?.takeIf { it.role == "ROLE_SYSTEM" } ?: return null
+    val event = decode(row.partsJson).filterIsInstance<UiPart.SystemEvent>().firstOrNull() ?: return null
+    return row.seq to event.kind
+}
+
 /** 唯一的历史分页和实时消息入库入口。每个会话的历史请求串行，推送独立写入。 */
 internal class TranscriptRepository(
     private val db: SidekickDatabase,
@@ -228,8 +252,12 @@ internal class TranscriptRepository(
             )
         }
         val rows = msgs.map { it.toEntity(bridgeId, convId, sid) }
-        if (rows.size > 1 && owners.isNotEmpty()) db.messageDao().saveChanged(bridgeId, convId, rows)
-        else db.messageDao().upsertAll(rows)
+        val hasCompactStart = msgs.any { msg -> msg.parts.any { it.system_event?.kind == "compact_started" } }
+        if (hasCompactStart || (rows.size > 1 && owners.isNotEmpty())) {
+            db.messageDao().saveChanged(bridgeId, convId, rows)
+        } else {
+            db.messageDao().upsertAll(rows)
+        }
         ChatTrace.i(
             "repo.incoming",
             "bridge=${bridgeId.take(8)} sid=$sid conv=$convId n=${msgs.size} " +

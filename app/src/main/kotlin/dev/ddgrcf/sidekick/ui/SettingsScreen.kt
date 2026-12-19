@@ -1383,8 +1383,8 @@ private fun LocalModelSettingsPage(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SettingsRowDivider()
                             SettingsSwitchRow(
-                                title = "打开会话自动提炼标题",
-                                subtitle = "积累 2 条以上消息后自动生成中文标题",
+                                title = "自动更新标题和概要",
+                                subtitle = "收到有效回复后一次生成标题和概要，有新进展时增量更新",
                                 checked = localLlmAutoTitle,
                                 onCheckedChange = { auto ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null, null)
@@ -1393,7 +1393,7 @@ private fun LocalModelSettingsPage(
                             SettingsRowDivider()
                             SettingsSwitchRow(
                                 title = "低电量暂停后台自动推理",
-                                subtitle = "未充电且电量低于 20% 时暂停自动标题",
+                                subtitle = "未充电且电量低于 20% 时暂停自动更新",
                                 checked = localLlmPauseLowBattery,
                                 onCheckedChange = { pause ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null, null)

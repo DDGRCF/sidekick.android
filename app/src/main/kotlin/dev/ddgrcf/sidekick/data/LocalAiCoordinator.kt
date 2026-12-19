@@ -19,7 +19,6 @@ import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -27,11 +26,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,7 +131,7 @@ class LocalAiCoordinator @Inject constructor(
 
     val engineStatus: StateFlow<LlmEngineStatus> = engine.status
 
-    private val inFlightTitleKeys = ConcurrentHashMap.newKeySet<String>()
+    private val summaries = SummaryRuns(scope)
     private var transferJob: Job? = null
 
     private fun resolveBudgetForPrefs(prefs: SecretPrefs, installed: InstalledLocalModel?): LocalContextBudget {
@@ -344,285 +347,195 @@ class LocalAiCoordinator @Inject constructor(
         return if (assigned && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
-    fun requestSmartTitleAsync(
+    private fun SessionAiMetaEntity.snapshot(newCount: Int = 0) = SummaryStreamState(
+        cachedUsed = true,
+        hasPendingNewMessages = newCount > 0,
+        newMessageCount = newCount,
+        updatedMs = updatedMs,
+        smartTitle = smartTitle,
+        markdown = summaryMarkdown,
+        touchedFiles = touchedFilesCsv.split(',').filter { it.isNotBlank() },
+        modelId = modelId,
+    )
+
+    private suspend fun cachedSummary(meta: SessionAiMetaEntity, convId: String, sid: String): SummaryStreamState {
+        val count = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+            db.messageDao().countAfter(meta.bridgeId, convId, meta.coveredMsgSeq)
+        } else {
+            loadRows(meta.bridgeId, convId, sid).count { it.seq > meta.coveredMsgSeq }
+        }
+        return meta.snapshot(count)
+    }
+
+    suspend fun updateSummaryIfNeeded(bridgeId: String, sid: String, tool: String, convId: String) =
+        withContext(Dispatchers.IO) {
+            val prefs = secretStore.current()
+            if (!prefs.localLlmEnabled || !prefs.localLlmAutoTitle || !hasLocalEngine(context)) return@withContext
+            if (prefs.localLlmPauseLowBattery && engine.isLowBattery()) return@withContext
+            val key = SummaryKey(bridgeId, aiSessionKey(convId, sid))
+            // 若上一轮仍在生成，先等它落库，再判断是否有下一轮，避免漏掉推理期间到达的消息。
+            summaries.active(key)?.last()
+            val existing = db.sessionAiMetaDao().getOne(bridgeId, key.session)
+            val covered = existing?.takeIf { it.isLinked() }?.coveredMsgSeq ?: 0L
+            if (covered > 0L && convId == key.session && db.messageDao().maxSeq(bridgeId, convId) <= covered) {
+                return@withContext
+            }
+            if (storage.resolveInstalled(prefs.localLlmModelId) == null) return@withContext
+            val compact = toCompactMessages(loadRows(bridgeId, convId, sid))
+            if (!needsAutomaticSummary(compact, covered)) return@withContext
+            summaries.startOrJoin(key) { progress ->
+                generateSummary(key, sid, tool, convId, AiRefreshMode.INCREMENTAL, LlmTaskPriority.BACKGROUND, progress, compact)
+            }.last()
+            Unit
+        }
+
+    // 结果生成后，详情页继续观察同一条缓存，便于另一入口刷新时同步显示。
+    fun observeSummarySheet(
         bridgeId: String,
         sid: String,
         tool: String,
         convId: String,
-        force: Boolean = false,
-        rows: List<MessageEntity>? = null,
-    ) {
-        if (bridgeId.isBlank() || sid.isBlank()) return
-        val key = aiSessionKey(convId, sid)
-        val inflightKey = "$bridgeId:$key"
-        if (!inFlightTitleKeys.add(inflightKey)) return
-
-        scope.launch {
-            try {
-                val prefs = secretStore.current()
-                if (!prefs.localLlmEnabled || !hasLocalEngine(context)) return@launch
-                if (!force && !prefs.localLlmAutoTitle) return@launch
-                if (!force && prefs.localLlmPauseLowBattery && engine.isLowBattery()) return@launch
-                if (storage.resolveInstalled(prefs.localLlmModelId) == null) return@launch
-
-                val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
-                // The caller already holds the messages of this conversation; re-reading the
-                // database could fall back to an earlier conversation of the same session.
-                val titleRows = rows ?: loadRows(bridgeId, convId, sid)
-                val latestSeq = titleRows.maxOfOrNull { it.seq } ?: return@launch
-                if (!force && existing != null && existing.titleMsgSeq > 0L &&
-                    latestSeq <= existing.titleMsgSeq
-                ) return@launch
-
-                // 标题只需要最近几轮的文字，不解码整段历史中的工具参数、结果和附件。
-                val recent = mutableListOf<CompactMessage>()
-                var hasReply = false
-                val intents = mutableSetOf<String>()
-                for (row in titleRows.asReversed()) {
-                    val user = row.role.contains("USER", true)
-                    if (!user && (hasReply || !row.role.contains("ASSISTANT", true))) continue
-                    val texts = repo.decodeParts(row.partsJson).filterIsInstance<UiPart.Text>()
-                        .map { it.text }.filter { it.isNotBlank() }
-                    if (texts.isEmpty()) continue
-                    if (user) {
-                        val intent = TranscriptCompactor.extractUserIntent(texts.joinToString("\n"), 200)
-                        if (intent.isBlank() || !intents.add(intent)) continue
-                    } else hasReply = true
-                    recent += CompactMessage(row.seq, row.role, texts)
-                    if (intents.size >= TranscriptCompactor.TITLE_RECENT_USER_TURNS) break
-                }
-                val compact = recent.asReversed()
-                if (intents.isEmpty() || (!force && compact.size < 2)) return@launch
-                if (!force && existing != null && existing.titleMsgSeq > 0L &&
-                    recent.none { it.isUser && it.seq > existing.titleMsgSeq }
-                ) return@launch
-
-                val promptBody = TranscriptCompactor.compactForTitle(compact)
-                if (promptBody.isBlank()) return@launch
-
-                val res = engine.generateStreaming(
-                    modelId = prefs.localLlmModelId,
-                    backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                    idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                    systemPrompt = TranscriptCompactor.TITLE_SYSTEM_PROMPT,
-                    userPrompt = TranscriptCompactor.buildTitleUserPrompt(promptBody),
-                    priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
-                    temperature = 0.2,
-                    maxOutputTokens = 64,
-                    requestedMaxTokens = prefs.localLlmMaxTokens,
-                )
-                var title = TranscriptCompactor.sanitizeSmartTitle(res.text)
-                if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) {
-                    // A 1.7B~2B model sometimes answers with a sentence; one stricter pass is cheap
-                    // compared with showing a clipped half-sentence for the rest of the session.
-                    val retry = runCatching {
-                        engine.generateStreaming(
-                            modelId = prefs.localLlmModelId,
-                            backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                            idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                            systemPrompt = TranscriptCompactor.TITLE_RETRY_SYSTEM_PROMPT,
-                            userPrompt = TranscriptCompactor.buildTitleUserPrompt(promptBody),
-                            priority = if (force) LlmTaskPriority.FOREGROUND else LlmTaskPriority.BACKGROUND,
-                            temperature = 0.1,
-                            maxOutputTokens = 32,
-                            requestedMaxTokens = prefs.localLlmMaxTokens,
-                        )
-                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-                    title = retry?.let { TranscriptCompactor.sanitizeSmartTitle(it.text) }.orEmpty()
-                }
-                if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) {
-                    title = recentUserGoal(compact)
-                    if (!TranscriptCompactor.isGroundedTitle(title, promptBody)) return@launch
-                }
-                db.sessionAiMetaDao().saveTitle(
-                    SessionAiMetaEntity(
-                        bridgeId = bridgeId,
-                        sessionKey = key,
-                        smartTitle = title,
-                        titleMsgSeq = latestSeq,
-                        modelId = res.modelId,
-                        updatedMs = System.currentTimeMillis(),
-                    ),
-                )
-            } catch (_: CancellationException) {
-                // Preempted by foreground user action; ignore quietly.
-            } catch (t: Throwable) {
-                android.util.Log.w("SidekickLlm", "smart title failed", t)
-            } finally {
-                inFlightTitleKeys.remove(inflightKey)
+        mode: AiRefreshMode,
+    ): Flow<SummaryStreamState> = flow {
+        var displayed = SummaryStreamState()
+        streamConversationSummary(bridgeId, sid, tool, convId, mode).collect {
+            displayed = it
+            emit(it)
+        }
+        observeMetaForSession(bridgeId, convId, sid).collect { meta ->
+            if (meta != null && meta.isLinked() && (meta.updatedMs != displayed.updatedMs ||
+                    meta.smartTitle != displayed.smartTitle || meta.summaryMarkdown != displayed.markdown)
+            ) {
+                displayed = cachedSummary(meta, convId, sid)
+                emit(displayed)
             }
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun streamConversationSummary(
         bridgeId: String,
         sid: String,
         tool: String,
         convId: String,
-        cwd: String,
         mode: AiRefreshMode = AiRefreshMode.OPEN,
-    ): Flow<SummaryStreamState> = channelFlow {
-        withContext(Dispatchers.IO) {
-            val key = aiSessionKey(convId, sid)
-            val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
-            try {
-                val prefs = secretStore.current()
-                val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
+    ): Flow<SummaryStreamState> = flow {
+        val key = SummaryKey(bridgeId, aiSessionKey(convId, sid))
+        val existing = db.sessionAiMetaDao().getOne(bridgeId, key.session)
+        val cache = existing?.takeIf { it.isLinked() && mode != AiRefreshMode.FULL }
+            ?.let { cachedSummary(it, convId, sid) }
+        val active = summaries.active(key)
+        if (cache != null && (mode == AiRefreshMode.OPEN || !cache.hasPendingNewMessages)) {
+            emit(cache)
+            if (active == null) return@flow
+        }
+        emitAll(active ?: summaries.startOrJoin(key) { progress ->
+            generateSummary(key, sid, tool, convId, mode, LlmTaskPriority.FOREGROUND, progress)
+        })
+    }.flowOn(Dispatchers.IO)
 
-                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode != AiRefreshMode.FULL) {
-                    val newCount = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
-                        db.messageDao().countAfter(bridgeId, convId, existing.coveredMsgSeq)
-                    } else {
-                        loadRows(bridgeId, convId, sid).count { it.seq > existing.coveredMsgSeq }
-                    }
-                    if (mode == AiRefreshMode.OPEN || newCount == 0) {
-                        send(
-                            SummaryStreamState(
-                                cachedUsed = true,
-                                hasPendingNewMessages = newCount > 0,
-                                newMessageCount = newCount,
-                                updatedMs = existing.updatedMs,
-                                smartTitle = existing.smartTitle,
-                                markdown = existing.summaryMarkdown,
-                                touchedFiles = cachedTouched,
-                                modelId = existing.modelId,
-                            ),
-                        )
-                        return@withContext
-                    }
-                }
-
-                val installed = storage.resolveInstalled(prefs.localLlmModelId)
-                if (installed == null || !hasLocalEngine(context)) {
-                    send(
-                        SummaryStreamState(
-                            cachedUsed = existing != null && existing.summaryMarkdown.isNotBlank(),
-                            updatedMs = existing?.updatedMs ?: 0L,
-                            smartTitle = existing?.smartTitle.orEmpty(),
-                            markdown = existing?.summaryMarkdown.orEmpty(),
-                            touchedFiles = cachedTouched,
-                            missingModel = true,
-                            error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "尚未安装端侧模型（${LocalModelCatalog.specs.joinToString(" 或 ") { it.displayName }}），请前往设置从 HuggingFace 下载",
-                        ),
-                    )
-                    return@withContext
-                }
-
-                var rows = loadRows(bridgeId, convId, sid)
-                if (rows.isEmpty() && convId.isNotBlank()) {
-                    send(SummaryStreamState(fetchingMessages = true, modelId = installed.spec.id))
-                    runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
-                    rows = loadRows(bridgeId, convId, sid)
-                }
-                if (rows.isEmpty()) {
-                    send(SummaryStreamState(error = "该会话暂无结构化消息可供总结", modelId = installed.spec.id))
-                    return@withContext
-                }
-
-                val isIncremental = mode == AiRefreshMode.INCREMENTAL && !existing?.summaryMarkdown.isNullOrBlank()
-                val budget = resolveBudgetForPrefs(prefs, installed)
-                val compact = toCompactMessages(rows)
-                val compacted = TranscriptCompactor.compactForSummary(
-                    messages = compact,
-                    existingSummary = if (mode == AiRefreshMode.FULL) "" else existing?.summaryMarkdown.orEmpty(),
-                    coveredSeq = if (mode == AiRefreshMode.FULL) 0L else existing?.coveredMsgSeq ?: 0L,
-                    maxChars = budget.summaryInputMaxChars,
-                )
-
-                val touched = (compacted.touchedFiles + if (isIncremental) cachedTouched else emptyList()).distinct().take(10)
-                val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
-                send(
-                    SummaryStreamState(
-                        loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                        streaming = true,
-                        cachedUsed = isIncremental,
-                        updatingIncremental = isIncremental,
-                        updatedMs = existing?.updatedMs ?: 0L,
-                        smartTitle = existing?.smartTitle.orEmpty(),
-                        markdown = keptMarkdown,
-                        touchedFiles = touched,
-                        modelId = installed.spec.id,
-                    ),
-                )
-
-                val res = generateLocalAnswer(
-                    installed = installed,
-                    prefs = prefs,
-                    systemPrompt = compacted.systemPrompt,
-                    userPrompt = compacted.userPrompt,
-                    temperature = 0.3,
-                    maxOutputTokens = budget.summaryOutputTokens,
-                ) { acc ->
-                    trySend(
-                        SummaryStreamState(
-                            loadingModel = false,
-                            streaming = true,
-                            updatingIncremental = isIncremental,
-                            smartTitle = existing?.smartTitle.orEmpty(),
-                            markdown = TranscriptCompactor.summaryBody(acc),
-                            touchedFiles = touched,
-                            modelId = installed.spec.id,
-                            backendUsed = engine.status.value.backendUsed,
-                        ),
-                    )
-                }
-
-                val markdown = TranscriptCompactor.summaryBody(res.text)
-                check(markdown.isNotBlank()) { "模型没有返回概要，请重试" }
-                val titleBody = TranscriptCompactor.compactForTitle(compact)
-                val summaryTitle = TranscriptCompactor.summaryTitle(markdown)
-                    .takeIf { TranscriptCompactor.isGroundedTitle(it, titleBody) }
-                    ?: recentUserGoal(compact).takeIf { TranscriptCompactor.isGroundedTitle(it, titleBody) }
-                    ?: existing?.smartTitle.orEmpty()
-                val shortDigest = extractShortDigest(markdown)
-                val nowMs = System.currentTimeMillis()
-
-                val derivedTitle = db.sessionAiMetaDao().saveSummary(
-                    SessionAiMetaEntity(
-                        bridgeId = bridgeId,
-                        sessionKey = key,
-                        smartTitle = summaryTitle,
-                        shortDigest = shortDigest,
-                        summaryMarkdown = markdown,
-                        touchedFilesCsv = touched.joinToString(","),
-                        coveredMsgSeq = compacted.coveredToSeq,
-                        modelId = res.modelId,
-                        updatedMs = nowMs,
-                    ),
-                )
-
-                send(
-                    SummaryStreamState(
-                        loadingModel = false,
-                        streaming = false,
-                        updatedMs = nowMs,
-                        smartTitle = derivedTitle,
-                        markdown = markdown,
-                        touchedFiles = touched,
-                        modelId = res.modelId,
-                        backendUsed = res.backendUsed,
-                        speedCharsPerSec = res.charsPerSec,
-                        ttftMs = res.ttftMs,
-                        gpuFallbackReason = res.gpuFallbackReason,
-                    ),
-                )
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                android.util.Log.w("SidekickLlm", "streamConversationSummary failed", t)
-                val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
-                send(
-                    SummaryStreamState(
-                        cachedUsed = !existing?.summaryMarkdown.isNullOrBlank(),
-                        updatedMs = existing?.updatedMs ?: 0L,
-                        smartTitle = existing?.smartTitle.orEmpty(),
-                        markdown = existing?.summaryMarkdown.orEmpty(),
-                        touchedFiles = cachedTouched,
-                        modelId = existing?.modelId.orEmpty(),
-                        error = t.message ?: "生成概要失败",
-                    ),
+    private suspend fun generateSummary(
+        key: SummaryKey,
+        sid: String,
+        tool: String,
+        convId: String,
+        mode: AiRefreshMode,
+        priority: LlmTaskPriority,
+        progress: (SummaryStreamState) -> Unit,
+        prepared: List<CompactMessage>? = null,
+    ): SummaryStreamState {
+        val existing = db.sessionAiMetaDao().getOne(key.bridge, key.session)
+        val cached = existing?.takeIf { it.summaryMarkdown.isNotBlank() }?.snapshot()
+        val fallback = cached?.copy(
+            smartTitle = TranscriptCompactor.summaryTitle(cached.markdown).ifBlank { cached.smartTitle },
+        ) ?: SummaryStreamState()
+        try {
+            // 注册共享任务前另一页可能刚好完成了同一批消息。
+            if (mode != AiRefreshMode.FULL && existing?.isLinked() == true) {
+                val current = cachedSummary(existing, convId, sid)
+                if (mode == AiRefreshMode.OPEN || !current.hasPendingNewMessages) return current
+            }
+            val prefs = secretStore.current()
+            val installed = storage.resolveInstalled(prefs.localLlmModelId)
+            if (!hasLocalEngine(context) || installed == null) {
+                return fallback.copy(
+                    missingModel = true,
+                    error = if (installed == null) "请先在设置中下载端侧模型" else "请先在设置中安装本地推理引擎",
                 )
             }
+
+            val compact = prepared ?: run {
+                var rows = loadRows(key.bridge, convId, sid)
+                if (rows.isEmpty() && convId.isNotBlank() && !convId.startsWith("_pending_")) {
+                    progress(fallback.copy(fetchingMessages = true, modelId = installed.spec.id))
+                    repo.fetchMessages(key.bridge, tool, convId, sid = sid)
+                    rows = loadRows(key.bridge, convId, sid)
+                }
+                toCompactMessages(rows)
+            }
+            check(compact.isNotEmpty()) { "该会话暂无结构化消息可供总结" }
+            val budget = resolveBudgetForPrefs(prefs, installed)
+            val prior = existing?.takeIf { mode != AiRefreshMode.FULL && it.isLinked() }
+            val compacted = TranscriptCompactor.compactForSummary(
+                messages = compact,
+                existingSummary = prior?.summaryMarkdown.orEmpty(),
+                coveredSeq = prior?.coveredMsgSeq ?: 0L,
+                maxChars = budget.summaryInputMaxChars,
+            )
+            val touched = (compacted.touchedFiles + if (compacted.isIncremental) fallback.touchedFiles else emptyList())
+                .distinct().take(10)
+            val initial = fallback.copy(
+                streaming = true,
+                updatingIncremental = compacted.isIncremental,
+                loadingModel = engine.status.value.loadedModelId != installed.spec.id,
+                modelId = installed.spec.id,
+            )
+            progress(initial)
+            val res = generateLocalAnswer(
+                installed = installed,
+                prefs = prefs,
+                systemPrompt = compacted.systemPrompt,
+                userPrompt = compacted.userPrompt,
+                priority = priority,
+                temperature = 0.25,
+                maxOutputTokens = budget.summaryOutputTokens,
+            ) { acc ->
+                val partial = TranscriptCompactor.summaryBody(acc)
+                progress(initial.copy(
+                    loadingModel = false,
+                    smartTitle = TranscriptCompactor.summaryTitle(partial).ifBlank { fallback.smartTitle },
+                    markdown = partial.ifBlank { fallback.markdown },
+                    touchedFiles = touched,
+                    backendUsed = engine.status.value.backendUsed,
+                ))
+            }
+            val summary = TranscriptCompactor.linkedSummary(res.text, compact)
+            val saved = db.sessionAiMetaDao().saveSummary(
+                SessionAiMetaEntity(
+                    bridgeId = key.bridge,
+                    sessionKey = key.session,
+                    smartTitle = summary.title,
+                    shortDigest = extractShortDigest(summary.markdown),
+                    summaryMarkdown = summary.markdown,
+                    touchedFilesCsv = touched.joinToString(","),
+                    coveredMsgSeq = compacted.coveredToSeq,
+                    modelId = res.modelId,
+                    updatedMs = System.currentTimeMillis(),
+                ),
+            )
+            if (saved.coveredMsgSeq != compacted.coveredToSeq) return cachedSummary(saved, convId, sid)
+            return saved.snapshot().copy(
+                cachedUsed = false,
+                backendUsed = res.backendUsed,
+                speedCharsPerSec = res.charsPerSec,
+                ttftMs = res.ttftMs,
+                gpuFallbackReason = res.gpuFallbackReason,
+            )
+        } catch (cancel: CancellationException) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            return fallback.copy(error = "生成已中断，请重试", cachedUsed = false)
+        } catch (e: Exception) {
+            android.util.Log.w("SidekickLlm", "生成会话标题和概要失败", e)
+            return fallback.copy(error = e.message ?: "生成概要失败", cachedUsed = false)
         }
     }
 
@@ -631,6 +544,7 @@ class LocalAiCoordinator @Inject constructor(
         prefs: SecretPrefs,
         systemPrompt: String,
         userPrompt: String,
+        priority: LlmTaskPriority,
         temperature: Double,
         maxOutputTokens: Int,
         onDelta: (accumulated: String) -> Unit,
@@ -642,20 +556,13 @@ class LocalAiCoordinator @Inject constructor(
             idleUnloadSec = prefs.localLlmIdleUnloadSec,
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
-            priority = LlmTaskPriority.FOREGROUND,
+            priority = priority,
             temperature = temperature,
             maxOutputTokens = maxOutputTokens,
             requestedMaxTokens = prefs.localLlmMaxTokens,
             onDelta = { acc -> deltaThrottle.tryEmit(acc) { onDelta(acc) } },
         )
     }
-
-    private fun recentUserGoal(messages: List<CompactMessage>): String =
-        messages.asReversed().asSequence().filter { it.isUser }
-            .take(TranscriptCompactor.TITLE_RECENT_USER_TURNS)
-            .map { TranscriptCompactor.extractUserIntent(it.textParts.joinToString("\n"), 200) }
-            .map { TranscriptCompactor.sanitizeSmartTitle(it) }
-            .firstOrNull { TranscriptCompactor.isUsableSmartTitle(it) }.orEmpty()
 
     private fun extractShortDigest(summaryMd: String): String {
         val plain = summaryMd
