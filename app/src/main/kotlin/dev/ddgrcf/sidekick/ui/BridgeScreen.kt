@@ -369,7 +369,8 @@ internal fun BridgeContent(
         if (relatedGroup == null) relatedKey = null
     }
     val sources = remember(history) { history.associateBy { it.historyKey() } }
-    fun title(h: HistoryEntity) = aiTitlesByKey[h.convId] ?: h.title ?: h.convId
+    fun title(h: HistoryEntity) = aiTitlesByKey[h.convId]?.takeIf { it.isNotBlank() }
+        ?: h.title?.takeIf { it.isNotBlank() } ?: h.convId
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -983,7 +984,7 @@ internal fun BridgeContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = aiTitlesByKey[h.convId] ?: (h.title ?: h.convId),
+                    text = title(h),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1276,14 +1277,26 @@ private fun HistoryRowContent(
     onOpenRelated: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val preview = remember(entry.preview) { historyPreview(entry.preview.orEmpty()) }
-    val hasDetail = sourceName != null || preview.isNotEmpty()
+    val preview = remember(entry.preview, displayTitle) {
+        historyPreview(entry.preview.orEmpty()).takeIf { it.isNotEmpty() && it != displayTitle.trim() }
+    }
+    val source = sourceName?.let { (if (entry.relation == "fork") "派生自 " else "上级 ") + it }
+    val folder = if (source == null && preview == null && entry.cwd.isNotBlank()) {
+        entry.cwd.trim().trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { "根目录" }
+    } else null
+    val detail = when {
+        source != null && preview != null -> "$source · $preview"
+        else -> source ?: preview ?: folder ?: "暂无消息预览"
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            ToolIcon(tool = entry.tool, size = 20.dp, contentDescription = ToolVisuals.label(entry.tool))
+        Box(Modifier.size(24.dp).align(Alignment.CenterVertically), contentAlignment = Alignment.Center) {
+            ToolIcon(tool = entry.tool, size = 22.dp, contentDescription = ToolVisuals.label(entry.tool))
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+        Column(
+            Modifier.weight(1f).padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1297,39 +1310,34 @@ private fun HistoryRowContent(
                 }
                 SessionActivityBadge(activity, restoreStatus, compact = true)
             }
-            if (sourceName != null) {
-                Text((if (entry.relation == "fork") "派生自 " else "上级 ") + sourceName,
-                    modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = muted)
-            }
-            if (preview.isNotEmpty()) {
-                Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = muted, modifier = Modifier.padding(top = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (folder != null) {
+                    Icon(Icons.Rounded.Folder, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                }
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        // 有预览时数量与预览同行。没有预览时放到时间左侧，避免单独撑高一行。
+        // 两列共用行高和间距，关联入口覆盖右侧两行，预览补齐时不会跳位。
         Column(
             Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
-                .defaultMinSize(minWidth = 48.dp),
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.End,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (count > 0 && !hasDetail) RelatedHistoryCount(count)
-                Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelMedium.copy(
-                    fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.titleMedium.lineHeight),
-                    color = muted, maxLines = 1)
+            Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelMedium.copy(
+                fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.titleMedium.lineHeight),
+                color = muted, maxLines = 1)
+            if (count > 0) {
+                val tint = MaterialTheme.colorScheme.secondary
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
+                    Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.bodyMedium.lineHeight),
+                        maxLines = 1)
+                }
             }
-            if (count > 0 && hasDetail) RelatedHistoryCount(count, Modifier.padding(top = 4.dp))
         }
-    }
-}
-
-@Composable
-private fun RelatedHistoryCount(count: Int, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val tint = MaterialTheme.colorScheme.secondary
-        Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
-        Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

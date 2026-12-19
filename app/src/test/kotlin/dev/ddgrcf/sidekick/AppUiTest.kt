@@ -4930,6 +4930,35 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h720dp")
+    fun historyAlwaysShowsTwoLinesAndKeepsRowsStableWhenPreviewsArrive() {
+        val title = "检查跨设备恢复后很长的会话标题和列表排版"
+        val first = HistoryEntity("b", "a", "codex", "/projects/sidekick/", title, title, 3L, null)
+        val next = first.copy(convId = "b", title = "发布检查", cwd = "", preview = "file:///private/file", updatedMs = 2L)
+        var preview by mutableStateOf(first.preview)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                BridgeContent(
+                    bridgeName = "test", sessions = emptyList(), history = listOf(first.copy(preview = preview), next),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithText("全部历史 (2)").performClick()
+        fun bounds(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val secondTop = bounds("发布检查").top
+        val folder = bounds("sidekick")
+        assertTrue(folder.top >= bounds(title).bottom)
+        assertTrue(bounds("暂无消息预览").top >= bounds("发布检查").bottom)
+        composeRule.runOnIdle { preview = "检查完成，可以发布" }
+        assertEquals(folder.center.y, bounds("检查完成，可以发布").center.y, 1f)
+        assertEquals(secondTop, bounds("发布检查").top, 1f)
+        composeRule.onNodeWithText("sidekick", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun relatedHistorySheetKeepsPrimaryClickAndSearchDirect() {
         val root = HistoryEntity("b", "p", "codex", "/", "主会话", null, 1L, null)
         val child = root.copy(convId = "c", title = "uniquechild", relation = "subagent", parentId = "p")
@@ -4948,8 +4977,11 @@ class AppUiTest {
         composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.onNodeWithText("uniquechild").assertDoesNotExist()
         val title = composeRule.onNodeWithText("主会话", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val count = composeRule.onNodeWithContentDescription("查看 2 条关联会话").fetchSemanticsNode().boundsInRoot
-        assertEquals("no preview keeps the count on the title line", title.center.y, count.center.y, 1f)
+        val count = composeRule.onNodeWithContentDescription("查看 2 条关联会话", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val folder = composeRule.onNodeWithText("根目录", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(folder.top >= title.bottom)
+        assertEquals(folder.center.y, count.center.y, 1f)
         composeRule.onNodeWithText("主会话").performClick()
         composeRule.runOnIdle { assertEquals("live", opened) }
         composeRule.onNodeWithContentDescription("查看 2 条关联会话").performClick()
