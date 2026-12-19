@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -359,13 +358,11 @@ fun ComposerConfigIcon(
         animationSpec = tween(SidekickMotion.Press),
         label = "composerConfigIconScale",
     )
-    val modelLabel = config.availableModels.firstOrNull { it.id == config.model }?.name
-        ?.takeIf { it.isNotBlank() } ?: shortenModelLabel(config.model)
     Box(modifier, contentAlignment = Alignment.CenterStart) {
-        Row(
+        Box(
             modifier = Modifier
                 .testTag("composer_config_pill")
-                .heightIn(min = 48.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(
                     interactionSource = interactionSource,
@@ -375,10 +372,8 @@ fun ComposerConfigIcon(
                     if (!hapticFiredOnPress) SidekickHaptics.click(view)
                     hapticFiredOnPress = false
                     onClick()
-                }
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                },
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
@@ -429,16 +424,6 @@ fun ComposerConfigIcon(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Text(
-                modelLabel, modifier = Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (isThinkingActive) Text(
-                thinking, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                modifier = Modifier.widthIn(max = 56.dp), overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

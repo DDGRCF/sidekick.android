@@ -84,12 +84,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -726,11 +728,7 @@ internal fun BridgeContent(
                                             },
                                         )
                                     }
-                                    if (idx < matches.first.lastIndex) {
-                                        HairlineDivider(Modifier.padding(start = 52.dp))
-                                    } else {
-                                        HairlineDivider()
-                                    }
+                                    SessionRowDivider(last = idx == matches.first.lastIndex)
                                 }
                             }
                         }
@@ -801,11 +799,7 @@ internal fun BridgeContent(
                                     contentType = { _, _ -> "history_entry" },
                                 ) { idx, group ->
                                     historyRow(group.main, group.related.size, null)
-                                    if (idx < groups.lastIndex) {
-                                        HairlineDivider(Modifier.padding(start = 16.dp))
-                                    } else {
-                                        HairlineDivider()
-                                    }
+                                    SessionRowDivider(last = idx == groups.lastIndex)
                                 }
                             }
                         }
@@ -1140,6 +1134,75 @@ internal fun BridgeContent(
     }
 }
 
+private val SessionRowInset = 16.dp
+private val SessionIconSize = 22.dp
+private val SessionIconGap = 14.dp
+private val SessionLineGap = 2.dp
+
+@Composable
+private fun SessionRowDivider(last: Boolean = false) {
+    val inset = SessionRowInset + SessionIconSize + SessionIconGap
+    HairlineDivider(if (last) Modifier else Modifier.padding(start = inset))
+}
+
+@Composable
+private fun SessionListRow(
+    tool: String,
+    title: String,
+    detail: String,
+    activity: SessionLiveActivity?,
+    restoreStatus: RestoreStatus? = null,
+    relation: String? = null,
+    toolDescription: String = tool,
+    endPadding: Dp = SessionRowInset,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 72.dp)
+            .padding(start = SessionRowInset, end = endPadding, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+        Spacer(Modifier.width(SessionIconGap))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(SessionLineGap),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!relation.isNullOrBlank()) {
+                    val fork = relation == "fork"
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
+                        contentDescription = if (fork) "Fork" else "子任务",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        SessionActivityBadge(activity, restoreStatus)
+        trailing()
+    }
+}
+
 @Composable
 private fun SessionItemRow(
     session: SessionEntity,
@@ -1173,37 +1236,13 @@ private fun SessionItemRow(
                     .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)),
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 68.dp)
-                .padding(start = 16.dp, end = if (onOpenSummary != null) 6.dp else 16.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        SessionListRow(
+            tool = session.tool,
+            title = displayTitle,
+            detail = session.cwd,
+            activity = activity.takeIf { session.live },
+            endPadding = if (onOpenSummary != null) 6.dp else SessionRowInset,
         ) {
-            ToolIcon(tool = session.tool, size = 22.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = displayTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = session.cwd,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            if (session.live) {
-                SessionActivityBadge(activity = activity)
-            }
             if (onOpenSummary != null) {
                 Spacer(Modifier.width(2.dp))
                 IconButton(
@@ -1256,7 +1295,7 @@ private fun RelatedHistorySheet(
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 itemsIndexed(entries, key = { _, h -> h.branchKey() }) { i, h ->
-                    if (i > 0) HairlineDivider(Modifier.padding(start = 16.dp))
+                    if (i > 0) SessionRowDivider()
                     row(h)
                 }
             }
@@ -1288,54 +1327,39 @@ private fun HistoryRowContent(
         source != null && preview != null -> "$source · $preview"
         else -> source ?: preview ?: folder ?: "暂无消息预览"
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Box(Modifier.size(24.dp).align(Alignment.CenterVertically), contentAlignment = Alignment.Center) {
-            ToolIcon(tool = entry.tool, size = 22.dp, contentDescription = ToolVisuals.label(entry.tool))
-        }
-        Spacer(Modifier.width(12.dp))
+    SessionListRow(
+        tool = entry.tool,
+        toolDescription = ToolVisuals.label(entry.tool),
+        title = displayTitle,
+        detail = detail,
+        activity = activity,
+        restoreStatus = restoreStatus,
+        relation = entry.relation.takeIf { showRelation },
+    ) {
+        if (activity != null || restoreStatus != null) Spacer(Modifier.width(8.dp))
+        val metaStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+        val detailHeight = with(LocalDensity.current) { metaStyle.lineHeight.toDp() }
         Column(
-            Modifier.weight(1f).padding(end = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(displayTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (showRelation && entry.relation.isNotBlank()) {
-                    val fork = entry.relation == "fork"
-                    Icon(if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
-                        if (fork) "Fork" else "子任务", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
-                }
-                SessionActivityBadge(activity, restoreStatus, compact = true)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (folder != null) {
-                    Icon(Icons.Rounded.Folder, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                }
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        // 两列共用行高和间距，关联入口覆盖右侧两行，预览补齐时不会跳位。
-        Column(
-            Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
+            modifier = Modifier.then(if (count > 0) Modifier.clickable(onClick = onOpenRelated) else Modifier)
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(SessionLineGap, Alignment.CenterVertically),
             horizontalAlignment = Alignment.End,
         ) {
-            Text(historyTime(entry.updatedMs, today), style = MaterialTheme.typography.labelMedium.copy(
-                fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.titleMedium.lineHeight),
-                color = muted, maxLines = 1)
+            Text(
+                text = historyTime(entry.updatedMs, today),
+                style = metaStyle.copy(lineHeight = MaterialTheme.typography.titleSmall.lineHeight),
+                color = muted,
+                maxLines = 1,
+            )
             if (count > 0) {
                 val tint = MaterialTheme.colorScheme.secondary
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(16.dp), tint = tint)
-                    Text(count.toString(), color = tint, style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum", lineHeight = MaterialTheme.typography.bodyMedium.lineHeight),
-                        maxLines = 1)
+                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(minOf(16.dp, detailHeight)), tint = tint)
+                    Text(count.toString(), color = tint, style = metaStyle, maxLines = 1)
                 }
+            } else {
+                // 没有关联会话时仍让时间与标题对齐。
+                Spacer(Modifier.height(detailHeight))
             }
         }
     }
