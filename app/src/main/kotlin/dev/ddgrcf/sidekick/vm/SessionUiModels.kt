@@ -5,9 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
-import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.SummaryStreamState
-import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.ContextUsage
 import dev.ddgrcf.sidekick.proto.v1.DirEntry
@@ -752,14 +750,6 @@ data class SummarySheetHostState(
     val state: SummaryStreamState = SummaryStreamState(),
 )
 
-data class BriefingSheetHostState(
-    val visible: Boolean = false,
-    val bridgeId: String = "",
-    val bridgeName: String = "",
-    val state: BriefingStreamState = BriefingStreamState(),
-    val followUpTurns: List<BriefingFollowUpTurn> = emptyList(),
-)
-
 data class WorkspacePickerUiState(
     val visible: Boolean = false,
     val currentPath: String = "",
@@ -863,21 +853,8 @@ internal inline fun <T> runCatchingNonCancel(block: () -> T): Result<T> =
         Result.failure(t)
     }
 
-internal fun isTransientConnectionError(t: Throwable?): Boolean {
-    if (t == null) return false
-    if (t is dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException) return true
-    val msg = t.message.orEmpty().lowercase()
-    return msg.contains("relay websocket offline") ||
-        msg.contains("disconnected") ||
-        msg.contains("connection reset") ||
-        msg.contains("socket closed") ||
-        msg.contains("broken pipe") ||
-        msg.contains("正在重连") ||
-        msg.contains("正在恢复")
-}
-
-/** Backoff before the one automatic retry of a failed resume. */
-internal const val RESUME_RETRY_DELAY_MS = 6_000L
+internal fun isTransientConnectionError(t: Throwable?) =
+    dev.ddgrcf.sidekick.data.isTransientConnectionError(t)
 
 /**
  * Delays for the bounded usage backfill that runs after an attach reported no
@@ -889,26 +866,6 @@ internal val USAGE_BACKFILL_DELAYS_MS = listOf(700L, 1_500L, 1_500L)
 // Model and quota can arrive before the session usage event. Retries are bounded by USAGE_BACKFILL_DELAYS_MS.
 internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean =
     config?.contextUsage?.percent !in 0..100
-
-/**
- * Whether a failed `start_session` on the resume path is worth retrying once.
- *
- * The bridge refuses a resume while another process still holds the
- * conversation's writer flock, and provider CLIs refuse while the conversation
- * is open elsewhere. Both clear by themselves when the previous agent exits, so
- * the same request succeeds a few seconds later. A rejected workspace or an
- * unknown tool never will, and retrying only delays the error.
- */
-internal fun isRetryableResumeError(t: Throwable?): Boolean {
-    if (t == null) return false
-    if (isTransientConnectionError(t)) return true
-    val msg = t.message.orEmpty().lowercase()
-    return msg.contains("active writer") ||
-        msg.contains("writer state could not be confirmed") ||
-        msg.contains("already open in another process") ||
-        msg.contains("timed out") ||
-        msg.contains("timeout")
-}
 
 internal fun formatUserFacingError(t: Throwable?, fallback: String): String {
     if (t == null) return fallback

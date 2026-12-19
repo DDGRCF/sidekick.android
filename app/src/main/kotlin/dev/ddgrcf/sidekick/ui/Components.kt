@@ -37,9 +37,10 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -62,17 +63,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
+import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
@@ -156,127 +158,63 @@ fun ToolIcon(
 }
 
 @Composable
-fun SessionActivityBadge(
-    activity: SessionLiveActivity,
-    modifier: Modifier = Modifier,
+internal fun SessionActivityBadge(
+    activity: SessionLiveActivity?,
+    restore: RestoreStatus? = null,
     compact: Boolean = false,
+    details: Boolean = false,
 ) {
-    val extras = SidekickThemeExtras.colors
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(activity.state, activity.sinceMs) {
-        if (activity.state == SessionActivityState.WORKING && activity.sinceMs > 0L) {
-            while (true) {
-                nowMs = System.currentTimeMillis()
-                delay(1000L)
-            }
+    val colors = MaterialTheme.colorScheme
+    val warning = SidekickThemeExtras.colors.warning
+    val (label, icon, tone) = when (activity?.state) {
+        SessionActivityState.WORKING -> Triple("工作中", null, colors.secondary)
+        SessionActivityState.IDLE -> Triple("空闲", Icons.Rounded.Coffee, colors.secondary)
+        SessionActivityState.INPUT -> Triple("等你回答", Icons.Rounded.HelpOutline, warning)
+        SessionActivityState.APPROVAL -> Triple("等待审批", Icons.Rounded.GppMaybe, warning)
+        SessionActivityState.ERROR -> Triple("异常中断", Icons.Rounded.ErrorOutline, colors.error)
+        null -> when (restore) {
+            RestoreStatus.RUNNING -> Triple("正在恢复", Icons.Rounded.Restore, colors.secondary)
+            RestoreStatus.RETRYING -> Triple("正在重试", Icons.Rounded.Sync, warning)
+            RestoreStatus.FAILED -> Triple("恢复失败", Icons.Rounded.ErrorOutline, colors.error)
+            null -> return
         }
     }
-    val elapsedText = if (activity.state == SessionActivityState.WORKING && activity.sinceMs > 0L) {
-        val sec = ((nowMs - activity.sinceMs).coerceAtLeast(0L) / 1000L)
-        when {
-            sec < 60L -> "${sec}s"
-            sec < 3600L -> "${sec / 60L}m"
-            else -> "${sec / 3600L}h"
-        }
-    } else {
-        null
-    }
-
-    val containerColor: Color
-    val contentColor: Color
-    val borderStroke: BorderStroke?
-    val label: String
-    when (activity.state) {
-        SessionActivityState.APPROVAL -> {
-            containerColor = MaterialTheme.colorScheme.errorContainer
-            contentColor = MaterialTheme.colorScheme.onErrorContainer
-            borderStroke = null
-            label = "等待审批"
-        }
-        SessionActivityState.INPUT -> {
-            containerColor = extras.warningContainer
-            contentColor = extras.onWarningContainer
-            borderStroke = null
-            label = "等你回答"
-        }
-        SessionActivityState.WORKING -> {
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            borderStroke = null
-            label = if (elapsedText != null) "工作中 · $elapsedText" else "工作中"
-        }
-        SessionActivityState.ERROR -> {
-            containerColor = MaterialTheme.colorScheme.errorContainer
-            contentColor = MaterialTheme.colorScheme.onErrorContainer
-            borderStroke = null
-            label = "异常中断"
-        }
-        SessionActivityState.IDLE -> {
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            borderStroke = BorderStroke(0.5.dp, extras.hairline)
-            label = "空闲"
-        }
-    }
-
-    if (compact && (activity.state == SessionActivityState.IDLE || activity.state == SessionActivityState.WORKING)) {
-        val working = activity.state == SessionActivityState.WORKING
-        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (working) CircularProgressIndicator(Modifier.size(12.dp), color = extras.success, strokeWidth = 2.dp)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                color = if (working) extras.success else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = containerColor,
-        border = borderStroke,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+    val size = if (compact) 16.dp else 22.dp
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier.size(size).clearAndSetSemantics { if (!details) contentDescription = label },
+            contentAlignment = Alignment.Center,
         ) {
-            when (activity.state) {
-                SessionActivityState.WORKING -> CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    strokeWidth = 1.8.dp,
-                    color = contentColor,
-                )
-                SessionActivityState.APPROVAL -> Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(12.dp),
-                )
-                SessionActivityState.INPUT -> Icon(
-                    imageVector = Icons.Rounded.HelpOutline,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(12.dp),
-                )
-                SessionActivityState.ERROR -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(12.dp),
-                )
-                SessionActivityState.IDLE -> Icon(
-                    imageVector = Icons.Rounded.Sensors,
-                    contentDescription = null,
-                    tint = extras.success,
-                    modifier = Modifier.size(12.dp),
-                )
+            if (icon == null) {
+                CircularProgressIndicator(Modifier.size(size - 4.dp), color = tone, strokeWidth = 2.dp)
+            } else {
+                Icon(icon, null, Modifier.size(size), tint = tone)
             }
+        }
+        if (details) {
+            // 只在长按菜单显示状态文案和耗时，列表不需要为每个工作中的会话启动计时器。
+            val elapsed = if (activity?.state == SessionActivityState.WORKING && activity.sinceMs > 0L) {
+                var now by remember(activity.sinceMs) { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(activity.sinceMs) {
+                    while (true) {
+                        delay(1000L)
+                        now = System.currentTimeMillis()
+                    }
+                }
+                val seconds = (now - activity.sinceMs).coerceAtLeast(0L) / 1000L
+                when {
+                    seconds < 60 -> "$seconds 秒"
+                    seconds < 3600 -> "${seconds / 60} 分钟"
+                    else -> "${seconds / 3600} 小时"
+                }
+            } else ""
+            val detail = activity?.statusText.orEmpty().trim().takeUnless { it == label }.orEmpty()
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (activity.state == SessionActivityState.IDLE) FontWeight.Medium else FontWeight.SemiBold,
-                ),
-                color = contentColor,
+                listOf(label, elapsed, detail).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = tone,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

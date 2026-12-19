@@ -714,6 +714,11 @@ private fun SettingsHomePage(
         }
 
         item {
+            SettingsSectionTitle(title = "聊天输入")
+            SettingsGroupCard { PasteSuggestionSettings() }
+        }
+
+        item {
             SettingsSectionTitle(title = "通知与推送")
             SettingsGroupCard {
                 SettingsNavigationRow(

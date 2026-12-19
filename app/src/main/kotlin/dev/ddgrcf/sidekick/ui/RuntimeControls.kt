@@ -423,8 +423,8 @@ fun ComposerConfigIcon(
                     contentDescription = if (showRing) "模型与思考设置（上下文 $ctxPercent%）" else "模型与思考设置",
                     tint = when {
                         isThinkingActive -> thinkingAccent
-                        nonDefaultMode -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        nonDefaultMode -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.secondary
                     },
                     modifier = Modifier.size(20.dp),
                 )

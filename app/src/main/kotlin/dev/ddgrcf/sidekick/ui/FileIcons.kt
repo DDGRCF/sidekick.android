@@ -95,5 +95,5 @@ internal fun FileTypeIcon(
     val image = bitmap
     if (image != null) Image(image, null, Modifier.size(size))
     else Icon(fallback, null, Modifier.size(size),
-        tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        tint = if (highlighted || folder) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
 }

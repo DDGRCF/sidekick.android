@@ -10,7 +10,7 @@ enum class SessionActivityState {
     IDLE,
 }
 
-/** Shared by the workstation briefing and the notification shade. Lower comes first. */
+/** Notification order. Lower comes first. */
 internal val SessionActivityState.attentionOrder: Int
     get() = when (this) {
         SessionActivityState.APPROVAL -> 0

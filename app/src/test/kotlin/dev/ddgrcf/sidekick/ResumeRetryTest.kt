@@ -1,7 +1,7 @@
 package dev.ddgrcf.sidekick
 
-import dev.ddgrcf.sidekick.vm.RESUME_RETRY_DELAY_MS
-import dev.ddgrcf.sidekick.vm.isRetryableResumeError
+import dev.ddgrcf.sidekick.data.RESUME_RETRY_DELAY_MS
+import dev.ddgrcf.sidekick.data.isRetryableResumeError
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

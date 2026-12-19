@@ -12,9 +12,6 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
-import com.google.ai.edge.litertlm.ToolProvider
-import com.google.ai.edge.litertlm.ToolSet
-import com.google.ai.edge.litertlm.tool
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -400,15 +397,12 @@ class LocalLlmEngine(
         backendPref: LocalBackendPreference,
         systemPrompt: String,
         userPrompt: String,
-        toolSets: List<ToolSet>,
         temperature: Double,
         maxOutputTokens: Int?,
         onDelta: suspend (accumulatedText: String) -> Unit,
     ): LlmGenerationResult {
-        val toolProviders: List<ToolProvider> = toolSets.map { tool(it) }
         val convConfig = ConversationConfig(
             systemInstruction = Contents.of(systemPrompt),
-            tools = toolProviders,
             samplerConfig = SamplerConfig(
                 topK = 32,
                 topP = 0.9,
@@ -456,18 +450,6 @@ class LocalLlmEngine(
 
             for (chunk in chunks) {
                 coroutineContext.ensureActive()
-                // Tool traffic is invisible in the streamed text, so a model that answers without
-                // calling anything looks exactly like one whose call the runtime dropped. Log both
-                // sides: the call the model emitted and the response the runtime fed back.
-                if (chunk.toolCalls.isNotEmpty()) {
-                    android.util.Log.i(
-                        "SidekickLlm",
-                        "tool calls: " + chunk.toolCalls.joinToString { it.name + it.arguments },
-                    )
-                }
-                chunk.contents.contents.filterIsInstance<Content.ToolResponse>().forEach { resp ->
-                    android.util.Log.i("SidekickLlm", "tool response ${resp.name}: ${resp.response.toString().take(120)}")
-                }
                 val piece = chunk.contents.contents
                     .filterIsInstance<Content.Text>()
                     .joinToString("") { it.text }
@@ -553,7 +535,6 @@ class LocalLlmEngine(
         systemPrompt: String,
         userPrompt: String,
         priority: LlmTaskPriority = LlmTaskPriority.FOREGROUND,
-        toolSets: List<ToolSet> = emptyList(),
         temperature: Double = 0.35,
         maxOutputTokens: Int? = null,
         requestedMaxTokens: Int = 0,
@@ -591,7 +572,6 @@ class LocalLlmEngine(
                         backendPref = backendPref,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
-                        toolSets = toolSets,
                         temperature = temperature,
                         maxOutputTokens = maxOutputTokens,
                         onDelta = onDelta,
@@ -625,7 +605,6 @@ class LocalLlmEngine(
                             backendPref = LocalBackendPreference.AUTO,
                             systemPrompt = systemPrompt,
                             userPrompt = userPrompt,
-                            toolSets = toolSets,
                             temperature = temperature,
                             maxOutputTokens = maxOutputTokens,
                             onDelta = onDelta,

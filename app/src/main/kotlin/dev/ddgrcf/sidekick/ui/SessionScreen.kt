@@ -221,6 +221,9 @@ fun SessionScreen(
             resumeCwd = resumeCwd,
             initialTerminalMode = initialTerminalMode,
         )
+        if (historyOnly && historyResumable && relation != "subagent") {
+            vm.resumeConversation(joinOnly = true) { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) }
+        }
     }
     DisposableEffect(bridgeId, sid) {
         onDispose {

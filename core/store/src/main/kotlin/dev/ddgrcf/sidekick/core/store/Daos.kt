@@ -77,6 +77,16 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId ORDER BY seq DESC LIMIT :limit")
     suspend fun latestMessages(bridgeId: String, convId: String, limit: Int): List<MessageEntity>
 
+    @Query("SELECT COUNT(*) FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND seq > :seq")
+    suspend fun countAfter(bridgeId: String, convId: String, seq: Long): Int
+
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND role LIKE '%USER%' ORDER BY seq ASC LIMIT 1")
+    suspend fun openingRequest(bridgeId: String, convId: String): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE bridgeId = :bridgeId AND convId = :convId AND role LIKE '%USER%' ORDER BY seq DESC LIMIT 8")
+    suspend fun recentRequests(bridgeId: String, convId: String): List<MessageEntity>
+
+
     /**
      * Earliest cached user message of a session, used as a last-resort title when neither the
      * bridge nor the local AI meta has one (mux / lease sessions report an empty title).

@@ -9,9 +9,9 @@ import org.junit.Test
 class GenerationLoopDetectorTest {
 
     @Test
-    fun normalBriefingWithMarkdownAndCodeDoesNotTrigger() {
+    fun normalSummaryWithMarkdownAndCodeDoesNotTrigger() {
         val text = """
-            ### 工作站简报
+            ### 会话摘要
             1. 会话 A：已完成 Release 打包，无报错。
             2. 会话 B：正在等待用户确认测试结果。
             3. 会话 C：修改了 `ChatComposer.kt` 与 `LocalAiSheets.kt`。

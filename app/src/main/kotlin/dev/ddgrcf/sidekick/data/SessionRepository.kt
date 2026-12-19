@@ -573,6 +573,13 @@ class SessionRepository @Inject constructor(
         bridgeCapsCache[bridgeId]?.contains(NATIVE_PTY_CAP) == true
 
     private val historyResumer = HistoryResumer()
+    private val restores = SessionRestores<Pair<Session, Boolean>>(
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO),
+    )
+    internal val restoreStatus = restores.status
+
+    internal suspend fun joinRestore(key: RestoreKey): Session? = restores.joinActive(key)?.first
+
     // 只保留最近一次新建结果，首屏消费后回到正常历史加载流程。
     private val freshSession = java.util.concurrent.atomic.AtomicReference<Pair<String, String>?>(null)
 
@@ -586,12 +593,21 @@ class SessionRepository @Inject constructor(
         onRestored: () -> Unit = {},
     ): Session {
         require(cwd.isNotBlank()) { "缺少会话工作目录" }
-        return historyResumer.resume(
-            bridgeId, tool, conversationId,
-            attach = { startSession(bridgeId, tool, cwd, conversationId, attachExisting = true) ?: error("工作站未返回会话") },
-            restore = { startSession(bridgeId, tool, cwd, conversationId) ?: error("工作站未返回恢复后的会话") },
-            onRestored = onRestored,
-        )
+        val (session, restored) = restores.await(RestoreKey(bridgeId, tool, conversationId, cwd)) {
+            historyResumer.resume(
+                bridgeId, tool, conversationId,
+                attach = {
+                    val live = startSession(bridgeId, tool, cwd, conversationId, attachExisting = true)
+                    (live ?: error("工作站未返回会话")) to false
+                },
+                restore = {
+                    val resumed = startSession(bridgeId, tool, cwd, conversationId)
+                    (resumed ?: error("工作站未返回恢复后的会话")) to true
+                },
+            )
+        }
+        if (restored) onRestored()
+        return session
     }
 
     suspend fun startSession(
@@ -614,7 +630,7 @@ class SessionRepository @Inject constructor(
                 "请先更新 Rust Bridge，当前终端已保留"
             }
         }
-        val resp = socketManager.request(bridgeId) { id ->
+        val resp = socketManager.request(bridgeId, timeoutMs = if (resumeConvId.isBlank()) 60_000L else 120_000L) { id ->
             Frame(
                 id = id,
                 start_session = StartSessionRequest(

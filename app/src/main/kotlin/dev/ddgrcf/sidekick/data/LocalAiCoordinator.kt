@@ -1,11 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
 import android.content.Context
-import com.google.ai.edge.litertlm.Tool
-import com.google.ai.edge.litertlm.ToolParam
-import com.google.ai.edge.litertlm.ToolSet
 import dagger.hilt.android.qualifiers.ApplicationContext
-import dev.ddgrcf.sidekick.core.llm.BriefingSessionDigest
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
 import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
 import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
@@ -22,9 +18,7 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
-import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
-import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,11 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 enum class AiRefreshMode {
@@ -85,53 +76,6 @@ data class SummaryStreamState(
     val error: String? = null,
 )
 
-data class BriefingStreamState(
-    val loadingModel: Boolean = false,
-    val streaming: Boolean = false,
-    val cachedUsed: Boolean = false,
-    val updatingIncremental: Boolean = false,
-    val hasPendingUpdates: Boolean = false,
-    val cachedUpdatedMs: Long = 0L,
-    val markdown: String = "",
-    val progressNote: String = "",
-    val sessionCount: Int = 0,
-    val approvalCount: Int = 0,
-    val inputCount: Int = 0,
-    val errorCount: Int = 0,
-    val workingCount: Int = 0,
-    val idleCount: Int = 0,
-    val sessions: List<SessionEntity> = emptyList(),
-    val modelId: String = "",
-    val backendUsed: String = "",
-    val contextMaxTokens: Int = 0,
-    val speedCharsPerSec: Float = 0f,
-    val gpuFallbackReason: String? = null,
-    val missingModel: Boolean = false,
-    val error: String? = null,
-)
-
-data class FollowUpStreamState(
-    val running: Boolean = false,
-    val toolLogs: List<String> = emptyList(),
-    val answerMarkdown: String = "",
-    val error: String? = null,
-)
-
-/**
- * A send the on-device model asked for during a briefing follow-up. Nothing is written to the
- * bridge until the user confirms it on the card, so a 1.7B model can never push text into an
- * agent session on its own.
- */
-data class PendingSessionSend(
-    val id: String,
-    val bridgeId: String,
-    val sid: String,
-    val tool: String,
-    val title: String,
-    val text: String,
-    val createdMs: Long,
-)
-
 data class LlmBenchmarkUiState(
     val running: Boolean = false,
     val modelId: String = "",
@@ -145,9 +89,7 @@ data class LlmBenchmarkUiState(
 )
 
 /**
- * Coordinates on-device LLM lifecycle, incremental Room summary caching,
- * smart title extraction, workstation Map-Reduce briefing, read-only tool
- * drill-down, and model provisioning (resumable HuggingFace download).
+ * Coordinates on-device LLM lifecycle, incremental Room summary caching and per-session titles.
  */
 @Singleton
 class LocalAiCoordinator @Inject constructor(
@@ -155,7 +97,6 @@ class LocalAiCoordinator @Inject constructor(
     private val db: SidekickDatabase,
     private val secretStore: SecretStore,
     private val repo: SessionRepository,
-    private val notifier: AgentEventNotifier,
 ) {
     val storage = LocalModelStorage(context)
     val engine = LocalLlmEngine(context, storage)
@@ -187,31 +128,8 @@ class LocalAiCoordinator @Inject constructor(
 
     val engineStatus: StateFlow<LlmEngineStatus> = engine.status
 
-    private val _pendingSends = MutableStateFlow<List<PendingSessionSend>>(emptyList())
-    val pendingSends: StateFlow<List<PendingSessionSend>> = _pendingSends.asStateFlow()
-
-    /** Drop one queued send (user cancelled it, or it was delivered). */
-    fun dismissPendingSend(id: String) {
-        _pendingSends.value = _pendingSends.value.filterNot { it.id == id }
-    }
-
-    /** Drop every queued send of a bridge, e.g. when the briefing sheet is closed. */
-    fun clearPendingSends(bridgeId: String) {
-        _pendingSends.value = _pendingSends.value.filterNot { it.bridgeId == bridgeId }
-    }
-
-    private fun queuePendingSend(request: PendingSessionSend) {
-        // Keep the queue short: an on-device model can loop on tool calls, and stale requests
-        // must never pile up behind the sheet.
-        _pendingSends.value = (listOf(request) + _pendingSends.value).take(5)
-    }
-
     private val inFlightTitleKeys = ConcurrentHashMap.newKeySet<String>()
     private var transferJob: Job? = null
-
-    companion object {
-        private const val WORKSTATION_BRIEFING_KEY = "__workstation_briefing__"
-    }
 
     private fun resolveBudgetForPrefs(prefs: SecretPrefs, installed: InstalledLocalModel?): LocalContextBudget {
         val spec = installed?.spec ?: LocalModelCatalog.byId(prefs.localLlmModelId)
@@ -236,19 +154,12 @@ class LocalAiCoordinator @Inject constructor(
 
     fun observeMetaByBridge(bridgeId: String): Flow<Map<String, SessionAiMetaEntity>> =
         db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
-            list.filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
-                .associateBy { it.sessionKey }
+            list.associateBy { it.sessionKey }
         }
 
     fun observeMetaForSession(bridgeId: String, convId: String, sid: String): Flow<SessionAiMetaEntity?> =
-        db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
-            val byKey = list.associateBy { it.sessionKey }
-            // A sid key only ever holds the title/digest of the conversation that was running when
-            // the session had no conversation id yet. Falling back to it once the id is known made a
-            // fresh conversation show the previous chat's title and digest until the model wrote a
-            // new row, which is exactly the stale-title bug users hit right after switching chats.
-            metaKeyFor(convId, sid)?.let { byKey[it] }
-        }
+        metaKeyFor(convId, sid)?.let { db.sessionAiMetaDao().observeOne(bridgeId, it) }
+            ?: kotlinx.coroutines.flow.flowOf(null)
 
     fun refreshInstalledModels() {
         _installedModels.value = storage.listInstalled()
@@ -383,26 +294,8 @@ class LocalAiCoordinator @Inject constructor(
     }
 
     private fun toCompactMessages(rows: List<MessageEntity>): List<CompactMessage> {
-        val sorted = rows.sortedBy { it.seq }
-        val callMeta = HashMap<String, Pair<String, String>>()
-        val resultByCall = HashMap<String, UiPart.ToolResult>()
-        val decodedBySeq = sorted.associate { entity ->
+        return rows.map { entity ->
             val parts = repo.decodeParts(entity.partsJson)
-            for (p in parts) {
-                when (p) {
-                    is UiPart.ToolCall -> {
-                        val target = extractToolTargetSummary(p.name, p.inputJson)
-                        callMeta[p.callId] = p.name to target
-                    }
-                    is UiPart.ToolResult -> resultByCall[p.callId] = p
-                    else -> Unit
-                }
-            }
-            entity.seq to parts
-        }
-
-        return sorted.map { entity ->
-            val parts = decodedBySeq[entity.seq].orEmpty()
             val texts = ArrayList<String>()
             val calls = ArrayList<Pair<String, String>>()
             val errors = ArrayList<String>()
@@ -411,8 +304,7 @@ class LocalAiCoordinator @Inject constructor(
                 when (p) {
                     is UiPart.Text -> if (p.text.isNotBlank()) texts += p.text
                     is UiPart.ToolCall -> {
-                        val target = callMeta[p.callId]?.second.orEmpty()
-                        calls += p.name to target
+                        calls += p.name to extractToolTargetSummary(p.name, p.inputJson)
                     }
                     is UiPart.ToolResult -> {
                         if (p.isError && p.output.isNotBlank()) {
@@ -435,23 +327,21 @@ class LocalAiCoordinator @Inject constructor(
         }
     }
 
-    /**
-     * Cached rows of one conversation, newest [limit] only when a limit is given.
-     *
-     * Rows of another conversation are an earlier chat of the same session: reading them titled a
-     * fresh conversation after the old one, so a sid fallback that crosses conversations is dropped.
-     */
-    private suspend fun loadRows(bridgeId: String, convId: String, sid: String, limit: Int? = null): List<MessageEntity> {
-        val cidValid = convId.isNotBlank() && !convId.startsWith("_pending_")
-        val byConv = when {
-            !cidValid -> emptyList()
-            limit == null -> db.messageDao().observeMessages(bridgeId, convId).first()
-            else -> db.messageDao().latestMessages(bridgeId, convId, limit).sortedBy { it.seq }
+    // 长会话只解码有限的上下文，工具密集时另取开场和最近几轮请求。不要跨会话复用 sid 的旧内容。
+    private suspend fun loadRows(bridgeId: String, convId: String, sid: String): List<MessageEntity> {
+        val dao = db.messageDao()
+        val assigned = convId.isNotBlank() && !convId.startsWith("_pending_")
+        if (assigned) {
+            val tail = dao.latestMessages(bridgeId, convId, 96)
+            if (tail.size == 96) {
+                return (tail + dao.recentRequests(bridgeId, convId) + listOfNotNull(dao.openingRequest(bridgeId, convId)))
+                    .distinctBy { it.seq }.sortedBy { it.seq }
+            }
+            if (tail.isNotEmpty()) return tail.asReversed()
         }
-        if (byConv.isNotEmpty() || sid.isBlank()) return byConv
-        val bySid = if (limit == null) db.messageDao().observeMessagesBySid(bridgeId, sid).first()
-            else db.messageDao().latestMessagesBySid(bridgeId, sid, limit).asReversed()
-        return if (cidValid && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
+        if (sid.isBlank()) return emptyList()
+        val bySid = dao.latestMessagesBySid(bridgeId, sid, 96).asReversed()
+        return if (assigned && bySid.any { it.convId.isNotBlank() && it.convId != convId }) emptyList() else bySid
     }
 
     fun requestSmartTitleAsync(
@@ -465,7 +355,7 @@ class LocalAiCoordinator @Inject constructor(
         if (bridgeId.isBlank() || sid.isBlank()) return
         val key = aiSessionKey(convId, sid)
         val inflightKey = "$bridgeId:$key"
-        if (!force && !inFlightTitleKeys.add(inflightKey)) return
+        if (!inFlightTitleKeys.add(inflightKey)) return
 
         scope.launch {
             try {
@@ -478,28 +368,34 @@ class LocalAiCoordinator @Inject constructor(
                 val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
                 // The caller already holds the messages of this conversation; re-reading the
                 // database could fall back to an earlier conversation of the same session.
-                val titleRows = rows ?: loadRows(bridgeId, convId, sid, limit = 96)
+                val titleRows = rows ?: loadRows(bridgeId, convId, sid)
                 val latestSeq = titleRows.maxOfOrNull { it.seq } ?: return@launch
                 if (!force && existing != null && existing.titleMsgSeq > 0L &&
-                    latestSeq - existing.titleMsgSeq < 6L
+                    latestSeq <= existing.titleMsgSeq
                 ) return@launch
 
                 // 标题只需要最近几轮的文字，不解码整段历史中的工具参数、结果和附件。
                 val recent = mutableListOf<CompactMessage>()
                 var hasReply = false
-                var userCount = 0
+                val intents = mutableSetOf<String>()
                 for (row in titleRows.asReversed()) {
                     val user = row.role.contains("USER", true)
                     if (!user && (hasReply || !row.role.contains("ASSISTANT", true))) continue
                     val texts = repo.decodeParts(row.partsJson).filterIsInstance<UiPart.Text>()
                         .map { it.text }.filter { it.isNotBlank() }
                     if (texts.isEmpty()) continue
+                    if (user) {
+                        val intent = TranscriptCompactor.extractUserIntent(texts.joinToString("\n"), 200)
+                        if (intent.isBlank() || !intents.add(intent)) continue
+                    } else hasReply = true
                     recent += CompactMessage(row.seq, row.role, texts)
-                    if (user) userCount++ else hasReply = true
-                    if (userCount >= TranscriptCompactor.TITLE_RECENT_USER_TURNS) break
+                    if (intents.size >= TranscriptCompactor.TITLE_RECENT_USER_TURNS) break
                 }
                 val compact = recent.asReversed()
-                if (compact.none { it.isUser } || (!force && compact.size < 2)) return@launch
+                if (intents.isEmpty() || (!force && compact.size < 2)) return@launch
+                if (!force && existing != null && existing.titleMsgSeq > 0L &&
+                    recent.none { it.isUser && it.seq > existing.titleMsgSeq }
+                ) return@launch
 
                 val promptBody = TranscriptCompactor.compactForTitle(compact)
                 if (promptBody.isBlank()) return@launch
@@ -571,24 +467,29 @@ class LocalAiCoordinator @Inject constructor(
             val existing = db.sessionAiMetaDao().getOne(bridgeId, key)
             try {
                 val prefs = secretStore.current()
-                var rows = loadRows(bridgeId, convId, sid)
                 val cachedTouched = existing?.touchedFilesCsv.orEmpty().split(',').filter { it.isNotBlank() }
 
-                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode == AiRefreshMode.OPEN) {
-                    val newCount = rows.count { it.seq > existing.coveredMsgSeq }
-                    send(
-                        SummaryStreamState(
-                            cachedUsed = true,
-                            hasPendingNewMessages = newCount > 0,
-                            newMessageCount = newCount,
-                            updatedMs = existing.updatedMs,
-                            smartTitle = existing.smartTitle,
-                            markdown = existing.summaryMarkdown,
-                            touchedFiles = cachedTouched,
-                            modelId = existing.modelId,
-                        ),
-                    )
-                    return@withContext
+                if (existing != null && existing.summaryMarkdown.isNotBlank() && mode != AiRefreshMode.FULL) {
+                    val newCount = if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+                        db.messageDao().countAfter(bridgeId, convId, existing.coveredMsgSeq)
+                    } else {
+                        loadRows(bridgeId, convId, sid).count { it.seq > existing.coveredMsgSeq }
+                    }
+                    if (mode == AiRefreshMode.OPEN || newCount == 0) {
+                        send(
+                            SummaryStreamState(
+                                cachedUsed = true,
+                                hasPendingNewMessages = newCount > 0,
+                                newMessageCount = newCount,
+                                updatedMs = existing.updatedMs,
+                                smartTitle = existing.smartTitle,
+                                markdown = existing.summaryMarkdown,
+                                touchedFiles = cachedTouched,
+                                modelId = existing.modelId,
+                            ),
+                        )
+                        return@withContext
+                    }
                 }
 
                 val installed = storage.resolveInstalled(prefs.localLlmModelId)
@@ -607,6 +508,7 @@ class LocalAiCoordinator @Inject constructor(
                     return@withContext
                 }
 
+                var rows = loadRows(bridgeId, convId, sid)
                 if (rows.isEmpty() && convId.isNotBlank()) {
                     send(SummaryStreamState(fetchingMessages = true, modelId = installed.spec.id))
                     runCatching { repo.fetchMessages(bridgeId, tool, convId, sid = sid) }
@@ -627,6 +529,7 @@ class LocalAiCoordinator @Inject constructor(
                     maxChars = budget.summaryInputMaxChars,
                 )
 
+                val touched = (compacted.touchedFiles + if (isIncremental) cachedTouched else emptyList()).distinct().take(10)
                 val keptMarkdown = if (isIncremental) existing!!.summaryMarkdown else ""
                 send(
                     SummaryStreamState(
@@ -637,7 +540,7 @@ class LocalAiCoordinator @Inject constructor(
                         updatedMs = existing?.updatedMs ?: 0L,
                         smartTitle = existing?.smartTitle.orEmpty(),
                         markdown = keptMarkdown,
-                        touchedFiles = compacted.touchedFiles,
+                        touchedFiles = touched,
                         modelId = installed.spec.id,
                     ),
                 )
@@ -656,19 +559,22 @@ class LocalAiCoordinator @Inject constructor(
                             streaming = true,
                             updatingIncremental = isIncremental,
                             smartTitle = existing?.smartTitle.orEmpty(),
-                            markdown = acc,
-                            touchedFiles = compacted.touchedFiles,
+                            markdown = TranscriptCompactor.summaryBody(acc),
+                            touchedFiles = touched,
                             modelId = installed.spec.id,
                             backendUsed = engine.status.value.backendUsed,
                         ),
                     )
                 }
 
+                val markdown = TranscriptCompactor.summaryBody(res.text)
+                check(markdown.isNotBlank()) { "模型没有返回概要，请重试" }
                 val titleBody = TranscriptCompactor.compactForTitle(compact)
-                val summaryTitle = extractThemeTitle(res.text)
+                val summaryTitle = TranscriptCompactor.summaryTitle(markdown)
                     .takeIf { TranscriptCompactor.isGroundedTitle(it, titleBody) }
-                    ?: recentUserGoal(compact)
-                val shortDigest = extractShortDigest(res.text)
+                    ?: recentUserGoal(compact).takeIf { TranscriptCompactor.isGroundedTitle(it, titleBody) }
+                    ?: existing?.smartTitle.orEmpty()
+                val shortDigest = extractShortDigest(markdown)
                 val nowMs = System.currentTimeMillis()
 
                 val derivedTitle = db.sessionAiMetaDao().saveSummary(
@@ -677,8 +583,8 @@ class LocalAiCoordinator @Inject constructor(
                         sessionKey = key,
                         smartTitle = summaryTitle,
                         shortDigest = shortDigest,
-                        summaryMarkdown = res.text,
-                        touchedFilesCsv = compacted.touchedFiles.joinToString(","),
+                        summaryMarkdown = markdown,
+                        touchedFilesCsv = touched.joinToString(","),
                         coveredMsgSeq = compacted.coveredToSeq,
                         modelId = res.modelId,
                         updatedMs = nowMs,
@@ -691,8 +597,8 @@ class LocalAiCoordinator @Inject constructor(
                         streaming = false,
                         updatedMs = nowMs,
                         smartTitle = derivedTitle,
-                        markdown = res.text,
-                        touchedFiles = compacted.touchedFiles,
+                        markdown = markdown,
+                        touchedFiles = touched,
                         modelId = res.modelId,
                         backendUsed = res.backendUsed,
                         speedCharsPerSec = res.charsPerSec,
@@ -720,15 +626,6 @@ class LocalAiCoordinator @Inject constructor(
         }
     }
 
-    /**
-     * Runs one local-model generation with the streaming plumbing both summary
-     * and briefing need: 50ms delta coalescing, backend/timing capture and the
-     * GPU->CPU restarted-text reset.
-     *
-     * The two callers differ only in prompts, temperature and which state object
-     * they emit, so the retry/throttle rules live here once. A duplicated copy
-     * means a fix to the fallback behaviour has to be made twice.
-     */
     private suspend fun generateLocalAnswer(
         installed: InstalledLocalModel,
         prefs: SecretPrefs,
@@ -753,430 +650,6 @@ class LocalAiCoordinator @Inject constructor(
         )
     }
 
-    fun streamWorkstationBriefing(
-        bridgeId: String,
-        mode: AiRefreshMode = AiRefreshMode.OPEN,
-    ): Flow<BriefingStreamState> = channelFlow {
-        withContext(Dispatchers.IO) {
-            val existing = db.sessionAiMetaDao().getOne(bridgeId, WORKSTATION_BRIEFING_KEY)
-            val blocks = BriefingDocument.blocks(
-                existing?.touchedFilesCsv?.substringAfter('\n', "").orEmpty(),
-                existing?.summaryMarkdown.orEmpty(),
-            )
-            val previousRows = blocks.keys.flatMap { TranscriptCompactor.decodeBriefingRows(it) }
-            var cachedMarkdown = ""
-            var sessionsSnapshot: List<SessionEntity> = emptyList()
-            var approvalCount = 0
-            var inputCount = 0
-            var errorCount = 0
-            var workingCount = 0
-            var idleCount = 0
-            try {
-                val prefs = secretStore.current()
-                val installed = storage.resolveInstalled(prefs.localLlmModelId)
-                val budget = resolveBudgetForPrefs(prefs, installed)
-                val allSessions = db.sessionDao().listByBridge(bridgeId)
-                val candidates = allSessions.filter { it.live }.ifEmpty { allSessions.sortedByDescending { it.lastActivityMs }.take(8) }
-                val nowMs = System.currentTimeMillis()
-                val liveMap = notifier.liveActivities.value
-                val aiMetas = db.sessionAiMetaDao().listByBridge(bridgeId)
-                    .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
-                    .associateBy { it.sessionKey }
-
-                // Rank before touching transcripts. Counts still cover the entire workstation.
-                val ranked = candidates.map { it to (liveMap["$bridgeId:${it.sid}"] ?: it.toFallbackActivity()) }
-                    .sortedWith(compareBy({ it.second.state.attentionOrder }, { -it.first.lastActivityMs }))
-                val sessions = ranked.take(budget.briefingMaxSessions).map { it.first }
-                sessionsSnapshot = sessions
-                val digests = ArrayList<BriefingSessionDigest>(sessions.size)
-                val cachedOpen = mode == AiRefreshMode.OPEN && blocks.isNotEmpty()
-                for ((index, pair) in ranked.withIndex()) {
-                    val (s, live) = pair
-                    when (live.state) {
-                        SessionActivityState.APPROVAL -> approvalCount++
-                        SessionActivityState.INPUT -> inputCount++
-                        SessionActivityState.ERROR -> errorCount++
-                        SessionActivityState.WORKING -> workingCount++
-                        SessionActivityState.IDLE -> idleCount++
-                    }
-                    if (index >= sessions.size) continue
-                    // One key only: a sid row holds an earlier chat's title and digest, so reading it
-                    // after the conversation id is known puts month-old text in the briefing.
-                    val meta = metaKeyFor(s.convId.orEmpty(), s.sid)?.let { aiMetas[it] }
-                    val title = meta?.smartTitle?.takeIf { it.isNotBlank() }
-                        ?: s.title?.takeIf { it.isNotBlank() && it != s.sid } ?: "未命名会话"
-                    val stateLabel = when (live.state) {
-                        SessionActivityState.APPROVAL -> "等待审批"
-                        SessionActivityState.INPUT -> "等待回答"
-                        SessionActivityState.WORKING -> "工作中"
-                        SessionActivityState.ERROR -> "异常中断"
-                        SessionActivityState.IDLE -> "空闲"
-                    }
-                    val isRecentIdle = live.state == SessionActivityState.IDLE &&
-                        s.lastActivityMs > 0L &&
-                        (nowMs - s.lastActivityMs) <= 24L * 3_600_000L
-                    val conversation = s.convId.orEmpty()
-                    val latest = if (conversation.isNotBlank() && !conversation.startsWith("_pending_")) {
-                        db.messageDao().maxSeq(bridgeId, conversation)
-                    } else {
-                        db.messageDao().latestMessagesBySid(bridgeId, s.sid, 1).firstOrNull()?.seq ?: 0L
-                    }
-                    var digestRowsMaxSeq = maxOf(latest, meta?.coveredMsgSeq ?: 0L)
-                    val digestText = if (cachedOpen) "" else when (live.state) {
-                        SessionActivityState.IDLE -> {
-                            // Recent idle sessions (<=24h) contribute a compact outcome snippet so
-                            // "空闲会话" stays grounded in facts; older idle sessions stay title-only.
-                            if (!isRecentIdle) {
-                                ""
-                            } else {
-                                meta?.takeIf { it.coveredMsgSeq >= latest }?.shortDigest?.takeIf { it.isNotBlank() }?.take(budget.idleDigestMaxChars) ?: run {
-                                    val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.idleRowLimit)
-                                    digestRowsMaxSeq = maxOf(
-                                        digestRowsMaxSeq,
-                                        rows.maxOfOrNull { it.seq } ?: 0L,
-                                    )
-                                    if (rows.isEmpty()) ""
-                                    else TranscriptCompactor.extractBriefingDigest(
-                                        messages = toCompactMessages(rows),
-                                        stateLabel = stateLabel,
-                                        statusText = "",
-                                        maxChars = budget.idleDigestMaxChars,
-                                    )
-                                }
-                            }
-                        }
-                        SessionActivityState.APPROVAL, SessionActivityState.INPUT, SessionActivityState.ERROR -> {
-                            // Live blockers/errors must inspect fresh rows so stale cached summaries
-                            // never mask the active tool error or pending approval command.
-                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.urgentRowLimit)
-                            digestRowsMaxSeq = maxOf(
-                                digestRowsMaxSeq,
-                                rows.maxOfOrNull { it.seq } ?: 0L,
-                            )
-                            val liveDigest = TranscriptCompactor.extractBriefingDigest(
-                                messages = toCompactMessages(rows),
-                                stateLabel = stateLabel,
-                                statusText = live.statusText,
-                                maxChars = budget.urgentDigestMaxChars,
-                            )
-                            liveDigest.ifBlank { meta?.shortDigest.orEmpty() }
-                        }
-                        SessionActivityState.WORKING -> {
-                            val rows = loadRows(bridgeId, s.convId.orEmpty(), s.sid, limit = budget.workingRowLimit)
-                            digestRowsMaxSeq = maxOf(
-                                digestRowsMaxSeq,
-                                rows.maxOfOrNull { it.seq } ?: 0L,
-                            )
-                            val liveDigest = if (rows.isNotEmpty()) {
-                                TranscriptCompactor.extractBriefingDigest(
-                                    messages = toCompactMessages(rows),
-                                    stateLabel = stateLabel,
-                                    statusText = live.statusText,
-                                    maxChars = budget.workingDigestMaxChars,
-                                )
-                            } else {
-                                ""
-                            }
-                            liveDigest.ifBlank { meta?.shortDigest.orEmpty() }.ifBlank { live.statusText }
-                        }
-                    }
-                    digests += BriefingSessionDigest(
-                        bridgeId = bridgeId,
-                        sid = s.sid,
-                        tool = s.tool,
-                        title = title,
-                        stateLabel = stateLabel,
-                        cwd = s.cwd,
-                        digest = digestText,
-                        sinceLabel = TranscriptCompactor.formatAgeLabel(nowMs, s.lastActivityMs),
-                        lastSeq = digestRowsMaxSeq,
-                        conversation = conversation,
-                    )
-                }
-                val bySid = digests.associateBy { it.sid }
-                val hasPending = previousRows.size != digests.size || previousRows.any { row ->
-                    val current = bySid[row.sid]
-                    current == null || current.title != row.title || TranscriptCompactor.needsBriefingRewrite(current, row)
-                }
-                // A block may cover several sessions. Never reuse it across a re-bound session.
-                cachedMarkdown = blocks.filterKeys { key ->
-                    TranscriptCompactor.decodeBriefingRows(key).all { bySid[it.sid]?.conversation == it.conversation }
-                }.values.joinToString("\n\n")
-                if (existing != null && cachedOpen) {
-                    send(
-                        BriefingStreamState(
-                            cachedUsed = true,
-                            hasPendingUpdates = hasPending,
-                            cachedUpdatedMs = existing.updatedMs,
-                            markdown = cachedMarkdown,
-                            sessionCount = sessions.size,
-                            approvalCount = approvalCount,
-                            inputCount = inputCount,
-                            errorCount = errorCount,
-                            workingCount = workingCount,
-                            idleCount = idleCount,
-                            sessions = sessions,
-                            modelId = existing.modelId,
-                            backendUsed = existing.touchedFilesCsv.substringBefore('\n'),
-                        ),
-                    )
-                    return@withContext
-                }
-
-                if (installed == null || !hasLocalEngine(context)) {
-                    send(
-                        BriefingStreamState(
-                            cachedUsed = cachedMarkdown.isNotBlank(),
-                            cachedUpdatedMs = existing?.updatedMs ?: 0L,
-                            markdown = cachedMarkdown,
-                            sessionCount = sessions.size,
-                            approvalCount = approvalCount,
-                            inputCount = inputCount,
-                            errorCount = errorCount,
-                            workingCount = workingCount,
-                            idleCount = idleCount,
-                            sessions = sessions,
-                            missingModel = true,
-                            error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "尚未安装端侧模型，请先在设置中从 HuggingFace 下载",
-                        ),
-                    )
-                    return@withContext
-                }
-
-                if (digests.isEmpty()) {
-                    send(
-                        BriefingStreamState(
-                            sessions = emptyList(),
-                            error = "当前工作站暂无可汇总的会话",
-                            modelId = installed.spec.id,
-                        ),
-                    )
-                    return@withContext
-                }
-
-                var backendUsed = if (mode == AiRefreshMode.FULL) "" else existing?.touchedFilesCsv?.substringBefore('\n').orEmpty()
-                var modelUsed = if (mode == AiRefreshMode.FULL) "" else existing?.modelId.orEmpty()
-                val document = BriefingDocument()
-                val chunks = TranscriptCompactor.partitionForWorkstationBriefing(
-                    entries = digests,
-                    maxCharsPerBatch = budget.briefingInputMaxChars,
-                    maxSessionsPerBatch = budget.briefingBatchMaxSessions,
-                    maxBatches = Int.MAX_VALUE,
-                )
-                chunks.forEachIndexed { idx, batch ->
-                    val cached = if (mode == AiRefreshMode.INCREMENTAL) blocks[BriefingDocument.key(batch)] else null
-                    if (cached != null) {
-                        document.append(batch, cached)
-                        return@forEachIndexed
-                    }
-                    val base = BriefingStreamState(
-                        loadingModel = engine.status.value.loadedModelId != installed.spec.id,
-                        streaming = true,
-                        updatingIncremental = mode == AiRefreshMode.INCREMENTAL,
-                        markdown = document.markdown,
-                        progressNote = if (chunks.size > 1) "正在汇总第 ${idx + 1}/${chunks.size} 批会话…" else "",
-                        sessionCount = sessions.size,
-                        approvalCount = approvalCount,
-                        inputCount = inputCount,
-                        errorCount = errorCount,
-                        workingCount = workingCount,
-                        idleCount = idleCount,
-                        sessions = sessions,
-                        modelId = installed.spec.id,
-                        backendUsed = backendUsed,
-                        contextMaxTokens = engine.status.value.activeMaxTokens,
-                    )
-                    send(base)
-                    val res = generateLocalAnswer(
-                        installed = installed,
-                        prefs = prefs,
-                        systemPrompt = BriefingDocument.PROMPT,
-                        userPrompt = TranscriptCompactor.compactForWorkstationBriefing(batch, budget.briefingInputMaxChars),
-                        temperature = 0.2,
-                        maxOutputTokens = budget.briefingMapOutputTokens.coerceAtLeast(200),
-                    ) { accumulated ->
-                        trySend(base.copy(
-                            loadingModel = false,
-                            markdown = document.preview(accumulated),
-                            backendUsed = engine.status.value.backendUsed,
-                        ))
-                    }
-                    document.append(batch, res.text)
-                    if (res.backendUsed.isNotBlank()) backendUsed = res.backendUsed
-                    if (res.modelId.isNotBlank()) modelUsed = res.modelId
-                }
-
-                val markdown = document.markdown
-                val savedAtMs = System.currentTimeMillis()
-                db.sessionAiMetaDao().upsert(
-                    SessionAiMetaEntity(
-                        bridgeId = bridgeId,
-                        sessionKey = WORKSTATION_BRIEFING_KEY,
-                        smartTitle = "",
-                        shortDigest = "",
-                        summaryMarkdown = markdown,
-                        // 缓存批次边界和游标，不从 Markdown 反推会话。
-                        touchedFilesCsv = backendUsed + "\n" + document.metadata,
-                        coveredMsgSeq = digests.maxOfOrNull { it.lastSeq } ?: 0L,
-                        modelId = modelUsed,
-                        updatedMs = savedAtMs,
-                    ),
-                )
-
-                send(
-                    BriefingStreamState(
-                        loadingModel = false,
-                        streaming = false,
-                        cachedUsed = false,
-                        hasPendingUpdates = false,
-                        cachedUpdatedMs = savedAtMs,
-                        markdown = markdown,
-                        progressNote = "",
-                        sessionCount = sessions.size,
-                        approvalCount = approvalCount,
-                        inputCount = inputCount,
-                        errorCount = errorCount,
-                        workingCount = workingCount,
-                        idleCount = idleCount,
-                        sessions = sessions,
-                        modelId = modelUsed,
-                        backendUsed = backendUsed,
-                        contextMaxTokens = engine.status.value.activeMaxTokens,
-                    ),
-                )
-
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                android.util.Log.w("SidekickLlm", "streamWorkstationBriefing failed", t)
-                send(
-                    BriefingStreamState(
-                        cachedUsed = cachedMarkdown.isNotBlank(),
-                        cachedUpdatedMs = existing?.updatedMs ?: 0L,
-                        markdown = cachedMarkdown,
-                        sessionCount = sessionsSnapshot.size,
-                        approvalCount = approvalCount,
-                        inputCount = inputCount,
-                        errorCount = errorCount,
-                        workingCount = workingCount,
-                        idleCount = idleCount,
-                        sessions = sessionsSnapshot,
-                        modelId = existing?.modelId.orEmpty(),
-                        backendUsed = existing?.touchedFilesCsv?.substringBefore('\n').orEmpty(),
-                        error = t.message ?: "生成工作站简报失败",
-                    ),
-                )
-            }
-        }
-    }.conflate()
-
-    fun askBriefingFollowUp(
-        bridgeId: String,
-        briefingMarkdown: String,
-        priorTurns: List<Pair<String, String>>,
-        question: String,
-    ): Flow<FollowUpStreamState> = channelFlow {
-        withContext(Dispatchers.IO) {
-            val toolLogs = ArrayList<String>()
-            try {
-                val prefs = secretStore.current()
-                val installed = storage.resolveInstalled(prefs.localLlmModelId)
-                if (installed == null || !hasLocalEngine(context)) {
-                    send(FollowUpStreamState(error = if (!hasLocalEngine(context)) "请先在设置中安装本地推理引擎" else "请先安装端侧模型"))
-                    return@withContext
-                }
-
-                val allSessions = db.sessionDao().listByBridge(bridgeId)
-                val liveMap = notifier.liveActivities.value
-                val orderedSessions = allSessions.sortedWith(
-                    compareByDescending<SessionEntity> { it.live }
-                        .thenBy { s ->
-                            val st = (liveMap["$bridgeId:${s.sid}"] ?: s.toFallbackActivity()).state
-                            st.attentionOrder
-                        }
-                        .thenByDescending { it.lastActivityMs },
-                )
-                val aiTitles = db.sessionAiMetaDao().listByBridge(bridgeId)
-                    .filter { it.sessionKey != WORKSTATION_BRIEFING_KEY }
-                    .mapNotNull { meta -> meta.smartTitle.trim().takeIf { it.isNotEmpty() }?.let { meta.sessionKey to it } }
-                    .toMap()
-
-                val budget = resolveBudgetForPrefs(prefs, installed)
-                var currentAnswer = ""
-                val tools = WorkstationBriefingTools(
-                    bridgeId = bridgeId,
-                    db = db,
-                    decodeParts = repo::decodeParts,
-                    orderedSessions = orderedSessions,
-                    aiTitles = aiTitles,
-                    onStep = { step ->
-                        synchronized(toolLogs) {
-                            toolLogs += step
-                            trySend(FollowUpStreamState(running = true, toolLogs = toolLogs.toList(), answerMarkdown = currentAnswer))
-                        }
-                    },
-                    onRequestSend = { request -> queuePendingSend(request) },
-                    toolListMaxChars = budget.toolListMaxChars,
-                    toolDetailMaxChars = budget.toolDetailMaxChars,
-                )
-
-                send(FollowUpStreamState(running = true))
-
-                // Micro-compaction for multi-turn follow-up: capped question + budget-packed
-                // prior turns around the current briefing (see TranscriptCompactor.buildFollowUpPrompt).
-                val built = TranscriptCompactor.buildFollowUpPrompt(
-                    briefingMarkdown = briefingMarkdown,
-                    priorTurns = priorTurns,
-                    question = question,
-                    maxChars = budget.followUpContextMaxChars,
-                    questionMaxChars = budget.followUpQuestionMaxChars,
-                    maxPriorTurns = budget.followUpMaxPriorTurns,
-                    briefingMaxChars = budget.followUpBriefingMaxChars,
-                )
-                val contextPrompt = built.userPrompt
-
-                val deltaThrottle = DeltaThrottle()
-                val res = engine.generateStreaming(
-                    modelId = installed.spec.id,
-                    backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-                    idleUnloadSec = prefs.localLlmIdleUnloadSec,
-                    systemPrompt = TranscriptCompactor.WORKSTATION_FOLLOW_UP_PROMPT,
-                    userPrompt = contextPrompt,
-                    priority = LlmTaskPriority.FOREGROUND,
-                    toolSets = listOf(tools),
-                    temperature = 0.25,
-                    // Tool-call JSON plus the answer has to fit: 420 tokens truncated answers
-                    // mid-sentence once the model had called two tools.
-                    maxOutputTokens = budget.followUpOutputTokens,
-                    requestedMaxTokens = prefs.localLlmMaxTokens,
-                    onDelta = { acc ->
-                        deltaThrottle.tryEmit(acc) {
-                            synchronized(toolLogs) {
-                                currentAnswer = acc
-                                trySend(FollowUpStreamState(running = true, toolLogs = toolLogs.toList(), answerMarkdown = acc))
-                            }
-                        }
-                    },
-                )
-
-                val finalLogs = synchronized(toolLogs) { toolLogs.toList() }
-                send(
-                    FollowUpStreamState(
-                        running = false,
-                        toolLogs = finalLogs,
-                        answerMarkdown = res.text.ifBlank { "未查到更多相关信息" },
-                    ),
-                )
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                android.util.Log.w("SidekickLlm", "askBriefingFollowUp failed", t)
-                val finalLogs = synchronized(toolLogs) { toolLogs.toList() }
-                send(FollowUpStreamState(toolLogs = finalLogs, error = t.message ?: "追问推理失败"))
-            }
-        }
-    }.conflate()
-
     private fun recentUserGoal(messages: List<CompactMessage>): String =
         messages.asReversed().asSequence().filter { it.isUser }
             .take(TranscriptCompactor.TITLE_RECENT_USER_TURNS)
@@ -1184,250 +657,11 @@ class LocalAiCoordinator @Inject constructor(
             .map { TranscriptCompactor.sanitizeSmartTitle(it) }
             .firstOrNull { TranscriptCompactor.isUsableSmartTitle(it) }.orEmpty()
 
-    private fun extractThemeTitle(summaryMd: String): String {
-        val lines = summaryMd.lines().map { it.trim() }
-        val themeIdx = lines.indexOfFirst { it.startsWith("### 主题") || it.startsWith("## 主题") }
-        val candidate = if (themeIdx >= 0) {
-            lines.drop(themeIdx + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }.orEmpty()
-        } else {
-            lines.firstOrNull { it.isNotBlank() && !it.startsWith("#") }.orEmpty()
-        }
-        return TranscriptCompactor.sanitizeSmartTitle(candidate)
-    }
-
     private fun extractShortDigest(summaryMd: String): String {
         val plain = summaryMd
-            .replace(Regex("###\\s+"), "")
+            .replace(Regex("(?m)^#{1,6}\\s+.*$"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
         return if (plain.length > 160) plain.take(159) + "…" else plain
-    }
-
-    private class WorkstationBriefingTools(
-        private val bridgeId: String,
-        private val db: SidekickDatabase,
-        private val decodeParts: (String) -> List<UiPart>,
-        private val orderedSessions: List<SessionEntity>,
-        private val aiTitles: Map<String, String>,
-        private val onStep: (String) -> Unit,
-        private val onRequestSend: (PendingSessionSend) -> Unit,
-        private val toolListMaxChars: Int = 1800,
-        private val toolDetailMaxChars: Int = 500,
-    ) : ToolSet {
-        private val ledger = ToolCallLedger(maxReads = MAX_READ_TOOL_CALLS, maxWrites = MAX_WRITE_TOOL_CALLS)
-
-        private fun allSessions(): List<SessionEntity> = orderedSessions
-
-        /**
-         * The single meta key for a session: the conversation id once the provider assigned one, the
-         * session id only before that. The two are never mixed, because a sid row survives the rebind
-         * and describes an earlier chat.
-         */
-        private fun metaKeyOf(s: SessionEntity): String =
-            s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: s.sid
-
-        /** The name the model was shown for a session: its smart title, else the bridge's own. */
-        private fun labelOf(s: SessionEntity): String =
-            aiTitles[metaKeyOf(s)]
-                ?: s.title?.takeIf { it.isNotBlank() }
-                ?: s.sid
-
-        private fun fuzzyMatches(sessions: List<SessionEntity>, q: String): List<SessionEntity> {
-            return sessions.filter { s ->
-                s.sid.contains(q, ignoreCase = true) ||
-                    s.convId?.contains(q, ignoreCase = true) == true ||
-                    s.title?.contains(q, ignoreCase = true) == true ||
-                    // Only the key the session is on right now: a stale sid title belongs to an
-                    // earlier chat and would make an unrelated session answer to that name.
-                    aiTitles[metaKeyOf(s)]?.contains(q, ignoreCase = true) == true
-            }
-        }
-
-        private fun resolveSession(sidOrConvId: String): SessionEntity? {
-            val raw = sidOrConvId.trim().trim('[', ']', '【', '】', '「', '」', '《', '》', ' ')
-            if (raw.isEmpty()) return null
-            val sessions = allSessions()
-            sessions.firstOrNull { it.sid == raw || it.convId == raw }?.let { return it }
-            sessions.firstOrNull { s ->
-                val key = metaKeyOf(s)
-                aiTitles[key]?.equals(raw, ignoreCase = true) == true ||
-                    s.title?.equals(raw, ignoreCase = true) == true
-            }?.let { return it }
-            // A fuzzy title match is only safe when it is unambiguous: with two sessions named
-            // "sidekick" a queued send must never point at the wrong one.
-            return fuzzyMatches(sessions, raw).singleOrNull()
-        }
-
-        /** Names the candidates instead of failing silently when a reference matches several sessions. */
-        private fun notFoundMessage(rawRef: String): String {
-            val q = rawRef.trim().trim('[', ']', '【', '】', ' ')
-            val fuzzy = fuzzyMatches(allSessions(), q)
-            if (fuzzy.size <= 1) return "未找到会话 $q。"
-            val names = fuzzy.take(4).map { labelOf(it) }
-            return "「$q」匹配到多个会话：${names.joinToString("；")}。请用更完整的标题重新调用。"
-        }
-
-        /** The newest [limit] cached rows of a session, oldest first. */
-        private suspend fun recentRows(sess: SessionEntity, limit: Int): List<MessageEntity> {
-            val conv = sess.convId?.takeUnless { it.isBlank() || it.startsWith("_pending_") }
-            return if (conv != null) db.messageDao().latestMessages(bridgeId, conv, limit).asReversed()
-            else db.messageDao().latestMessagesBySid(bridgeId, sess.sid, limit).asReversed()
-        }
-
-        /** Runs one read tool under the read budget; an identical repeat answers from the cache. */
-        private suspend fun readTool(label: String, key: String, produce: suspend () -> String): String {
-            ledger.cached(key)?.let {
-                onStep("$label（复用上次结果）")
-                return it
-            }
-            if (!ledger.tryRead()) return READ_BUDGET_EXHAUSTED
-            onStep(label)
-            return produce().also { ledger.remember(key, it) }
-        }
-
-        @Tool(description = "列出当前工作站所有会话的标题、工具、工作目录、状态与最近改动文件，用于判断某项工作适合交给哪个会话（只读）")
-        fun listSessionsWithState(): String = runBlocking(Dispatchers.IO) {
-            readTool("列出全部会话状态", "listSessionsWithState") {
-                val sessions = allSessions()
-                if (sessions.isEmpty()) return@readTool "当前工作站没有会话。"
-                val lines = sessions.map { sess ->
-                    val compact = recentRows(sess, LIST_ROW_LIMIT).map { r ->
-                        val parts = decodeParts(r.partsJson)
-                        CompactMessage(
-                            seq = r.seq,
-                            role = r.role,
-                            textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
-                            toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
-                                it.name to extractToolTargetSummary(it.name, it.inputJson)
-                            },
-                        )
-                    }
-                    val files = TranscriptCompactor.extractTouchedFiles(compact, limit = 6)
-                    val lastUser = compact.lastOrNull { it.isUser }
-                        ?.textParts?.joinToString(" ")?.replace(Regex("\\s+"), " ")?.trim()?.take(60).orEmpty()
-                    buildString {
-                        append(labelOf(sess))
-                        append(" · tool=${sess.tool} · cwd=${sess.cwd}")
-                        sess.statusText?.takeIf { it.isNotBlank() }?.let { append(" · status=$it") }
-                        if (files.isNotEmpty()) append(" · files=${files.joinToString(", ")}")
-                        if (lastUser.isNotBlank()) append(" · lastUser=$lastUser")
-                    }
-                }
-                TranscriptCompactor.compactToolOutputForChat(lines.joinToString("\n"), maxChars = toolListMaxChars)
-            }
-        }
-
-        @Tool(description = "请求把一段消息发给指定会话。只会生成一张待确认卡片，不会立即发送；用户点击发送后才真正发出")
-        fun requestSendToSession(
-            @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
-            @ToolParam(description = "要发给该会话的完整消息文本") message: String,
-        ): String = runBlocking(Dispatchers.IO) {
-            val text = message.trim()
-            if (text.isEmpty()) return@runBlocking "消息内容为空，未生成待确认请求。"
-            val key = "requestSendToSession|${sessionRef.trim()}|$text"
-            // A repeated request must not queue a second card for the same message.
-            ledger.cached(key)?.let {
-                onStep("生成发给会话 $sessionRef 的待确认消息（复用上次结果）")
-                return@runBlocking it
-            }
-            if (!ledger.tryWrite()) return@runBlocking WRITE_BUDGET_EXHAUSTED
-            onStep("生成发给会话 $sessionRef 的待确认消息")
-            val capped = if (text.length > 2000) text.take(2000) else text
-            val sess = resolveSession(sessionRef)
-                ?: return@runBlocking notFoundMessage(sessionRef) + "未生成待确认请求。"
-            onRequestSend(
-                PendingSessionSend(
-                    id = java.util.UUID.randomUUID().toString(),
-                    bridgeId = bridgeId,
-                    sid = sess.sid,
-                    tool = sess.tool,
-                    title = labelOf(sess),
-                    text = capped,
-                    createdMs = System.currentTimeMillis(),
-                ),
-            )
-            val reply = "已生成待确认的发送请求，尚未发送。目标：${labelOf(sess)}（${sess.tool}）。" +
-                "请告诉用户：消息已排队，等待用户在卡片上确认；不要声称已发送。"
-            ledger.remember(key, reply)
-            reply
-        }
-
-        @Tool(description = "读取指定会话最近的对话细节（已压缩）")
-        fun getSessionDetail(
-            @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
-        ): String = runBlocking(Dispatchers.IO) {
-            val q = sessionRef.trim()
-            readTool("读取会话 $q 最近细节", "getSessionDetail|$q") {
-                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, DETAIL_ROW_LIMIT)
-                if (rows.isEmpty()) return@readTool "未找到会话 $q 的本地缓存消息。"
-                val tail = rows.sortedBy { it.seq }.takeLast(DETAIL_ROW_LIMIT).mapNotNull { row ->
-                    val txt = decodeParts(row.partsJson)
-                        .filterIsInstance<UiPart.Text>()
-                        .joinToString(" ") { it.text.trim() }
-                    if (txt.isBlank()) null else "${row.role}: $txt"
-                }.joinToString("\n")
-                val header = "[${labelOf(sess)} · ${sess.cwd}] "
-                TranscriptCompactor.compactToolOutputForChat(header + tail, maxChars = toolDetailMaxChars)
-            }
-        }
-
-        @Tool(description = "查看指定会话最近的工具报错与异常输出")
-        fun getSessionErrors(
-            @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
-        ): String = runBlocking(Dispatchers.IO) {
-            val q = sessionRef.trim()
-            readTool("排查会话 $q 报错日志", "getSessionErrors|$q") {
-                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, ERROR_ROW_LIMIT)
-                val errs = ArrayList<String>()
-                for (r in rows.sortedBy { it.seq }.takeLast(ERROR_ROW_LIMIT)) {
-                    for (p in decodeParts(r.partsJson)) {
-                        if (p is UiPart.ToolResult && p.isError && p.output.isNotBlank()) {
-                            errs += p.output.trim()
-                        }
-                    }
-                }
-                if (errs.isEmpty()) "会话 $q 近期没有工具报错记录。"
-                else TranscriptCompactor.compactToolOutputForChat(errs.takeLast(3).joinToString("\n---\n"), maxChars = toolDetailMaxChars)
-            }
-        }
-
-        @Tool(description = "列出指定会话中修改或涉及的文件路径")
-        fun getSessionFiles(
-            @ToolParam(description = "会话 sid、convId 或标题关键字") sessionRef: String,
-        ): String = runBlocking(Dispatchers.IO) {
-            val q = sessionRef.trim()
-            readTool("提取会话 $q 涉及文件", "getSessionFiles|$q") {
-                val sess = resolveSession(q) ?: return@readTool notFoundMessage(q)
-                val rows = recentRows(sess, FILES_ROW_LIMIT)
-                val compactMsgs = rows.sortedBy { it.seq }.map { r ->
-                    val parts = decodeParts(r.partsJson)
-                    CompactMessage(
-                        seq = r.seq,
-                        role = r.role,
-                        textParts = parts.filterIsInstance<UiPart.Text>().map { it.text },
-                        toolCalls = parts.filterIsInstance<UiPart.ToolCall>().map {
-                            it.name to extractToolTargetSummary(it.name, it.inputJson)
-                        },
-                    )
-                }
-                val files = TranscriptCompactor.extractTouchedFiles(compactMsgs, limit = 15)
-                if (files.isEmpty()) "未检测到明确的文件路径记录。" else files.joinToString(", ")
-            }
-        }
-
-        private companion object {
-            const val MAX_READ_TOOL_CALLS = 4
-            const val MAX_WRITE_TOOL_CALLS = 1
-            const val LIST_ROW_LIMIT = 30
-            const val DETAIL_ROW_LIMIT = 6
-            const val ERROR_ROW_LIMIT = 30
-            const val FILES_ROW_LIMIT = 60
-            const val READ_BUDGET_EXHAUSTED =
-                "已达到本轮只读工具调用上限（$MAX_READ_TOOL_CALLS 次）。不要再调用工具，请基于已有结果直接回答。"
-            const val WRITE_BUDGET_EXHAUSTED =
-                "本轮已经生成过一张待确认发送卡片，不能再生成第二张。请直接告诉用户：卡片已排队，等待用户确认。"
-        }
     }
 }

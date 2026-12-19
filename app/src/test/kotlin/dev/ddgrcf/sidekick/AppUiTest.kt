@@ -35,6 +35,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
@@ -70,8 +71,6 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
 import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
-import dev.ddgrcf.sidekick.data.BriefingStreamState
-import dev.ddgrcf.sidekick.data.PendingSessionSend
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SummaryStreamState
@@ -86,7 +85,6 @@ import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.BridgeContent
-import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.ui.BtwBottomSheet
 import dev.ddgrcf.sidekick.ui.ConversationSummarySheet
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
@@ -97,7 +95,6 @@ import dev.ddgrcf.sidekick.ui.PairContent
 import dev.ddgrcf.sidekick.ui.SessionContent
 import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
-import dev.ddgrcf.sidekick.ui.WorkstationBriefingSheet
 import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.resolveActiveThinkingLevels
@@ -167,6 +164,9 @@ class AppUiTest {
                     colors.onBackground to colors.background,
                     colors.onPrimary to colors.primary,
                     colors.secondary to colors.background,
+                    colors.secondary to colors.surfaceContainerLow,
+                    colors.secondary to colors.surfaceContainerHigh,
+                    colors.secondary to colors.secondaryContainer,
                     colors.onSecondaryContainer to colors.secondaryContainer,
                     colors.onSurfaceVariant to colors.surfaceContainerLow,
                     colors.onErrorContainer to colors.errorContainer,
@@ -658,7 +658,7 @@ class AppUiTest {
             }
         }
         composeRule.onNodeWithText("Fix bug").assertIsDisplayed()
-        composeRule.onNodeWithText("空闲").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("空闲").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("搜索会话").performClick()
         composeRule.onNode(hasSetTextAction()).performTextInput("not-found")
         composeRule.onNodeWithText("会话 (0)").assertIsDisplayed()
@@ -3693,6 +3693,14 @@ class AppUiTest {
         val model = composeRule.onNodeWithTag("composer_config_pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val stop = composeRule.onNodeWithTag("composer_stop_button").fetchSemanticsNode().boundsInRoot
         assertTrue("long model name must not displace stop", model.right <= stop.left + 1f)
+        val steer = composeRule.onNodeWithTag("composer_steer_button").fetchSemanticsNode().boundsInRoot
+        val stopFace = composeRule.onNodeWithTag("composer_stop_face", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val steerFace = composeRule.onNodeWithTag("composer_steer_face", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(stop.height, steer.height, 1f)
+        assertEquals(stopFace.top, steerFace.top, 1f)
+        assertEquals(stopFace.bottom, steerFace.bottom, 1f)
+        assertTrue(stop.height > stopFace.height)
+        assertTrue(stop.right <= steer.left + 1f)
         composeRule.onNodeWithTag("composer_steer_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -3952,18 +3960,20 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("等待审批").assertIsDisplayed()
-        composeRule.onNodeWithText("等你回答").assertIsDisplayed()
-        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("异常中断").assertIsDisplayed()
-        composeRule.onNodeWithText("申请执行 git reset").assertIsDisplayed()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("空闲"))
-        composeRule.onNodeWithText("空闲").assertIsDisplayed()
+        for (label in listOf("等待审批", "等你回答", "工作中", "异常中断", "空闲")) {
+            composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(label))
+            composeRule.onNodeWithContentDescription(label).assertIsDisplayed()
+            composeRule.onNodeWithText(label, substring = true).assertDoesNotExist()
+        }
+        composeRule.onNodeWithText("申请执行 git reset").assertDoesNotExist()
 
         composeRule.onNodeWithText("全部历史 (1)").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Working task").assertIsDisplayed()
-        composeRule.onNodeWithText("工作中", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("工作中").assertIsDisplayed()
+        composeRule.onNodeWithText("工作中", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Working task").performTouchInput { longClick() }
+        composeRule.onNodeWithText("运行 go test", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -5034,137 +5044,6 @@ class AppUiTest {
     }
 
     @Test
-    fun workstationBriefingSheetRendersMissingModelLoadingAndStreamingWithoutCrash() {
-        var openedSettings = false
-        var openedSessionSid = ""
-        val sampleSession = SessionEntity(
-            bridgeId = "b1",
-            sid = "s-pi-1",
-            tool = "pi",
-            cwd = "/home/r/repo",
-            title = "Refactor auth",
-            convId = "conv-1",
-            live = true,
-            lastActivityMs = 1_000L,
-            updatedMs = 1_000L,
-        )
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(
-                        loadingModel = false,
-                        streaming = false,
-                        markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块",
-                        sessionCount = 1,
-                        workingCount = 1,
-                        sessions = listOf(sampleSession),
-                        missingModel = true,
-                        error = "尚未安装端侧模型",
-                    ),
-                    followUpTurns = listOf(
-                        BriefingFollowUpTurn(
-                            id = "t1",
-                            question = "改了什么文件？",
-                            answerMarkdown = "修改了 `Auth.kt`",
-                            toolLogs = listOf("读取会话 s-pi-1 最近细节"),
-                        ),
-                    ),
-                    aiTitlesByKey = mapOf("conv-1" to "重构认证模块"),
-                    onDismiss = {},
-                    onRegenerate = {},
-                    onAskFollowUp = {},
-                    onOpenSession = { openedSessionSid = it.sid },
-                    onOpenSettings = { openedSettings = true },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("workstation-1 · 工作站全局简报").assertIsDisplayed()
-        composeRule.onNodeWithText("前往端侧模型设置").performClick()
-        assertTrue(openedSettings)
-    }
-
-
-    @Test
-    @Config(sdk = [27])
-    fun workstationBriefingSheetConfirmsOrCancelsAPendingSend() {
-        var confirmed = ""
-        var dismissed = ""
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块"),
-                    followUpTurns = emptyList(),
-                    pendingSends = listOf(
-                        PendingSessionSend(
-                            id = "p1",
-                            bridgeId = "b1",
-                            sid = "s-pi-1",
-                            tool = "pi",
-                            title = "重构认证模块",
-                            text = "请把登录态刷新也一并处理",
-                            createdMs = 1L,
-                        ),
-                    ),
-                    onConfirmSend = { confirmed = it },
-                    onDismissSend = { dismissed = it },
-                    onDismiss = {},
-                    onRegenerate = {},
-                    onAskFollowUp = {},
-                    onOpenSession = {},
-                    onOpenSettings = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("待确认发送").assertExists()
-        composeRule.onNodeWithText("目标：重构认证模块", substring = true).assertExists()
-        composeRule.onNodeWithText("请把登录态刷新也一并处理").assertExists()
-        // The newest queued send is pinned above the input row, so it is reachable without
-        // scrolling no matter how long the briefing is.
-        composeRule.onNodeWithText("发送").performClick()
-        assertEquals("p1", confirmed)
-        composeRule.onNodeWithText("取消").performClick()
-        assertEquals("p1", dismissed)
-    }
-
-    @Test
-    @Config(sdk = [27])
-    fun workstationBriefingSheetKeepsFollowUpInputFocusWhileStreaming() {
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(
-                        markdown = "### 进行中\n- `[s-pi-1]` 正在重构认证模块",
-                        streaming = true,
-                    ),
-                    followUpTurns = listOf(
-                        BriefingFollowUpTurn(id = "t1", question = "哪个会话报错", running = true),
-                    ),
-                    onDismiss = {},
-                    onRegenerate = {},
-                    onAskFollowUp = {},
-                    onOpenSession = {},
-                    onOpenSettings = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        // The chip row stays in place while a turn runs; it used to be removed, which moved the
-        // input row under the finger.
-        composeRule.onNodeWithText("哪个会话报错").assertExists().assertIsNotEnabled()
-        // A tap during streaming has to land on the field, not on the growing body.
-        composeRule.onNode(hasSetTextAction()).performClick()
-        composeRule.onNode(hasSetTextAction()).assertIsFocused()
-    }
-
-    @Test
     fun conversationSummarySheetRendersAndOpensSessionWithoutCrash() {
         var openedSession = false
         composeRule.setContent {
@@ -5190,34 +5069,6 @@ class AppUiTest {
         composeRule.onNodeWithText("修复登录态").assertIsDisplayed()
         composeRule.onNodeWithText("进入会话").performClick()
         assertTrue(openedSession)
-    }
-
-    @Test
-    fun workstationBriefingSheetQuickFollowUpChipTriggersCallback() {
-        var asked = ""
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(
-                        markdown = "### 进行中\n- `[s-1]` 正在运行测试",
-                        sessionCount = 1,
-                        workingCount = 1,
-                        missingModel = false,
-                    ),
-                    followUpTurns = emptyList(),
-                    onDismiss = {},
-                    onRegenerate = {},
-                    onAskFollowUp = { asked = it },
-                    onOpenSession = {},
-                    onOpenSettings = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("哪个会话报错").performClick()
-        assertEquals("哪个会话报错", asked)
     }
 
     @Test
@@ -5289,44 +5140,6 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("确认删除").performClick()
         assertEquals(LocalModelCatalog.ID_LFM3_1_7B, deletedId)
-    }
-
-    @Test
-    fun workstationBriefingSheetShowsCachedBannerIncrementalUpdateAndGpuError() {
-        var incClicks = 0
-        var regenClicks = 0
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(
-                        cachedUsed = true,
-                        hasPendingUpdates = true,
-                        cachedUpdatedMs = 1_700_000_000_000L,
-                        markdown = "### 进行中\n- 历史缓存简报正文",
-                        sessionCount = 1,
-                        workingCount = 1,
-                        backendUsed = "gpu",
-                        error = "GPU 初始化失败：OpenCL unavailable",
-                    ),
-                    followUpTurns = emptyList(),
-                    onDismiss = {},
-                    onIncrementalUpdate = { incClicks++ },
-                    onRegenerate = { regenClicks++ },
-                    onAskFollowUp = {},
-                    onOpenSession = {},
-                    onOpenSettings = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("检测到工作站变动", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1 工作中 · GPU").assertIsDisplayed()
-        composeRule.onNodeWithText("GPU 初始化失败：OpenCL unavailable").assertIsDisplayed()
-        composeRule.onNodeWithText("增量更新").performClick()
-        assertEquals(1, incClicks)
-        assertEquals(0, regenClicks)
     }
 
     @Test
@@ -5455,35 +5268,6 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("8K").performClick()
         assertEquals(8192, maxTokensState.intValue)
-    }
-
-    @Test
-    fun workstationBriefingSheetDisplaysBatchProgressNoteAndContextBadge() {
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                WorkstationBriefingSheet(
-                    visible = true,
-                    bridgeName = "workstation-1",
-                    state = BriefingStreamState(
-                        streaming = true,
-                        progressNote = "正在分批汇总（2/3 批，共 18 个会话）…",
-                        sessionCount = 18,
-                        workingCount = 3,
-                        backendUsed = "cpu",
-                        contextMaxTokens = 8192,
-                    ),
-                    followUpTurns = emptyList(),
-                    onDismiss = {},
-                    onRegenerate = {},
-                    onAskFollowUp = {},
-                    onOpenSession = {},
-                    onOpenSettings = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("正在分批汇总（2/3 批，共 18 个会话）…").assertIsDisplayed()
-        composeRule.onNodeWithText("3 工作中 · CPU · 8K").assertIsDisplayed()
     }
 
     @Test
@@ -6242,7 +6026,8 @@ class AppUiTest {
         composeRule.waitForIdle()
 
         // Navigate from the compact Settings home into the dedicated Offline Push sub-page.
-        composeRule.onNodeWithText("后台离线推送").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("后台离线推送"))
+        composeRule.onNodeWithText("后台离线推送").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // Select installed UnifiedPush distributor.

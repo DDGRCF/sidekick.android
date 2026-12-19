@@ -261,7 +261,7 @@ internal fun EngineInstaller() {
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("本地推理引擎", style = MaterialTheme.typography.titleMedium)
-        Text("仅端侧摘要、智能标题和简报需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
+        Text("仅端侧摘要和智能标题需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)

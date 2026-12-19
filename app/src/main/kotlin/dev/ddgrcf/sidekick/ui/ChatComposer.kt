@@ -49,6 +49,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.lazy.LazyRow
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -661,6 +663,44 @@ internal fun SessionComposer(
             }
         }
 
+        if (draftKey.isNotBlank() && busyPicker == null && !resolving && !sendingFiles &&
+            !showSlashPopup && !showAtPopup && !showChatFileExplorer && !showMediaSheet &&
+            pendingRuntimeRequests.isEmpty() && pendingAttachments.isEmpty()
+        ) {
+            key(draftKey) {
+                RecentPasteHint(
+                    draft = text,
+                    focused = composerFocused,
+                    onText = { value ->
+                        fieldState = fieldState.insertPaste(value)
+                        SessionDraftCache.put(draftKey, fieldState.text)
+                        autocompleteDismissed = true
+                    },
+                    onImage = { uri ->
+                        resolving = true
+                        scope.launch {
+                            try {
+                                val file = withContext(Dispatchers.IO) {
+                                    val resolver = context.contentResolver
+                                    require(resolver.getType(uri)?.startsWith("image/") == true)
+                                    resolver.openAssetFileDescriptor(uri, "r").use { requireNotNull(it) }
+                                    resolvePendingAttachment(context, uri, MediaKind.IMAGE, "image/*")
+                                }
+                                onAddAttachments(listOf(file))
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                notifyUser("图片已失效或无权读取，请从相册选择")
+                            } finally {
+                                resolving = false
+                            }
+                        }
+                    },
+                    onUnavailable = { notifyUser("剪贴板内容已变更或不可用") },
+                )
+            }
+        }
+
         if (quotedMessage != null || pendingAttachments.isNotEmpty()) {
             val stripState = rememberLazyListState()
             LaunchedEffect(quotedMessage) {
@@ -716,7 +756,8 @@ internal fun SessionComposer(
                 } else Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "添加附件",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (busyPicker == null && !resolving) MaterialTheme.colorScheme.secondary
+                        else androidx.compose.material3.LocalContentColor.current,
                 )
             }
         }
@@ -880,7 +921,7 @@ internal fun SessionComposer(
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
@@ -903,7 +944,10 @@ internal fun SessionComposer(
                         Triple(Icons.Rounded.ContentPaste, "剪贴板") {
                             showMediaSheet = false
                             val clip = clipboard.getText()?.text
-                            if (!clip.isNullOrEmpty()) updateText(text + clip)
+                            if (!clip.isNullOrEmpty()) {
+                                fieldState = fieldState.insertPaste(clip)
+                                SessionDraftCache.put(draftKey, fieldState.text)
+                            }
                         },
                     ).forEach { (icon, label, action) ->
                         Surface(
@@ -928,7 +972,7 @@ internal fun SessionComposer(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = label,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Text(
@@ -988,218 +1032,122 @@ private fun ComposerTrailingControls(
     onSend: () -> Unit,
     onInterrupt: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val labelHeight = MaterialTheme.typography.labelLarge.lineHeight
+    val faceSize = maxOf(36.dp, with(LocalDensity.current) { labelHeight.toDp() } + 8.dp)
     if (isRunning) {
-        ComposerStopButton(interrupting = interrupting, onClick = onInterrupt)
+        Box(contentAlignment = Alignment.Center) {
+            if (interrupting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(faceSize + 6.dp).testTag("composer_stop_progress"),
+                    strokeWidth = 2.dp,
+                    color = colors.error,
+                )
+            }
+            ComposerAction(
+                tag = "composer_stop", description = "停止生成", faceSize = faceSize,
+                background = colors.errorContainer, heavy = true, onClick = onInterrupt,
+            ) {
+                Icon(Icons.Rounded.Stop, null, Modifier.size(20.dp), tint = colors.onErrorContainer)
+            }
+        }
         AnimatedVisibility(
             visible = hasPayload,
             enter = expandHorizontally(tween(SidekickMotion.Control)) + fadeIn(tween(SidekickMotion.Control)),
             exit = shrinkHorizontally(tween(120)) + fadeOut(tween(100)),
         ) {
-            val view = LocalView.current
-            val steerInteraction = remember { MutableInteractionSource() }
-            val steerPressed by steerInteraction.collectIsPressedAsState()
-            var steerHapticFired by remember { mutableStateOf(false) }
-            LaunchedEffect(steerPressed) {
-                if (steerPressed) {
-                    SidekickHaptics.click(view)
-                    steerHapticFired = true
-                }
-            }
-            val steerScale by animateFloatAsState(
-                targetValue = if (steerPressed) 0.95f else 1f,
-                animationSpec = tween(SidekickMotion.Press),
-                label = "composer_steer_scale",
-            )
-            Surface(
-                onClick = {
-                    if (!steerHapticFired) {
-                        SidekickHaptics.click(view)
-                    }
-                    steerHapticFired = false
-                    onSend()
-                },
-                enabled = hasPayload,
-                interactionSource = steerInteraction,
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .graphicsLayer {
-                        scaleX = steerScale
-                        scaleY = steerScale
-                    }
-                    .semantics { contentDescription = "插队发送" }
-                    .testTag("composer_steer_button"),
+            ComposerAction(
+                tag = "composer_steer", description = "插队发送", faceSize = faceSize,
+                enabled = hasPayload, background = colors.secondary, onClick = onSend,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "插队",
+                        text = "插队", maxLines = 1, softWrap = false,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = colors.onSecondary,
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(17.dp),
-                    )
+                    Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(20.dp), tint = colors.onSecondary)
                 }
             }
         }
     } else {
-        ComposerSendButton(
-            enabled = hasPayload,
-            onClick = onSend,
-            modifier = Modifier.testTag("composer_send_button"),
-        )
+        ComposerAction(
+            tag = "composer_send", description = "发送", faceSize = faceSize,
+            enabled = hasPayload, onClick = onSend,
+            background = if (hasPayload) colors.primary else colors.surfaceContainerHigh,
+        ) {
+            Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(20.dp),
+                tint = if (hasPayload) colors.onPrimary else colors.onSurfaceVariant)
+        }
     }
 }
 
+// The target is at least 48 dp. Draw the ripple, background and press animation on the face only.
 @Composable
-private fun ComposerSendButton(
-    enabled: Boolean,
+private fun ComposerAction(
+    tag: String,
+    description: String,
+    faceSize: androidx.compose.ui.unit.Dp,
+    background: Color,
+    enabled: Boolean = true,
+    heavy: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    var hapticFiredOnPress by remember { mutableStateOf(false) }
-
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var hapticFired by remember { mutableStateOf(false) }
+    fun feedback() {
+        if (heavy) SidekickHaptics.heavy(view) else SidekickHaptics.click(view)
+    }
     LaunchedEffect(pressed, enabled) {
         if (pressed && enabled) {
-            SidekickHaptics.click(view)
-            hapticFiredOnPress = true
+            feedback()
+            hapticFired = true
         }
     }
-
-    val pressScale by animateFloatAsState(
+    val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) 0.95f else 1f,
         animationSpec = tween(SidekickMotion.Press),
-        label = "composer_send_scale",
+        label = tag + "_scale",
     )
-
-    val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
-    val fg = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(CircleShape)
+        modifier = Modifier
+            .height(faceSize + 12.dp)
+            .testTag(tag + "_button")
+            .semantics { contentDescription = description }
             .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(bounded = true),
+                interactionSource = interaction,
+                indication = null,
                 enabled = enabled,
+                role = Role.Button,
                 onClick = {
-                    if (!hapticFiredOnPress && enabled) {
-                        SidekickHaptics.click(view)
-                    }
-                    hapticFiredOnPress = false
+                    if (!hapticFired) feedback()
+                    hapticFired = false
                     onClick()
                 },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = bg,
-            modifier = Modifier
-                .size(36.dp)
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                }
-                .alpha(if (enabled) 1f else 0.45f),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = "发送",
-                    tint = fg,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ComposerStopButton(
-    interrupting: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    var hapticFiredOnPress by remember { mutableStateOf(false) }
-
-    LaunchedEffect(pressed) {
-        if (pressed) {
-            SidekickHaptics.heavy(view)
-            hapticFiredOnPress = true
-        }
-    }
-
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = tween(SidekickMotion.Press),
-        label = "composer_stop_scale",
-    )
-
-    Box(
-        modifier = Modifier.size(48.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (interrupting) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .size(42.dp)
-                    .testTag("composer_stop_progress"),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.error,
             )
-        }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .testTag("composer_stop_button")
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(bounded = true),
-                    onClick = {
-                        if (!hapticFiredOnPress) {
-                            SidekickHaptics.heavy(view)
-                        }
-                        hapticFiredOnPress = false
-                        onClick()
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier
-                    .size(36.dp)
-                    .graphicsLayer {
-                        scaleX = pressScale
-                        scaleY = pressScale
-                    },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Stop,
-                        contentDescription = "停止生成",
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(19.dp),
-                    )
+            Modifier.height(faceSize).widthIn(min = faceSize)
+                .testTag(tag + "_face")
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (enabled) 1f else 0.45f
                 }
-            }
-        }
+                .clip(CircleShape)
+                .background(background)
+                .indication(interaction, ripple(bounded = true)),
+            contentAlignment = Alignment.Center,
+        ) { content() }
     }
 }
 
@@ -1230,7 +1178,7 @@ private fun PendingAttachmentChip(
             Icon(
                 imageVector = icon,
                 contentDescription = att.kind.label,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(16.dp),
             )
             Column(
@@ -1284,7 +1232,7 @@ private fun MediaPickerTile(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.colorScheme.secondary,
             modifier = Modifier.size(22.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -1418,7 +1366,7 @@ private fun PendingQuoteChip(
                     Image(bitmap, "引用中的图片", Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
                         contentScale = ContentScale.Crop)
                 } else {
-                    Icon(Icons.Rounded.FormatQuote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.FormatQuote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text("引用 ${quote.author}", style = MaterialTheme.typography.labelSmall,
@@ -1490,7 +1438,7 @@ private fun SlashCommandAutocompleteSheet(
                     Icon(
                         imageVector = TerminalIcon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
@@ -1683,7 +1631,7 @@ private fun FileMentionAutocompleteSheet(
                         Icon(
                             imageVector = Icons.Rounded.Description,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(18.dp),
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {

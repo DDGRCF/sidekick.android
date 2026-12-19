@@ -37,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -175,8 +176,10 @@ fun WorkspaceDirectoryPickerDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val actionColors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.secondary)
                     if (state.homePath.isNotBlank() && cleanCurrent != state.homePath.trimEnd('/')) {
                         IconButton(
+                            colors = actionColors,
                             onClick = { onBrowseDir(state.homePath) },
                             enabled = !state.busy,
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -185,6 +188,7 @@ fun WorkspaceDirectoryPickerDialog(
                         }
                     }
                     IconButton(
+                        colors = actionColors,
                         onClick = onToggleHidden,
                         enabled = !state.busy,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -195,6 +199,7 @@ fun WorkspaceDirectoryPickerDialog(
                         )
                     }
                     IconButton(
+                        colors = actionColors,
                         onClick = { showNewFolderDialog = true },
                         enabled = !state.busy && state.currentPath.isNotBlank(),
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -241,7 +246,7 @@ fun WorkspaceDirectoryPickerDialog(
                                         imageVector = Icons.Rounded.ArrowUpward,
                                         contentDescription = "上级目录",
                                         modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.secondary,
                                     )
                                     Text(
                                         text = "上级",

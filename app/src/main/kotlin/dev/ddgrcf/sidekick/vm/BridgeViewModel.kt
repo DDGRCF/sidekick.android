@@ -6,13 +6,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.AiRefreshMode
-import dev.ddgrcf.sidekick.data.BriefingStreamState
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
-import dev.ddgrcf.sidekick.ui.BriefingFollowUpTurn
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.UUID
 import javax.inject.Inject
 
 @HiltViewModel
@@ -126,47 +123,17 @@ class BridgeViewModel @Inject constructor(
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    internal val restoreStatus = repo.restoreStatus
     private val _summarySheet = MutableStateFlow(SummarySheetHostState())
     val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
 
-    private val _briefingSheet = MutableStateFlow(BriefingSheetHostState())
-    val briefingSheet: StateFlow<BriefingSheetHostState> = _briefingSheet.asStateFlow()
-
     private val _workspacePicker = MutableStateFlow(WorkspacePickerUiState())
     val workspacePicker: StateFlow<WorkspacePickerUiState> = _workspacePicker.asStateFlow()
-
-    // Sends the on-device model queued during a briefing follow-up. They stay here until the
-    // user taps 发送 on the card, so nothing reaches an agent session without confirmation.
-    val pendingSends: StateFlow<List<dev.ddgrcf.sidekick.data.PendingSessionSend>> =
-        combine(localAi.pendingSends, _bridgeId) { list, bid ->
-            if (bid.isBlank()) emptyList() else list.filter { it.bridgeId == bid }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val _sendingPendingId = MutableStateFlow("")
-    val sendingPendingId: StateFlow<String> = _sendingPendingId.asStateFlow()
-
-    /** Deliver one queued send through the normal bridge input path. */
-    fun confirmPendingSend(id: String) {
-        val bid = _bridgeId.value
-        val req = localAi.pendingSends.value.firstOrNull { it.id == id && it.bridgeId == bid } ?: return
-        if (_sendingPendingId.value.isNotEmpty()) return
-        viewModelScope.launch {
-            _sendingPendingId.value = id
-            runCatching { repo.sendInput(bid, req.sid, req.text, submit = true) }
-                .onSuccess { localAi.dismissPendingSend(id) }
-                .onFailure { err -> _error.value = "发送失败: ${err.message ?: err}" }
-            _sendingPendingId.value = ""
-        }
-    }
-
-    fun dismissPendingSend(id: String) = localAi.dismissPendingSend(id)
 
     private var observeJob: Job? = null
     private var refreshJob: Job? = null
     private var quietRefreshJob: Job? = null
     private var summaryJob: Job? = null
-    private var briefingJob: Job? = null
-    private var followUpJob: Job? = null
     private var browseDirJob: Job? = null
 
     fun onScreenVisible(bridgeId: String) {
@@ -199,9 +166,6 @@ class BridgeViewModel @Inject constructor(
 
     fun load(bridgeId: String) {
         if (_bridgeId.value == bridgeId) return
-        briefingJob?.cancel()
-        followUpJob?.cancel()
-        _briefingSheet.value = BriefingSheetHostState()
         quietRefreshJob?.cancel()
         _sessions.value = emptyList()
         _history.value = emptyList()
@@ -501,160 +465,6 @@ class BridgeViewModel @Inject constructor(
         _summarySheet.update { it.copy(visible = false) }
     }
 
-    fun openWorkstationBriefing(bridgeName: String, mode: AiRefreshMode = AiRefreshMode.OPEN) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        // A briefing that kept generating after the sheet was closed is still the freshest thing
-        // there is: show it instead of starting a second run over the stale cache.
-        if (mode == AiRefreshMode.OPEN && briefingJob?.isActive == true) {
-            _briefingSheet.update { it.copy(visible = true, bridgeId = bid, bridgeName = bridgeName) }
-            return
-        }
-        briefingJob?.cancel()
-        followUpJob?.cancel()
-        // A cancelled follow-up never emits a final state, so its turn would stay `running` forever
-        // and keep the whole sheet disabled through `anyBusy`.
-        settleRunningFollowUps()
-        val prevTurns = if (mode == AiRefreshMode.FULL) emptyList() else _briefingSheet.value.followUpTurns
-        _briefingSheet.value = BriefingSheetHostState(
-            visible = true,
-            bridgeId = bid,
-            bridgeName = bridgeName,
-            state = BriefingStreamState(
-                streaming = true,
-                updatingIncremental = mode == AiRefreshMode.INCREMENTAL,
-                progressNote = "正在读取工作站会话…",
-            ),
-            followUpTurns = prevTurns,
-        )
-        briefingJob = viewModelScope.launch {
-            try {
-                localAi.streamWorkstationBriefing(bid, mode = mode).collect { st ->
-                    _briefingSheet.update { it.copy(state = st) }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _briefingSheet.update {
-                    it.copy(
-                        state = it.state.copy(
-                            loadingModel = false,
-                            streaming = false,
-                            updatingIncremental = false,
-                            progressNote = "",
-                            error = t.message ?: "生成工作站简报失败",
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun incrementalUpdateWorkstationBriefing() {
-        val cur = _briefingSheet.value
-        if (!cur.visible) return
-        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.INCREMENTAL)
-    }
-
-    fun refreshWorkstationBriefing() {
-        val cur = _briefingSheet.value
-        if (!cur.visible) return
-        openWorkstationBriefing(cur.bridgeName, mode = AiRefreshMode.FULL)
-    }
-
-    fun dismissWorkstationBriefing() {
-        // Closing the sheet must not throw away a briefing that is half generated: the run keeps
-        // going and stores its result, so the next open shows a finished briefing instead of
-        // nothing. A follow-up is different — its answer only makes sense next to the question
-        // the user just walked away from.
-        followUpJob?.cancel()
-        followUpJob = null
-        settleRunningFollowUps()
-        // Queued sends are tied to a follow-up answer the user is walking away from; keeping
-        // them would let a stale card fire into a session minutes later.
-        localAi.clearPendingSends(_bridgeId.value)
-        _briefingSheet.update { it.copy(visible = false) }
-    }
-
-    /** Turns a cancelled follow-up into a finished one so reopening the sheet is not stuck busy. */
-    private fun settleRunningFollowUps() {
-        _briefingSheet.update { sheet ->
-            if (sheet.followUpTurns.none { it.running }) {
-                sheet
-            } else {
-                sheet.copy(
-                    followUpTurns = sheet.followUpTurns.map { turn ->
-                        if (turn.running) turn.copy(running = false, error = "已取消") else turn
-                    },
-                )
-            }
-        }
-    }
-
-    fun askBriefingFollowUp(question: String) {
-        val q = question.trim()
-        val bid = _bridgeId.value
-        if (q.isEmpty() || bid.isBlank()) return
-        val cur = _briefingSheet.value
-        val turnId = UUID.randomUUID().toString()
-        val priorPairs = cur.followUpTurns
-            .filter { it.answerMarkdown.isNotBlank() }
-            .map { it.question to it.answerMarkdown }
-        followUpJob?.cancel()
-        settleRunningFollowUps()
-        val newTurn = BriefingFollowUpTurn(
-            id = turnId,
-            question = q,
-            running = true,
-            staleBriefing = cur.state.hasPendingUpdates,
-        )
-        _briefingSheet.update { it.copy(followUpTurns = it.followUpTurns + newTurn) }
-        followUpJob = viewModelScope.launch {
-            try {
-                localAi.askBriefingFollowUp(
-                    bridgeId = bid,
-                    briefingMarkdown = cur.state.markdown,
-                    priorTurns = priorPairs,
-                    question = q,
-                ).collect { st ->
-                    _briefingSheet.update { sheet ->
-                        sheet.copy(
-                            followUpTurns = sheet.followUpTurns.map { item ->
-                                if (item.id == turnId) {
-                                    item.copy(
-                                        answerMarkdown = st.answerMarkdown,
-                                        toolLogs = st.toolLogs,
-                                        running = st.running,
-                                        error = st.error,
-                                    )
-                                } else {
-                                    item
-                                }
-                            },
-                        )
-                    }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _briefingSheet.update { sheet ->
-                    sheet.copy(
-                        followUpTurns = sheet.followUpTurns.map { item ->
-                            if (item.id == turnId) {
-                                item.copy(
-                                    running = false,
-                                    error = t.message ?: "追问失败",
-                                )
-                            } else {
-                                item
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-
     fun openWorkspacePicker(initialPath: String = "") {
         _workspacePicker.update {
             it.copy(visible = true, error = null)
@@ -783,8 +593,6 @@ class BridgeViewModel @Inject constructor(
 
     override fun onCleared() {
         summaryJob?.cancel()
-        briefingJob?.cancel()
-        followUpJob?.cancel()
         browseDirJob?.cancel()
         super.onCleared()
     }

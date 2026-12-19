@@ -14,6 +14,8 @@ import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.AiRefreshMode
 import dev.ddgrcf.sidekick.data.LocalAiCoordinator
+import dev.ddgrcf.sidekick.data.RestoreKey
+import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.AgentAction
@@ -522,11 +524,16 @@ class SessionViewModel @Inject constructor(
     fun historyEntry(bridge: String, provider: String, id: String) =
         repo.observeHistoryEntry(bridge, provider, id)
 
-    fun resumeConversation(onReady: (String, String) -> Unit) {
+    fun resumeConversation(joinOnly: Boolean = false, onReady: (String, String) -> Unit) {
         if ((!previewingHistory && !_sessionClosed.value) || _switchingMode.value != null) return
         val target = sid
         val cid = _activeConvId.value
         val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
+        val key = RestoreKey(bridgeId, tool, cid, cwd)
+        if (joinOnly) {
+            val status = repo.restoreStatus.value[key]
+            if (status != RestoreStatus.RUNNING && status != RestoreStatus.RETRYING) return
+        }
         if (cid.isBlank() || cid.startsWith("_pending_") || cwd.isBlank()) {
             _toast.value = "缺少会话信息，请从历史记录恢复"
             return
@@ -534,7 +541,11 @@ class SessionViewModel @Inject constructor(
         _switchingMode.value = "rpc"
         resumeJob = viewModelScope.launch {
             try {
-                val session = repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = "会话已恢复" }
+                val session = if (joinOnly) {
+                    repo.joinRestore(key) ?: return@launch
+                } else {
+                    repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = "会话已恢复" }
+                }
                 if (target == sid && (previewingHistory || _sessionClosed.value)) onReady(session.id, cid)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -1169,11 +1180,7 @@ class SessionViewModel @Inject constructor(
             }
             eventsJob = observeSessionEvents(bridgeId, tool, structuredHistory)
 
-            suspend fun runPendingResume(attempt: Int): Throwable? {
-                ChatTrace.i(
-                    "vm.resume",
-                    "attempt=$attempt sid=$sid conv=$convId cwd=$resumeCwd bridge=${bridgeId.take(8)}",
-                )
+            suspend fun runPendingResume() {
                 val res = runCatchingNonCancel {
                     repo.resumeSession(bridgeId, tool, resumeCwd, convId) { _toast.value = "会话已恢复" }
                 }
@@ -1182,17 +1189,9 @@ class SessionViewModel @Inject constructor(
                     val err = res.exceptionOrNull()
                     val msg = formatUserFacingError(err, "恢复会话失败")
                     resumeError = msg
-                    ChatTrace.w("vm.resume", "attempt=$attempt FAILED conv=$convId: ${err?.message ?: msg}", err)
-                    if (!isTransientConnectionError(err)) {
-                        _toast.value = msg
-                    }
-                    return err ?: IllegalStateException(msg)
+                    _toast.value = msg
+                    return
                 }
-                ChatTrace.i(
-                    "vm.resume",
-                    "attempt=$attempt OK sid=${sess.id} conv=${sess.conversation?.id ?: convId} " +
-                        "rpc=${repo.isRpcSession(bridgeId, sess.id)}",
-                )
                 resumeError = null
                 this@SessionViewModel.sid = sess.id
                 _isRpcSession.value = repo.isRpcSession(bridgeId, sess.id)
@@ -1208,24 +1207,10 @@ class SessionViewModel @Inject constructor(
                 runCatchingNonCancel { repo.getSessionConfig(bridgeId, sess.id) }.getOrNull()?.let { cfg ->
                     applyServerConfig(cfg.toUi())
                 }
-                return null
             }
 
             if (pendingResume && convId.isNotBlank()) {
-                // Optimistically paint the Room cache first while startSession resumes in the background.
-                resumeJob = launch {
-                    val firstError = runPendingResume(attempt = 1)
-                    // The writer lock is released by the *previous* agent exiting, so one
-                    // quiet retry recovers the common case without user action. Without it
-                    // the screen stays on the fake `_resume_` sid until the user leaves.
-                    if (firstError != null && isRetryableResumeError(firstError)) {
-                        // Replace the failure toast: the retry is the state the user is in now.
-                        _toast.value = "会话恢复失败，正在重试…"
-                        ChatTrace.i("vm.resume", "retry in ${RESUME_RETRY_DELAY_MS}ms conv=$convId")
-                        delay(RESUME_RETRY_DELAY_MS)
-                        runPendingResume(attempt = 2)
-                    }
-                }
+                resumeJob = launch { runPendingResume() }
                 if (structuredHistory && resolvedConvId.isNotBlank()) checkHistory(resolvedConvId)
             } else if (structuredHistory && resolvedConvId.isNotBlank()) {
                 // 在历史 RPC 前登记订阅。Room 会拒绝用迟到的历史页覆盖更新的推送。
@@ -1281,7 +1266,7 @@ class SessionViewModel @Inject constructor(
                         if (activeSid.startsWith("_resume_")) {
                             if (pendingResume && convId.isNotBlank() && resumeJob?.isActive != true) {
                                 ChatTrace.i("vm.resume", "relaunch on reconnect conv=$convId")
-                                resumeJob = launch { runPendingResume(attempt = 1) }
+                                resumeJob = launch { runPendingResume() }
                             }
                             hadConnectedOnce = true
                             return@collect

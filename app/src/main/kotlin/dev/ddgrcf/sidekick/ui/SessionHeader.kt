@@ -82,6 +82,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -279,9 +280,11 @@ internal fun SessionAdaptiveHeader(
                         anchorBottom = anchorBottom,
                         onDismissRequest = onDismissOverflow,
                     ) {
+                        val menuColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.secondary)
                         val inTerminal = viewMode == SessionViewMode.TERMINAL
                         if (!inTerminal && onOpenTasks != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("后台任务") },
                                 leadingIcon = { Icon(Icons.Rounded.AccountTree, null) },
                                 onClick = { onDismissOverflow(); onOpenTasks() },
@@ -289,6 +292,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (!inTerminal && taskPill != null && onOpenWorkspaceSheet != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("工作区文件") },
                                 leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
                                 onClick = { onDismissOverflow(); onOpenWorkspaceSheet() },
@@ -298,6 +302,7 @@ internal fun SessionAdaptiveHeader(
                             val switchToRpc = onTakeOverAsRpc ?: onToggleViewMode
                             if (switchToRpc != null) {
                                 DropdownMenuItem(
+                                    colors = menuColors,
                                     text = { Text("切换流式") },
                                     leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
                                     modifier = Modifier.testTag("session_take_over_rpc"),
@@ -310,6 +315,7 @@ internal fun SessionAdaptiveHeader(
                             }
                         } else if (onToggleViewMode != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("切换终端") },
                                 leadingIcon = {
                                     Icon(
@@ -327,6 +333,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (onFork != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("创建分支 · Fork") },
                                 leadingIcon = { Icon(Icons.Rounded.CallSplit, null) },
                                 enabled = switchingMode == null,
@@ -335,6 +342,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (onRestartAgent != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("重启会话") },
                                 leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                 enabled = switchingMode == null,
@@ -346,6 +354,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (onOpenInNvim != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("Neovim 打开") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                                 onClick = {
@@ -357,6 +366,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (canHandover) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("移交会话") },
                                 leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
                                 onClick = {
@@ -373,6 +383,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (onOpenModelPicker != null) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text(modelPickerLabel) },
                                 leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
                                 onClick = {
@@ -385,6 +396,7 @@ internal fun SessionAdaptiveHeader(
                         if (structuredHistory) {
                             if (onSearchConversation != null) {
                                 DropdownMenuItem(
+                                    colors = menuColors,
                                     text = { Text("搜索对话") },
                                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                     onClick = {
@@ -396,6 +408,7 @@ internal fun SessionAdaptiveHeader(
                             }
                             if (onOpenBtw != null) {
                                 DropdownMenuItem(
+                                    colors = menuColors,
                                     text = { Text("旁白追问") },
                                     leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
                                     onClick = {
@@ -407,6 +420,7 @@ internal fun SessionAdaptiveHeader(
                             }
                             if (onOpenSummary != null) {
                                 DropdownMenuItem(
+                                    colors = menuColors,
                                     text = { Text("对话概要") },
                                     leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
                                     onClick = {
@@ -418,6 +432,7 @@ internal fun SessionAdaptiveHeader(
                             }
                             if (onOpenAttachments != null) {
                                 DropdownMenuItem(
+                                    colors = menuColors,
                                     text = {
                                         Text(
                                             if (attachmentCount > 0) "附件 ($attachmentCount)" else "附件",
@@ -434,6 +449,7 @@ internal fun SessionAdaptiveHeader(
                         }
                         if (sessionId.isNotBlank()) {
                             DropdownMenuItem(
+                                colors = menuColors,
                                 text = { Text("复制 ID") },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                                 onClick = {
@@ -606,7 +622,7 @@ internal fun SessionTitleDetailsOverlay(
                                     Icon(
                                         imageVector = Icons.Rounded.Description,
                                         contentDescription = "查看对话概要",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -622,7 +638,7 @@ internal fun SessionTitleDetailsOverlay(
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = "重新提炼标题",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
