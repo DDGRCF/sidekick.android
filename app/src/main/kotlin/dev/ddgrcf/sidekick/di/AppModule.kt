@@ -49,8 +49,11 @@ object AppModule {
     @Provides
     @Singleton
     fun provideRelaySocketManager(
+        @ApplicationContext context: Context,
         client: OkHttpClient,
         tokenManager: TokenManager,
         secretStore: SecretStore,
-    ): RelaySocketManager = RelaySocketManager(client, tokenManager, secretStore)
+    ): RelaySocketManager = RelaySocketManager(client, tokenManager, secretStore) { state, bytes ->
+        (context as? dev.ddgrcf.sidekick.SidekickApp)?.snapshot?.relay(state, bytes)
+    }
 }

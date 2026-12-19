@@ -32,11 +32,13 @@ class SidekickApp : Application() {
     @Volatile
     internal var releaseIdleModel: (() -> Unit)? = null
 
+    internal val snapshot = ExitSnapshot()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         installCrashRecorder()
+        getSystemService(ActivityManager::class.java)?.let { snapshot.start(appScope, it) }
         // Warm up Tink/KeyStore and DataStore off the main thread so the first UI frame
         // does not stall waiting on SecretStore initialization.
         appScope.launch {
@@ -108,6 +110,7 @@ class SidekickApp : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        snapshot.trim(level)
         // Release an idle resident on-device LLM before Android's LMK kills the whole process.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             RenderCaches.trim(backgroundOnly = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
@@ -176,6 +179,7 @@ class SidekickApp : Application() {
         private fun isAbnormalExitReason(reason: Int): Boolean = when (reason) {
             ApplicationExitInfo.REASON_CRASH,
             ApplicationExitInfo.REASON_CRASH_NATIVE,
+            ApplicationExitInfo.REASON_SIGNALED,
             ApplicationExitInfo.REASON_ANR,
             ApplicationExitInfo.REASON_LOW_MEMORY,
             ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
@@ -185,7 +189,8 @@ class SidekickApp : Application() {
 
         private fun exitReasonLabel(reason: Int): String = when (reason) {
             ApplicationExitInfo.REASON_CRASH -> "Java 崩溃 (CRASH)"
-            ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃 (CRASH_NATIVE / SIGSEGV)"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃 (CRASH_NATIVE)"
+            ApplicationExitInfo.REASON_SIGNALED -> "信号退出 (SIGNALED)"
             ApplicationExitInfo.REASON_ANR -> "应用无响应 (ANR)"
             ApplicationExitInfo.REASON_LOW_MEMORY -> "系统低内存强杀 (LOW_MEMORY)"
             ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "资源占用过高被杀 (EXCESSIVE_RESOURCE)"
@@ -225,15 +230,20 @@ class SidekickApp : Application() {
                     val pssMb = info.pss / 1024L
                     val rssMb = info.rss / 1024L
                     if (pssMb > 0L || rssMb > 0L) {
-                        appendLine("Memory: PSS=${pssMb}MB, RSS=${rssMb}MB")
+                        fun mb(value: Long) = if (value > 0) "${value}MB" else "未知"
+                        appendLine("Memory: PSS=${mb(pssMb)}, RSS=${mb(rssMb)}")
                     }
                     info.description?.takeIf { it.isNotBlank() }?.let {
                         appendLine("Desc: $it")
                     }
-                    if (idx == 0) {
+                    info.processStateSummary?.toString(Charsets.US_ASCII)?.takeIf { it.startsWith("sk1 ") }?.let {
+                        appendLine("退出前采样（队列峰值为进程累计） $it")
+                    }
+                    if (idx == 0 && info.reason == ApplicationExitInfo.REASON_ANR) {
                         val trace = runCatching {
                             info.traceInputStream?.bufferedReader()?.use { reader ->
-                                reader.lineSequence().take(24).joinToString("\n")
+                                val buf = CharArray(3000)
+                                String(buf, 0, reader.read(buf).coerceAtLeast(0)).lines().take(24).joinToString("\n")
                             }
                         }.getOrNull().orEmpty().trim()
                         if (trace.isNotBlank()) {

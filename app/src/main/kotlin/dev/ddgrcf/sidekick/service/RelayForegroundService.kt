@@ -408,6 +408,7 @@ class RelayForegroundService : Service() {
             override fun onAvailable(network: Network) {
                 val prev = activeDefaultNetwork
                 activeDefaultNetwork = network
+                (application as? SidekickApp)?.snapshot?.network(if (prev == null) "up" else "switch")
                 if (!initialNetworkSeen.compareAndSet(false, true)) {
                     if (prev == null) {
                         socketManager.reconnectNow(resetActiveSocket = false)
@@ -420,6 +421,7 @@ class RelayForegroundService : Service() {
             override fun onLost(network: Network) {
                 if (activeDefaultNetwork == network) {
                     activeDefaultNetwork = null
+                    (application as? SidekickApp)?.snapshot?.network("lost")
                     socketManager.reconnectNow(resetActiveSocket = true)
                 }
             }

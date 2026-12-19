@@ -159,11 +159,22 @@ class LocalAiCoordinator @Inject constructor(
 ) {
     val storage = LocalModelStorage(context)
     val engine = LocalLlmEngine(context, storage)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     init {
         // Trimming an app that never used local AI must not initialize the model subsystem.
-        (context as? dev.ddgrcf.sidekick.SidekickApp)?.releaseIdleModel = engine::unloadIfIdleAsync
+        (context as? dev.ddgrcf.sidekick.SidekickApp)?.let { app ->
+            app.releaseIdleModel = engine::unloadIfIdleAsync
+            scope.launch {
+                engine.status.collect { status ->
+                    app.snapshot.model(when {
+                        status.loading -> "loading"
+                        status.loadedModelId.isEmpty() -> "off"
+                        else -> status.backendUsed
+                    })
+                }
+            }
+        }
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _installedModels = MutableStateFlow(storage.listInstalled())
     val installedModels: StateFlow<List<InstalledLocalModel>> = _installedModels.asStateFlow()

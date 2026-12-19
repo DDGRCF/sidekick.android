@@ -44,8 +44,16 @@ interface SessionDao {
     suspend fun getOne(bridgeId: String, sid: String): SessionEntity?
 }
 
+data class MessageSize(val seq: Long, val bytes: Long)
+
 @Dao
 interface MessageDao {
+    @Query(
+        "SELECT seq, length(CAST(partsJson AS BLOB)) AS bytes FROM messages " +
+            "WHERE bridgeId = :bridge AND convId = :conversation AND seq <= :through ORDER BY seq DESC LIMIT 201",
+    )
+    suspend fun recentSizes(bridge: String, conversation: String, through: Long): List<MessageSize>
+
     // Only walk the sequence index until the beginning of the oldest requested turn.
     @Query(
         "SELECT COALESCE((SELECT seq FROM messages WHERE bridgeId = :bridge AND convId = :conversation " +

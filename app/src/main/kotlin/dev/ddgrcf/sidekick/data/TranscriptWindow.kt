@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.core.store.MessageDao
+import dev.ddgrcf.sidekick.core.store.MessageSize
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,7 +26,11 @@ internal class TranscriptWindow(
     fun observe(): Flow<List<MessageEntity>> = through.flatMapLatest { request ->
         flow {
             val bound = request ?: bookmark() ?: Long.MAX_VALUE
-            val first = if (bound == 0L) 0L else dao.windowStart(bridge, conversation, bound, 99)
+            val first = if (bound == 0L) 0L else {
+                val latest = if (request == null) Long.MAX_VALUE else bound
+                val floor = pageFloor(dao.recentSizes(bridge, conversation, latest))
+                if (bound < floor) floor else maxOf(floor, dao.windowStart(bridge, conversation, bound, 99))
+            }
             start = first
             emitAll(dao.observeWindow(bridge, conversation, first))
         }
@@ -49,4 +54,14 @@ internal class TranscriptWindow(
         through.value = before - 1
         return true
     }
+}
+
+// Keep at least the newest row, even when a single tool result exceeds the page budget.
+internal fun pageFloor(rows: List<MessageSize>): Long {
+    var remaining = 4L * 1024 * 1024
+    for ((index, row) in rows.withIndex()) {
+        if (index > 0 && (index >= 200 || row.bytes > remaining)) return rows[index - 1].seq
+        remaining -= row.bytes
+    }
+    return 0L
 }

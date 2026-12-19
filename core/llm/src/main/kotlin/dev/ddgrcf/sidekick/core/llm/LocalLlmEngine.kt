@@ -152,17 +152,10 @@ class LocalLlmEngine(
      * interrupting or blocking an in-flight inference turn.
      */
     fun unloadIfIdleAsync() {
-        if (engine == null) return
         lifecycleScope.launch {
-            if (inferMutex.tryLock()) {
-                try {
-                    if (engine != null) {
-                        android.util.Log.i("SidekickLlm", "Unloading idle on-device model under memory pressure")
-                        unloadLocked()
-                    }
-                } finally {
-                    inferMutex.unlock()
-                }
+            // Pressure during inference must survive until the native conversation is closed.
+            inferMutex.withLock {
+                if (engine != null) unloadLocked()
             }
         }
     }
@@ -405,7 +398,6 @@ class LocalLlmEngine(
         modelId: String,
         loadMs: Long,
         backendPref: LocalBackendPreference,
-        idleUnloadSec: Int,
         systemPrompt: String,
         userPrompt: String,
         toolSets: List<ToolSet>,
@@ -536,7 +528,6 @@ class LocalLlmEngine(
             lastError = null,
             lastGpuError = lastGpuErrorMessage,
         )
-        scheduleIdleUnloadLocked(idleUnloadSec)
         val fallbackNote = if (loadedBackend == "cpu" && backendPref == LocalBackendPreference.AUTO) {
             lastGpuErrorMessage
         } else {
@@ -581,7 +572,9 @@ class LocalLlmEngine(
         }
 
         try {
-            inferMutex.withLock {
+            withModelLease(inferMutex, {
+                if (engine != null) scheduleIdleUnloadLocked(idleUnloadSec)
+            }) {
                 idleUnloadJob?.cancel()
                 val (eng, loadMs) = ensureEngineLocked(
                     modelId = installed.spec.id,
@@ -596,7 +589,6 @@ class LocalLlmEngine(
                         modelId = installed.spec.id,
                         loadMs = loadMs,
                         backendPref = backendPref,
-                        idleUnloadSec = idleUnloadSec,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
                         toolSets = toolSets,
@@ -631,7 +623,6 @@ class LocalLlmEngine(
                             modelId = installed.spec.id,
                             loadMs = loadMs + cpuLoadMs,
                             backendPref = LocalBackendPreference.AUTO,
-                            idleUnloadSec = idleUnloadSec,
                             systemPrompt = systemPrompt,
                             userPrompt = userPrompt,
                             toolSets = toolSets,
@@ -683,3 +674,13 @@ class LocalLlmEngine(
         requestedMaxTokens = requestedMaxTokens,
     )
 }
+
+// Rearm idle cleanup under the same lock, including cancellation and GPU fallback failures.
+internal suspend fun <T> withModelLease(mutex: Mutex, release: () -> Unit, run: suspend () -> T): T =
+    mutex.withLock {
+        try {
+            run()
+        } finally {
+            release()
+        }
+    }

@@ -1,8 +1,8 @@
 package dev.ddgrcf.sidekick.core.relay
 
+import dev.ddgrcf.sidekick.core.protocol.FrameCodec
 import dev.ddgrcf.sidekick.core.noise.NoisePackets
 import dev.ddgrcf.sidekick.core.noise.NoiseSession
-import dev.ddgrcf.sidekick.core.protocol.FrameCodec
 import dev.ddgrcf.sidekick.core.protocol.RpcClient
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.proto.v1.Frame
@@ -65,18 +65,11 @@ class PinMismatchException(val bridgeId: String) : SecurityException("设备密�
  */
 class RelayTransientDisconnectException(message: String = "连接已断开，正在重连") : IllegalStateException(message)
 
-internal fun CoroutineScope.orderedPushQueue(events: MutableSharedFlow<PeerFrameEvent>): Channel<PeerFrameEvent> {
-    val pushes = Channel<PeerFrameEvent>(256)
-    launch {
-        for (event in pushes) events.emit(event)
-    }
-    return pushes
-}
-
 class RelaySocketManager(
     private val client: OkHttpClient,
     private val tokenManager: TokenManager,
     private val secretStore: SecretStore,
+    private val recordState: (String, Long) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val wsClient: OkHttpClient = client.newBuilder()
@@ -96,6 +89,7 @@ class RelaySocketManager(
         val prev = _connectionState.value
         if (prev == next) return
         _connectionState.value = next
+        recordState(next.name, queuedBytes)
         android.util.Log.i("SidekickRelay", "state ${prev.name} -> ${next.name} ($reason)")
     }
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -103,7 +97,7 @@ class RelaySocketManager(
     private val _bridges = MutableStateFlow<List<RelayDevice>>(emptyList())
     val bridges: StateFlow<List<RelayDevice>> = _bridges.asStateFlow()
 
-    private val _events = MutableSharedFlow<PeerFrameEvent>(extraBufferCapacity = 64)
+    private val _events = MutableSharedFlow<PeerFrameEvent>()
     val events: SharedFlow<PeerFrameEvent> = _events.asSharedFlow()
 
     private val _pinMismatches = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -130,25 +124,8 @@ class RelaySocketManager(
     // matches wire order without blocking sends to other bridges.
     private val noiseWriteLocks = ConcurrentHashMap<String, Any>()
     private val sendOrder = SendOrderLocks()
-    // Per-bridge sequential frame decode queues so expensive gzip/protobuf decoding
-    // runs off the single OkHttp WebSocket reader thread while preserving frame order.
-    private val decodeQueues = ConcurrentHashMap<String, Channel<ByteArray>>()
-
-    private fun decodeQueueFor(bridgeId: String): Channel<ByteArray> =
-        decodeQueues.computeIfAbsent(bridgeId) {
-            val ch = Channel<ByteArray>(Channel.UNLIMITED)
-            // RPC 回复优先交付。事件由独立协程顺序发送，慢订阅者不会让 64 帧后的消息消失。
-            val pushes = prewarmScope.orderedPushQueue(_events)
-            prewarmScope.launch(Dispatchers.Default) {
-                for (frameBytes in ch) {
-                    val frame = FrameCodec.decode(frameBytes) ?: continue
-                    val rpc = rpcs[bridgeId]
-                    if (rpc != null && rpc.onFrame(frame)) continue
-                    pushes.send(PeerFrameEvent(bridgeId, frame))
-                }
-            }
-            ch
-        }
+    @Volatile private var incoming: IncomingFrames? = null
+    val queuedBytes: Long get() = incoming?.queuedBytes ?: 0L
 
     @Volatile
     private var activeSocket: WebSocket? = null
@@ -241,6 +218,8 @@ class RelaySocketManager(
     fun stop() {
         loopJob?.cancel()
         loopJob = null
+        incoming?.close()
+        incoming = null
         activeSocket?.close(1000, "stopped")
         activeSocket = null
         clearSessions()
@@ -275,21 +254,29 @@ class RelaySocketManager(
             .header("Authorization", "Bearer $accessToken")
             .build()
 
+        val frames = IncomingFrames(prewarmScope, _events, onOverflow = { used ->
+            recordState("OVERFLOW", used)
+            done.complete(Unit)
+        }, onPeak = { recordState("QUEUE", it) })
+        incoming = frames
         val ws = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (incoming !== frames || done.isCompleted) return
                 lastRxMs.set(System.currentTimeMillis())
                 val hs = json.encodeToString(L1Handshake(device_id = deviceId, kind = "phone", protocol_version = 1))
                 webSocket.send(hs)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (incoming !== frames || done.isCompleted) return
                 lastRxMs.set(System.currentTimeMillis())
                 handleControlText(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (incoming !== frames || done.isCompleted) return
                 lastRxMs.set(System.currentTimeMillis())
-                handleBinary(bytes.toByteArray())
+                handleBinary(bytes.toByteArray(), frames)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -312,7 +299,10 @@ class RelaySocketManager(
         try {
             done.await()
         } finally {
+            frames.close()
+            if (incoming === frames) incoming = null
             if (activeSocket === ws) activeSocket = null
+            ws.cancel()
         }
     }
 
@@ -374,6 +364,7 @@ class RelaySocketManager(
     }
 
     private fun failPeer(bridgeId: String, reason: String) {
+        incoming?.remove(bridgeId)
         noiseSessions.remove(bridgeId)?.close()
         pendingHandshakes.remove(bridgeId)?.completeExceptionally(IllegalStateException(reason))
         rpcs.remove(bridgeId)?.failAll(IllegalStateException(reason))
@@ -390,7 +381,7 @@ class RelaySocketManager(
         _bridges.value = _bridges.value.filterNot { it.id == bridgeId }
     }
 
-    private fun handleBinary(raw: ByteArray) {
+    private fun handleBinary(raw: ByteArray, frames: IncomingFrames) {
         if (raw.size < 17) return
         val bb = ByteBuffer.wrap(raw, 0, 16)
         val bridgeId = UUID(bb.long, bb.long).toString()
@@ -430,7 +421,9 @@ class RelaySocketManager(
                     reconnectNow(resetActiveSocket = true)
                     return
                 } ?: return // partial chunk reassembly; wait for the rest
-                decodeQueueFor(bridgeId).trySend(frameBytes)
+                // Bind replies to this generation. Request IDs may be reused after reconnect.
+                val rpc = rpcs[bridgeId]
+                frames.offer(bridgeId, frameBytes) { frame -> rpc?.onFrame(frame) == true }
             }
         }
     }

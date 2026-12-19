@@ -20,6 +20,10 @@ class DatabaseTest {
             MessageEntity("b", "c", i, if (i % 12 == 1L) "ROLE_USER" else "ROLE_ASSISTANT", "[]", createdMs = i, model = null)
         }
         dao.upsertAll(rows)
+        val sizes = dao.recentSizes("b", "c", 900L)
+        assertEquals(201, sizes.size)
+        assertEquals(MessageSize(900L, 2L), sizes.first())
+        assertEquals(MessageSize(700L, 2L), sizes.last())
         val start = dao.windowStart("b", "c", Long.MAX_VALUE, 99)
         assertEquals(901L, start)
         assertEquals(rows.takeLast(100), dao.observeWindow("b", "c", start).first())
