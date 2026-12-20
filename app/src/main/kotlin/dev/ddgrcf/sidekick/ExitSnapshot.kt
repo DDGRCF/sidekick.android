@@ -22,7 +22,9 @@ internal class ExitSnapshot {
     fun start(scope: CoroutineScope, manager: ActivityManager) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         scope.launch {
-            for (change in changes) {
+            while (true) {
+                if (model == "off") changes.receive()
+                else kotlinx.coroutines.withTimeoutOrNull(30_000L) { changes.receive() }
                 val runtime = Runtime.getRuntime()
                 val heap = (runtime.totalMemory() - runtime.freeMemory()) / 1048576
                 val native = Debug.getNativeHeapAllocatedSize() / 1048576

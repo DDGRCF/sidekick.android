@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 
 private const val CLIP_HINTS = "clipboard"
 private const val SCREENSHOT_HINTS = "screenshots"
+private const val OFFERED_SHOTS = "screenshot_offer_shown"
 private const val RECENT_MS = 90_000L
 private const val SHOW_MS = 12_000L
 private fun Context.pastePrefs() = getSharedPreferences("paste_suggestions", Context.MODE_PRIVATE)
@@ -109,9 +110,13 @@ internal fun TextFieldValue.insertPaste(value: String) = TextFieldValue(
 )
 
 internal fun screenshotName(name: String, album: String): Boolean {
-    fun matches(value: String) = value.startsWith("screenshot", ignoreCase = true) ||
-        value.startsWith("截屏") || value.startsWith("截图") || value.startsWith("屏幕截图") ||
-        value.startsWith("螢幕截圖")
+    fun matches(raw: String): Boolean {
+        val value = raw.trim().replace(Regex("[ _-]+"), "")
+        return value.startsWith("screenshot", ignoreCase = true) ||
+            value.startsWith("screencapture", ignoreCase = true) ||
+            value.startsWith("截屏") || value.startsWith("截图") || value.startsWith("屏幕截图") ||
+            value.startsWith("螢幕截圖") || value.startsWith("螢幕快照") || value.startsWith("截圖")
+    }
     return matches(name) || matches(album)
 }
 
@@ -150,15 +155,31 @@ internal fun RecentPasteHint(
     onImage: (Uri) -> Unit,
     onUnavailable: () -> Unit,
 ) {
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    if (lifecycle != Lifecycle.State.RESUMED || !LocalWindowInfo.current.isWindowFocused) return
+    // 保持权限回调跨越系统对话框造成的窗口失焦。
     val context = LocalContext.current
     val prefs = remember(context) { context.pastePrefs() }
+    var offer by remember { mutableStateOf(!prefs.contains(SCREENSHOT_HINTS) && !prefs.contains(OFFERED_SHOTS)) }
+    var permissionVersion by remember { mutableIntStateOf(0) }
+    fun enableShots() {
+        val access = context.canSeeImages()
+        prefs.edit().putBoolean(SCREENSHOT_HINTS, access).apply()
+        permissionVersion++
+        val message = when {
+            !access -> "未获得照片权限，可在设置 → 聊天输入中重新开启"
+            context.checkSelfPermission(imagePermissions().first()) != PackageManager.PERMISSION_GRANTED ->
+                "仅可看到已选照片，新截图可能无法识别"
+            else -> "已开启最近截图提醒"
+        }
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { enableShots() }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    if (lifecycle != Lifecycle.State.RESUMED || !LocalWindowInfo.current.isWindowFocused) return
     val clipboard = remember(context) {
         if (prefs.getBoolean(CLIP_HINTS, true)) context.getSystemService(ClipboardManager::class.java) else null
     }
-    val shots = remember(context) { prefs.getBoolean(SCREENSHOT_HINTS, false) && context.canSeeImages() }
-    if (clipboard == null && !shots) return
+    val shots = remember(context, permissionVersion) { prefs.getBoolean(SCREENSHOT_HINTS, false) && context.canSeeImages() }
+    if (clipboard == null && !shots && !offer) return
 
     var version by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf<PasteCandidate?>(null) }
@@ -180,7 +201,7 @@ internal fun RecentPasteHint(
     }
 
     val currentDraft by rememberUpdatedState(draft)
-    LaunchedEffect(version, focused) {
+    LaunchedEffect(version, focused, shots) {
         if (!focused && draft.isNotBlank()) {
             hint = null
             return@LaunchedEffect
@@ -194,10 +215,35 @@ internal fun RecentPasteHint(
         if (draft != currentDraft && candidate != null) dismiss(candidate) else hint = candidate
     }
     LaunchedEffect(draft) { hint?.let { dismiss(it) } }
+    if (hint == null && offer && focused && draft.isBlank() && !shots) {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(600)
+            if (prefs.contains(OFFERED_SHOTS)) return@LaunchedEffect
+            visible = true
+            prefs.edit().putBoolean(OFFERED_SHOTS, true).apply()
+        }
+        if (visible) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "允许访问照片，提醒添加最近截图",
+                    modifier = Modifier.weight(1f, fill = false).clickable {
+                        offer = false
+                        if (context.canSeeImages()) enableShots() else request.launch(imagePermissions())
+                    }.padding(horizontal = 10.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                IconButton(onClick = { offer = false }) {
+                    Icon(Icons.Rounded.Close, "忽略截图提醒设置", Modifier.size(16.dp))
+                }
+            }
+        }
+    }
     val candidate = hint ?: return
-    LaunchedEffect(candidate) {
+    LaunchedEffect(candidate, focused) {
         delay(minOf(SHOW_MS, candidate.time + RECENT_MS - System.currentTimeMillis()))
-        dismiss(candidate)
+        if (focused) dismiss(candidate) else hint = null
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(

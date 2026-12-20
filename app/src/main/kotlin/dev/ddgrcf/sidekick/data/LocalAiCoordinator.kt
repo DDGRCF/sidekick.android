@@ -380,7 +380,16 @@ class LocalAiCoordinator @Inject constructor(
             if (covered > 0L && convId == key.session && db.messageDao().maxSeq(bridgeId, convId) <= covered) {
                 return@withContext
             }
-            if (storage.resolveInstalled(prefs.localLlmModelId) == null) return@withContext
+            val installed = storage.resolveInstalled(prefs.localLlmModelId) ?: return@withContext
+            val memory = android.app.ActivityManager.MemoryInfo()
+            val manager = context.getSystemService(android.app.ActivityManager::class.java) ?: return@withContext
+            manager.getMemoryInfo(memory)
+            val coldBytes = if (engine.status.value.loadedModelId == installed.spec.id) 0L else installed.sizeBytes
+            if (!automaticSummaryFits(memory.availMem, memory.threshold, memory.lowMemory, coldBytes)) {
+                engine.unloadIfIdleAsync()
+                android.util.Log.i("SidekickLlm", "可用内存不足，跳过本轮自动概要")
+                return@withContext
+            }
             val compact = toCompactMessages(loadRows(bridgeId, convId, sid))
             if (!needsAutomaticSummary(compact, covered)) return@withContext
             summaries.startOrJoin(key) { progress ->
@@ -553,7 +562,7 @@ class LocalAiCoordinator @Inject constructor(
         return engine.generateStreaming(
             modelId = installed.spec.id,
             backendPref = LocalBackendPreference.fromKey(prefs.localLlmBackend),
-            idleUnloadSec = prefs.localLlmIdleUnloadSec,
+            idleUnloadSec = if (priority == LlmTaskPriority.BACKGROUND) 0 else prefs.localLlmIdleUnloadSec,
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             priority = priority,

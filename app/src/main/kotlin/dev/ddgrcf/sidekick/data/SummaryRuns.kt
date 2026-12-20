@@ -20,6 +20,10 @@ internal fun SessionAiMetaEntity.isLinked(): Boolean =
         (titleMsgSeq == coveredMsgSeq || titleMsgSeq == 0L) &&
         TranscriptCompactor.summaryTitle(summaryMarkdown) == smartTitle
 
+// 自动任务为推理工作区和聊天界面预留空间，已加载的权重无需重复计算。
+internal fun automaticSummaryFits(available: Long, threshold: Long, low: Boolean, coldBytes: Long): Boolean =
+    !low && available - threshold - coldBytes >= 768L * 1024 * 1024
+
 internal fun needsAutomaticSummary(messages: List<CompactMessage>, covered: Long): Boolean {
     val request = messages.lastOrNull { it.isUser &&
         TranscriptCompactor.extractUserIntent(it.textParts.joinToString("\n"), 200).isNotBlank()

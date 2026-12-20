@@ -13,6 +13,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SummaryRunsTest {
+    @Test fun automaticSummaryReservesMemoryAboveSystemThreshold() {
+        val mib = 1024L * 1024
+        assertFalse(automaticSummaryFits(4096*mib, 512*mib, true, 0))
+        assertFalse(automaticSummaryFits(2400*mib, 512*mib, false, 1400*mib))
+        assertTrue(automaticSummaryFits(2400*mib, 512*mib, false, 0))
+        assertTrue(automaticSummaryFits(4096*mib, 512*mib, false, 1400*mib))
+    }
+
     private val key = SummaryKey("b", "c")
     private val saved = SummaryStreamState(smartTitle = "消息同步", markdown = "### 主题\n消息同步\n\n已完成")
 

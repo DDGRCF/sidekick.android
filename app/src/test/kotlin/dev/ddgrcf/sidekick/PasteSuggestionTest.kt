@@ -31,6 +31,9 @@ class PasteSuggestionTest {
         assertTrue(screenshotName("Screenshot_2026.png", "Pictures"))
         assertTrue(screenshotName("截屏2026.png", "Camera"))
         assertTrue(screenshotName("image.png", "Screenshots"))
+        assertTrue(screenshotName("Screen_Shot_01.png", "Camera"))
+        assertTrue(screenshotName("IMG.png", "Screen captures"))
+        assertTrue(screenshotName("螢幕快照 01.png", "Camera"))
         assertFalse(screenshotName("IMG.png", "Camera"))
     }
 

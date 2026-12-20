@@ -237,7 +237,9 @@ class SidekickApp : Application() {
                         appendLine("Desc: $it")
                     }
                     info.processStateSummary?.toString(Charsets.US_ASCII)?.takeIf { it.startsWith("sk1 ") }?.let {
-                        appendLine("退出前采样（队列峰值为进程累计） $it")
+                        val time = it.substringAfter(" t=", "").substringBefore(' ').toLongOrNull()
+                        val sampled = time?.let { seconds -> fmt.format(Date(seconds * 1000L)) } ?: "时间未知"
+                        appendLine("最近采样 $sampled（队列峰值为进程累计） $it")
                     }
                     if (idx == 0 && info.reason == ApplicationExitInfo.REASON_ANR) {
                         val trace = runCatching {
