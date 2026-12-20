@@ -5536,6 +5536,9 @@ class AppUiTest {
         composeRule.onNodeWithTag("system_event_row_compact_started").assertIsDisplayed()
         composeRule.onNodeWithTag("system_event_row_compact_completed").assertIsDisplayed()
         composeRule.onNodeWithTag("system_event_row_compact_failed").assertIsDisplayed()
+        val titleLeft = composeRule.onNodeWithText("上下文压缩失败", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        val detailLeft = composeRule.onNodeWithText("nothing to compact", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        assertEquals(titleLeft, detailLeft, 1f)
         composeRule.onNodeWithText("84k → 18k").assertIsDisplayed()
         compacting.value = false
         composeRule.waitForIdle()

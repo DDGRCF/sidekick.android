@@ -2643,22 +2643,33 @@ private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProg
         )
         return
     }
-    val extras = SidekickThemeExtras.colors
+    if (turn.isError) {
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("system_event_row_${turn.kind}"),
+            shape = RoundedCornerShape(12.dp),
+            color = colors.errorContainer.copy(alpha = 0.32f),
+            border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.4f)),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(16.dp), tint = colors.error)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(turn.title, style = MaterialTheme.typography.labelMedium, color = colors.error)
+                    if (turn.detail.isNotBlank()) {
+                        Text(turn.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        return
+    }
     val isPending = turn.kind == "compact_started"
-    val borderColor = when {
-        turn.isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-        isPending -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        else -> extras.hairline
-    }
-    val containerColor = when {
-        turn.isError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.32f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val contentColor = when {
-        turn.isError -> MaterialTheme.colorScheme.error
-        isPending -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val borderColor = if (isPending) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        else SidekickThemeExtras.colors.hairline
+    val contentColor = if (isPending) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         modifier = Modifier
@@ -2671,7 +2682,7 @@ private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProg
         HairlineDivider(modifier = Modifier.weight(1f))
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = containerColor,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(0.5.dp, borderColor),
         ) {
             Column(
@@ -2689,12 +2700,6 @@ private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProg
                             strokeWidth = 1.6.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        turn.isError -> Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(14.dp),
-                        )
                         else -> Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
@@ -2705,7 +2710,7 @@ private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProg
                     Text(
                         text = turn.title,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = if (turn.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
