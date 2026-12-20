@@ -1182,6 +1182,14 @@ private fun ModernAssistantTurn(
     }
     // Prose now lives inside `timeline` (TurnWorkStep.Prose), so the work-log card no longer
     // needs to be told about it separately — see ChatTurnTranslator.flushAssistant.
+    val steps = remember(turn.timeline, turn.questions, tool, onSelectQuestionOption == null) {
+        val timeline = if (turn.questions.isNotEmpty() && turn.timeline.none { it is TurnWorkStep.Question }) {
+            turn.timeline + turn.questions.map { TurnWorkStep.Question(it) }
+        } else turn.timeline
+        if (onSelectQuestionOption == null && (tool.equals("pi", true) || tool.equals("omp", true))) {
+            withoutPiQuestionEchoes(timeline)
+        } else timeline
+    }
     val hasVisibleQuestions = turn.questions.any { it.answered || !answeredByDock }
     val hasTimelineMedia = turn.timeline.any { it is TurnWorkStep.Media }
     val hasWorkLog = turn.timeline.any { it !is TurnWorkStep.Prose && it !is TurnWorkStep.Question } ||
@@ -1234,7 +1242,7 @@ private fun ModernAssistantTurn(
 
         if (hasWorkLog) {
             AssistantTimeline(
-                steps = turn.timeline,
+                steps = steps,
                 liveDraft = activeDraft,
                 lastEventMs = effectiveLastEventMs,
                 disclosure = disclosure,
@@ -1256,12 +1264,12 @@ private fun ModernAssistantTurn(
                     )
                 },
                 answeredByDock = answeredByDock,
-                renderUnansweredQuestion = { prompt ->
+                renderUnansweredQuestion = if (onSelectQuestionOption == null) null else { prompt ->
                     InteractiveQuestionCard(
                         prompt = prompt,
-                        canSelect = !prompt.answered && onSelectQuestionOption != null,
+                        canSelect = true,
                         onSelectOption = { idx, opt ->
-                            onSelectQuestionOption?.invoke(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
+                            onSelectQuestionOption(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
                         },
                     )
                 },
@@ -1324,21 +1332,6 @@ private fun ModernAssistantTurn(
                 workspaceCwd = workspaceCwd,
                 onLinkClick = onLinkClick,
             )
-        }
-
-        // Fallback for synthetic ChatTurn.Assistant instances whose timeline omitted Question steps.
-        if (turn.questions.isNotEmpty() && turn.timeline.none { it is TurnWorkStep.Question }) {
-            turn.questions
-                .filter { !answeredByDock }
-                .forEach { prompt ->
-                    InteractiveQuestionCard(
-                        prompt = prompt,
-                        canSelect = !prompt.answered && onSelectQuestionOption != null,
-                        onSelectOption = { idx, opt ->
-                            onSelectQuestionOption?.invoke(idx, opt.label, turn.questions.size == 1 && !prompt.multiSelect)
-                        },
-                    )
-                }
         }
 
         if (!hasTimelineMedia) {

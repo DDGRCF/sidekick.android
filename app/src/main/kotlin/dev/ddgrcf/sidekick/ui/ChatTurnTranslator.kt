@@ -125,6 +125,27 @@ sealed interface ChatTurn {
     ) : ChatTurn
 }
 
+// Pi 扩展有时另外生成带编号选项的 select 记录。仅折叠同轮相邻且逐项匹配的
+// 未答工具副本，保留真实请求的编号和答案，不将文本匹配用于提交。
+internal fun withoutPiQuestionEchoes(steps: List<TurnWorkStep>): List<TurnWorkStep> {
+    if (steps.size < 2 || steps.none { it is TurnWorkStep.Question && it.prompt.answered }) return steps
+    return steps.filterIndexed { index, step ->
+        if (step !is TurnWorkStep.Question || step.prompt.answered) return@filterIndexed true
+        val original = step.prompt
+        val reply = (steps.getOrNull(index + 1) as? TurnWorkStep.Question)?.prompt ?: return@filterIndexed true
+        if (!reply.answered || original.callId == reply.callId || original.options.isEmpty() ||
+            original.options.size != reply.options.size
+        ) return@filterIndexed true
+        val title = if (original.header.isBlank()) original.question else "[${original.header}] ${original.question}"
+        if (reply.question.trim() != title.trim()) return@filterIndexed true
+        !original.options.indices.all { i ->
+            val label = original.options[i].label.trim()
+            val value = reply.options[i].label.removePrefix("${i + 1}. ").trim()
+            value == label || value.startsWith("$label — ")
+        }
+    }
+}
+
 fun hasNonQuestionToolCall(parts: List<UiPart>): Boolean =
     parts.filterIsInstance<UiPart.ToolCall>()
         .any { !isInteractiveQuestionTool(normalizeToolName(it.name)) }

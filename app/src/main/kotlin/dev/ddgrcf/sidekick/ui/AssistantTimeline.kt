@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -173,7 +174,7 @@ internal fun AssistantTimeline(
                     val prompt = step.prompt
                     when {
                         !prompt.answered && answeredByDock -> Unit
-                        prompt.answered -> AnsweredQuestionRow(
+                        prompt.answered || renderUnansweredQuestion == null -> QuestionRecordRow(
                             prompt = prompt,
                             expanded = questionExpanded["q-$index"] == true,
                             onCopyText = onCopyText,
@@ -181,7 +182,7 @@ internal fun AssistantTimeline(
                                 questionExpanded["q-$index"] = questionExpanded["q-$index"] != true
                             },
                         )
-                        else -> renderUnansweredQuestion?.invoke(prompt)
+                        else -> renderUnansweredQuestion(prompt)
                     }
                 }
                 is TurnWorkStep.Media -> renderMedia?.invoke(step.media)
@@ -675,7 +676,7 @@ private fun ThinkingRow(
 }
 
 @Composable
-private fun AnsweredQuestionRow(
+private fun QuestionRecordRow(
     prompt: ChatQuestionPrompt,
     expanded: Boolean,
     onCopyText: (String, String) -> Unit,
@@ -696,7 +697,7 @@ private fun AnsweredQuestionRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("answered_question_row"),
+            .testTag(if (prompt.answered) "answered_question_row" else "readonly_question_row"),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -714,14 +715,18 @@ private fun AnsweredQuestionRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = if (prompt.answered) Icons.Rounded.Check else Icons.Rounded.History,
                     contentDescription = null,
-                    tint = extras.success,
+                    tint = if (prompt.answered) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
                     text = buildString {
-                        append(if (prompt.cancelled) "已取消" else "已回答")
+                        append(when {
+                            !prompt.answered -> "历史提问 · 只读"
+                            prompt.cancelled -> "已取消"
+                            else -> "已回答"
+                        })
                         if (topic.isNotBlank()) append(" · ").append(topic)
                         if (!prompt.cancelled && compactSummary.isNotBlank()) append(" → ").append(compactSummary)
                     },

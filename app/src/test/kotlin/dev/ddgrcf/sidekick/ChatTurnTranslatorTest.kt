@@ -4,6 +4,9 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.ui.ChatTurn
+import dev.ddgrcf.sidekick.ui.ChatQuestionPrompt
+import dev.ddgrcf.sidekick.ui.ChatQuestionOption
+import dev.ddgrcf.sidekick.ui.withoutPiQuestionEchoes
 import dev.ddgrcf.sidekick.ui.IncrementalTurnGrouper
 import dev.ddgrcf.sidekick.ui.matchingTurnKeys
 import dev.ddgrcf.sidekick.data.ToolActivityKind
@@ -19,6 +22,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTurnTranslatorTest {
+    @Test fun piSelectEchoOnlyHidesMatchingPrecedingUnansweredQuestion() {
+        val q = ChatQuestionPrompt("tool", "选项", "怎么做？", listOf(ChatQuestionOption("跳过")))
+        val a = q.copy(callId = "select", answered = true, question = "[选项] 怎么做？",
+            options = listOf(ChatQuestionOption("1. 跳过 — 不做调整")))
+        fun visible(vararg prompts: ChatQuestionPrompt) =
+            withoutPiQuestionEchoes(prompts.map { TurnWorkStep.Question(it) })
+        assertEquals(visible(a), visible(q, a))
+        assertEquals(2, visible(a, q).size)
+        assertEquals(2, visible(q, a.copy(answered = false)).size)
+        assertEquals(2, visible(q, a.copy(options = listOf(ChatQuestionOption("1. 跳过全部")))).size)
+        assertEquals(2, visible(q.copy(answered = true), a).size)
+    }
+
     private fun row(seq: Long, role: String, body: String) =
         MessageEntity("b", "c", seq, role, body, createdMs = seq, model = null)
 

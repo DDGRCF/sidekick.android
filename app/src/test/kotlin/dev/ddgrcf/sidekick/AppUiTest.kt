@@ -3612,7 +3612,19 @@ class AppUiTest {
                 ),
             ),
         )
+        var pending by mutableStateOf(listOf(req))
+        var answered by mutableStateOf(false)
+        val replay = listOf(
+            UiPart.ToolCall("select-1", "request_user_input",
+                """{"questions":[{"id":"select-1","question":"[方向] 选择检查项？","options":["1. 单元测试 — 快速验证","2. 全量回归 — 完整测试"]}]}""",
+                "TOOL_CALL_STATUS_COMPLETED"),
+            UiPart.ToolResult("select-1", "2. 全量回归 — 完整测试", isError = false, truncated = false),
+        )
         composeRule.setContent {
+            val rows = if (answered) listOf(
+                MessageEntity("b1", "c1", 2, "ROLE_ASSISTANT", "select", createdMs = 2L, model = "gpt-5"),
+            ) else emptyList()
+
             SidekickTheme(darkTheme = false) {
                 SessionContent(
                     title = "pi rpc",
@@ -3621,9 +3633,9 @@ class AppUiTest {
                     isRpcSession = true,
                     live = true,
                     connectionState = ConnectionState.CONNECTED,
-                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")),
-                    pendingRuntimeRequests = listOf(req),
-                    decodeParts = { parts },
+                    messages = listOf(MessageEntity("b1", "c1", 1, "ROLE_ASSISTANT", "[]", createdMs = 1L, model = "gpt-5")) + rows,
+                    pendingRuntimeRequests = pending,
+                    decodeParts = { if (it == "select") replay else parts },
                     screenLines = emptyList(),
                     screenRevision = 1L,
                     toast = null,
@@ -3655,6 +3667,15 @@ class AppUiTest {
         assertEquals(false, res.third)
         assertEquals("q-rpc-id", res.second[0].questionId)
         assertEquals(listOf("opt-2-raw"), res.second[0].selectedValues)
+        composeRule.runOnIdle { pending = emptyList() }
+        composeRule.onNodeWithTag("readonly_question_row").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("interactive_question_card").assertDoesNotExist()
+        composeRule.runOnIdle { answered = true }
+        composeRule.mainClock.advanceTimeBy(46_000)
+        composeRule.onNodeWithTag("readonly_question_row").assertDoesNotExist()
+        composeRule.onNodeWithText("等待你的选择").assertDoesNotExist()
+        composeRule.onNodeWithTag("answered_question_row").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("收起问题详情").assertExists()
     }
 
     @Test
