@@ -3027,6 +3027,9 @@ class SessionViewModel @Inject constructor(
         _slashCommands.value = merged.values.toList()
     }
 
+    internal suspend fun desktopPreview(bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.DesktopPreviewRequest) =
+        repo.desktopPreview(bridgeId, request)
+
     fun openCurrentSummary(mode: AiRefreshMode = AiRefreshMode.OPEN) {
         val bid = bridgeId
         val s = sid

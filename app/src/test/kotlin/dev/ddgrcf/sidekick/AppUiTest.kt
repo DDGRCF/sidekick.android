@@ -4787,7 +4787,7 @@ class AppUiTest {
     }
 
     @Test
-    fun summaryOpensFromSessionDetailsAndIsAbsentFromOverflow() {
+    fun desktopPreviewOnlyOpensOnExplicitTrayTap() {
         var opened = 0
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -4797,11 +4797,13 @@ class AppUiTest {
                     messages = emptyList(), decodeParts = { emptyList() },
                     screenLines = emptyList(), screenRevision = 1L,
                     toast = null, onClearToast = {}, onBack = {}, onFocusChanged = {},
-                    onSendInput = { _, _ -> }, onSendKey = {}, onOpenSummary = { opened++ },
+                    onSendInput = { _, _ -> }, onSendKey = {}, onOpenPreview = { opened++ },
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("查看对话概要").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(0, opened) }
+        composeRule.onNodeWithContentDescription("查看对话概要").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("屏幕预览").assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertEquals(1, opened) }
         composeRule.onNodeWithContentDescription("更多操作").performClick()
         composeRule.onNodeWithText("复制 ID").assertExists()

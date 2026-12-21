@@ -22,8 +22,9 @@ private val tagPattern = Regex("""v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-rc(\d{1,6
 private val shaPattern = Regex("[0-9a-f]{64}")
 
 internal data class UpdateAsset(val name: String, val size: Long, val sha: String)
-internal data class AppRelease(val tag: String, val base: UpdateAsset, val engine: UpdateAsset?) {
-    val bytes get() = base.size + (engine?.size ?: 0L)
+internal data class AppRelease(val tag: String, val base: UpdateAsset, val splits: Map<NativeEngine, UpdateAsset>) {
+    val bytes get() = base.size + splits.values.sumOf { it.size }
+    fun matches(context: Context) = NativeEngine.entries.all { it.installed(context) == (it in splits) }
 }
 
 private fun version(value: String): Long? {
@@ -34,7 +35,7 @@ private fun version(value: String): Long? {
     return ((numbers[0] * 10000 + numbers[1]) * 10000 + numbers[2]) * 1_000_001 + numbers[3]
 }
 
-internal fun selectRelease(json: String, current: String, withEngine: Boolean): AppRelease? {
+internal fun selectRelease(json: String, current: String, withEngine: Boolean, withVideo: Boolean = false): AppRelease? {
     val installed = checkNotNull(version(current))
     val releases = JSONArray(json)
     val candidate = (0 until releases.length()).map { releases.getJSONObject(it) }
@@ -57,7 +58,10 @@ internal fun selectRelease(json: String, current: String, withEngine: Boolean): 
         return UpdateAsset(name, size, digest.substringAfter(':'))
     }
     return AppRelease(tag, asset("sidekick-$tag-arm64-v8a-release.apk"),
-        if (withEngine) asset("sidekick-engine.apk") else null)
+        buildMap {
+            if (withEngine) put(NativeEngine.AI, asset(NativeEngine.AI.file))
+            if (withVideo) put(NativeEngine.VIDEO, asset(NativeEngine.VIDEO.file))
+        })
 }
 
 private suspend fun <T> fetch(url: String, read: suspend (InputStream) -> T): T {
@@ -75,15 +79,13 @@ private suspend fun <T> fetch(url: String, read: suspend (InputStream) -> T): T 
     }
 }
 
-internal fun engineInstalled(context: Context) =
-    context.applicationInfo.splitNames?.contains("config.litert") == true
-
 internal suspend fun checkGitHub(context: Context) = withContext(Dispatchers.IO) {
     val candidates = "-rc" in BuildConfig.VERSION_NAME
     val endpoint = if (candidates) "releases?per_page=30" else "releases/latest"
     fetch("https://api.github.com/repos/$REPO/$endpoint") { input ->
         val raw = input.bufferedReader().use { it.readText() }
-        selectRelease(if (candidates) raw else "[$raw]", BuildConfig.VERSION_NAME, engineInstalled(context))
+        selectRelease(if (candidates) raw else "[$raw]", BuildConfig.VERSION_NAME,
+            NativeEngine.AI.installed(context), NativeEngine.VIDEO.installed(context))
     }
 }
 
@@ -118,16 +120,18 @@ private fun verifyBase(context: Context, file: File, release: AppRelease) {
         !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(installed.signatures)) {
         "安装包版本或签名不匹配，已停止更新"
     }
-    if (release.engine != null) ZipFile(file).use { apk ->
-        val entry = apk.getEntry("assets/engine.sha256")
-        check(entry != null && entry.size in 64..66 &&
-            apk.getInputStream(entry).bufferedReader().use { it.readText().trim() } == release.engine.sha) {
-            "新版引擎与主程序不匹配，已停止更新"
+    if (release.splits.isNotEmpty()) ZipFile(file).use { apk ->
+        for ((kind, split) in release.splits) {
+            val entry = apk.getEntry("assets/${kind.digest}")
+            check(entry != null && entry.size in 64..66 &&
+                apk.getInputStream(entry).bufferedReader().use { it.readText().trim() } == split.sha) {
+                "新版${kind.title}与主程序不匹配，已停止更新"
+            }
         }
     }
 }
 
-// Submit both APKs together. Never replace an engine installation with a base-only update.
+// Submit the base and all installed splits together. Never replace an engine installation with a base-only update.
 internal suspend fun installRelease(context: Context, release: AppRelease, progress: (Long) -> Unit) =
     withContext(Dispatchers.IO) {
         val url = "https://github.com/$REPO/releases/download/${release.tag}/"
@@ -149,16 +153,18 @@ internal suspend fun installRelease(context: Context, release: AppRelease, progr
                         base.inputStream().use { it.copyTo(output) }
                         session.fsync(output)
                     }
-                    release.engine?.let { engine ->
+                    var completed = release.base.size
+                    for ((kind, engine) in release.splits) {
                         fetch(url + engine.name) { input ->
-                            session.openWrite("config.litert.apk", 0, engine.size).use { output ->
-                                copyUpdateAsset(input, output, engine) { progress(release.base.size + it) }
+                            session.openWrite("${kind.split}.apk", 0, engine.size).use { output ->
+                                copyUpdateAsset(input, output, engine) { progress(completed + it) }
                                 session.fsync(output)
                             }
                         }
+                        completed += engine.size
                     }
                     currentCoroutineContext().ensureActive()
-                    check(engineInstalled(context) == (release.engine != null)) { "引擎状态已变化，请重新检查更新" }
+                    check(release.matches(context)) { "引擎状态已变化，请重新检查更新" }
                     val callback = PendingIntent.getBroadcast(context, id,
                         Intent(context, AppUpdateReceiver::class.java),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)

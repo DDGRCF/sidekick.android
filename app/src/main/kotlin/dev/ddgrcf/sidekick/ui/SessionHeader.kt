@@ -47,7 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
@@ -480,7 +480,7 @@ internal fun SessionTitleDetailsOverlay(
     isDemo: Boolean,
     sessionConfig: SessionConfigUi? = null,
     onOpenUsage: (() -> Unit)? = null,
-    onOpenSummary: (() -> Unit)? = null,
+    onOpenPreview: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -597,19 +597,19 @@ internal fun SessionTitleDetailsOverlay(
                             DemoTag()
                         }
                     }
-                    if (onOpenSummary != null || onRegenerateSmartTitle != null) {
+                    if (onOpenPreview != null || onRegenerateSmartTitle != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onOpenSummary != null) {
+                            if (onOpenPreview != null) {
                                 IconButton(
                                     onClick = {
                                         SidekickHaptics.tick(view)
-                                        onOpenSummary()
+                                        onOpenPreview()
                                     },
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Description,
-                                        contentDescription = "查看对话概要",
+                                        imageVector = Icons.Rounded.DesktopWindows,
+                                        contentDescription = "屏幕预览",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )

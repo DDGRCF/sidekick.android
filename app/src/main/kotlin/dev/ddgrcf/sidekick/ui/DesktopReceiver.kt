@@ -1,0 +1,127 @@
+package dev.ddgrcf.sidekick.ui
+
+import android.content.Context
+import android.os.SystemClock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.webrtc.*
+
+internal fun videoOnlyOffer(offer: String): Boolean {
+    val lines = offer.lineSequence().map { it.trim() }.toList()
+    val media = lines.filter { it.startsWith("m=") }
+    return offer.length <= 32768 && lines.firstOrNull() == "v=0" &&
+        media.singleOrNull()?.startsWith("m=video ") == true && "a=sendonly" in lines &&
+        lines.none { it == "a=sendrecv" || it == "a=recvonly" }
+}
+
+private object RtcRuntime {
+    private var initialized = false
+
+    @Synchronized
+    fun start(context: Context) {
+        if (initialized) return
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                .createInitializationOptions(),
+        )
+        initialized = true
+    }
+}
+
+private class DescriptionCallback : SdpObserver {
+    val done = CompletableDeferred<SessionDescription?>()
+    override fun onCreateSuccess(description: SessionDescription) { done.complete(description) }
+    override fun onSetSuccess() { done.complete(null) }
+    override fun onCreateFailure(message: String) { done.completeExceptionally(IllegalStateException("无法生成视频应答")) }
+    override fun onSetFailure(message: String) { done.completeExceptionally(IllegalStateException("视频格式协商失败")) }
+}
+
+/** One receiver per foreground preview. No camera, microphone, outgoing track or ICE server. */
+internal class DesktopReceiver(private val renderer: SurfaceViewRenderer) : PeerConnection.Observer {
+    private var egl: EglBase? = null
+    private var factory: PeerConnectionFactory? = null
+    private var peer: PeerConnection? = null
+    private val gathered = CompletableDeferred<Unit>()
+    @Volatile var failed = false
+        private set
+    @Volatile var lastFrameMs = 0L
+        private set
+
+    suspend fun open(): Boolean {
+        val context = renderer.context.applicationContext
+        withContext(Dispatchers.Default) {
+            RtcRuntime.start(context)
+            val root = EglBase.create()
+            egl = root
+            factory = PeerConnectionFactory.builder()
+                .setVideoDecoderFactory(DefaultVideoDecoderFactory(root.eglBaseContext))
+                .createPeerConnectionFactory()
+        }
+        renderer.init(checkNotNull(egl).eglBaseContext, null)
+        renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+        val rtc = checkNotNull(factory)
+        val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        }
+        peer = checkNotNull(rtc.createPeerConnection(configuration, this)) { "无法创建视频连接" }
+        return rtc.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs.any {
+            it.name.equals("H264", true) && it.parameters["packetization-mode"] == "1" &&
+                it.parameters["profile-level-id"]?.matches(Regex("42[ec]0(1f|[2-9a-f][0-9a-f])", RegexOption.IGNORE_CASE)) == true
+        }
+    }
+
+    suspend fun answer(offer: String): String {
+        check(videoOnlyOffer(offer)) { "电脑未提供只读视频流" }
+        val rtc = checkNotNull(peer)
+        val remote = DescriptionCallback()
+        rtc.setRemoteDescription(remote, SessionDescription(SessionDescription.Type.OFFER, offer))
+        remote.done.await()
+        val create = DescriptionCallback()
+        rtc.createAnswer(create, MediaConstraints())
+        val local = DescriptionCallback()
+        rtc.setLocalDescription(local, checkNotNull(create.done.await()))
+        local.done.await()
+        if (rtc.iceGatheringState() != PeerConnection.IceGatheringState.COMPLETE) {
+            withTimeoutOrNull(3500) { gathered.await() }
+        }
+        return checkNotNull(rtc.localDescription).description
+    }
+
+    override fun onTrack(transceiver: RtpTransceiver) {
+        val video = transceiver.receiver.track() as? VideoTrack ?: return
+        video.addSink { frame ->
+            lastFrameMs = SystemClock.elapsedRealtime()
+            renderer.onFrame(frame)
+        }
+    }
+
+    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+        if (state == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit)
+    }
+    override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+        if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.CLOSED) failed = true
+    }
+    override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
+    override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+    override fun onIceCandidate(candidate: IceCandidate) = Unit
+    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
+    override fun onAddStream(stream: MediaStream) = Unit
+    override fun onRemoveStream(stream: MediaStream) = Unit
+    override fun onDataChannel(channel: DataChannel) = Unit
+    override fun onRenegotiationNeeded() = Unit
+
+    suspend fun close() = withContext(NonCancellable) {
+        withContext(Dispatchers.Default) {
+            peer?.dispose()
+            factory?.dispose()
+        }
+        if (egl != null) {
+            renderer.release()
+            egl?.release()
+        }
+    }
+}

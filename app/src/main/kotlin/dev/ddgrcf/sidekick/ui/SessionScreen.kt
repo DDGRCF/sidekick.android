@@ -396,6 +396,10 @@ fun SessionScreen(
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
     val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
+    var previewOpen by remember(bridgeId, sid) { mutableStateOf(false) }
+    if (previewOpen) {
+        DesktopPreviewDialog(bridgeId, vm::desktopPreview) { previewOpen = false }
+    }
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
@@ -585,11 +589,7 @@ fun SessionScreen(
             },
             smartTitle = smartTitle,
             handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
-            onOpenSummary = if (structuredHistory) {
-                { vm.openCurrentSummary() }
-            } else {
-                null
-            },
+            onOpenPreview = { previewOpen = true },
             onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
             btwState = btwState,
             onOpenBtw = vm::openBtwSheet,
@@ -802,7 +802,7 @@ fun SessionContent(
     lastEventMsFlow: StateFlow<Long>? = null,
     smartTitle: String = "",
     handoverSummary: String = "",
-    onOpenSummary: (() -> Unit)? = null,
+    onOpenPreview: (() -> Unit)? = null,
     onRegenerateSmartTitle: (() -> Unit)? = null,
     btwState: BtwSheetState = BtwSheetState(),
     onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
@@ -1554,7 +1554,7 @@ fun SessionContent(
                     isDemo = isDemo,
                     sessionConfig = sessionConfig,
                     onOpenUsage = { openSessionSettings("quota") },
-                    onOpenSummary = onOpenSummary,
+                    onOpenPreview = onOpenPreview,
                     onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
@@ -1612,7 +1612,7 @@ fun SessionContent(
                         isDemo = isDemo,
                         sessionConfig = sessionConfig,
                         onOpenUsage = { openSessionSettings("quota") },
-                        onOpenSummary = onOpenSummary,
+                        onOpenPreview = onOpenPreview,
                         onRegenerateSmartTitle = onRegenerateSmartTitle,
                         modifier = Modifier
                             .align(Alignment.TopCenter)

@@ -29,6 +29,13 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 
+internal enum class NativeEngine(val split: String, val file: String, val digest: String, val title: String) {
+    AI("config.litert", "sidekick-engine.apk", "engine.sha256", "本地推理引擎"),
+    VIDEO("config.webrtc", "sidekick-video.apk", "video.sha256", "屏幕预览引擎");
+
+    fun installed(context: Context) = context.applicationInfo.splitNames?.contains(split) == true
+}
+
 private const val SIZE_LIMIT = 32L * 1024 * 1024
 
 internal suspend fun copyEngine(input: InputStream, output: OutputStream, expected: String, progress: (Long) -> Unit) {
@@ -49,10 +56,10 @@ internal suspend fun copyEngine(input: InputStream, output: OutputStream, expect
     require(total > 0 && actual == expected) { "引擎与当前安装包不匹配，请选择配套的引擎文件" }
 }
 
-private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+private suspend fun installEngine(context: Context, engine: NativeEngine, uri: Uri?, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
     val log = EngineLog(context)
     log.record("读取内置校验值")
-    val expected = context.assets.open("engine.sha256").bufferedReader().use { it.readText().trim() }
+    val expected = context.assets.open(engine.digest).bufferedReader().use { it.readText().trim() }
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_INHERIT_EXISTING)
     params.setAppPackageName(context.packageName)
@@ -62,7 +69,7 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
     var committed = false
     try {
         installer.openSession(id).use { session ->
-            session.openWrite("config.litert.apk", 0, -1).use { output ->
+            session.openWrite("${engine.split}.apk", 0, -1).use { output ->
                 if (uri != null) {
                     if (uri.scheme != "content") log.record("不支持的文件地址类型")
                     require(uri.scheme == "content") { "请选择系统文件管理器中的引擎文件" }
@@ -72,7 +79,7 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
                         copyEngine(it, output, expected, progress)
                     }
                 } else {
-                    val url = URL("https://github.com/DDGRCF/sidekick.android/releases/download/v${BuildConfig.VERSION_NAME}/sidekick-engine.apk")
+                    val url = URL("https://github.com/DDGRCF/sidekick.android/releases/download/v${BuildConfig.VERSION_NAME}/${engine.file}")
                     val connection = url.openConnection() as HttpsURLConnection
                     try {
                         connection.connectTimeout = 15000
@@ -91,9 +98,9 @@ private suspend fun installEngine(context: Context, uri: Uri?, progress: (Long) 
             currentCoroutineContext().ensureActive()
             // PackageInstaller checks the base package name, version and signing certificate.
             val callback = PendingIntent.getBroadcast(context, id,
-                Intent(context, EngineInstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                Intent(context, EngineInstallReceiver::class.java).setAction(engine.split), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             // The system may call back before commit returns.
-            engineStatus = InstallStatus(id, "文件校验通过，正在等待系统响应…")
+            engineStatus = InstallStatus(id, "文件校验通过，正在等待系统响应…", engine = engine)
             log.record("提交安装会话 #$id")
             session.commit(callback.intentSender)
             committed = true
@@ -108,6 +115,7 @@ internal data class InstallStatus(
     val message: String,
     val confirmation: Intent? = null,
     val waiting: Boolean = true,
+    val engine: NativeEngine = NativeEngine.AI,
 )
 
 // Keep the system intent in memory across activity recreation. Only the foreground
@@ -119,18 +127,19 @@ class EngineInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val log = EngineLog(context)
+        val engine = NativeEngine.entries.firstOrNull { it.split == intent.action } ?: NativeEngine.AI
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         log.record("系统安装回调 #$id，状态 $code")
         if (id < 0 || engineStatus?.session?.let { it != id } == true) return
         if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
             if (confirmation != null) {
-                engineStatus = InstallStatus(id, "请在系统弹窗中确认安装。若未弹出，可手动打开。", confirmation)
+                engineStatus = InstallStatus(id, "请在系统弹窗中确认安装。若未弹出，可手动打开。", confirmation, engine = engine)
                 return
             }
         }
         val message = when (code) {
-            PackageInstaller.STATUS_SUCCESS -> "推理引擎安装完成，请重新打开应用"
+            PackageInstaller.STATUS_SUCCESS -> "${engine.title}安装完成，请重新打开应用"
             PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消引擎安装"
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查 Sidekick 的安装未知应用权限"
             PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，请清理后重试"
@@ -141,12 +150,12 @@ class EngineInstallReceiver : BroadcastReceiver() {
             else -> "引擎安装失败（错误 $code），请重新导入"
         }
         log.record(message)
-        engineStatus = InstallStatus(id, message, waiting = false)
+        engineStatus = InstallStatus(id, message, waiting = false, engine = engine)
     }
 }
 
 @Composable
-internal fun EngineInstaller() {
+internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -155,7 +164,7 @@ internal fun EngineInstaller() {
     var job by remember { mutableStateOf<Job?>(null) }
     var bytes by remember { mutableLongStateOf(0L) }
     var pendingImport by rememberSaveable { mutableStateOf(false) }
-    val status = engineStatus
+    val status = engineStatus?.takeIf { it.engine == engine }
     val log = remember(context) { EngineLog(context) }
     var picking by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -175,7 +184,7 @@ internal fun EngineInstaller() {
         job = scope.launch {
             try {
                 var next = 1L
-                installEngine(context.applicationContext, uri) {
+                installEngine(context.applicationContext, engine, uri) {
                     bytes = it
                     if (it >= next) {
                         log.record("已读取 $it 字节")
@@ -224,6 +233,10 @@ internal fun EngineInstaller() {
         else hint = "未获得安装权限，请允许 Sidekick 安装未知应用后重试"
     }
     fun request(import: Boolean) {
+        if (engineStatus?.waiting == true) {
+            hint = "请先完成正在进行的引擎安装"
+            return
+        }
         engineStatus = null
         log.record(if (import) "开始手动导入" else "开始在线下载")
         if (context.packageManager.canRequestPackageInstalls()) return proceed(import)
@@ -260,8 +273,9 @@ internal fun EngineInstaller() {
         }
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("本地推理引擎", style = MaterialTheme.typography.titleMedium)
-        Text("仅端侧摘要和智能标题需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
+        Text(engine.title, style = MaterialTheme.typography.titleMedium)
+        Text(if (engine == NativeEngine.VIDEO) "首次使用需下载约 12 MB。仅接收画面，不采集声音或鼠标。安装后重新打开预览。"
+            else "仅端侧摘要和智能标题需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)

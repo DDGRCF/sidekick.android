@@ -143,6 +143,7 @@ android {
 }
 
 dependencies {
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation(project(":core:protocol"))
     implementation(project(":core:noise"))
     implementation(project(":core:ansi"))
@@ -195,6 +196,7 @@ dependencies {
 if (official) {
     val engineAssets = layout.buildDirectory.dir("generated/engineAssets")
     val engineApk = layout.buildDirectory.file("outputs/engine/sidekick-engine.apk")
+    val videoApk = layout.buildDirectory.file("outputs/engine/sidekick-video.apk")
     val sdk = androidComponents.sdkComponents.sdkDirectory
     val signing = android.signingConfigs.getByName("officialRelease")
     val code = android.defaultConfig.versionCode!!
@@ -203,11 +205,11 @@ if (official) {
     val generator = rootProject.file("scripts/engine-pack.py")
     android.sourceSets.getByName("release").assets.srcDir(engineAssets.get().asFile)
     androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
-        variant.packaging.jniLibs.excludes.addAll(listOf("**/libLiteRt*.so", "**/liblitert*.so"))
+        variant.packaging.jniLibs.excludes.addAll(listOf("**/libLiteRt*.so", "**/liblitert*.so", "**/libjingle_peerconnection_so.so"))
         val aars = variant.runtimeConfiguration.incoming.artifactView {
             attributes.attribute(Attribute.of("artifactType", String::class.java), "aar")
             componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
-                it.group in setOf("com.google.ai.edge.litert", "com.google.ai.edge.litertlm") }
+                it.group in setOf("com.google.ai.edge.litert", "com.google.ai.edge.litertlm", "io.github.webrtc-sdk") }
         }.files
         val pack = tasks.register("packageEngine") {
             inputs.files(aars, generator)
@@ -218,21 +220,26 @@ if (official) {
             inputs.property("keyAlias", signing.keyAlias.orEmpty())
             outputs.dir(engineAssets)
             outputs.file(engineApk)
+            outputs.file(videoApk)
             doLast {
                 val root = sdk.get().asFile
-                val process = ProcessBuilder(listOf("python3", generator.absolutePath,
-                    root.resolve("build-tools/$buildTools").path, root.resolve("platforms/android-37.1/android.jar").path,
-                    engineApk.get().asFile.path, engineAssets.get().asFile.path, packageId, code.toString()) +
-                    aars.files.map { it.absolutePath })
-                process.environment()["ENGINE_STORE"] = requireNotNull(signing.storeFile).absolutePath
-                process.environment()["ENGINE_ALIAS"] = requireNotNull(signing.keyAlias)
-                val child = process.redirectOutput(ProcessBuilder.Redirect.INHERIT)
-                    .redirectError(ProcessBuilder.Redirect.INHERIT).start()
-                child.outputStream.bufferedWriter().use {
-                    it.appendLine(requireNotNull(signing.storePassword))
-                    it.appendLine(requireNotNull(signing.keyPassword))
+                fun buildSplit(output: File) {
+                    val process = ProcessBuilder(listOf("python3", generator.absolutePath,
+                        root.resolve("build-tools/$buildTools").path, root.resolve("platforms/android-37.1/android.jar").path,
+                        output.path, engineAssets.get().asFile.path, packageId, code.toString()) +
+                        aars.files.map { it.absolutePath })
+                    process.environment()["ENGINE_STORE"] = requireNotNull(signing.storeFile).absolutePath
+                    process.environment()["ENGINE_ALIAS"] = requireNotNull(signing.keyAlias)
+                    val child = process.redirectOutput(ProcessBuilder.Redirect.INHERIT)
+                        .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+                    child.outputStream.bufferedWriter().use {
+                        it.appendLine(requireNotNull(signing.storePassword))
+                        it.appendLine(requireNotNull(signing.keyPassword))
+                    }
+                    check(child.waitFor() == 0) { "引擎分包生成失败 ${output.name}" }
                 }
-                check(child.waitFor() == 0) { "推理引擎分包生成失败" }
+                buildSplit(engineApk.get().asFile)
+                buildSplit(videoApk.get().asFile)
             }
         }
         tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(pack) }

@@ -69,7 +69,7 @@ internal object AppUpdates {
     fun start(context: Context) {
         val release = available ?: return
         if (!enabled || downloading || checking || session != null) return
-        if ((release.engine != null) != engineInstalled(context)) {
+        if (!release.matches(context)) {
             check(context, manual = true)
             return
         }
@@ -201,8 +201,8 @@ internal fun AppUpdateDialog() {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("当前版本 ${BuildConfig.VERSION_NAME} · GitHub")
                 if (release != null) {
-                    Text(if (release.engine == null) "仅更新主程序 · ${humanSize(release.bytes)}"
-                        else "同步更新主程序和已安装的推理引擎 · ${humanSize(release.bytes)}")
+                    Text(if (release.splits.isEmpty()) "仅更新主程序 · ${humanSize(release.bytes)}"
+                        else "同步更新主程序和${release.splits.keys.joinToString("、") { it.title }} · ${humanSize(release.bytes)}")
                     if (updates.downloading) {
                         LinearProgressIndicator(progress = { updates.bytes.toFloat() / release.bytes }, modifier = Modifier.fillMaxWidth())
                         Text("已下载 ${humanSize(updates.bytes)} / ${humanSize(release.bytes)}")

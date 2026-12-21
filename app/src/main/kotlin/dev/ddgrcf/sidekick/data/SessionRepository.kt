@@ -252,6 +252,20 @@ class SessionRepository @Inject constructor(
     suspend fun getCachedSession(bridgeId: String, sid: String): SessionEntity? =
         db.sessionDao().getOne(bridgeId, sid)
 
+    internal suspend fun desktopPreview(
+        bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.DesktopPreviewRequest,
+    ): dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse {
+        if (request.action == "start" && bridgeCapsCache[bridgeId]?.contains("desktop_preview_v1") != true) {
+            hello(bridgeId)
+            check(bridgeCapsCache[bridgeId]?.contains("desktop_preview_v1") == true) {
+                "当前 Bridge 未启用 Linux 屏幕预览"
+            }
+        }
+        return socketManager.request(bridgeId, timeoutMs = 6000L) { id ->
+            Frame(id = id, desktop_preview = request)
+        }.desktop_preview_resp ?: error("电脑未返回预览状态")
+    }
+
     suspend fun hello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>> {
         val resp = socketManager.hello(bridgeId)
         val h = resp.hello
