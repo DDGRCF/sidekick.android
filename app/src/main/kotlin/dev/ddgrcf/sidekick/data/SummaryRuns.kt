@@ -15,10 +15,14 @@ import kotlinx.coroutines.launch
 internal data class SummaryKey(val bridge: String, val session: String)
 
 // 旧版可能只写过标题，或独立刷新标题后仍留着旧概要。
-internal fun SessionAiMetaEntity.isLinked(): Boolean =
-    TranscriptCompactor.isUsableSmartTitle(smartTitle) && summaryMarkdown.isNotBlank() &&
-        (titleMsgSeq == coveredMsgSeq || titleMsgSeq == 0L) &&
-        TranscriptCompactor.summaryTitle(summaryMarkdown) == smartTitle
+internal fun SessionAiMetaEntity.isLinked(): Boolean {
+    if (summaryMarkdown.isBlank()) return false
+    val topic = TranscriptCompactor.summaryTitle(summaryMarkdown)
+    // 无可靠标题也记录已处理的消息边界，重新打开时无需反复推理。
+    if (smartTitle.isEmpty()) return titleMsgSeq == coveredMsgSeq && topic.isEmpty()
+    return (titleMsgSeq == coveredMsgSeq || titleMsgSeq == 0L) &&
+        TranscriptCompactor.isUsableSmartTitle(smartTitle) && topic == smartTitle
+}
 
 // 自动任务为推理工作区和聊天界面预留空间，已加载的权重无需重复计算。
 internal fun automaticSummaryFits(available: Long, threshold: Long, low: Boolean, coldBytes: Long): Boolean =

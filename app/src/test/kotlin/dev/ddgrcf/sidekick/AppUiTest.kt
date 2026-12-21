@@ -303,7 +303,7 @@ class AppUiTest {
     @Test
     @Config(sdk = [30])
     fun agentMarksRenderAtListSizeWithoutFallingBackToShell() {
-        val names = listOf("codex", "openai", "devin", "opencode", "claude", "pi", "agy", "grok")
+        val names = listOf("codex", "openai", "devin", "opencode", "claude", "pi", "agy", "grok", "omp")
         assertEquals(names.size, names.mapNotNull(ToolVisuals::brandResource).distinct().size)
         assertEquals(ToolVisuals.brandResource("agy"), ToolVisuals.brandResource("Antigravity"))
         assertEquals(R.drawable.ic_agent_opencode, ToolVisuals.brandResource(" OpenCode "))

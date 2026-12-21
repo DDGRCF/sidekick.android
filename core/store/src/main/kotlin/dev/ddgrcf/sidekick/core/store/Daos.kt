@@ -326,7 +326,7 @@ interface SessionAiMetaDao {
     // 同一批消息只发布一份完整结果。过时的推理不能覆盖新进展，手动刷新允许重写同一批消息。
     @androidx.room3.Transaction
     suspend fun saveSummary(item: SessionAiMetaEntity): SessionAiMetaEntity {
-        require(item.smartTitle.isNotBlank() && item.summaryMarkdown.isNotBlank())
+        require(item.summaryMarkdown.isNotBlank())
         val current = getOne(item.bridgeId, item.sessionKey)
         if (current != null && maxOf(current.coveredMsgSeq, current.titleMsgSeq) > item.coveredMsgSeq) return current
         val linked = item.copy(titleMsgSeq = item.coveredMsgSeq)

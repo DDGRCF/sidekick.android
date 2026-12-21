@@ -349,7 +349,7 @@ class RelayForegroundService : Service() {
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(primary.tool))
+            .setLargeIcon(NotificationVisuals.agentIcon(this@RelayForegroundService, primary.tool))
             .setColor(colorInt)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -376,7 +376,7 @@ class RelayForegroundService : Service() {
                     Notification.ProgressStyle()
                         .setProgressIndeterminate(true)
                         .setStyledByProgress(true)
-                        .setProgressTrackerIcon(NotificationVisuals.agentIcon(primary.tool)),
+                        .setProgressTrackerIcon(NotificationVisuals.agentIcon(this@RelayForegroundService, primary.tool)),
                 )
                 if (chipText.isNotBlank()) {
                     builder.setShortCriticalText(chipText)

@@ -519,7 +519,7 @@ class LocalAiCoordinator @Inject constructor(
             }
             val summary = TranscriptCompactor.linkedSummary(
                 res.text, compact,
-                previousTitle = prior?.smartTitle.orEmpty(),
+                previousTitle = existing?.smartTitle.orEmpty(),
                 coveredSeq = prior?.coveredMsgSeq ?: 0L,
                 knownFiles = touched,
             )

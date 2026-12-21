@@ -486,7 +486,7 @@ object TranscriptCompactor {
         }.joinToString("\n").trimEnd().removeSuffix("### 涉及关键文件").trimEnd()
     }
 
-    /** 一次推理同时更新标题和概要，只有增量更新才允许沿用可信的旧标题。 */
+    /** 一次推理同时更新标题和概要，全量刷新时旧标题只能作为有依据的备选。 */
     fun linkedSummary(
         raw: String,
         messages: List<CompactMessage>,
@@ -502,13 +502,13 @@ object TranscriptCompactor {
         val evidence = titleEvidence(messages)
         val request = evidence.substringBefore("；")
         val sameTopic = coveredSeq > 0 && messages.none { it.seq > coveredSeq && topicRequest(it).isNotBlank() }
-        val old = previousTitle.takeIf { coveredSeq > 0 && isUsableSmartTitle(it) && (sameTopic || isGroundedTitle(it, evidence)) }
+        val old = previousTitle.takeIf { isUsableSmartTitle(it) && (sameTopic || isGroundedTitle(it, evidence)) }
         val candidate = summaryTitle(visible)
         val generated = sequenceOf(candidate, candidate.takeWhile { it !in TITLE_PUNCT }.trim())
             .firstOrNull { isGroundedTitle(it, evidence) }
-        val stable = old?.takeIf { sameTopic || (generated != null && terms(it).containsAll(terms(generated))) }
+        val stable = old?.takeIf { coveredSeq > 0 && (sameTopic || (generated != null && terms(it).containsAll(terms(generated)))) }
         val title = stable ?: generated ?: old ?: fallbackTitle(request)
-            ?: error("无法从会话中提炼可靠标题，请重试")
+            ?: return SessionSummary("", body) // 仍缓存本轮概要，界面沿用会话原名。
         return SessionSummary(title, "### 主题\n$title\n\n$body")
     }
 

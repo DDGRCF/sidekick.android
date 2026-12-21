@@ -2,15 +2,8 @@ package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathBuilder
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.R
 
 object ToolVisuals {
@@ -34,6 +27,7 @@ object ToolVisuals {
         "openai" -> R.drawable.ic_agent_openai
         "claude" -> R.drawable.ic_agent_claude
         "pi" -> R.drawable.ic_agent_pi
+        "omp" -> R.drawable.ic_agent_omp
         "devin" -> R.drawable.ic_agent_devin
         "antigravity", "agy" -> R.drawable.ic_agent_antigravity
         "grok" -> R.drawable.ic_agent_grok
@@ -45,7 +39,7 @@ object ToolVisuals {
     fun icon(tool: String): ImageVector {
         val resource = brandResource(tool)
         if (resource != null) return ImageVector.vectorResource(resource)
-        return if (tool.trim().equals("omp", ignoreCase = true)) OmpIcon else TerminalIcon
+        return TerminalIcon
     }
 
     fun iconTint(tool: String, isDark: Boolean): Color = when (tool.trim().lowercase()) {
@@ -58,45 +52,5 @@ object ToolVisuals {
         "antigravity" -> "agy"
         "shell" -> "终端"
         else -> tool
-    }
-}
-
-private fun strokedAgentIcon(name: String, block: PathBuilder.() -> Unit): ImageVector =
-    ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            fill = null,
-            fillAlpha = 1f,
-            stroke = SolidColor(Color.Black),
-            strokeAlpha = 1f,
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-            strokeLineMiter = 4f,
-            pathFillType = PathFillType.NonZero,
-            pathBuilder = block,
-        )
-    }.build()
-
-private val OmpIcon: ImageVector by lazy {
-    strokedAgentIcon("SidekickOmp") {
-        // Outer circle (cx=12, cy=12, r=9)
-        moveTo(21f, 12f)
-        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
-        arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
-        close()
-        // Inner pi glyph
-        moveTo(8f, 9f)
-        lineTo(16f, 9f)
-        moveTo(10f, 9f)
-        lineTo(10f, 16f)
-        moveTo(14f, 9f)
-        lineTo(14f, 14.8f)
-        quadTo(14f, 16f, 15.5f, 16f)
     }
 }

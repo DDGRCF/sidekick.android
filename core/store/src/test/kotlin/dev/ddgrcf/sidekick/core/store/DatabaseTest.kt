@@ -239,6 +239,9 @@ class DatabaseTest {
         val manual = aiDao.saveSummary(refreshed.copy(smartTitle = "重新提炼标题", summaryMarkdown = "### 主题\n重新提炼标题\n\n已验证"))
         assertEquals("重新提炼标题", manual.smartTitle)
         assertEquals(manual, aiDao.getOne("b1", "c1"))
+        val untitled = aiDao.saveSummary(manual.copy(smartTitle = "", summaryMarkdown = "已完成验证", coveredMsgSeq = 25))
+        assertEquals(25L, untitled.titleMsgSeq)
+        assertEquals(untitled, aiDao.saveSummary(manual))
         aiDao.deleteByBridge("b1")
         assertEquals(0, aiDao.listByBridge("b1").size)
     }

@@ -3,10 +3,12 @@ package dev.ddgrcf.sidekick.service
 import android.app.Person
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
+import android.content.Context
 import android.graphics.Paint
-import android.graphics.Shader
-import android.graphics.Typeface
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.ui.ToolVisuals
 import android.graphics.drawable.Icon
 import java.util.concurrent.ConcurrentHashMap
 
@@ -44,59 +46,29 @@ internal object NotificationVisuals {
         else -> tool.trim().replaceFirstChar { it.uppercaseChar() }.ifBlank { "Agent" }
     }
 
-    private fun brandStyle(key: String): Triple<Int, Int, String> = when (key) {
-        "codex" -> Triple(0xFF10A37F.toInt(), 0xFF047857.toInt(), "CX")
-        "claude" -> Triple(0xFFD97757.toInt(), 0xFFB45309.toInt(), "CL")
-        "pi" -> Triple(0xFF38BDF8.toInt(), 0xFF0369A1.toInt(), "π")
-        "omp" -> Triple(0xFFA78BFA.toInt(), 0xFF6D28D9.toInt(), "Ω")
-        "devin" -> Triple(0xFF34D399.toInt(), 0xFF047857.toInt(), "DV")
-        "antigravity" -> Triple(0xFF60A5FA.toInt(), 0xFF1D4ED8.toInt(), "AG")
-        "grok" -> Triple(0xFFF59E0B.toInt(), 0xFFB45309.toInt(), "GK")
-        "opencode" -> Triple(0xFFE5E7EB.toInt(), 0xFF111827.toInt(), "OC")
-        else -> {
-            val monogram = key.filter { it.isLetterOrDigit() }.take(2).uppercase().ifBlank { "SK" }
-            Triple(0xFF64748B.toInt(), 0xFF334155.toInt(), monogram)
-        }
-    }
-
-    fun agentAvatarBitmap(tool: String): Bitmap {
+    // 系统会裁切通知头像，保留圆形安全边距和固定浅底，保证单色图标在深浅主题都清晰。
+    internal fun agentAvatarBitmap(context: Context, tool: String): Bitmap {
         val key = normalizedToolKey(tool)
-        return avatarCache.computeIfAbsent(key) {
+        val resource = ToolVisuals.brandResource(key)
+        return avatarCache.computeIfAbsent(if (resource == null) "agent" else key) {
             val size = 128
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            val (c1, c2, glyph) = brandStyle(it)
-            val r = size / 2f
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), c1, c2, Shader.TileMode.CLAMP)
-            }
-            canvas.drawCircle(r, r, r - 2f, bgPaint)
-
-            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 3f
-                color = 0x38FFFFFF
-            }
-            canvas.drawCircle(r, r, r - 3.5f, ringPaint)
-
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFFFFFFF.toInt()
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textSize = if (glyph.length == 1) 58f else 44f
-            }
-            val fm = textPaint.fontMetrics
-            val y = r - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(glyph, r, y, textPaint)
-            bmp
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawCircle(64f, 64f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5F6F8.toInt() })
+            val mark = requireNotNull(context.getDrawable(resource ?: R.drawable.ic_stat_sidekick)).mutate()
+            val tint = ToolVisuals.iconTint(it, isDark = false)
+            if (tint != Color.Unspecified) mark.setTint(tint.toArgb())
+            mark.setBounds(20, 20, size - 20, size - 20)
+            mark.draw(canvas)
+            bitmap
         }
     }
 
-    fun agentIcon(tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(tool))
+    fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
-    fun agentPerson(tool: String): Person = Person.Builder()
+    fun agentPerson(context: Context, tool: String): Person = Person.Builder()
         .setName(displayToolName(tool))
-        .setIcon(agentIcon(tool))
+        .setIcon(agentIcon(context, tool))
         .build()
 
     fun userPerson(): Person = Person.Builder()

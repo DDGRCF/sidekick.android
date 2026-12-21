@@ -280,9 +280,20 @@ class TranscriptCompactorTest {
             assertTrue(linked.markdown.contains("已发布"))
             assertEquals("优化旁白追问界面", TranscriptCompactor.linkedSummary(result, messages).title)
         }
-        assertTrue(runCatching {
-            TranscriptCompactor.linkedSummary(result, listOf(CompactMessage(1, "USER", listOf("release"))))
-        }.isFailure)
+        val untitled = TranscriptCompactor.linkedSummary(result, listOf(CompactMessage(1, "USER", listOf("release"))))
+        assertEquals("", untitled.title)
+        assertEquals("### 当前状态\n已发布", untitled.markdown)
+    }
+
+    @Test fun rejectedTitleDoesNotLoseProgressOrCarryOverAnotherTopic() {
+        val turns = listOf(CompactMessage(8, "USER", listOf("这个会话的标题为什么总是不准确？")))
+        val raw = "### 主题\n屏幕预览布局\n### 当前状态\n正在排查生成逻辑"
+        val summary = TranscriptCompactor.linkedSummary(raw, turns, "屏幕预览布局", 7)
+        assertEquals("", summary.title)
+        assertEquals("### 当前状态\n正在排查生成逻辑", summary.markdown)
+        val retry = TranscriptCompactor.linkedSummary(raw, turns, "会话标题不准确")
+        assertEquals("会话标题不准确", retry.title)
+        assertEquals(retry.title, TranscriptCompactor.summaryTitle(retry.markdown))
     }
 
     @Test fun newTopicRejectsAnOldTitleEvenIfBothMentionAndroid() {
