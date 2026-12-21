@@ -31,8 +31,8 @@ android {
         if (!official) versionNameSuffix = "-rust-v3"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 53
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.3.37"
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 54
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.3.38"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
