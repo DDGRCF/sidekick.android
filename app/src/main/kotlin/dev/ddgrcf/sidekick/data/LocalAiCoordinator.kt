@@ -506,7 +506,7 @@ class LocalAiCoordinator @Inject constructor(
                 userPrompt = compacted.userPrompt,
                 priority = priority,
                 temperature = 0.25,
-                maxOutputTokens = budget.summaryOutputTokens,
+                maxOutputTokens = budget.outputLimit(compacted.userPrompt.length),
             ) { acc ->
                 val partial = TranscriptCompactor.summaryBody(acc)
                 progress(initial.copy(
@@ -517,7 +517,12 @@ class LocalAiCoordinator @Inject constructor(
                     backendUsed = engine.status.value.backendUsed,
                 ))
             }
-            val summary = TranscriptCompactor.linkedSummary(res.text, compact)
+            val summary = TranscriptCompactor.linkedSummary(
+                res.text, compact,
+                previousTitle = prior?.smartTitle.orEmpty(),
+                coveredSeq = prior?.coveredMsgSeq ?: 0L,
+                knownFiles = touched,
+            )
             val saved = db.sessionAiMetaDao().saveSummary(
                 SessionAiMetaEntity(
                     bridgeId = key.bridge,

@@ -16,7 +16,7 @@ internal data class SummaryKey(val bridge: String, val session: String)
 
 // 旧版可能只写过标题，或独立刷新标题后仍留着旧概要。
 internal fun SessionAiMetaEntity.isLinked(): Boolean =
-    smartTitle.isNotBlank() && summaryMarkdown.isNotBlank() &&
+    TranscriptCompactor.isUsableSmartTitle(smartTitle) && summaryMarkdown.isNotBlank() &&
         (titleMsgSeq == coveredMsgSeq || titleMsgSeq == 0L) &&
         TranscriptCompactor.summaryTitle(summaryMarkdown) == smartTitle
 

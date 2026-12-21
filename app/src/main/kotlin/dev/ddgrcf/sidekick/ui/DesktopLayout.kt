@@ -10,6 +10,19 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -132,9 +145,18 @@ internal fun DesktopPane(
 ) {
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
-    val focus = LocalFocusManager.current
     val mode = layout.mode
     var controls by remember(mode, live) { mutableStateOf(true) }
+    var pressing by remember { mutableStateOf(false) }
+    val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+        3000L, containsIcons = true, containsText = false, containsControls = true,
+    ) ?: 3000L
+    LaunchedEffect(mode, live, controls, pressing, timeout) {
+        if (live && controls && !pressing) {
+            delay(timeout)
+            controls = false
+        }
+    }
     val full = mode == DesktopMode.Full
     val floating = mode == DesktopMode.Floating
     if (full) ImmersivePreview()
@@ -151,29 +173,24 @@ internal fun DesktopPane(
     val edge = if (floating) Modifier.border(1.dp, colors.outline.copy(alpha = .55f), RoundedCornerShape(14.dp)) else Modifier
     Column(frame.then(edge).background(Color.Black)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            video { controls = !controls }
-            if (controls || !live) {
-                val shape = RoundedCornerShape(24.dp)
-                Row(
-                    Modifier.align(Alignment.TopEnd).padding(4.dp)
-                        .background(colors.secondaryContainer.copy(alpha = .96f), shape)
-                        .border(1.dp, colors.onSecondaryContainer.copy(alpha = .14f), shape),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    @Composable fun action(target: DesktopMode, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
-                        if (mode != target) IconButton(onClick = {
-                            if (target == DesktopMode.Full) focus.clearFocus(force = true)
-                            layout.select(target)
-                        }) { Icon(icon, label, Modifier.size(20.dp), tint = colors.onSecondaryContainer) }
+            video { if (live) controls = !controls }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !live || controls,
+                modifier = Modifier.align(Alignment.TopEnd).pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        pressing = true
+                        try {
+                            while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
+                        } finally {
+                            pressing = false
+                        }
                     }
-                    action(DesktopMode.Split, Icons.Rounded.Splitscreen, "上下分屏")
-                    action(DesktopMode.Floating, Icons.Rounded.PictureInPictureAlt, "悬浮小窗")
-                    action(DesktopMode.Full, Icons.Rounded.Fullscreen, "全屏预览")
-                    VerticalDivider(Modifier.height(18.dp), color = colors.onSecondaryContainer.copy(alpha = .22f))
-                    IconButton(onClick = dismiss) {
-                        Icon(Icons.Rounded.Close, "结束预览", Modifier.size(20.dp), tint = colors.onSurface)
-                    }
-                }
+                },
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(160)),
+            ) {
+                PreviewControls(mode, live, layout::select, dismiss)
             }
         }
         if (mode == DesktopMode.Split) {
@@ -202,6 +219,48 @@ internal fun DesktopPane(
             ) {
                 Box(Modifier.size(36.dp, 4.dp).background(handle, RoundedCornerShape(2.dp)))
             }
+        }
+    }
+}
+
+@Composable
+private fun PreviewControls(
+    mode: DesktopMode,
+    live: Boolean,
+    select: (DesktopMode) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    val shape = RoundedCornerShape(10.dp)
+    // Inset only the painted bar. Each button keeps a 48 dp touch target.
+    Box(Modifier.padding(4.dp)) {
+        Box(Modifier.matchParentSize().padding(8.dp).background(Color.Black.copy(alpha = .68f), shape))
+        Row {
+            @Composable fun button(icon: ImageVector, label: String, action: () -> Unit) {
+                val source = remember { MutableInteractionSource() }
+                Box(
+                    Modifier.size(48.dp).clickable(
+                        interactionSource = source, indication = null, role = Role.Button, onClick = action,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(32.dp).clip(shape).indication(source, ripple(color = Color.White)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(icon, label, Modifier.size(18.dp), tint = Color.White)
+                    }
+                }
+            }
+            if (live) {
+                if (mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
+                if (mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
+                if (mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
+                    focus.clearFocus(force = true)
+                    select(DesktopMode.Full)
+                }
+            }
+            button(Icons.Rounded.Close, "结束预览", dismiss)
         }
     }
 }

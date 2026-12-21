@@ -61,6 +61,7 @@ class SummaryRunsTest {
         val meta = SessionAiMetaEntity("b", "c", smartTitle = saved.smartTitle,
             summaryMarkdown = saved.markdown, titleMsgSeq = 42, coveredMsgSeq = 42)
         assertTrue(meta.isLinked())
+        assertFalse(meta.copy(smartTitle = "支持三种吧", summaryMarkdown = "### 主题\n支持三种吧\n已完成").isLinked())
         assertTrue(meta.copy(titleMsgSeq = 0).isLinked())
         assertFalse(meta.copy(titleMsgSeq = 43).isLinked())
         assertFalse(meta.copy(smartTitle = "另一条标题").isLinked())

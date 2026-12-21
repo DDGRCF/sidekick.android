@@ -144,7 +144,7 @@ class TranscriptCompactorTest {
 
     @Test
     fun sanitizeSmartTitleClipsAtConnectiveInsteadOfMidPhrase() {
-        val out = TranscriptCompactor.sanitizeSmartTitle("优化手机端长对话滚动渲染帧率与通知交互体验")
+        val out = TranscriptCompactor.sanitizeSmartTitle("优化手机端长对话滚动渲染帧率与通知交互体验", maxChars = 18)
         assertEquals("优化手机端长对话滚动渲染帧率", out)
         assertTrue(out.length <= TranscriptCompactor.SMART_TITLE_MAX_CHARS)
     }
@@ -163,7 +163,7 @@ class TranscriptCompactorTest {
     fun oneGenerationYieldsMatchingTitleAndSummary() {
         val messages = listOf(CompactMessage(1, "USER", listOf("修复聊天翻页回退")))
         val prompt = TranscriptCompactor.compactForSummary(messages)
-        assertTrue(prompt.systemPrompt.contains("4 到 12 个字"))
+        assertTrue(prompt.systemPrompt.contains("8 到 24 字"))
         assertTrue(prompt.systemPrompt.contains("### 当前状态"))
         val output = TranscriptCompactor.linkedSummary("### 主题：聊天翻页回退\n### 当前状态\n已修复", messages)
         assertEquals("聊天翻页回退", output.title)
@@ -181,7 +181,8 @@ class TranscriptCompactorTest {
         val body = "用户: agy 启动不了"
         assertFalse(TranscriptCompactor.isGroundedTitle("端侧小模型自动标题", body))
         assertFalse(TranscriptCompactor.isGroundedTitle("通知图标不更新", body))
-        assertTrue(TranscriptCompactor.isGroundedTitle("Agy 登录故障", body))
+        assertFalse(TranscriptCompactor.isGroundedTitle("Agy 登录故障", body))
+        assertTrue(TranscriptCompactor.isGroundedTitle("Agy 启动故障", body))
         assertTrue(TranscriptCompactor.isGroundedTitle("端侧小模型自动标题", "用户: 优化小模型的标题"))
         assertFalse(TranscriptCompactor.isGroundedTitle("PI 登录异常", "用户: API 失败"))
     }
@@ -207,7 +208,9 @@ class TranscriptCompactorTest {
             CompactMessage(seq = 6, role = "ROLE_USER", textParts = listOf("改成按最近几轮生成")),
             CompactMessage(seq = 7, role = "ROLE_USER", textParts = listOf("再把日志噪声过滤掉")),
         )
-        val prompt = TranscriptCompactor.compactForTitle(msgs)
+        val recent = (8L..12L).map { CompactMessage(it, "USER", listOf("标题生成回归用例 $it")) }
+        val prompt = TranscriptCompactor.compactForTitle(msgs + recent)
+        assertEquals(8, prompt.lines().count { it.startsWith("用户: ") })
         assertFalse(prompt.contains("初始化项目骨架"))
         assertTrue(prompt.contains("标题总是跑偏"))
         assertTrue(prompt.contains("改成按最近几轮生成"))
@@ -251,5 +254,83 @@ class TranscriptCompactorTest {
         assertTrue(b2k.summaryInputMaxChars < b4k.summaryInputMaxChars)
         assertTrue(b4k.summaryInputMaxChars < b8k.summaryInputMaxChars)
         assertTrue(b2k.summaryOutputTokens < b8k.summaryOutputTokens)
+    }
+
+    @Test fun preserveProductNamesAndAvoidHalfAnEnglishWord() {
+        val title = "Android WebRTC 屏幕预览初始化闪退修复"
+        assertEquals(title, TranscriptCompactor.sanitizeSmartTitle(title))
+        assertEquals("Android WebRTC", TranscriptCompactor.sanitizeSmartTitle("Android WebRTC video preview", 18))
+        assertEquals("", TranscriptCompactor.sanitizeSmartTitle(title, 0))
+        assertFalse(TranscriptCompactor.isGroundedTitle("Claude 额度重置时间", "用户: Gemini 额度重置时间"))
+        assertFalse(TranscriptCompactor.isGroundedTitle("Android 支付异常", "用户: iOS 支付异常"))
+        assertFalse(TranscriptCompactor.isGroundedTitle("Android 支付异常", "用户: Android 屏幕预览闪退"))
+        assertFalse(TranscriptCompactor.isGroundedTitle("聊天消息搜索", "用户: 聊天页面支持电脑屏幕预览"))
+    }
+
+    @Test fun followUpsCanUpdateProgressWithoutBecomingTitles() {
+        val title = "Android 旁白追问界面优化"
+        val result = "### 主题\n发布新版\n### 当前状态\n已发布"
+        val first = CompactMessage(1, "USER", listOf("帮我优化旁白追问界面"))
+        for (command in listOf("release", "打包", "好了没？", "开始", "支持三种吧", "继续吧", "提交修改",
+            "为啥没反应啊", "Can you test it?", "发布吧")) {
+            val messages = listOf(first, CompactMessage(2, "USER", listOf(command)))
+            val linked = TranscriptCompactor.linkedSummary(result, messages, title, 1)
+            assertEquals(command, title, linked.title)
+            assertEquals(title, TranscriptCompactor.summaryTitle(linked.markdown))
+            assertTrue(linked.markdown.contains("已发布"))
+            assertEquals("优化旁白追问界面", TranscriptCompactor.linkedSummary(result, messages).title)
+        }
+        assertTrue(runCatching {
+            TranscriptCompactor.linkedSummary(result, listOf(CompactMessage(1, "USER", listOf("release"))))
+        }.isFailure)
+    }
+
+    @Test fun newTopicRejectsAnOldTitleEvenIfBothMentionAndroid() {
+        val old = "Android 聊天重连"
+        val current = "Android 键盘遮挡输入框"
+        val messages = listOf(CompactMessage(1, "USER", listOf(old)), CompactMessage(2, "USER", listOf(current)))
+        val previous = "### 主题\n$old\n### 当前状态\n重连已修复"
+        val prompt = TranscriptCompactor.compactForSummary(messages, previous, 1)
+        assertFalse(prompt.userPrompt.contains(old))
+        assertTrue(prompt.userPrompt.contains("重连已修复"))
+        assertTrue(prompt.userPrompt.endsWith(current))
+        val linked = TranscriptCompactor.linkedSummary("### 主题\n$old\n### 当前状态\n已处理", messages, old, 1)
+        assertEquals(current, linked.title)
+    }
+
+    @Test fun shortSelectionKeepsContextAndRepeatedSummaryEndsOnce() {
+        val turns = listOf("聊天页面支持电脑屏幕预览", "上下分屏吧", "支持三种吧", "打包", "开始")
+            .mapIndexed { i, s -> CompactMessage(i.toLong(), "USER", listOf(s)) }
+        val text = "### 主题\n电脑屏幕预览\n### 当前状态\n已支持三种布局"
+        for (suffix in listOf("\n【结束】\n多余输出", "\n### 当前状态\n旧状态", "\n$text")) {
+            val result = TranscriptCompactor.linkedSummary(text + suffix, turns)
+            assertEquals("电脑屏幕预览", result.title)
+            assertEquals("### 主题\n电脑屏幕预览\n\n### 当前状态\n已支持三种布局", result.markdown)
+        }
+    }
+
+    @Test fun correctionsStayVisibleAndInventedFilesAreDiscarded() {
+        val turns = listOf(
+            CompactMessage(1, "USER", listOf("登录页验证码倒计时改成一分钟")),
+            CompactMessage(2, "USER", listOf("不对，应该是 90 秒")),
+            CompactMessage(3, "ASSISTANT", listOf("已更正 Login.kt 的倒计时")),
+        )
+        val prompt = TranscriptCompactor.compactForSummary(turns)
+        assertTrue(prompt.userPrompt.endsWith("最新更正：不对，应该是 90 秒"))
+        val raw = "### 主题\n登录页验证码倒计时\n### 当前状态\n已更正\n### 涉及关键文件\n- Login.kt\n- guess.sql"
+        val summary = TranscriptCompactor.linkedSummary(raw, turns)
+        assertTrue(summary.markdown.contains("Login.kt"))
+        assertFalse(summary.markdown.contains("guess.sql"))
+        assertFalse(TranscriptCompactor.isUsableSmartTitle("验证码倒计时（原 60 秒"))
+    }
+
+    @Test fun outputScalesWithContextAndWorkload() {
+        for (context in listOf(2048, 4096, 8192)) {
+            val budget = LocalContextBudget.forMaxTokens(context)
+            val limits = listOf(50, 1200, 3000).map(budget::outputLimit)
+            assertEquals(limits.sorted(), limits)
+            assertTrue(limits.all { it <= budget.summaryOutputTokens })
+        }
+        assertTrue(LocalContextBudget.forMaxTokens(4096).outputLimit(3000) > 560)
     }
 }

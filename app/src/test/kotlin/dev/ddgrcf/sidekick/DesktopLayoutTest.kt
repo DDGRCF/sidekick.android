@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.*
@@ -33,6 +35,33 @@ class DesktopLayoutTest {
                 assertTrue(layout.splitHeight(area.height, 3f) <= area.height * .72f + 1)
             }
         }
+    }
+
+    @Test fun waitingShowsOnlyCloseAndLiveControlsReturnOnTap() {
+        val layout = DesktopLayout()
+        var live by mutableStateOf(false)
+        compose.setContent {
+            DesktopHost(layout, preview = {
+                DesktopPane(it, live, {}) { toggle ->
+                    Box(Modifier.fillMaxSize().testTag("frame").clickable(onClick = toggle))
+                }
+            }) { canvas -> Box(Modifier.fillMaxSize().then(canvas)) }
+        }
+        val close = compose.onNodeWithContentDescription("结束预览")
+        val full = compose.onNodeWithContentDescription("全屏预览")
+        compose.mainClock.advanceTimeBy(4000)
+        close.assertIsDisplayed().assertWidthIsEqualTo(48.dp)
+        full.assertDoesNotExist()
+        compose.onNodeWithContentDescription("悬浮小窗").assertDoesNotExist()
+        compose.runOnIdle { live = true }
+        full.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(4000)
+        close.assertDoesNotExist()
+        compose.onNodeWithTag("frame").performClick()
+        full.assertIsDisplayed()
+        compose.runOnIdle { live = false }
+        full.assertDoesNotExist()
+        close.assertIsDisplayed()
     }
 
     @Test fun switchingKeepsOneVideoAndChatDraft() {

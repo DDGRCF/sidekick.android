@@ -3128,6 +3128,7 @@ class AppUiTest {
         composeRule.onNodeWithText("Live task").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("停止").assertDoesNotExist()
+        composeRule.onNodeWithTag("swipe_action_停止会话 live-1").assertWidthIsEqualTo(64.dp)
         composeRule.onNodeWithContentDescription("停止会话 live-1").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("停止并移除会话？").assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()

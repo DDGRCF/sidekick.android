@@ -378,14 +378,14 @@ internal fun SwipeRevealActionRow(
             .height(IntrinsicSize.Min)
             .clipToBounds(),
     ) {
-        val actionVisible = revealed || offsetX.value < -8f
+        val actionVisible = revealed || offsetX.value < 0f
         if (actionVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .width(actionWidthDp)
                     .fillMaxHeight()
-                    .background(if (actionLabel == null) backgroundColor else actionContainerColor)
+                    .background(actionContainerColor)
                     .clickable(enabled = revealed || offsetX.value <= -actionWidthPx * 0.45f) {
                         SidekickHaptics.heavy(view)
                         onAction()
@@ -401,9 +401,7 @@ internal fun SwipeRevealActionRow(
                         imageVector = actionIcon,
                         contentDescription = actionContentDescription,
                         tint = actionContentColor,
-                        modifier = if (actionLabel == null) {
-                            Modifier.size(36.dp).background(actionContainerColor, CircleShape).padding(8.dp)
-                        } else Modifier.size(20.dp),
+                        modifier = Modifier.size(if (actionLabel == null) 22.dp else 20.dp),
                     )
                     if (actionLabel != null) Text(
                         text = actionLabel,

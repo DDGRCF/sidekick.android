@@ -126,7 +126,7 @@ internal fun DesktopPreview(
                 val colors = MaterialTheme.colorScheme
                 Column(
                     Modifier.fillMaxSize().background(colors.surfaceContainerLow)
-                        .padding(top = 52.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 52.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                 ) {
@@ -135,6 +135,7 @@ internal fun DesktopPreview(
                     }
                     Text(
                         failure ?: label,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (failure == null) colors.onSurfaceVariant else colors.error,
                     )
