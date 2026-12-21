@@ -46,3 +46,8 @@
 
 # The optional native video split resolves WebRTC classes and callbacks through JNI.
 -keep class org.webrtc.** { *; }
+# libjingle calls these entry points by name during JNI initialization.
+-keep class org.jni_zero.JniZero {
+    private static java.lang.Object[] init();
+    private static void crashIfMultiplexingMisaligned(long, long);
+}
