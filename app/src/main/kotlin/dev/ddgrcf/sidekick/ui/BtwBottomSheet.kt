@@ -3,12 +3,8 @@ package dev.ddgrcf.sidekick.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -23,8 +19,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +45,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Difference
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.ShortText
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -62,7 +65,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,8 +86,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -103,7 +103,7 @@ import dev.ddgrcf.sidekick.vm.BtwTurnUi
 import dev.ddgrcf.sidekick.vm.QuotedMessage
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BtwBottomSheet(
     tool: String,
@@ -119,7 +119,6 @@ fun BtwBottomSheet(
 ) {
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val extras = SidekickThemeExtras.colors
     val listState = rememberLazyListState()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val listMaxHeight = (screenHeightDp * 0.72f).dp.coerceIn(260.dp, 680.dp)
@@ -142,55 +141,23 @@ fun BtwBottomSheet(
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(bottom = 12.dp),
         ) {
-            // Compact single-row header: 旁白 · Tool [count]    清空  ✕
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                ToolIcon(tool = tool, size = 28.dp, contentDescription = toolLabel)
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = "旁白",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        "旁白追问",
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    if (toolLabel.isNotBlank()) {
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                        Text(
-                            text = toolLabel,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (state.turns.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.5.dp, extras.hairline),
-                        ) {
-                            Text(
-                                text = state.turns.size.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        "不写入主对话",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (state.turns.isNotEmpty()) {
                     TextButton(
@@ -225,7 +192,7 @@ fun BtwBottomSheet(
                 }
             }
 
-            HairlineDivider()
+            if (state.turns.isNotEmpty()) HairlineDivider()
 
             LazyColumn(
                 state = listState,
@@ -234,43 +201,43 @@ fun BtwBottomSheet(
                     .weight(1f, fill = false)
                     .heightIn(max = listMaxHeight)
                     .testTag("btw_sheet_list"),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (state.turns.isEmpty()) 6.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 if (state.turns.isEmpty()) {
                     item(key = "btw-empty") {
                         val suggestions = remember(state.pendingQuote != null) {
-                            if (state.pendingQuote != null) {
-                                listOf("解释这段内容", "这里有什么潜在风险？", "总结关键结论")
-                            } else {
-                                listOf("总结目前进展", "刚才改了哪些文件？", "下一步需要注意什么？")
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "不写入主上下文，适合随时查细节",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (state.pendingQuote != null) listOf(
+                                Triple("解释", Icons.Rounded.Lightbulb, "解释这段内容"),
+                                Triple("查风险", Icons.Rounded.ErrorOutline, "这里有什么潜在风险？"),
+                                Triple("提要点", Icons.Rounded.ShortText, "总结关键结论"),
+                            ) else listOf(
+                                Triple("看进展", Icons.Rounded.Checklist, "总结目前进展"),
+                                Triple("查改动", Icons.Rounded.Difference, "刚才改了哪些文件？"),
+                                Triple("下一步", Icons.Rounded.Flag, "下一步需要注意什么？"),
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                suggestions.forEach { chip ->
-                                    FilterChip(
-                                        selected = false,
-                                        enabled = !state.isBusy,
-                                        onClick = {
-                                            SidekickHaptics.tick(view)
-                                            onSendQuestion(chip)
-                                        },
-                                        label = {
-                                            Text(
-                                                text = chip,
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        },
-                                    )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            suggestions.forEach { (label, icon, question) ->
+                                Surface(
+                                    onClick = {
+                                        SidekickHaptics.tick(view)
+                                        onSendQuestion(question)
+                                    },
+                                    enabled = !state.isBusy,
+                                    modifier = Modifier.weight(1f).semantics { contentDescription = question },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ) {
+                                    Row(
+                                        Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(icon, null, Modifier.size(17.dp))
+                                        Text(label, style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                         }
@@ -309,12 +276,7 @@ private fun BtwTurnCard(
 ) {
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
-    val primary = MaterialTheme.colorScheme.primary
-    val railBrush = remember(primary) {
-        Brush.verticalGradient(
-            colors = listOf(primary, primary.copy(alpha = 0.22f)),
-        )
-    }
+    val primary = MaterialTheme.colorScheme.secondary
 
     Column(
         modifier = Modifier
@@ -388,7 +350,7 @@ private fun BtwTurnCard(
         // Answer / Loading / Error area
         when {
             turn.isLoading -> {
-                BtwThinkingRow(turnId = turn.id, railBrush = railBrush)
+                BtwThinkingRow(turnId = turn.id)
             }
             turn.error != null -> {
                 Surface(
@@ -449,7 +411,7 @@ private fun BtwTurnCard(
                             .width(2.5.dp)
                             .fillMaxHeight()
                             .padding(vertical = 3.dp)
-                            .background(railBrush, RoundedCornerShape(99.dp)),
+                            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(99.dp)),
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -540,67 +502,27 @@ private fun BtwTurnCard(
 }
 
 @Composable
-private fun BtwThinkingRow(
-    turnId: String,
-    railBrush: Brush,
-) {
-    val transition = rememberInfiniteTransition(label = "btw_thinking_pulse")
-    val dotAlpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "btw_dot_alpha",
-    )
-    var elapsedTenths by remember(turnId) { mutableLongStateOf(0L) }
+private fun BtwThinkingRow(turnId: String) {
+    var seconds by remember(turnId) { mutableLongStateOf(0L) }
     LaunchedEffect(turnId) {
-        val started = System.currentTimeMillis()
+        val started = android.os.SystemClock.elapsedRealtime()
         while (true) {
-            delay(100L)
-            elapsedTenths = ((System.currentTimeMillis() - started) / 100L).coerceAtLeast(0L)
+            delay(1000L)
+            seconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000L
         }
     }
-
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        modifier = Modifier.padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .width(2.5.dp)
-                .fillMaxHeight()
-                .alpha(0.55f)
-                .background(railBrush, RoundedCornerShape(99.dp)),
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.secondary)
+        Text("正在思考…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (seconds > 0) Text(
+            "${seconds} 秒",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .alpha(dotAlpha)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-            )
-            Text(
-                text = "正在思考…",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (elapsedTenths > 0L) {
-                Text(
-                    text = "${elapsedTenths / 10}.${elapsedTenths % 10}s",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                )
-            }
-        }
     }
 }
 
@@ -614,6 +536,7 @@ private fun BtwComposerRow(
 ) {
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
+    var focused by remember { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var cachedPendingQuote by remember { mutableStateOf(pendingQuote) }
     if (pendingQuote != null && cachedPendingQuote != pendingQuote) {
@@ -660,10 +583,10 @@ private fun BtwComposerRow(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
-            0.5.dp,
-            if (isBusy) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else extras.hairline,
+            1.dp,
+            if (focused) MaterialTheme.colorScheme.secondary else extras.hairline,
         ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -784,7 +707,7 @@ private fun BtwComposerRow(
                     onValueChange = { draft = it },
                     placeholder = {
                         Text(
-                            text = if (isBusy) "正在生成，点击右侧可中止…" else "问点什么…",
+                            text = if (isBusy) "正在回答…" else if (pendingQuote != null) "针对引用提问…" else "输入追问…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -793,6 +716,7 @@ private fun BtwComposerRow(
                     singleLine = false,
                     maxLines = 4,
                     colors = TextFieldDefaults.colors(
+                        cursorColor = MaterialTheme.colorScheme.secondary,
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
                         disabledContainerColor = Color.Transparent,
@@ -805,6 +729,7 @@ private fun BtwComposerRow(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 46.dp, max = 104.dp)
+                        .onFocusChanged { focused = it.isFocused }
                         .testTag("btw_input_field"),
                 )
                 if (isBusy) {

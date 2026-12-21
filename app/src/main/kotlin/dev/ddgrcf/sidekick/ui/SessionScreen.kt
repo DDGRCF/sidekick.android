@@ -396,18 +396,13 @@ fun SessionScreen(
     val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
     val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
-    var previewOpen by remember(bridgeId, sid) { mutableStateOf(false) }
-    if (previewOpen) {
-        DesktopPreviewDialog(bridgeId, vm::desktopPreview) { previewOpen = false }
-    }
+    var preview by remember(bridgeId, sid) { mutableStateOf<DesktopLayout?>(null) }
+    var installVideo by remember(bridgeId, sid) { mutableStateOf(false) }
+    if (installVideo) VideoInstallDialog { installVideo = false }
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
-    CompositionLocalProvider(
-        LocalDownloads provides sessionDownloads,
-        LocalSessionNotices provides notices,
-        LocalMarkdownLinkHandler provides markdownLinkHandler,
-    ) {
+    val chat: @Composable (Modifier) -> Unit = { canvas ->
         SessionContent(
             terminalFontId = terminalFontId,
             terminalFontSize = terminalFontSize,
@@ -589,7 +584,12 @@ fun SessionScreen(
             },
             smartTitle = smartTitle,
             handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
-            onOpenPreview = { previewOpen = true },
+            previewCanvas = canvas,
+            onOpenPreview = {
+                if (videoEngineAvailable(context)) {
+                    if (preview == null) preview = DesktopLayout() else preview?.select(DesktopMode.Split)
+                } else installVideo = true
+            },
             onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
             btwState = btwState,
             onOpenBtw = vm::openBtwSheet,
@@ -611,6 +611,9 @@ fun SessionScreen(
         LocalSessionNotices provides notices,
         LocalMarkdownLinkHandler provides markdownLinkHandler,
     ) {
+        DesktopHost(preview, preview = { layout ->
+            DesktopPreview(bridgeId, layout, vm::desktopPreview) { preview = null }
+        }, chat = chat)
         ConversationSummarySheet(
             visible = summarySheet.visible,
             tool = tool,
@@ -803,6 +806,7 @@ fun SessionContent(
     smartTitle: String = "",
     handoverSummary: String = "",
     onOpenPreview: (() -> Unit)? = null,
+    previewCanvas: Modifier = Modifier,
     onRegenerateSmartTitle: (() -> Unit)? = null,
     btwState: BtwSheetState = BtwSheetState(),
     onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
@@ -1431,7 +1435,8 @@ fun SessionContent(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .then(previewCanvas),
             ) {
                 if (!isShellOnly && viewMode != SessionViewMode.TERMINAL) {
                     Box(
@@ -1554,7 +1559,7 @@ fun SessionContent(
                     isDemo = isDemo,
                     sessionConfig = sessionConfig,
                     onOpenUsage = { openSessionSettings("quota") },
-                    onOpenPreview = onOpenPreview,
+                    onOpenPreview = onOpenPreview?.let { open -> { dismissConversationChrome(); open() } },
                     onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
@@ -1612,7 +1617,7 @@ fun SessionContent(
                         isDemo = isDemo,
                         sessionConfig = sessionConfig,
                         onOpenUsage = { openSessionSettings("quota") },
-                        onOpenPreview = onOpenPreview,
+                        onOpenPreview = onOpenPreview?.let { open -> { dismissConversationChrome(); open() } },
                         onRegenerateSmartTitle = onRegenerateSmartTitle,
                         modifier = Modifier
                             .align(Alignment.TopCenter)

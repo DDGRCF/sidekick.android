@@ -872,24 +872,6 @@ internal fun BridgeContent(
                     },
                 )
                 SheetActionRow(
-                    icon = TerminalIcon,
-                    label = "进入会话",
-                    onClick = {
-                        sheetSession = null
-                        onClickSession(s)
-                    },
-                )
-                if (onOpenSessionSummary != null) {
-                    SheetActionRow(
-                        icon = Icons.Rounded.Description,
-                        label = "查看对话概要",
-                        onClick = {
-                            sheetSession = null
-                            onOpenSessionSummary(s)
-                        },
-                    )
-                }
-                SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
                     label = "复制会话 ID",
                     onClick = {

@@ -3093,6 +3093,8 @@ class AppUiTest {
         val deletedSessions = mutableListOf<String>()
         val deletedHistory = mutableListOf<String>()
         var restoredCount = 0
+        var opened = ""
+        var summary = ""
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(
@@ -3109,7 +3111,8 @@ class AppUiTest {
                     hiddenHistoryCount = 1,
                     onBack = {},
                     onRefresh = {},
-                    onClickSession = {},
+                    onClickSession = { opened = it.sid },
+                    onOpenSessionSummary = { summary = it.sid },
                     onClickHistory = {},
                     onStartNew = { _, _ -> },
                     onDeleteSession = { deletedSessions += it.sid },
@@ -3118,6 +3121,10 @@ class AppUiTest {
                 )
             }
         }
+        composeRule.onNodeWithText("Live task").performClick()
+        assertEquals("live-1", opened)
+        composeRule.onNodeWithContentDescription("查看对话概要").performClick()
+        assertEquals("live-1", summary)
         composeRule.onNodeWithText("Live task").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("停止").assertDoesNotExist()
@@ -3129,6 +3136,9 @@ class AppUiTest {
 
         // Long-press live session -> bottom sheet -> stop & remove -> confirmation dialog
         composeRule.onNodeWithText("Live task").performTouchInput { longClick() }
+        composeRule.onNodeWithText("进入会话").assertDoesNotExist()
+        composeRule.onNodeWithText("查看对话概要").assertDoesNotExist()
+        composeRule.onNodeWithText("复制会话 ID").assertIsDisplayed()
         composeRule.onNodeWithText("停止并移除会话").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("停止并移除会话？").assertIsDisplayed()
         composeRule.onNodeWithText("停止并移除").performClick()
@@ -5455,6 +5465,31 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h720dp")
+    fun btwSuggestionsStayInOneRowAndSendOriginalQuestions() {
+        val sent = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BtwBottomSheet(
+                    tool = "codex", state = BtwSheetState(visible = true),
+                    onDismiss = {}, onSendQuestion = { sent += it },
+                    onCancelQuery = {}, onRetryTurn = {}, onClearQuote = {},
+                    onClearHistory = {}, onCopyText = { _, _ -> },
+                )
+            }
+        }
+        val tops = listOf("看进展", "查改动", "下一步").map { label ->
+            val node = composeRule.onNodeWithText(label).assertIsDisplayed()
+            val top = node.fetchSemanticsNode().boundsInRoot.top
+            node.performClick()
+            top
+        }
+        assertEquals(1, tops.distinct().size)
+        assertEquals(listOf("总结目前进展", "刚才改了哪些文件？", "下一步需要注意什么？"), sent)
+        composeRule.onNodeWithTag("btw_input_field").assertIsDisplayed()
+    }
+
+    @Test
     fun btwBottomSheetSupportsQuickChipsLoadingCancelRetryAndMarkdown() {
         val state = androidx.compose.runtime.mutableStateOf(
             BtwSheetState(
@@ -5483,7 +5518,9 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("解释这段内容").performClick()
+        composeRule.onNodeWithText("旁白追问").assertIsDisplayed()
+        composeRule.onNodeWithText("解释").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("解释这段内容").performClick()
         assertEquals(listOf("解释这段内容"), sentQuestions)
 
         state.value = state.value.copy(

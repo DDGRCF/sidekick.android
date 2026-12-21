@@ -12,18 +12,15 @@ import dev.ddgrcf.sidekick.BuildConfig
 import org.webrtc.SurfaceViewRenderer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -32,26 +29,30 @@ import dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse
 import java.util.UUID
 import kotlinx.coroutines.*
 
+internal fun videoEngineAvailable(context: android.content.Context) =
+    !BuildConfig.OFFICIAL || BuildConfig.DEBUG || NativeEngine.VIDEO.installed(context)
+
 @Composable
-internal fun DesktopPreviewDialog(
-    bridgeId: String,
-    request: suspend (String, DesktopPreviewRequest) -> DesktopPreviewResponse,
-    dismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    if (BuildConfig.OFFICIAL && !BuildConfig.DEBUG && !NativeEngine.VIDEO.installed(context)) {
-        Dialog(onDismissRequest = dismiss) {
-            Surface(shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    EngineInstaller(NativeEngine.VIDEO)
-                    TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
-                        Text("关闭")
-                    }
+internal fun VideoInstallDialog(dismiss: () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                EngineInstaller(NativeEngine.VIDEO)
+                TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
+                    Text("关闭")
                 }
             }
         }
-        return
     }
+}
+
+@Composable
+internal fun DesktopPreview(
+    bridgeId: String,
+    layout: DesktopLayout,
+    request: suspend (String, DesktopPreviewRequest) -> DesktopPreviewResponse,
+    dismiss: () -> Unit,
+) {
     val owner = LocalLifecycleOwner.current
     var attempt by remember { mutableIntStateOf(0) }
     DisposableEffect(owner) {
@@ -84,60 +85,64 @@ internal fun DesktopPreviewDialog(
                 receiver.close()
             }
         }
-        Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(10.dp))
-                        Text("屏幕预览", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        IconButton(onClick = dismiss) { Icon(Icons.Rounded.Close, "结束预览") }
-                    }
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        if (failure == null) {
-                            var scale by remember { mutableFloatStateOf(1f) }
-                            var offset by remember { mutableStateOf(Offset.Zero) }
-                            Box(Modifier.fillMaxSize().clipToBounds().background(androidx.compose.ui.graphics.Color.Black)
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { center, pan, zoom, _ ->
-                                        val next = (scale * zoom).coerceIn(1f, 5f)
-                                        val pivot = center - Offset(size.width / 2f, size.height / 2f)
-                                        val position = pivot + (offset - pivot) * (next / scale) + pan
-                                        val x = size.width * (next - 1) / 2f
-                                        val y = size.height * (next - 1) / 2f
-                                        offset = Offset(position.x.coerceIn(-x, x), position.y.coerceIn(-y, y))
-                                        scale = next
-                                    }
-                                }) {
-                                AndroidView(
-                                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = offset.x
-                                        translationY = offset.y
-                                    },
-                                    factory = { ctx -> SurfaceViewRenderer(ctx).also { ready.complete(it) } },
-                                )
+        DesktopPane(layout, live, dismiss) { toggle ->
+            if (failure == null) {
+                val density = LocalDensity.current.density
+                val mode = layout.mode
+                var scale by remember(mode) { mutableFloatStateOf(1f) }
+                var offset by remember(mode) { mutableStateOf(Offset.Zero) }
+                val tap by rememberUpdatedState(toggle)
+                Box(
+                    Modifier.fillMaxSize().clipToBounds()
+                        .pointerInput(Unit) { detectTapGestures { tap() } }
+                        .pointerInput(mode, density) {
+                            detectTransformGestures { center, pan, zoom, _ ->
+                                if (mode == DesktopMode.Floating) {
+                                    layout.move(layout.canvas.size, density, pan, zoom)
+                                } else {
+                                    val next = (scale * zoom).coerceIn(1f, 5f)
+                                    val pivot = center - Offset(size.width / 2f, size.height / 2f)
+                                    val position = pivot + (offset - pivot) * (next / scale) + pan
+                                    val x = size.width * (next - 1) / 2f
+                                    val y = size.height * (next - 1) / 2f
+                                    offset = Offset(position.x.coerceIn(-x, x), position.y.coerceIn(-y, y))
+                                    scale = next
+                                }
                             }
-                        }
-                        if (!live) {
-                            Column(
-                                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                            ) {
-                                if (failure == null) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                                Text(failure ?: label, style = MaterialTheme.typography.bodyMedium)
-                                if (failure != null) Button(onClick = { attempt++ }) { Text("重新连接") }
-                            }
-                        }
+                        },
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
+                        factory = { ctx -> SurfaceViewRenderer(ctx).also { ready.complete(it) } },
+                    )
+                }
+            }
+            if (!live) {
+                val colors = MaterialTheme.colorScheme
+                Column(
+                    Modifier.fillMaxSize().background(colors.surfaceContainerLow)
+                        .padding(top = 52.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                ) {
+                    if (failure == null) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = colors.secondary, strokeWidth = 2.dp)
                     }
                     Text(
-                        if (live) "仅查看 · 双指缩放 · 关闭即停止共享" else "仅共享所选画面，不采集鼠标和音频",
-                        Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        failure ?: label,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (failure == null) colors.onSurfaceVariant else colors.error,
                     )
+                    if (failure != null) {
+                        TextButton(onClick = { attempt++ }, colors = ButtonDefaults.textButtonColors(contentColor = colors.secondary)) {
+                            Text("重新连接")
+                        }
+                    }
                 }
             }
         }
