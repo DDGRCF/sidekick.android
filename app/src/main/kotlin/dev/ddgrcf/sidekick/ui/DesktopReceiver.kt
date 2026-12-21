@@ -139,12 +139,19 @@ internal class DesktopReceiver(
     override fun onRemoveStream(stream: MediaStream) = Unit
     @Volatile private var closing = false
     private val mouse = java.util.concurrent.atomic.AtomicReference<DataChannel?>()
+    @Volatile var inputs = 0
+        private set
     val pointerReady get() = mouse.get()?.state() == DataChannel.State.OPEN
 
     override fun onDataChannel(channel: DataChannel) {
-        if (!pointer || channel.label() != "pointer" || !mouse.compareAndSet(null, channel)) {
+        val flags = channel.label().removePrefix("input-").toIntOrNull()
+        if (!pointer || flags == null || flags !in 0..7 || channel.label() != "input-$flags" ||
+            !mouse.compareAndSet(null, channel)
+        ) {
             channel.dispose()
+            return
         }
+        inputs = flags
     }
 
     private val batch = MouseBatch(::writePointer)

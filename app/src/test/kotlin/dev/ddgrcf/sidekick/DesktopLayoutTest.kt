@@ -107,6 +107,94 @@ class DesktopLayoutTest {
         }
     }
 
+    @Test fun remoteInputOverlaysVideoWithoutResizingIt() {
+        val layout = DesktopLayout()
+        var inset by mutableStateOf(0.dp)
+        compose.setContent {
+            DesktopHost(layout, preview = {
+                DesktopPane(it, true, {}, PreviewSources(1, inputs = 3),
+                    inputBar = { Box(Modifier.fillMaxWidth().height(44.dp).testTag("shortcuts")) }) {
+                    Box(Modifier.fillMaxSize().testTag("picture"))
+                }
+            }) { canvas ->
+                Box(Modifier.fillMaxSize().padding(bottom = inset).then(canvas))
+            }
+        }
+        fun bounds() = compose.onNodeWithTag("picture").fetchSemanticsNode().boundsInRoot
+        for (mode in DesktopMode.entries) {
+            compose.runOnIdle { layout.select(mode) }
+            val before = bounds()
+            compose.runOnIdle { layout.keyboard = true }
+            compose.onNodeWithTag("shortcuts").assertIsDisplayed()
+            compose.runOnIdle { inset = 180.dp }
+            assertEquals(mode.name, before, bounds())
+            compose.runOnIdle { inset = 0.dp }
+            compose.runOnIdle { layout.keyboard = false }
+            assertEquals(mode.name, before, bounds())
+        }
+    }
+
+    @Test fun remoteKeyboardKeepsVideoModeAndChatDraftWithoutCallingSourceActions() {
+        val layout = DesktopLayout()
+        layout.select(DesktopMode.Floating)
+        var created = 0
+        compose.setContent {
+            DesktopHost(layout, preview = {
+                DesktopPane(it, true, {}, PreviewSources(1, inputs = 3), { error("unexpected reconnect") },
+                    inputBar = { Text("远程快捷键") }) {
+                    DisposableEffect(Unit) { created++; onDispose {} }
+                }
+            }) { canvas ->
+                var draft by remember { mutableStateOf("未发送") }
+                Box(Modifier.fillMaxSize().then(canvas)) {
+                    TextField(draft, { draft = it }, Modifier.testTag("chatDraft"))
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("电脑键盘").performClick()
+        compose.onNodeWithText("远程快捷键").assertIsDisplayed()
+        compose.onNodeWithContentDescription("收起电脑键盘").performClick()
+        compose.onNodeWithText("远程快捷键").assertDoesNotExist()
+        compose.onNodeWithTag("chatDraft").assertTextContains("未发送")
+        compose.runOnIdle {
+            assertEquals(DesktopMode.Floating, layout.mode)
+            assertEquals(1, created)
+        }
+    }
+
+    @Test fun imeCompositionDoesNotSendIntermediatePinyinOrDuplicateCommits() {
+        val sent = mutableListOf<String>()
+        val editor = DesktopEditor(androidx.test.core.app.ApplicationProvider.getApplicationContext(), RemoteKeys { sent += it })
+        val ime = editor.onCreateInputConnection(android.view.inputmethod.EditorInfo())
+        ime.setComposingText("ni", 1)
+        ime.setComposingText("nihao", 1)
+        assertTrue(sent.isEmpty())
+        ime.commitText("你好", 1)
+        ime.finishComposingText()
+        ime.deleteSurroundingText(1, 0)
+        ime.performEditorAction(0)
+        assertEquals(listOf("t 你好", "k 0 65288", "k 0 65293"), sent)
+    }
+
+    @Test fun modifiersApplyOnceUnlessLockedAndChunksPreserveUnicode() {
+        val sent = mutableListOf<String>()
+        val keys = RemoteKeys { sent += it }
+        keys.modifier(1)
+        keys.commit("c")
+        keys.commit("a")
+        keys.modifier(4, true)
+        keys.tap(0xff51)
+        keys.tap(0xff53)
+        keys.modifier(4)
+        assertEquals(listOf("k 1 99", "t a", "k 4 65361", "k 4 65363"), sent)
+        sent.clear()
+        val text = "👋".repeat(130)
+        keys.commit(text)
+        assertEquals(3, sent.size)
+        assertEquals(text, sent.joinToString("") { it.removePrefix("t ") })
+        assertTrue(sent.all { it.removePrefix("t ").toByteArray().size <= 256 })
+    }
+
     @Test fun waitingShowsOnlyCloseAndLiveControlsReturnOnTap() {
         val layout = DesktopLayout()
         var live by mutableStateOf(false)

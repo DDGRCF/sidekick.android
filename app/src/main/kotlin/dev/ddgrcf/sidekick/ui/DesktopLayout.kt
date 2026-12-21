@@ -1,6 +1,10 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.content.pm.ActivityInfo
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.ui.semantics.stateDescription
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.core.view.ViewCompat
@@ -51,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -79,10 +84,12 @@ internal data class PreviewSources(
     val current: Int = 1,
     val remembered: Boolean = false,
     val pointer: Boolean = false,
+    val inputs: Int = 2,
 )
 
 @Stable
 internal class DesktopLayout {
+    var keyboard by mutableStateOf(false)
     var showStats by mutableStateOf(false)
     var mode by mutableStateOf(DesktopMode.Split)
         private set
@@ -181,13 +188,37 @@ internal fun DesktopHost(
     chat: @Composable (Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
-    Box(Modifier.fillMaxSize().onGloballyPositioned { layout?.origin = it.positionInRoot().round() }) {
+    var hostSize by remember { mutableStateOf(IntSize.Zero) }
+    var measured by remember(layout) { mutableStateOf(IntRect.Zero) }
+    val ime = WindowInsets.ime
+    if (layout != null) {
+        // Scaffold shrinks the chat body on each IME animation frame. Keep the
+        // last unobstructed canvas until dismissal, except on real window resizes.
+        var lastSize by remember(layout) { mutableStateOf(IntSize.Zero) }
+        if (measured != IntRect.Zero && (hostSize != lastSize ||
+                (!layout.keyboard && ime.getBottom(density) == 0))) {
+            SideEffect {
+                layout.canvas = measured
+                lastSize = hostSize
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { hostSize = it }.onGloballyPositioned { layout?.origin = it.positionInRoot().round() }) {
         val reserved = if (layout?.mode == DesktopMode.Split)
             layout.splitHeight(layout.canvas.height, density.density) else 0
-        chat(if (layout == null) Modifier else Modifier.onGloballyPositioned {
-            val bounds = it.boundsInRoot()
-            layout.canvas = IntRect(bounds.topLeft.round(), bounds.bottomRight.round())
-        }.padding(top = with(density) { reserved.toDp() }))
+        // Only the remote shortcut row follows the IME while it owns input.
+        Box(if (layout?.keyboard == true) Modifier.consumeWindowInsets(ime) else Modifier) {
+            chat(if (layout == null) Modifier else Modifier.onGloballyPositioned {
+                val bounds = it.boundsInRoot()
+                measured = IntRect(bounds.topLeft.round(), bounds.bottomRight.round())
+            }.padding(top = with(density) { reserved.toDp() }))
+        }
+        if (layout?.keyboard == true && layout.mode != DesktopMode.Full) {
+            // A tap outside remote input returns to chat without focusing its editor.
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = null, indication = null, onClickLabel = "返回聊天",
+            ) { layout.keyboard = false })
+        }
         if (layout != null) preview(layout)
     }
 }
@@ -199,6 +230,7 @@ internal fun DesktopPane(
     dismiss: () -> Unit,
     sources: PreviewSources = PreviewSources(),
     onSource: (PreviewAction) -> Unit = {},
+    inputBar: @Composable () -> Unit = {},
     video: @Composable (toggle: () -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -216,19 +248,21 @@ internal fun DesktopPane(
             controls = false
         }
     }
+    val keyboard = live && layout.keyboard && sources.inputs and 1 != 0
     val full = mode == DesktopMode.Full
     val floating = mode == DesktopMode.Floating
     var manualLandscape by remember(full, sources.current) { mutableStateOf<Boolean?>(null) }
     val landscape = manualLandscape ?: (layout.aspect >= 1f)
     if (full) ImmersivePreview(landscape)
     BackHandler {
-        if (full) layout.exitFull() else dismiss()
+        if (keyboard) layout.keyboard = false else if (full) layout.exitFull() else dismiss()
     }
     val canvas = layout.canvas
     val window = if (floating) layout.window(canvas.size, density.density) else IntRect.Zero
     val size = if (floating) window.size else IntSize(canvas.width, layout.splitHeight(canvas.height, density.density))
     val offset = canvas.topLeft - layout.origin + if (floating) window.topLeft else IntOffset.Zero
-    val frame = if (full) Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
+    val frame = if (full) Modifier.fillMaxSize().background(Color.Black)
+        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
     else Modifier.offset { offset }.size(with(density) { size.width.toDp() }, with(density) { size.height.toDp() })
         .clip(RoundedCornerShape(if (floating) 14.dp else 0.dp))
     val edge = if (floating) Modifier.border(1.dp, colors.outline.copy(alpha = .55f), RoundedCornerShape(14.dp)) else Modifier
@@ -236,7 +270,7 @@ internal fun DesktopPane(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             video { if (live) controls = !controls }
             androidx.compose.animation.AnimatedVisibility(
-                visible = !live || sources.pointer || controls,
+                visible = !live || sources.pointer || keyboard || controls,
                 modifier = Modifier.align(Alignment.TopEnd).pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -290,6 +324,11 @@ internal fun DesktopPane(
             }
         }
     }
+    if (keyboard) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
+            inputBar()
+        }
+    }
 }
 
 @Composable
@@ -308,35 +347,55 @@ private fun PreviewControls(
 ) {
     val focus = LocalFocusManager.current
     val shape = RoundedCornerShape(10.dp)
+    val view = LocalView.current
+    fun feedback(on: Boolean) {
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 34) {
+            if (on) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+        } else HapticFeedbackConstants.VIRTUAL_KEY)
+    }
     // Keep 48 dp hit targets where possible and fit all actions in narrow floating windows.
     Box(Modifier.padding(4.dp)) {
         Box(Modifier.matchParentSize().padding(8.dp).background(Color.Black.copy(alpha = .68f), shape))
-        val count = if (!live) 1 else (if (mode == DesktopMode.Full) 4 else 3) + (if (sources.count > 0) 2 else 0)
+        val hasMouse = sources.inputs and 2 != 0
+        val hasKeyboard = sources.inputs and 1 != 0
+        val count = if (!live) 1 else (if (layout.keyboard) 1 else if (mode == DesktopMode.Full) 4 else 3) +
+            (if (sources.count > 0) 1 + (sources.inputs and 3).countOneBits() else 0)
         BoxWithConstraints(Modifier.width((count * 48).dp)) {
             val buttonWidth = maxWidth / count
             Row {
-                @Composable fun button(icon: ImageVector, label: String, active: Boolean = false, action: () -> Unit) {
+                @Composable fun button(icon: ImageVector, label: String, active: Boolean? = null, action: () -> Unit) {
                     val source = remember { MutableInteractionSource() }
+                    val tint by animateColorAsState(
+                        if (active == true) Color(0xFF66F0C3) else Color.White,
+                        animationSpec = tween(110), label = "inputTint",
+                    )
                     Box(
-                        Modifier.size(buttonWidth, 48.dp).clickable(
+                        Modifier.size(buttonWidth, 48.dp).semantics {
+                            if (active != null) stateDescription = if (active) "已开启" else "已关闭"
+                        }.clickable(
                             interactionSource = source, indication = null, role = Role.Button, onClick = action,
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             Modifier.size(32.dp).clip(shape)
-                                .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
                                 .indication(source, ripple(color = Color.White)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(icon, label, Modifier.size(18.dp), tint = if (active) MaterialTheme.colorScheme.onPrimary else Color.White)
+                            Icon(icon, label, Modifier.size(18.dp), tint = tint)
                         }
                     }
                 }
                 if (live) {
                     if (sources.count > 0) {
-                        button(Icons.Rounded.Mouse, if (sources.pointer) "切换为仅查看" else "开启鼠标控制", sources.pointer) {
+                        if (hasMouse) button(Icons.Rounded.Mouse, if (sources.pointer) "切换为仅查看" else "开启鼠标控制", sources.pointer) {
+                            feedback(!sources.pointer)
                             onSource(PreviewAction.TogglePointer)
+                        }
+                        if (hasKeyboard) button(Icons.Rounded.Keyboard, if (layout.keyboard) "收起电脑键盘" else "电脑键盘", layout.keyboard) {
+                            if (!layout.keyboard) focus.clearFocus(force = true)
+                            layout.keyboard = !layout.keyboard
+                            feedback(layout.keyboard)
                         }
                         Box {
                             button(Icons.Rounded.DesktopWindows, "共享来源") { showMenu(true) }
@@ -374,12 +433,12 @@ private fun PreviewControls(
                             }
                         }
                     }
-                    if (mode == DesktopMode.Full) {
+                    if (!layout.keyboard && mode == DesktopMode.Full) {
                         button(Icons.Rounded.ScreenRotation, if (landscape) "切换竖屏" else "切换横屏", action = rotate)
                     }
-                    if (mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
-                    if (mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
-                    if (mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
+                    if (!layout.keyboard && mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
+                    if (!layout.keyboard && mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
+                    if (!layout.keyboard && mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
                         focus.clearFocus(force = true)
                         select(DesktopMode.Full)
                     }

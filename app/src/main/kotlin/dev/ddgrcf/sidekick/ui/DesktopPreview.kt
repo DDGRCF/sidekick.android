@@ -108,9 +108,8 @@ internal fun DesktopPreview(
                     label = message
                     live = playing
                 }
-                if (result == PreviewAction.Choose || result == PreviewAction.TogglePointer) {
-                    chooseAgain = result == PreviewAction.Choose
-                    if (result == PreviewAction.TogglePointer) pointer = !pointer
+                if (result == PreviewAction.Choose) {
+                    chooseAgain = true
                     attempt++
                 } else dismiss()
             } catch (e: LinkageError) {
@@ -120,15 +119,24 @@ internal fun DesktopPreview(
                 failure = e.message?.take(140) ?: "屏幕预览中断"
             } finally {
                 live = false
+                layout.keyboard = false
                 activeReceiver = null
                 receiver.close()
             }
         }
-        DesktopPane(layout, live, dismiss, sources.copy(pointer = mouseEnabled), {
-            if (it == PreviewAction.TogglePointer && pointer) {
+        val mouseActive = mouseEnabled && sources.inputs and 2 != 0
+        DesktopPane(layout, live, dismiss, sources.copy(pointer = mouseActive), {
+            if (it == PreviewAction.TogglePointer) {
                 // A local pause keeps the already-approved stream and never reopens the picker.
                 mouseEnabled = !mouseEnabled
-            } else actions.trySend(it)
+            } else {
+                layout.keyboard = false
+                actions.trySend(it)
+            }
+        }, inputBar = {
+            activeReceiver?.let { receiver ->
+                DesktopKeyboard(receiver, sources.inputs and 4 != 0) { layout.keyboard = false }
+            }
         }) { toggle ->
             if (failure == null) {
                 val density = LocalDensity.current.density
@@ -146,11 +154,11 @@ internal fun DesktopPreview(
                 val tap by rememberUpdatedState(toggle)
                 Box(
                     Modifier.fillMaxSize().clipToBounds().then(
-                        if (mouseEnabled) Modifier.trackpad(if (live) activeReceiver else null, mode, sources.current)
+                        if (mouseActive) Modifier.trackpad(if (live) activeReceiver else null, mode, sources.current)
                         else Modifier.pointerInput(Unit) { detectTapGestures { tap() } }
-                        .pointerInput(mode, density, sources.current, layout.aspect) {
+                        .pointerInput(mode, density, sources.current, layout.aspect, layout.keyboard) {
                             detectTransformGestures { center, pan, zoom, _ ->
-                                if (mode == DesktopMode.Floating) {
+                                if (mode == DesktopMode.Floating && !layout.keyboard) {
                                     layout.move(layout.canvas.size, density, pan, zoom)
                                 } else {
                                     val next = (scale * zoom).coerceIn(1f, 5f)
@@ -228,27 +236,22 @@ private suspend fun DesktopReceiver.watchDesktop(
     val token = UUID.randomUUID().toString()
     suspend fun signal(action: String, sdp: String = "", source: Int = 0, profile: Int = 0) =
         request(DesktopPreviewRequest(
-            token = token, action = action, answer = sdp, h264 = (action == "start" || action == "control") && h264,
+            token = token, action = action, answer = sdp, h264 = (action == "start" || action == "interact") && h264,
             source_index = source, video_profile = profile,
-            choose_again = (action == "start" || action == "control") && chooseAgain,
+            choose_again = (action == "start" || action == "interact") && chooseAgain,
         ))
     var current = 1
     var stopped = false
     var deadline = SystemClock.elapsedRealtime() + 90_000
     var playing = false
     try {
-        val start = if (pointer) "control" else "start"
+        val start = if (pointer) "interact" else "start"
         var response = signal(start)
-        var retries = 0
-        while (response.state == "busy" && retries++ < 5) {
-            delay(150)
-            response = signal(start)
-        }
         check(response.state != "busy") { "已有屏幕预览，请稍后重试" }
         while (true) {
             check(SystemClock.elapsedRealtime() < deadline) { "预览超时，请检查电脑授权和网络" }
             when (response.state) {
-                "waiting" -> status(if (pointer) "请在电脑上允许本次鼠标控制并选择屏幕" else "请在电脑上选择屏幕或窗口，可多选", false)
+                "waiting" -> status(if (pointer) "请在电脑上允许共享画面和键鼠" else "请在电脑上选择屏幕或窗口，可多选", false)
                 "offer" -> {
                     status("正在建立视频直连…", false)
                     val sdp = withTimeoutOrNull(9000) { answer(response.offer) } ?: error("视频协商超时")
@@ -260,10 +263,10 @@ private suspend fun DesktopReceiver.watchDesktop(
                     check(!failed) { "视频连接已断开" }
                     if (response.state == "live") {
                         check(response.source_count in 1..4) { "无效的共享来源数量" }
-                        sources(PreviewSources(response.source_count, current, response.remembered, pointer))
+                        sources(PreviewSources(response.source_count, current, response.remembered, pointer, inputs))
                     }
                     val frame = lastFrameMs
-                    if (playing && pointer && !pointerReady) error("鼠标控制已断开")
+                    if (playing && pointer && !pointerReady) error("输入连接已断开")
                     if (frame > 0 && (!pointer || pointerReady)) {
                         deadline = frame + 15_000
                         playing = true
@@ -284,7 +287,8 @@ private suspend fun DesktopReceiver.watchDesktop(
                     current = action.index
                     signal("poll", source = current)
                 }
-                PreviewAction.Choose, PreviewAction.TogglePointer -> return action
+                PreviewAction.Choose -> return action
+                PreviewAction.TogglePointer -> continue
                 PreviewAction.Forget -> {
                     check(signal("forget").state == "stopped") { "电脑未确认清除共享记录" }
                     stopped = true
