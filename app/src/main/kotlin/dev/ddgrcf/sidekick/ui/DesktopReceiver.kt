@@ -9,11 +9,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.*
 
-internal fun videoOnlyOffer(offer: String): Boolean {
+internal fun videoOnlyOffer(offer: String, pointer: Boolean = false): Boolean {
     val lines = offer.lineSequence().map { it.trim() }.toList()
     val media = lines.filter { it.startsWith("m=") }
     return offer.length <= 32768 && lines.firstOrNull() == "v=0" &&
-        media.singleOrNull()?.startsWith("m=video ") == true && "a=sendonly" in lines &&
+        media.firstOrNull()?.startsWith("m=video ") == true &&
+        media.size == (if (pointer) 2 else 1) &&
+        (!pointer || media.last().matches(Regex("m=application [0-9]+ UDP/DTLS/SCTP webrtc-datachannel"))) &&
+        "a=sendonly" in lines.takeWhile { !it.startsWith("m=application ") } &&
         lines.none { it == "a=sendrecv" || it == "a=recvonly" }
 }
 
@@ -42,6 +45,7 @@ private class DescriptionCallback : SdpObserver {
 /** One receiver per foreground preview. No camera, microphone, outgoing track or ICE server. */
 internal class DesktopReceiver(
     private val renderer: SurfaceViewRenderer,
+    private val pointer: Boolean,
     private val onAspect: (Float) -> Unit,
 ) : PeerConnection.Observer {
     private var egl: EglBase? = null
@@ -71,6 +75,7 @@ internal class DesktopReceiver(
                 renderer.post { if (renderer.isAttachedToWindow) onAspect(aspect) }
             }
         })
+        renderer.setEnableHardwareScaler(true)
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         val rtc = checkNotNull(factory)
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
@@ -84,7 +89,7 @@ internal class DesktopReceiver(
     }
 
     suspend fun answer(offer: String): String {
-        check(videoOnlyOffer(offer)) { "电脑未提供只读视频流" }
+        check(videoOnlyOffer(offer, pointer)) { "电脑提供的投屏通道与当前模式不符" }
         val rtc = checkNotNull(peer)
         val remote = DescriptionCallback()
         rtc.setRemoteDescription(remote, SessionDescription(SessionDescription.Type.OFFER, offer))
@@ -100,10 +105,21 @@ internal class DesktopReceiver(
         return checkNotNull(rtc.localDescription).description
     }
 
+    @Volatile private var texture = false
+    suspend fun statistics(): VideoSample? {
+        if (closing) return null
+        val rtc = peer ?: return null
+        val stats = CompletableDeferred<VideoSample?>()
+        rtc.getStats(RTCStatsCollectorCallback { report -> stats.complete(report.videoSample(texture)) })
+        return withTimeoutOrNull(800) { stats.await() }
+    }
+
     override fun onTrack(transceiver: RtpTransceiver) {
         val video = transceiver.receiver.track() as? VideoTrack ?: return
         video.addSink { frame ->
             lastFrameMs = SystemClock.elapsedRealtime()
+            // EglRenderer retains the latest pending frame. Never convert textures to I420 here.
+            texture = frame.buffer is VideoFrame.TextureBuffer
             renderer.onFrame(frame)
         }
     }
@@ -121,11 +137,46 @@ internal class DesktopReceiver(
     override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
     override fun onAddStream(stream: MediaStream) = Unit
     override fun onRemoveStream(stream: MediaStream) = Unit
-    override fun onDataChannel(channel: DataChannel) = Unit
+    @Volatile private var closing = false
+    private val mouse = java.util.concurrent.atomic.AtomicReference<DataChannel?>()
+    val pointerReady get() = mouse.get()?.state() == DataChannel.State.OPEN
+
+    override fun onDataChannel(channel: DataChannel) {
+        if (!pointer || channel.label() != "pointer" || !mouse.compareAndSet(null, channel)) {
+            channel.dispose()
+        }
+    }
+
+    private val batch = MouseBatch(::writePointer)
+    private var scheduled = false
+    private val flush = Runnable {
+        scheduled = false
+        batch.flush()
+    }
+
+    fun sendPointer(command: String) {
+        if (!closing && batch.add(command) && !scheduled) {
+            scheduled = true
+            renderer.postOnAnimation(flush)
+        }
+    }
+
+    private fun writePointer(command: String) {
+        if (closing) return
+        val channel = mouse.get() ?: return
+        if (command.startsWith("m ") && channel.bufferedAmount() > 512) return
+        if (channel.state() != DataChannel.State.OPEN || (command != "u" && channel.bufferedAmount() > 4096) ||
+            !channel.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(command.toByteArray()), false))
+        ) failed = true
+    }
     override fun onRenegotiationNeeded() = Unit
 
     suspend fun close() = withContext(NonCancellable) {
+        closing = true
+        renderer.removeCallbacks(flush)
         withContext(Dispatchers.Default) {
+            peer?.close()
+            mouse.getAndSet(null)?.dispose()
             peer?.dispose()
             factory?.dispose()
         }

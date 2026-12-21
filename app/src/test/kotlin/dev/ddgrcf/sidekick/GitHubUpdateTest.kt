@@ -58,6 +58,10 @@ class GitHubUpdateTest {
         assertFalse(videoOnlyOffer(offer.replace("sendonly", "sendrecv")))
         assertFalse(videoOnlyOffer(offer + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"))
         assertFalse(videoOnlyOffer(offer + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"))
+        val pointer = "m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        assertTrue(videoOnlyOffer(offer + pointer, true))
+        assertFalse(videoOnlyOffer(offer, true))
+        assertFalse(videoOnlyOffer(offer + pointer + pointer, true))
         assertFalse(videoOnlyOffer(offer + offer))
     }
 

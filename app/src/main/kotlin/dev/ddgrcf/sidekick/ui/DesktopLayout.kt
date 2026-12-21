@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.DesktopWindows
@@ -66,7 +67,9 @@ import kotlin.math.roundToInt
 internal enum class DesktopMode { Split, Floating, Full }
 
 internal sealed interface PreviewAction {
+    data class Profile(val budget: VideoBudget) : PreviewAction
     data class Switch(val index: Int) : PreviewAction
+    data object TogglePointer : PreviewAction
     data object Choose : PreviewAction
     data object Forget : PreviewAction
 }
@@ -75,10 +78,12 @@ internal data class PreviewSources(
     val count: Int = 0,
     val current: Int = 1,
     val remembered: Boolean = false,
+    val pointer: Boolean = false,
 )
 
 @Stable
 internal class DesktopLayout {
+    var showStats by mutableStateOf(false)
     var mode by mutableStateOf(DesktopMode.Split)
         private set
     private var previous by mutableStateOf(DesktopMode.Split)
@@ -98,15 +103,44 @@ internal class DesktopLayout {
 
     fun exitFull() = select(previous)
 
+    private var dragHeight = 0f
+    private var snapped by mutableStateOf(false)
+
+    private fun maxSplit(height: Int, density: Float) =
+        (height - 120 * density).coerceIn(height * .5f, height * .72f)
+
+    private fun fitHeight(density: Float) = canvas.width / aspect + 24 * density
+
+    fun startDrag(density: Float) {
+        dragHeight = splitHeight(canvas.height, density).toFloat()
+    }
+
+    fun dragBy(delta: Float, density: Float) {
+        val height = canvas.height
+        if (height <= 0 || canvas.width <= 0) return
+        val target = fitHeight(density)
+        val max = maxSplit(height, density)
+        val min = minOf(132 * density, max)
+        // Keep finger travel independent of the snapped surface so small deltas can release it.
+        dragHeight = (dragHeight + delta).coerceIn(min, max)
+        snapped = target in min..max && kotlin.math.abs(dragHeight - target) <= density * (if (snapped) 26 else 14)
+        adjusted = true
+        fraction = (if (snapped) target else dragHeight) / height
+    }
+
     fun resize(value: Float) {
         adjusted = true
-        fraction = value.coerceIn(.25f, .72f)
+        snapped = false
+        fraction = value.coerceIn(0f, .72f)
     }
 
     fun splitHeight(height: Int, density: Float): Int {
-        val limit = (height - 120 * density).coerceAtLeast(height * .5f)
-        val preferred = if (adjusted || canvas.width <= 0) height * fraction
-            else (canvas.width / aspect + 24 * density).coerceAtMost(height * .6f)
+        val limit = maxSplit(height, density)
+        val preferred = when {
+            snapped && canvas.width > 0 -> fitHeight(density)
+            adjusted || canvas.width <= 0 -> height * fraction
+            else -> fitHeight(density).coerceAtMost(height * .6f)
+        }
         return preferred.coerceIn(minOf(132 * density, limit), limit).roundToInt()
     }
 
@@ -176,8 +210,8 @@ internal fun DesktopPane(
     val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         3000L, containsIcons = true, containsText = false, containsControls = true,
     ) ?: 3000L
-    LaunchedEffect(mode, live, controls, pressing, menu, timeout) {
-        if (live && controls && !pressing && !menu) {
+    LaunchedEffect(mode, live, controls, pressing, menu, timeout, sources.pointer) {
+        if (live && !sources.pointer && controls && !pressing && !menu) {
             delay(timeout)
             controls = false
         }
@@ -202,7 +236,7 @@ internal fun DesktopPane(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             video { if (live) controls = !controls }
             androidx.compose.animation.AnimatedVisibility(
-                visible = !live || controls,
+                visible = !live || sources.pointer || controls,
                 modifier = Modifier.align(Alignment.TopEnd).pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -219,7 +253,7 @@ internal fun DesktopPane(
             ) {
                 PreviewControls(
                     mode, live, layout::select, dismiss, sources, menu, { menu = it }, onSource,
-                    landscape, { manualLandscape = !landscape },
+                    landscape, { manualLandscape = !landscape }, layout,
                 )
             }
         }
@@ -235,14 +269,19 @@ internal fun DesktopPane(
                 label = "previewStrip",
             )
             val drag = rememberDraggableState { delta ->
-                if (canvas.height > 0) layout.resize((layout.splitHeight(canvas.height, density.density) + delta) / canvas.height)
+                layout.dragBy(delta, density.density)
             }
             Box(
                 Modifier.fillMaxWidth().height(24.dp).background(strip)
-                    .draggable(drag, Orientation.Vertical, interactionSource = interactions)
+                    .draggable(
+                        drag, Orientation.Vertical, interactionSource = interactions,
+                        onDragStarted = { layout.startDrag(density.density) },
+                    )
                     .semantics {
                         contentDescription = "调整分屏高度"
-                        progressBarRangeInfo = ProgressBarRangeInfo(layout.fraction, 0.25f..0.72f)
+                        progressBarRangeInfo = ProgressBarRangeInfo(
+                            (layout.splitHeight(canvas.height, density.density) / canvas.height.coerceAtLeast(1).toFloat()).coerceAtMost(.72f), 0f..0.72f,
+                        )
                         setProgress { layout.resize(it); true }
                     },
                 contentAlignment = Alignment.Center,
@@ -265,74 +304,88 @@ private fun PreviewControls(
     onSource: (PreviewAction) -> Unit,
     landscape: Boolean,
     rotate: () -> Unit,
+    layout: DesktopLayout,
 ) {
     val focus = LocalFocusManager.current
     val shape = RoundedCornerShape(10.dp)
-    // Inset only the painted bar. Each button keeps a 48 dp touch target.
+    // Keep 48 dp hit targets where possible and fit all actions in narrow floating windows.
     Box(Modifier.padding(4.dp)) {
         Box(Modifier.matchParentSize().padding(8.dp).background(Color.Black.copy(alpha = .68f), shape))
-        Row {
-            @Composable fun button(icon: ImageVector, label: String, action: () -> Unit) {
-                val source = remember { MutableInteractionSource() }
-                Box(
-                    Modifier.size(48.dp).clickable(
-                        interactionSource = source, indication = null, role = Role.Button, onClick = action,
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
+        val count = if (!live) 1 else (if (mode == DesktopMode.Full) 4 else 3) + (if (sources.count > 0) 2 else 0)
+        BoxWithConstraints(Modifier.width((count * 48).dp)) {
+            val buttonWidth = maxWidth / count
+            Row {
+                @Composable fun button(icon: ImageVector, label: String, active: Boolean = false, action: () -> Unit) {
+                    val source = remember { MutableInteractionSource() }
                     Box(
-                        Modifier.size(32.dp).clip(shape).indication(source, ripple(color = Color.White)),
+                        Modifier.size(buttonWidth, 48.dp).clickable(
+                            interactionSource = source, indication = null, role = Role.Button, onClick = action,
+                        ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(icon, label, Modifier.size(18.dp), tint = Color.White)
-                    }
-                }
-            }
-            if (live) {
-                if (sources.count > 0) {
-                    Box {
-                        button(Icons.Rounded.DesktopWindows, "共享来源") { showMenu(true) }
-                        DropdownMenu(expanded = menu, onDismissRequest = { showMenu(false) }) {
-                            fun pick(action: PreviewAction) {
-                                showMenu(false)
-                                onSource(action)
-                            }
-                            if (sources.count > 1) {
-                                for (index in 1..sources.count) {
-                                    DropdownMenuItem(
-                                        text = { Text("屏幕 $index") },
-                                        trailingIcon = {
-                                            if (sources.current == index) Icon(Icons.Rounded.Check, "当前屏幕")
-                                        },
-                                        onClick = {
-                                            if (sources.current == index) showMenu(false)
-                                            else pick(PreviewAction.Switch(index))
-                                        },
-                                    )
-                                }
-                                HorizontalDivider()
-                            }
-                            DropdownMenuItem(text = { Text("在电脑上重新选择") }, onClick = { pick(PreviewAction.Choose) })
-                            if (sources.remembered) {
-                                DropdownMenuItem(
-                                    text = { Text("忘记选择并结束", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { pick(PreviewAction.Forget) },
-                                )
-                            }
+                        Box(
+                            Modifier.size(32.dp).clip(shape)
+                                .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                .indication(source, ripple(color = Color.White)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, label, Modifier.size(18.dp), tint = if (active) MaterialTheme.colorScheme.onPrimary else Color.White)
                         }
                     }
                 }
-                if (mode == DesktopMode.Full) {
-                    button(Icons.Rounded.ScreenRotation, if (landscape) "切换竖屏" else "切换横屏", rotate)
+                if (live) {
+                    if (sources.count > 0) {
+                        button(Icons.Rounded.Mouse, if (sources.pointer) "切换为仅查看" else "开启鼠标控制", sources.pointer) {
+                            onSource(PreviewAction.TogglePointer)
+                        }
+                        Box {
+                            button(Icons.Rounded.DesktopWindows, "共享来源") { showMenu(true) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { showMenu(false) }) {
+                                fun pick(action: PreviewAction) {
+                                    showMenu(false)
+                                    onSource(action)
+                                }
+                                if (sources.count > 1) {
+                                    for (index in 1..sources.count) {
+                                        DropdownMenuItem(
+                                            text = { Text("屏幕 $index") },
+                                            trailingIcon = {
+                                                if (sources.current == index) Icon(Icons.Rounded.Check, "当前屏幕")
+                                            },
+                                            onClick = {
+                                                if (sources.current == index) showMenu(false)
+                                                else pick(PreviewAction.Switch(index))
+                                            },
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (layout.showStats) "隐藏性能数据" else "显示性能数据") },
+                                    onClick = { layout.showStats = !layout.showStats; showMenu(false) },
+                                )
+                                DropdownMenuItem(text = { Text("在电脑上重新选择") }, onClick = { pick(PreviewAction.Choose) })
+                                if (sources.remembered) {
+                                    DropdownMenuItem(
+                                        text = { Text("忘记授权并结束", color = MaterialTheme.colorScheme.error) },
+                                        onClick = { pick(PreviewAction.Forget) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (mode == DesktopMode.Full) {
+                        button(Icons.Rounded.ScreenRotation, if (landscape) "切换竖屏" else "切换横屏", action = rotate)
+                    }
+                    if (mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
+                    if (mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
+                    if (mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
+                        focus.clearFocus(force = true)
+                        select(DesktopMode.Full)
+                    }
                 }
-                if (mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
-                if (mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
-                if (mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
-                    focus.clearFocus(force = true)
-                    select(DesktopMode.Full)
-                }
+                button(Icons.Rounded.Close, "结束预览", action = dismiss)
             }
-            button(Icons.Rounded.Close, "结束预览", dismiss)
         }
     }
 }

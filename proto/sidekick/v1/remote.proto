@@ -1093,18 +1093,19 @@ message AgentMaintenanceResponse {
   Session session = 4;
 }
 
-// Connection-local, read-only desktop. Only signaling traverses the paired channel.
+// Connection-local desktop, read-only unless explicitly started with control. Only signaling traverses the paired channel.
 message DesktopPreviewRequest {
   string token = 1;
-  string action = 2; // start, poll, answer, stop, forget
+  string action = 2; // start, control (combined pointer and video grant), poll, answer, stop, forget
   string answer = 3;
   bool h264 = 4; // Receiver supports H.264 constrained baseline, packetization mode 1.
   uint32 source_index = 5; // poll: 1-based authorized source, 0 keeps the current source.
-  bool choose_again = 6; // start: discard remembered selection before requesting access.
+  bool choose_again = 6; // start/control: discard remembered selections.
+  uint32 video_profile = 7; // live poll only: 0 unchanged, 1 full, 2 balanced, 3 small, 4 thermal.
 }
 
 message DesktopPreviewResponse {
-  string state = 1; // waiting, offer, connecting, live, stopped
+  string state = 1; // busy, waiting, offer, connecting, live, stopped
   string offer = 2;
   uint32 source_count = 3;
   bool remembered = 4;

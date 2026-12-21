@@ -49,6 +49,41 @@ class DesktopLayoutTest {
         assertEquals(1000, layout.splitHeight(2000, 1f))
     }
 
+    @Test fun dividerSnapsFromEitherSideAndSmallDeltasCanEscape() {
+        val layout = DesktopLayout()
+        layout.canvas = androidx.compose.ui.unit.IntRect(0, 0, 1280, 2000)
+        layout.resize(.5f)
+        layout.startDrag(1f)
+        layout.dragBy(-245f, 1f)
+        assertEquals(744, layout.splitHeight(2000, 1f))
+        repeat(15) { layout.dragBy(1f, 1f) }
+        assertEquals(744, layout.splitHeight(2000, 1f))
+        layout.dragBy(1f, 1f)
+        assertEquals(771, layout.splitHeight(2000, 1f))
+        layout.resize(.3f)
+        layout.startDrag(1f)
+        layout.dragBy(135f, 1f)
+        assertEquals(744, layout.splitHeight(2000, 1f))
+        layout.aspect = 2f
+        assertEquals(664, layout.splitHeight(2000, 1f))
+        layout.aspect = 9f / 16
+        layout.startDrag(2f)
+        layout.dragBy(4000f, 2f)
+        assertEquals(1440, layout.splitHeight(2000, 2f))
+    }
+
+    @Test fun trackpadSeparatesClicksScrollAndCancelledDrag() {
+        val events = mutableListOf<String>()
+        fun pad() = Trackpad(2.5f, 8f, 500) { events += it }
+        pad().finish(20)
+        pad().finish(600)
+        pad().finish(null)
+        pad().apply { pan(Offset(10f, 3f), 1, 100); finish(120) }
+        pad().apply { pan(Offset(0f, -120f), 2, 50); finish(120) }
+        pad().apply { pan(Offset(0f, 20f), 1, 600); finish(null) }
+        assertEquals(listOf("l", "r", "m 10 3", "s 2", "d", "m 0 20", "u"), events)
+    }
+
     @Test fun sourcesStayInOneMenuAndSwitchWithoutRecreatingVideo() {
         val layout = DesktopLayout()
         var selected: PreviewAction? = null
@@ -60,8 +95,11 @@ class DesktopLayoutTest {
                 }
             }) { canvas -> Box(Modifier.fillMaxSize().then(canvas)) }
         }
+        compose.onNodeWithContentDescription("开启鼠标控制").performClick()
+        compose.runOnIdle { assertEquals(PreviewAction.TogglePointer, selected) }
         compose.onNodeWithContentDescription("共享来源").performClick()
-        compose.onNodeWithText("忘记选择并结束").assertIsDisplayed()
+        compose.onNodeWithText("忘记授权并结束").assertIsDisplayed()
+        compose.onNodeWithText("显示性能数据").assertIsDisplayed()
         compose.onNodeWithText("屏幕 2").performClick()
         compose.runOnIdle {
             assertEquals(PreviewAction.Switch(2), selected)
