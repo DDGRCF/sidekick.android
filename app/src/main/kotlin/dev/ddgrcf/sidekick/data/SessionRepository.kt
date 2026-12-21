@@ -255,10 +255,10 @@ class SessionRepository @Inject constructor(
     internal suspend fun desktopPreview(
         bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.DesktopPreviewRequest,
     ): dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse {
-        if (request.action == "start" && bridgeCapsCache[bridgeId]?.contains("desktop_preview_v1") != true) {
+        if (request.action == "start" && bridgeCapsCache[bridgeId]?.contains("desktop_preview_v2") != true) {
             hello(bridgeId)
-            check(bridgeCapsCache[bridgeId]?.contains("desktop_preview_v1") == true) {
-                "当前 Bridge 未启用 Linux 屏幕预览"
+            check(bridgeCapsCache[bridgeId]?.contains("desktop_preview_v2") == true) {
+                "请更新电脑端 Bridge 并启用 Linux 屏幕预览"
             }
         }
         return socketManager.request(bridgeId, timeoutMs = 6000L) { id ->

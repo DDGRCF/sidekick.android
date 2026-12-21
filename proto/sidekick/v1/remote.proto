@@ -1096,12 +1096,16 @@ message AgentMaintenanceResponse {
 // Connection-local, read-only desktop. Only signaling traverses the paired channel.
 message DesktopPreviewRequest {
   string token = 1;
-  string action = 2; // start, poll, answer, stop
+  string action = 2; // start, poll, answer, stop, forget
   string answer = 3;
   bool h264 = 4; // Receiver supports H.264 constrained baseline, packetization mode 1.
+  uint32 source_index = 5; // poll: 1-based authorized source, 0 keeps the current source.
+  bool choose_again = 6; // start: discard remembered selection before requesting access.
 }
 
 message DesktopPreviewResponse {
   string state = 1; // waiting, offer, connecting, live, stopped
   string offer = 2;
+  uint32 source_count = 3;
+  bool remembered = 4;
 }

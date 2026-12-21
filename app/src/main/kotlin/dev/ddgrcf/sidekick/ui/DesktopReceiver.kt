@@ -40,7 +40,10 @@ private class DescriptionCallback : SdpObserver {
 }
 
 /** One receiver per foreground preview. No camera, microphone, outgoing track or ICE server. */
-internal class DesktopReceiver(private val renderer: SurfaceViewRenderer) : PeerConnection.Observer {
+internal class DesktopReceiver(
+    private val renderer: SurfaceViewRenderer,
+    private val onAspect: (Float) -> Unit,
+) : PeerConnection.Observer {
     private var egl: EglBase? = null
     private var factory: PeerConnectionFactory? = null
     private var peer: PeerConnection? = null
@@ -60,7 +63,14 @@ internal class DesktopReceiver(private val renderer: SurfaceViewRenderer) : Peer
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(root.eglBaseContext))
                 .createPeerConnectionFactory()
         }
-        renderer.init(checkNotNull(egl).eglBaseContext, null)
+        renderer.init(checkNotNull(egl).eglBaseContext, object : RendererCommon.RendererEvents {
+            override fun onFirstFrameRendered() = Unit
+            override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
+                if (width <= 0 || height <= 0) return
+                val aspect = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
+                renderer.post { if (renderer.isAttachedToWindow) onAspect(aspect) }
+            }
+        })
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         val rtc = checkNotNull(factory)
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {

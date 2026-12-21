@@ -37,6 +37,38 @@ class DesktopLayoutTest {
         }
     }
 
+    @Test fun splitFitsVideoAndRespectsManualOverride() {
+        val layout = DesktopLayout()
+        layout.canvas = androidx.compose.ui.unit.IntRect(0, 0, 1280, 2000)
+        assertEquals(744, layout.splitHeight(2000, 1f))
+        layout.aspect = 9f / 16
+        assertEquals(1200, layout.splitHeight(2000, 1f))
+        layout.resize(.5f)
+        assertEquals(1000, layout.splitHeight(2000, 1f))
+        layout.aspect = 32f / 9
+        assertEquals(1000, layout.splitHeight(2000, 1f))
+    }
+
+    @Test fun sourcesStayInOneMenuAndSwitchWithoutRecreatingVideo() {
+        val layout = DesktopLayout()
+        var selected: PreviewAction? = null
+        var created = 0
+        compose.setContent {
+            DesktopHost(layout, preview = {
+                DesktopPane(it, true, {}, PreviewSources(2, 1, true), { action -> selected = action }) {
+                    DisposableEffect(Unit) { created++; onDispose {} }
+                }
+            }) { canvas -> Box(Modifier.fillMaxSize().then(canvas)) }
+        }
+        compose.onNodeWithContentDescription("共享来源").performClick()
+        compose.onNodeWithText("忘记选择并结束").assertIsDisplayed()
+        compose.onNodeWithText("屏幕 2").performClick()
+        compose.runOnIdle {
+            assertEquals(PreviewAction.Switch(2), selected)
+            assertEquals(1, created)
+        }
+    }
+
     @Test fun waitingShowsOnlyCloseAndLiveControlsReturnOnTap() {
         val layout = DesktopLayout()
         var live by mutableStateOf(false)
@@ -98,7 +130,10 @@ class DesktopLayoutTest {
         tap("悬浮小窗")
         compose.onNodeWithTag("draft").performTextInput("保留")
         tap("全屏预览")
+        tap("切换竖屏")
+        compose.onNodeWithContentDescription("切换横屏").assertIsDisplayed()
         compose.runOnIdle { layout.exitFull() }
+        compose.onNodeWithContentDescription("切换横屏").assertDoesNotExist()
         compose.runOnIdle { assertEquals(DesktopMode.Floating, layout.mode) }
         tap("上下分屏")
         compose.onNodeWithTag("draft").assertTextContains("草稿保留")

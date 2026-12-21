@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.core.view.ViewCompat
@@ -34,6 +35,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Splitscreen
@@ -61,11 +65,25 @@ import kotlin.math.roundToInt
 
 internal enum class DesktopMode { Split, Floating, Full }
 
+internal sealed interface PreviewAction {
+    data class Switch(val index: Int) : PreviewAction
+    data object Choose : PreviewAction
+    data object Forget : PreviewAction
+}
+
+internal data class PreviewSources(
+    val count: Int = 0,
+    val current: Int = 1,
+    val remembered: Boolean = false,
+)
+
 @Stable
 internal class DesktopLayout {
     var mode by mutableStateOf(DesktopMode.Split)
         private set
     private var previous by mutableStateOf(DesktopMode.Split)
+    var aspect by mutableFloatStateOf(16f / 9f)
+    private var adjusted by mutableStateOf(false)
     var fraction by mutableFloatStateOf(.44f)
         private set
     private var widthFraction by mutableFloatStateOf(.6f)
@@ -81,21 +99,25 @@ internal class DesktopLayout {
     fun exitFull() = select(previous)
 
     fun resize(value: Float) {
+        adjusted = true
         fraction = value.coerceIn(.25f, .72f)
     }
 
     fun splitHeight(height: Int, density: Float): Int {
         val limit = (height - 120 * density).coerceAtLeast(height * .5f)
-        return (height * fraction).coerceIn(minOf(132 * density, limit), limit).roundToInt()
+        val preferred = if (adjusted || canvas.width <= 0) height * fraction
+            else (canvas.width / aspect + 24 * density).coerceAtMost(height * .6f)
+        return preferred.coerceIn(minOf(132 * density, limit), limit).roundToInt()
     }
 
     fun window(area: IntSize, density: Float): IntRect {
         val margin = minOf((8 * density).roundToInt(), area.width / 8, area.height / 8)
         val maxWidth = area.width - margin * 2
         val maxHeight = area.height - margin * 2
-        val width = (area.width * widthFraction).roundToInt()
-            .coerceIn(minOf((192 * density).roundToInt(), maxWidth), maxWidth)
-        val height = (width * 9f / 16).roundToInt().coerceAtMost(maxHeight)
+        val preferred = (area.width * widthFraction).roundToInt()
+            .coerceIn(minOf((200 * density).roundToInt(), maxWidth), maxWidth)
+        val height = (preferred / aspect).roundToInt().coerceAtMost(maxHeight)
+        val width = (height * aspect).roundToInt().coerceIn(minOf((200 * density).roundToInt(), preferred), preferred)
         val x = margin + ((maxWidth - width) * anchor.x).roundToInt()
         val y = margin + ((maxHeight - height) * anchor.y).roundToInt()
         return IntRect(x, y, x + width, y + height)
@@ -141,25 +163,30 @@ internal fun DesktopPane(
     layout: DesktopLayout,
     live: Boolean,
     dismiss: () -> Unit,
+    sources: PreviewSources = PreviewSources(),
+    onSource: (PreviewAction) -> Unit = {},
     video: @Composable (toggle: () -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     val mode = layout.mode
     var controls by remember(mode, live) { mutableStateOf(true) }
+    var menu by remember(mode, live) { mutableStateOf(false) }
     var pressing by remember { mutableStateOf(false) }
     val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         3000L, containsIcons = true, containsText = false, containsControls = true,
     ) ?: 3000L
-    LaunchedEffect(mode, live, controls, pressing, timeout) {
-        if (live && controls && !pressing) {
+    LaunchedEffect(mode, live, controls, pressing, menu, timeout) {
+        if (live && controls && !pressing && !menu) {
             delay(timeout)
             controls = false
         }
     }
     val full = mode == DesktopMode.Full
     val floating = mode == DesktopMode.Floating
-    if (full) ImmersivePreview()
+    var manualLandscape by remember(full, sources.current) { mutableStateOf<Boolean?>(null) }
+    val landscape = manualLandscape ?: (layout.aspect >= 1f)
+    if (full) ImmersivePreview(landscape)
     BackHandler {
         if (full) layout.exitFull() else dismiss()
     }
@@ -190,7 +217,10 @@ internal fun DesktopPane(
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(160)),
             ) {
-                PreviewControls(mode, live, layout::select, dismiss)
+                PreviewControls(
+                    mode, live, layout::select, dismiss, sources, menu, { menu = it }, onSource,
+                    landscape, { manualLandscape = !landscape },
+                )
             }
         }
         if (mode == DesktopMode.Split) {
@@ -205,7 +235,7 @@ internal fun DesktopPane(
                 label = "previewStrip",
             )
             val drag = rememberDraggableState { delta ->
-                if (canvas.height > 0) layout.resize(layout.fraction + delta / canvas.height)
+                if (canvas.height > 0) layout.resize((layout.splitHeight(canvas.height, density.density) + delta) / canvas.height)
             }
             Box(
                 Modifier.fillMaxWidth().height(24.dp).background(strip)
@@ -229,6 +259,12 @@ private fun PreviewControls(
     live: Boolean,
     select: (DesktopMode) -> Unit,
     dismiss: () -> Unit,
+    sources: PreviewSources,
+    menu: Boolean,
+    showMenu: (Boolean) -> Unit,
+    onSource: (PreviewAction) -> Unit,
+    landscape: Boolean,
+    rotate: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
     val shape = RoundedCornerShape(10.dp)
@@ -253,6 +289,42 @@ private fun PreviewControls(
                 }
             }
             if (live) {
+                if (sources.count > 0) {
+                    Box {
+                        button(Icons.Rounded.DesktopWindows, "共享来源") { showMenu(true) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { showMenu(false) }) {
+                            fun pick(action: PreviewAction) {
+                                showMenu(false)
+                                onSource(action)
+                            }
+                            if (sources.count > 1) {
+                                for (index in 1..sources.count) {
+                                    DropdownMenuItem(
+                                        text = { Text("屏幕 $index") },
+                                        trailingIcon = {
+                                            if (sources.current == index) Icon(Icons.Rounded.Check, "当前屏幕")
+                                        },
+                                        onClick = {
+                                            if (sources.current == index) showMenu(false)
+                                            else pick(PreviewAction.Switch(index))
+                                        },
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+                            DropdownMenuItem(text = { Text("在电脑上重新选择") }, onClick = { pick(PreviewAction.Choose) })
+                            if (sources.remembered) {
+                                DropdownMenuItem(
+                                    text = { Text("忘记选择并结束", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { pick(PreviewAction.Forget) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (mode == DesktopMode.Full) {
+                    button(Icons.Rounded.ScreenRotation, if (landscape) "切换竖屏" else "切换横屏", rotate)
+                }
                 if (mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
                 if (mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
                 if (mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
@@ -266,8 +338,17 @@ private fun PreviewControls(
 }
 
 @Composable
-private fun ImmersivePreview() {
-    val window = LocalActivity.current?.window ?: return
+private fun ImmersivePreview(landscape: Boolean) {
+    val activity = LocalActivity.current ?: return
+    val window = activity.window
+    DisposableEffect(activity) {
+        val previous = activity.requestedOrientation
+        onDispose { activity.requestedOrientation = previous }
+    }
+    LaunchedEffect(activity, landscape) {
+        activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    }
     val view = LocalView.current
     DisposableEffect(window, view) {
         val controller = WindowCompat.getInsetsController(window, view)
