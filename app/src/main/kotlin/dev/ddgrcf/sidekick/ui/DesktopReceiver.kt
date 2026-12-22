@@ -87,7 +87,10 @@ internal class DesktopReceiver(
         })
         renderer.setEnableHardwareScaler(true)
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-        val rtc = shared.factory
+        return withContext(Dispatchers.Default) { createPeer(shared.factory) }
+    }
+
+    private fun createPeer(rtc: PeerConnectionFactory): Boolean {
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -125,6 +128,7 @@ internal class DesktopReceiver(
     override fun onTrack(transceiver: RtpTransceiver) {
         val video = transceiver.receiver.track() as? VideoTrack ?: return
         video.addSink { frame ->
+            if (closing) return@addSink
             val first = lastFrameMs == 0L
             lastFrameMs = SystemClock.elapsedRealtime()
             if (first) changes.trySend(Unit)
@@ -198,17 +202,19 @@ internal class DesktopReceiver(
     override fun onRenegotiationNeeded() = Unit
 
     suspend fun close() = withContext(NonCancellable) {
+        if (closing) return@withContext
         closing = true
         renderer.removeCallbacks(flush)
         withContext(Dispatchers.Default) {
             peer?.close()
             mouse.getAndSet(null)?.dispose()
             peer?.dispose()
-        }
-        resources?.let { shared ->
-            renderer.release()
-            withContext(Dispatchers.Default) { shared.recycle(lastFrameMs > 0L) }
-            resources = null
+            // WebRTC release waits for the EGL thread. Keep this off the UI thread.
+            resources?.let { shared ->
+                renderer.release()
+                shared.recycle(lastFrameMs > 0L)
+                resources = null
+            }
         }
     }
 }

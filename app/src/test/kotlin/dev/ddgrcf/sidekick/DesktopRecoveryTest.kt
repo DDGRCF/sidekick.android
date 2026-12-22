@@ -4,12 +4,47 @@ import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
 import dev.ddgrcf.sidekick.core.protocol.RpcTimeoutException
 import dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException
 import dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 
 class DesktopRecoveryTest {
+    @Test fun shortAppSwitchDoesNotConsumeReturnOrOverlapPreviousReceiver() = runTest {
+        val recovery = DesktopRecovery()
+        recovery.playing(true)
+        assertTrue(recovery.background(100))
+        val previous = CompletableDeferred<Unit>()
+        var resumed = false
+        val glance = launch { resumed = recovery.resumeWhenStable(previous, { 200L }) { true } == true }
+        delay(100)
+        glance.cancel()
+        assertFalse(resumed)
+        assertNull(recovery.resumeWhenStable(null, { 300L }) { false })
+        val actual = launch { resumed = recovery.resumeWhenStable(previous, { 400L }) { true } == true }
+        delay(350)
+        assertFalse(resumed)
+        previous.complete(Unit)
+        actual.join()
+        assertTrue(resumed)
+        assertFalse(recovery.foreground(800))
+    }
+
+    @Test fun localTeardownNeverWaitsForRemoteStop() = runTest {
+        val released = CompletableDeferred<Unit>()
+        val stop = CompletableDeferred<Unit>()
+        val cleanup = launch {
+            finishDesktop({ stop.await() }, { released.complete(Unit) })
+        }
+        assertNotNull(withTimeoutOrNull(50) { released.await() })
+        assertFalse(cleanup.isCompleted)
+        cleanup.join()
+        assertTrue(cleanup.isCompleted)
+    }
+
     @Test fun retriesBusyAndOfflineButDoesNotReplayDenials() = runTest {
         var attempts = 0
         val result = resumeDesktop {

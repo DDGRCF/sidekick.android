@@ -4,7 +4,12 @@ import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
 import dev.ddgrcf.sidekick.core.protocol.RpcTimeoutException
 import dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse
 import dev.ddgrcf.sidekick.proto.v1.ErrorCode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException
 
 internal class DesktopInterrupted : IllegalStateException("视频连接已断开")
@@ -24,6 +29,14 @@ internal class DesktopRecovery {
         eligible = false
         returnBefore = now + 20_000
         return true
+    }
+
+    // Do not consume the single return ticket while merely scrolling through Recents.
+    suspend fun resumeWhenStable(previous: Job?, now: () -> Long, focused: () -> Boolean): Boolean? {
+        val returned = now()
+        delay(300)
+        previous?.join()
+        return if (focused()) foreground(returned) else null
     }
 
     fun foreground(now: Long): Boolean {
@@ -80,4 +93,12 @@ internal class DesktopCandidates {
     }
 
     @Synchronized fun drain(): List<String> = pending.toList().also { pending.clear() }
+}
+
+// Local graphics teardown and the bounded stop RPC must both survive page cancellation.
+internal suspend fun finishDesktop(stop: suspend () -> Unit, release: suspend () -> Unit) {
+    withContext(NonCancellable) {
+        launch { runCatching { withTimeout(2000) { stop() } } }
+        release()
+    }
 }

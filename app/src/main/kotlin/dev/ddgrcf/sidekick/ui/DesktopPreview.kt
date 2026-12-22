@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick.ui
 import android.os.SystemClock
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.selects.select
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -72,29 +73,36 @@ internal fun DesktopPreview(
     val close by rememberUpdatedState(dismiss)
     DisposableEffect(owner, bridgeId) {
         val observer = LifecycleEventObserver { _, event ->
-            when {
-                event == Lifecycle.Event.ON_STOP -> {
-                    // Composition can be paused before the next frame. Cancel immediately.
-                    streamJob?.cancel()
-                    if (recovery.background(SystemClock.elapsedRealtime())) {
-                        background = true
-                        layout.keyboard = false
-                    } else close()
-                }
-                event == Lifecycle.Event.ON_START && background -> {
-                    if (recovery.foreground(SystemClock.elapsedRealtime())) {
-                        chooseAgain = false
-                        restoring = true
-                        attempt++
-                        background = false
-                    } else close()
-                }
+            if (event == Lifecycle.Event.ON_STOP && !background) {
+                // Composition can be paused before the next frame. Cancel immediately.
+                streamJob?.cancel()
+                if (recovery.background(SystemClock.elapsedRealtime())) {
+                    background = true
+                    layout.keyboard = false
+                } else close()
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    if (background) return
+    if (background) {
+        val state by owner.lifecycle.currentStateFlow.collectAsState()
+        val window = LocalWindowInfo.current
+        if (state == Lifecycle.State.RESUMED && window.isWindowFocused) {
+            LaunchedEffect(owner, bridgeId) {
+                val resume = recovery.resumeWhenStable(streamJob, SystemClock::elapsedRealtime) {
+                    owner.lifecycle.currentState == Lifecycle.State.RESUMED && window.isWindowFocused
+                } ?: return@LaunchedEffect
+                if (resume) {
+                    chooseAgain = false
+                    restoring = true
+                    attempt++
+                    background = false
+                } else close()
+            }
+        }
+        return
+    }
     key(bridgeId, attempt) {
         var activeReceiver by remember { mutableStateOf<DesktopReceiver?>(null) }
         var label by remember { mutableStateOf(if (restoring) "正在恢复投屏…" else "正在连接电脑…") }
@@ -405,8 +413,6 @@ private suspend fun DesktopReceiver.watchDesktop(
             }
         }
     } finally {
-        if (!stopped) withContext(NonCancellable) {
-            runCatching { withTimeout(2000) { signal("stop") } }
-        }
+        if (!stopped) finishDesktop({ signal("stop") }, { close() })
     }
 }
