@@ -32,6 +32,9 @@ class SidekickApp : Application() {
     @Volatile
     internal var releaseIdleModel: (() -> Unit)? = null
 
+    @Volatile
+    internal var releaseIdleVideo: (() -> Unit)? = null
+
     internal val snapshot = ExitSnapshot()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -115,6 +118,7 @@ class SidekickApp : Application() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             RenderCaches.trim(backgroundOnly = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
             releaseIdleModel?.invoke()
+            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) releaseIdleVideo?.invoke()
         }
     }
 

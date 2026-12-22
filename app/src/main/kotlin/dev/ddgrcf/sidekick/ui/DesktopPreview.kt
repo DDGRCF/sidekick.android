@@ -63,20 +63,45 @@ internal fun DesktopPreview(
     var pointer by remember { mutableStateOf(true) }
     var chooseAgain by remember { mutableStateOf(false) }
     var softwareRetry by remember { mutableStateOf(false) }
-    DisposableEffect(owner) {
+    val recovery = remember(bridgeId) { DesktopRecovery() }
+    var background by remember(bridgeId) { mutableStateOf(false) }
+    var restoring by remember(bridgeId) { mutableStateOf(false) }
+    var mouseEnabled by remember(bridgeId) { mutableStateOf(true) }
+    var selected by remember(bridgeId) { mutableIntStateOf(1) }
+    var streamJob by remember(bridgeId) { mutableStateOf<Job?>(null) }
+    val close by rememberUpdatedState(dismiss)
+    DisposableEffect(owner, bridgeId) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) dismiss()
+            when {
+                event == Lifecycle.Event.ON_STOP -> {
+                    // Composition can be paused before the next frame. Cancel immediately.
+                    streamJob?.cancel()
+                    if (recovery.background(SystemClock.elapsedRealtime())) {
+                        background = true
+                        layout.keyboard = false
+                    } else close()
+                }
+                event == Lifecycle.Event.ON_START && background -> {
+                    if (recovery.foreground(SystemClock.elapsedRealtime())) {
+                        chooseAgain = false
+                        restoring = true
+                        attempt++
+                        background = false
+                    } else close()
+                }
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
+    if (background) return
     key(bridgeId, attempt) {
-        var mouseEnabled by remember { mutableStateOf(pointer) }
         var activeReceiver by remember { mutableStateOf<DesktopReceiver?>(null) }
-        var label by remember { mutableStateOf("正在连接电脑…") }
+        var label by remember { mutableStateOf(if (restoring) "正在恢复投屏…" else "正在连接电脑…") }
         var failure by remember { mutableStateOf<String?>(null) }
         var live by remember { mutableStateOf(false) }
         var sources by remember { mutableStateOf(PreviewSources()) }
+        var ending by remember { mutableStateOf(false) }
         val actions = remember { Channel<PreviewAction>(Channel.CONFLATED) }
         val budgets = remember { Channel<VideoBudget>(Channel.CONFLATED) }
         val context = LocalContext.current
@@ -97,31 +122,49 @@ internal fun DesktopPreview(
         }
         val ready = remember { CompletableDeferred<SurfaceViewRenderer>() }
         LaunchedEffect(ready) {
+            var restart = false
+            streamJob = currentCoroutineContext().job
             val receiver = DesktopReceiver(ready.await(), pointer) { layout.aspect = it }
             try {
                 val h264 = receiver.open()
                 activeReceiver = receiver
                 val result = receiver.watchDesktop(
                     h264 && !softwareRetry, chooseAgain, pointer, actions, budgets,
+                    restoring, selected,
                     sources = { sources = it }, request = { request(bridgeId, it) },
                 ) { message, playing ->
                     label = message
                     live = playing
+                    if (playing && !ending && sources.count > 0) {
+                        recovery.playing(sources.remembered)
+                        selected = sources.current
+                    }
                 }
+                recovery.playing(false)
                 if (result == PreviewAction.Choose) {
+                    restoring = false
+                    selected = 1
                     chooseAgain = true
-                    attempt++
+                    restart = true
                 } else dismiss()
             } catch (e: LinkageError) {
                 failure = "视频引擎无法加载，请重新打开应用或更新引擎"
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                failure = e.message?.take(140) ?: "屏幕预览中断"
+                if (recovery.retry(SystemClock.elapsedRealtime(), e)) {
+                    chooseAgain = false
+                    restoring = true
+                    restart = true
+                } else {
+                    recovery.playing(false)
+                    failure = e.message?.take(140) ?: "屏幕预览中断"
+                }
             } finally {
                 live = false
                 layout.keyboard = false
                 activeReceiver = null
                 receiver.close()
+                if (restart && isActive) attempt++
             }
         }
         val mouseActive = mouseEnabled && sources.inputs and 2 != 0
@@ -131,7 +174,11 @@ internal fun DesktopPreview(
                 mouseEnabled = !mouseEnabled
             } else {
                 layout.keyboard = false
-                actions.trySend(it)
+                if (!ending) {
+                    ending = it == PreviewAction.Forget || it == PreviewAction.Choose
+                    if (ending) recovery.playing(false)
+                    actions.trySend(it)
+                }
             }
         }, inputBar = {
             activeReceiver?.let { receiver ->
@@ -213,12 +260,27 @@ internal fun DesktopPreview(
                         color = if (failure == null) colors.onSurfaceVariant else colors.error,
                     )
                     if (failure != null) {
-                        TextButton(onClick = { chooseAgain = false; softwareRetry = !pointer; pointer = false; attempt++ }, colors = ButtonDefaults.textButtonColors(contentColor = colors.secondary)) {
-                            Text(if (pointer) "仅查看" else "重新连接")
+                        DesktopRetryActions(pointer) { control ->
+                            chooseAgain = false
+                            restoring = false
+                            softwareRetry = !pointer
+                            pointer = control
+                            attempt++
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DesktopRetryActions(control: Boolean, reconnect: (Boolean) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.Center) {
+        TextButton(onClick = { reconnect(control) }) { Text("重新连接") }
+        if (control) {
+            TextButton(onClick = { reconnect(false) }) { Text("仅查看") }
         }
     }
 }
@@ -229,44 +291,80 @@ private suspend fun DesktopReceiver.watchDesktop(
     pointer: Boolean,
     actions: Channel<PreviewAction>,
     budgets: Channel<VideoBudget>,
+    restoring: Boolean,
+    previousSource: Int,
     sources: (PreviewSources) -> Unit,
     request: suspend (DesktopPreviewRequest) -> DesktopPreviewResponse,
     status: (String, Boolean) -> Unit,
 ): PreviewAction {
     val token = UUID.randomUUID().toString()
+    val start = when {
+        restoring && pointer -> "resume_interact"
+        restoring -> "resume"
+        pointer -> "interact"
+        else -> "start"
+    }
     suspend fun signal(action: String, sdp: String = "", source: Int = 0, profile: Int = 0) =
         request(DesktopPreviewRequest(
-            token = token, action = action, answer = sdp, h264 = (action == "start" || action == "interact") && h264,
+            token = token, action = action, answer = sdp, h264 = action == start && h264,
             source_index = source, video_profile = profile,
-            choose_again = (action == "start" || action == "interact") && chooseAgain,
+            ice = if (action == "answer" || action == "poll") drainIce() else emptyList(),
+            choose_again = action == start && !restoring && chooseAgain,
         ))
     var current = 1
+    var restoreSource = restoring
     var stopped = false
     var deadline = SystemClock.elapsedRealtime() + 90_000
     var playing = false
     try {
-        val start = if (pointer) "interact" else "start"
-        var response = signal(start)
+        var response = if (restoring) {
+            withTimeoutOrNull(15_000) {
+                resumeDesktop { signal(start) }
+            } ?: error("恢复投屏超时，请重新连接")
+        } else signal(start)
         check(response.state != "busy") { "已有屏幕预览，请稍后重试" }
         while (true) {
+            if (playing && SystemClock.elapsedRealtime() >= deadline) throw DesktopInterrupted()
             check(SystemClock.elapsedRealtime() < deadline) { "预览超时，请检查电脑授权和网络" }
             when (response.state) {
-                "waiting" -> status(if (pointer) "请在电脑上允许共享画面和键鼠" else "请在电脑上选择屏幕或窗口，可多选", false)
+                "interrupted" -> throw DesktopInterrupted()
+                "waiting" -> {
+                    status(
+                        when {
+                            restoring -> "正在恢复共享，请留意电脑授权提示"
+                            pointer -> "请在电脑上允许共享画面和键鼠"
+                            else -> "请在电脑上选择屏幕或窗口，可多选"
+                        },
+                        false,
+                    )
+                    response = signal("wait")
+                    continue
+                }
                 "offer" -> {
                     status("正在建立视频直连…", false)
                     val sdp = withTimeoutOrNull(9000) { answer(response.offer) } ?: error("视频协商超时")
+                    addIce(response.ice)
                     response = signal("answer", sdp)
                     deadline = SystemClock.elapsedRealtime() + 20_000
                     continue
                 }
                 "connecting", "live" -> {
-                    check(!failed) { "视频连接已断开" }
+                    addIce(response.ice)
+                    if (failed) throw DesktopInterrupted()
                     if (response.state == "live") {
                         check(response.source_count in 1..4) { "无效的共享来源数量" }
+                        if (restoreSource) {
+                            restoreSource = false
+                            if (previousSource in 2..response.source_count) {
+                                current = previousSource
+                                response = signal("poll", source = current)
+                                continue
+                            }
+                        }
                         sources(PreviewSources(response.source_count, current, response.remembered, pointer, inputs))
                     }
                     val frame = lastFrameMs
-                    if (playing && pointer && !pointerReady) error("输入连接已断开")
+                    if (playing && pointer && !pointerReady) throw DesktopInterrupted()
                     if (frame > 0 && (!pointer || pointerReady)) {
                         deadline = frame + 15_000
                         playing = true
@@ -275,8 +373,13 @@ private suspend fun DesktopReceiver.watchDesktop(
                 }
                 else -> error("共享已结束")
             }
-            val action = withTimeoutOrNull(if (playing) 2500L else 350L) {
-                select<PreviewAction> {
+            if (response.state == "connecting" && gathered) {
+                response = signal(if (changes.tryReceive().isSuccess) "poll" else "wait")
+                continue
+            }
+            val action = withTimeoutOrNull(if (playing) 4_000L else 350L) {
+                select<PreviewAction?> {
+                    changes.onReceive { null }
                     actions.onReceive { it }
                     budgets.onReceive { PreviewAction.Profile(it) }
                 }
@@ -290,7 +393,11 @@ private suspend fun DesktopReceiver.watchDesktop(
                 PreviewAction.Choose -> return action
                 PreviewAction.TogglePointer -> continue
                 PreviewAction.Forget -> {
-                    check(signal("forget").state == "stopped") { "电脑未确认清除共享记录" }
+                    val forgotten = runCatching { signal("forget") }.getOrElse {
+                        currentCoroutineContext().ensureActive()
+                        error("电脑未确认清除共享记录")
+                    }
+                    check(forgotten.state == "stopped") { "电脑未确认清除共享记录" }
                     stopped = true
                     return action
                 }

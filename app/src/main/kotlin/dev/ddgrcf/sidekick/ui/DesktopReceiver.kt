@@ -2,6 +2,8 @@ package dev.ddgrcf.sidekick.ui
 
 import android.content.Context
 import android.os.SystemClock
+import dev.ddgrcf.sidekick.SidekickApp
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,10 +50,21 @@ internal class DesktopReceiver(
     private val pointer: Boolean,
     private val onAspect: (Float) -> Unit,
 ) : PeerConnection.Observer {
-    private var egl: EglBase? = null
-    private var factory: PeerConnectionFactory? = null
+    private var resources: DesktopResources? = null
     private var peer: PeerConnection? = null
-    private val gathered = CompletableDeferred<Unit>()
+    private val candidates = DesktopCandidates()
+    val changes = Channel<Unit>(Channel.CONFLATED)
+    @Volatile var gathered = false
+        private set
+    fun drainIce() = candidates.drain()
+    fun addIce(values: List<String>) {
+        check(values.size <= 32) { "网络候选过多" }
+        for (candidate in values) {
+            check(validCandidate(candidate) && peer?.addIceCandidate(IceCandidate(null, 0, candidate)) == true) {
+                "无效的网络候选"
+            }
+        }
+    }
     @Volatile var failed = false
         private set
     @Volatile var lastFrameMs = 0L
@@ -61,13 +74,10 @@ internal class DesktopReceiver(
         val context = renderer.context.applicationContext
         withContext(Dispatchers.Default) {
             RtcRuntime.start(context)
-            val root = EglBase.create()
-            egl = root
-            factory = PeerConnectionFactory.builder()
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(root.eglBaseContext))
-                .createPeerConnectionFactory()
+            resources = DesktopResources.acquire(context as SidekickApp)
         }
-        renderer.init(checkNotNull(egl).eglBaseContext, object : RendererCommon.RendererEvents {
+        val shared = checkNotNull(resources)
+        renderer.init(shared.root.eglBaseContext, object : RendererCommon.RendererEvents {
             override fun onFirstFrameRendered() = Unit
             override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                 if (width <= 0 || height <= 0) return
@@ -77,8 +87,9 @@ internal class DesktopReceiver(
         })
         renderer.setEnableHardwareScaler(true)
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-        val rtc = checkNotNull(factory)
+        val rtc = shared.factory
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
         peer = checkNotNull(rtc.createPeerConnection(configuration, this)) { "无法创建视频连接" }
@@ -99,10 +110,7 @@ internal class DesktopReceiver(
         val local = DescriptionCallback()
         rtc.setLocalDescription(local, checkNotNull(create.done.await()))
         local.done.await()
-        if (rtc.iceGatheringState() != PeerConnection.IceGatheringState.COMPLETE) {
-            withTimeoutOrNull(3500) { gathered.await() }
-        }
-        return checkNotNull(rtc.localDescription).description
+        return checkNotNull(create.done.await()).description
     }
 
     @Volatile private var texture = false
@@ -117,7 +125,9 @@ internal class DesktopReceiver(
     override fun onTrack(transceiver: RtpTransceiver) {
         val video = transceiver.receiver.track() as? VideoTrack ?: return
         video.addSink { frame ->
+            val first = lastFrameMs == 0L
             lastFrameMs = SystemClock.elapsedRealtime()
+            if (first) changes.trySend(Unit)
             // EglRenderer retains the latest pending frame. Never convert textures to I420 here.
             texture = frame.buffer is VideoFrame.TextureBuffer
             renderer.onFrame(frame)
@@ -125,15 +135,23 @@ internal class DesktopReceiver(
     }
 
     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-        if (state == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit)
+        if (state == PeerConnection.IceGatheringState.COMPLETE) {
+            gathered = true
+            changes.trySend(Unit)
+        }
     }
     override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-        if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.CLOSED) failed = true
+        if (!closing && (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.CLOSED)) {
+            failed = true
+            changes.trySend(Unit)
+        }
     }
     override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
     override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-    override fun onIceCandidate(candidate: IceCandidate) = Unit
+    override fun onIceCandidate(candidate: IceCandidate) {
+        if (!closing && candidate.sdpMLineIndex == 0 && candidates.add(candidate.sdp)) changes.trySend(Unit)
+    }
     override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
     override fun onAddStream(stream: MediaStream) = Unit
     override fun onRemoveStream(stream: MediaStream) = Unit
@@ -152,6 +170,7 @@ internal class DesktopReceiver(
             return
         }
         inputs = flags
+        changes.trySend(Unit)
     }
 
     private val batch = MouseBatch(::writePointer)
@@ -185,11 +204,11 @@ internal class DesktopReceiver(
             peer?.close()
             mouse.getAndSet(null)?.dispose()
             peer?.dispose()
-            factory?.dispose()
         }
-        if (egl != null) {
+        resources?.let { shared ->
             renderer.release()
-            egl?.release()
+            withContext(Dispatchers.Default) { shared.recycle(lastFrameMs > 0L) }
+            resources = null
         }
     }
 }

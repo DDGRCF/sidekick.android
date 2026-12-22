@@ -24,6 +24,18 @@ import org.robolectric.annotation.Config
 class DesktopLayoutTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun retryKeepsTheRequestedAccessUnlessViewOnlyIsExplicit() {
+        val attempts = mutableListOf<Boolean>()
+        var control by mutableStateOf(true)
+        compose.setContent { DesktopRetryActions(control) { attempts += it } }
+        compose.onNodeWithText("重新连接").performClick()
+        compose.onNodeWithText("仅查看").performClick()
+        compose.runOnIdle { control = false }
+        compose.onNodeWithText("仅查看").assertDoesNotExist()
+        compose.onNodeWithText("重新连接").performClick()
+        compose.runOnIdle { assertEquals(listOf(true, false, false), attempts) }
+    }
+
     @Test fun boundsFollowKeyboardAndSmallWindows() {
         val layout = DesktopLayout()
         for (area in listOf(IntSize(1080, 1600), IntSize(1080, 520), IntSize(810, 120), IntSize.Zero)) {
