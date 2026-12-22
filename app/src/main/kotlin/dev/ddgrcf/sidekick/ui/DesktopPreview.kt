@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.os.SystemClock
+import dev.ddgrcf.sidekick.util.ChatTrace
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -110,6 +111,7 @@ internal fun DesktopPreview(
         var live by remember { mutableStateOf(false) }
         var sources by remember { mutableStateOf(PreviewSources()) }
         var ending by remember { mutableStateOf(false) }
+        val startup = remember { DesktopStartup() }
         val actions = remember { Channel<PreviewAction>(Channel.CONFLATED) }
         val budgets = remember { Channel<VideoBudget>(Channel.CONFLATED) }
         val context = LocalContext.current
@@ -138,7 +140,7 @@ internal fun DesktopPreview(
                 activeReceiver = receiver
                 val result = receiver.watchDesktop(
                     h264 && !softwareRetry, chooseAgain, pointer, actions, budgets,
-                    restoring, selected,
+                    restoring, selected, startup,
                     sources = { sources = it }, request = { request(bridgeId, it) },
                 ) { message, playing ->
                     label = message
@@ -271,7 +273,7 @@ internal fun DesktopPreview(
                         DesktopRetryActions(pointer) { control ->
                             chooseAgain = false
                             restoring = false
-                            softwareRetry = !pointer
+                            softwareRetry = startup.preparing || !pointer
                             pointer = control
                             attempt++
                         }
@@ -301,6 +303,7 @@ private suspend fun DesktopReceiver.watchDesktop(
     budgets: Channel<VideoBudget>,
     restoring: Boolean,
     previousSource: Int,
+    startup: DesktopStartup,
     sources: (PreviewSources) -> Unit,
     request: suspend (DesktopPreviewRequest) -> DesktopPreviewResponse,
     status: (String, Boolean) -> Unit,
@@ -322,7 +325,15 @@ private suspend fun DesktopReceiver.watchDesktop(
     var current = 1
     var restoreSource = restoring
     var stopped = false
-    var deadline = SystemClock.elapsedRealtime() + 90_000
+    val started = SystemClock.elapsedRealtime()
+    var deadline = started + 90_000
+    var phase = ""
+    fun trace(next: String) {
+        if (phase == next) return
+        phase = next
+        ChatTrace.i("desktop.preview", "phase=$next elapsedMs=${SystemClock.elapsedRealtime() - started} h264=$h264 pointer=$pointer")
+    }
+    trace("start")
     var playing = false
     try {
         var response = if (restoring) {
@@ -332,23 +343,21 @@ private suspend fun DesktopReceiver.watchDesktop(
         } else signal(start)
         check(response.state != "busy") { "已有屏幕预览，请稍后重试" }
         while (true) {
-            if (playing && SystemClock.elapsedRealtime() >= deadline) throw DesktopInterrupted()
-            check(SystemClock.elapsedRealtime() < deadline) { "预览超时，请检查电脑授权和网络" }
+            val now = SystemClock.elapsedRealtime()
+            if (playing && now >= deadline) throw DesktopInterrupted()
+            startup.checkDeadline(now, deadline)
             when (response.state) {
                 "interrupted" -> throw DesktopInterrupted()
                 "waiting" -> {
-                    status(
-                        when {
-                            restoring -> "正在恢复共享，请留意电脑授权提示"
-                            pointer -> "请在电脑上允许共享画面和键鼠"
-                            else -> "请在电脑上选择屏幕或窗口，可多选"
-                        },
-                        false,
-                    )
+                    val message = startup.waiting(response.source_count, now, restoring, pointer)
+                    trace(if (startup.preparing) "preparing" else "permission")
+                    status(message, false)
                     response = signal("wait")
                     continue
                 }
                 "offer" -> {
+                    startup.offered()
+                    trace("offer")
                     status("正在建立视频直连…", false)
                     val sdp = withTimeoutOrNull(9000) { answer(response.offer) } ?: error("视频协商超时")
                     addIce(response.ice)
@@ -359,6 +368,7 @@ private suspend fun DesktopReceiver.watchDesktop(
                 "connecting", "live" -> {
                     addIce(response.ice)
                     if (failed) throw DesktopInterrupted()
+                    if (!playing) trace(if (response.state == "live") "waiting_frame" else "connecting")
                     if (response.state == "live") {
                         check(response.source_count in 1..4) { "无效的共享来源数量" }
                         if (restoreSource) {
@@ -376,6 +386,7 @@ private suspend fun DesktopReceiver.watchDesktop(
                     if (frame > 0 && (!pointer || pointerReady)) {
                         deadline = frame + 15_000
                         playing = true
+                        trace("playing")
                         status("", true)
                     }
                 }
@@ -413,6 +424,7 @@ private suspend fun DesktopReceiver.watchDesktop(
             }
         }
     } finally {
+        ChatTrace.i("desktop.preview", "end=$phase elapsedMs=${SystemClock.elapsedRealtime() - started}")
         if (!stopped) finishDesktop({ signal("stop") }, { close() })
     }
 }

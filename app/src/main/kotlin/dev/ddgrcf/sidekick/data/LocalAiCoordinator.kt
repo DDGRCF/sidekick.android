@@ -552,7 +552,7 @@ class LocalAiCoordinator @Inject constructor(
                 ))
             }
             trace.event("output model=${SummaryTrace.model(res.modelId)} chars=${res.text.length}")
-            val summary = TranscriptCompactor.linkedSummary(
+            val generated = TranscriptCompactor.linkedSummary(
                 res.text, compact,
                 previousTitle = prior?.smartTitle.orEmpty(),
                 coveredSeq = prior?.coveredMsgSeq ?: 0L,
@@ -560,21 +560,36 @@ class LocalAiCoordinator @Inject constructor(
                 onDecision = trace::decision,
             )
             check(res.modelId == model && secretStore.current().summaryModel == model) { "模型已切换，请重新生成" }
-            val saved = db.sessionAiMetaDao().saveSummary(
-                SessionAiMetaEntity(
-                    bridgeId = key.bridge,
-                    sessionKey = key.session,
-                    smartTitle = summary.title,
-                    shortDigest = extractShortDigest(summary.markdown),
-                    summaryMarkdown = summary.markdown,
-                    touchedFilesCsv = touched.joinToString(","),
-                    coveredMsgSeq = compacted.coveredToSeq,
-                    modelId = res.modelId,
-                    updatedMs = System.currentTimeMillis(),
-                ),
+            val summary = generated.forPublication(existing, mode)
+            if (summary == null) {
+                trace.event("skip reason=no_full_title")
+                return fallback.copy(error = "未提取到明确标题，已保留上次标题和概要")
+            }
+            val retained = generated.title.isBlank() && summary.title.isNotBlank()
+            val item = SessionAiMetaEntity(
+                bridgeId = key.bridge,
+                sessionKey = key.session,
+                smartTitle = summary.title,
+                shortDigest = extractShortDigest(summary.markdown),
+                summaryMarkdown = summary.markdown,
+                touchedFilesCsv = touched.joinToString(","),
+                coveredMsgSeq = compacted.coveredToSeq,
+                titleMsgSeq = compacted.coveredToSeq,
+                modelId = res.modelId,
+                updatedMs = System.currentTimeMillis(),
             )
+            check(item.isLinked()) { "标题与概要不一致，未保存本次结果" }
+            val dao = db.sessionAiMetaDao()
+            val saved = if (priority == LlmTaskPriority.BACKGROUND) {
+                dao.saveAutomaticSummary(item, byConversation = convId.isNotBlank() && convId == key.session)
+            } else dao.saveSummary(item)
+            if (saved == null) {
+                trace.event("skip reason=new_request covered=${item.coveredMsgSeq}")
+                return existing?.let { cachedSummary(it, convId, sid) }
+                    ?: fallback.copy(error = "会话已有新消息，等待本轮结束后更新")
+            }
             trace.event("save covered=${saved.coveredMsgSeq} newer=${saved.coveredMsgSeq != compacted.coveredToSeq} " +
-                "titleLen=${saved.smartTitle.length} updated=${saved.updatedMs}")
+                "retained=$retained titleLen=${saved.smartTitle.length} updated=${saved.updatedMs}")
             if (saved.coveredMsgSeq != compacted.coveredToSeq) {
                 check(saved.matchesModel(model)) { "会话记录已更新，请重新生成" }
                 return cachedSummary(saved, convId, sid)

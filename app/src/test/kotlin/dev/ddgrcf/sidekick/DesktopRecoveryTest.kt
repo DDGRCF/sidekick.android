@@ -13,6 +13,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DesktopRecoveryTest {
+    @Test fun grantedPreviewStopsPromptingAndLongPollDoesNotExtendStartup() {
+        val startup = DesktopStartup()
+        assertTrue(startup.waiting(0, 0, false, true).contains("允许"))
+        assertTrue(startup.waiting(2, 5000, false, true).contains("已授权"))
+        assertTrue(startup.waiting(2, 34999, true, false).contains("准备画面"))
+        startup.checkDeadline(34999, 90000)
+        assertThrows(IllegalStateException::class.java) { startup.checkDeadline(35000, 90000) }
+        assertTrue(startup.preparing)
+        startup.offered()
+        assertFalse(startup.preparing)
+        assertThrows(IllegalStateException::class.java) { DesktopStartup().waiting(5, 0, false, true) }
+    }
+
     @Test fun shortAppSwitchDoesNotConsumeReturnOrOverlapPreviousReceiver() = runTest {
         val recovery = DesktopRecovery()
         recovery.playing(true)

@@ -12,6 +12,36 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException
 
+// Portal 返回来源后不再等待授权。重复的长轮询不能延长启动时间。
+internal class DesktopStartup {
+    private var prepareUntil: Long? = null
+    val preparing get() = prepareUntil != null
+
+    fun checkDeadline(now: Long, fallback: Long) {
+        val deadline = prepareUntil
+        if (deadline != null) {
+            check(now < deadline) { "电脑已授权，但画面启动超时，请重新连接" }
+        } else {
+            check(now < fallback) { "预览超时，请检查电脑授权和网络" }
+        }
+    }
+
+    fun offered() {
+        prepareUntil = null
+    }
+
+    fun waiting(count: Int, now: Long, restoring: Boolean, pointer: Boolean): String {
+        check(count in 0..4) { "无效的共享来源数量" }
+        if (count > 0 && prepareUntil == null) prepareUntil = now + 30_000
+        if (preparing) return "电脑已授权，正在准备画面…"
+        return when {
+            restoring -> "正在恢复共享，请留意电脑授权提示"
+            pointer -> "请在电脑上允许共享画面和键鼠"
+            else -> "请在电脑上选择屏幕或窗口，可多选"
+        }
+    }
+}
+
 internal class DesktopInterrupted : IllegalStateException("视频连接已断开")
 
 /** Only the current preview can resume. No credential or lifecycle state is persisted. */

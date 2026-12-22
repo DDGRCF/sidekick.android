@@ -27,6 +27,16 @@ internal fun SessionAiMetaEntity.isLinked(): Boolean {
         TranscriptCompactor.isUsableSmartTitle(smartTitle) && topic == smartTitle
 }
 
+// 只在增量结果发布时保护同一会话、同一模型已验证的标题。全量重算不引入旧主题。
+internal fun TranscriptCompactor.SessionSummary.forPublication(
+    previous: SessionAiMetaEntity?,
+    mode: AiRefreshMode,
+): TranscriptCompactor.SessionSummary? {
+    if (title.isNotBlank() || previous == null || previous.smartTitle.isBlank()) return this
+    if (mode == AiRefreshMode.FULL) return null
+    return copy(title = previous.smartTitle, markdown = "### 主题\n${previous.smartTitle}\n\n$markdown")
+}
+
 // 自动任务为推理工作区和聊天界面预留空间，已加载的权重无需重复计算。
 internal fun automaticSummaryFits(available: Long, threshold: Long, low: Boolean, coldBytes: Long): Boolean =
     !low && available - threshold - coldBytes >= 768L * 1024 * 1024

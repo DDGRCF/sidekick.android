@@ -15,6 +15,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SummaryRunsTest {
+    @Test fun rejectedIncrementalTitleKeepsLastGoodTitleAndAdvancesProgress() {
+        val old = "优化通知栏布局"
+        val previous = SessionAiMetaEntity("b", "c", smartTitle = old,
+            summaryMarkdown = "### 主题\n$old\n旧进展", modelId = "a", coveredMsgSeq = 1004)
+        val rows = listOf(CompactMessage(1005, "USER", listOf("为什么这里还是不对呀？")),
+            CompactMessage(1021, "ASSISTANT", listOf("正在检查")))
+        val generated = TranscriptCompactor.linkedSummary(
+            "### 主题\n修复键盘遮挡问题\n### 当前状态\n正在检查", rows, old, 1004,
+        )
+        assertEquals("", generated.title)
+        val kept = requireNotNull(generated.forPublication(previous, AiRefreshMode.INCREMENTAL))
+        assertEquals(old, kept.title)
+        assertEquals("### 主题\n$old\n\n### 当前状态\n正在检查", kept.markdown)
+        assertTrue(previous.copy(smartTitle = kept.title, summaryMarkdown = kept.markdown,
+            coveredMsgSeq = 1021, titleMsgSeq = 1021).isLinked())
+        assertNull(generated.forPublication(previous, AiRefreshMode.FULL))
+        assertEquals(generated, generated.forPublication(null, AiRefreshMode.INCREMENTAL))
+        val next = TranscriptCompactor.SessionSummary("修复键盘遮挡", "### 主题\n修复键盘遮挡\n已处理")
+        assertEquals(next, next.forPublication(previous, AiRefreshMode.INCREMENTAL))
+        assertEquals(next, next.forPublication(previous, AiRefreshMode.FULL))
+    }
+
     @Test fun summaryDiagnosticsExplainTheDecisionWithoutExportingTextOrIdentifiers() {
         ChatTrace.clear()
         try {

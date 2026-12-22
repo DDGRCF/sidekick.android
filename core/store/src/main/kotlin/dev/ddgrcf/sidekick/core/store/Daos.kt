@@ -323,6 +323,28 @@ interface SessionAiMetaDao {
     @Upsert
     suspend fun upsert(item: SessionAiMetaEntity)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE bridgeId = :bridge AND convId = :conv AND seq > :covered AND role LIKE '%USER%')")
+    suspend fun hasNewRequest(bridge: String, conv: String, covered: Long): Boolean
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE bridgeId = :bridge AND sid = :sid AND convId = (" +
+            "SELECT convId FROM messages WHERE bridgeId = :bridge AND sid = :sid " +
+            "GROUP BY convId ORDER BY MAX(createdMs) DESC, MAX(seq) DESC LIMIT 1" +
+            ") AND seq > :covered AND role LIKE '%USER%')",
+    )
+    suspend fun hasNewSessionRequest(bridge: String, sid: String, covered: Long): Boolean
+
+    // 推理期间可能已开始下一轮。检查与写入在同一事务内，工具事件无需废弃已完成的推理。
+    @androidx.room3.Transaction
+    suspend fun saveAutomaticSummary(item: SessionAiMetaEntity, byConversation: Boolean): SessionAiMetaEntity? {
+        val superseded = if (byConversation) {
+            hasNewRequest(item.bridgeId, item.sessionKey, item.coveredMsgSeq)
+        } else {
+            hasNewSessionRequest(item.bridgeId, item.sessionKey, item.coveredMsgSeq)
+        }
+        return if (superseded) null else saveSummary(item)
+    }
+
     // 同一批消息只发布一份完整结果。过时的推理不能覆盖新进展，手动刷新允许重写同一批消息。
     @androidx.room3.Transaction
     suspend fun saveSummary(item: SessionAiMetaEntity): SessionAiMetaEntity {

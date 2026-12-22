@@ -14,6 +14,27 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class DatabaseTest {
     @Test
+    fun lateBackgroundSummaryCannotPublishAfterAnotherRequest() = runTest {
+        val dao = db.sessionAiMetaDao()
+        val messages = db.messageDao()
+        fun row(seq: Long, role: String) = MessageEntity(
+            "b", "c", seq, role, "[]", createdMs = seq, model = null, sid = "s",
+        )
+        val first = SessionAiMetaEntity("b", "c", smartTitle = "优化通知布局",
+            summaryMarkdown = "### 主题\n优化通知布局\n已调整", coveredMsgSeq = 1004)
+        val last = dao.saveSummary(first)
+        val late = first.copy(smartTitle = "修改其他布局", coveredMsgSeq = 1021)
+        messages.upsertAll(listOf(row(1022, "ROLE_USER"), row(1023, "ROLE_ASSISTANT"), row(1024, "USER")))
+        assertEquals(null, dao.saveAutomaticSummary(late, byConversation = true))
+        assertEquals(last, dao.getOne("b", "c"))
+        assertEquals(null, dao.saveAutomaticSummary(late.copy(sessionKey = "s"), byConversation = false))
+        messages.upsertAll(listOf(row(1025, "ROLE_TOOL"), row(1030, "USER").copy(convId = "other", sid = "other")))
+        val caughtUp = late.copy(coveredMsgSeq = 1024)
+        assertEquals(caughtUp.copy(titleMsgSeq = 1024), dao.saveAutomaticSummary(caughtUp, byConversation = true))
+        assertEquals("修改其他布局", dao.saveAutomaticSummary(caughtUp.copy(sessionKey = "s"), false)?.smartTitle)
+    }
+
+    @Test
     fun replayedCompactionProgressCannotUndoAnOutcome() = runTest {
         val dao = db.messageDao()
         for (outcome in listOf("compact_completed", "compact_failed")) {
