@@ -10,6 +10,8 @@ import dev.ddgrcf.sidekick.data.HistoryHit
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.CallSplit
@@ -1189,32 +1191,39 @@ internal fun BridgeContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = title(h),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = h.cwd,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 工程入口和标题共用一行，短屏及大字体仍可滚动至末项。
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = title(h),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = h.cwd,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { sheetHistory = null; manage(key = h.memberKey()) }) {
+                        Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (h.memberKey() in owners) "更改工程" else "移入工程")
+                    }
+                }
                 SessionActivityBadge(
                     liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
                     restore = restoreStatus(h),
                     details = true,
                 )
-                Spacer(Modifier.height(8.dp))
-                SheetActionRow(icon = Icons.Rounded.Folder,
-                    label = owners[h.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
-                    onClick = { sheetHistory = null; manage(key = h.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (h.pinKey() in pinned) "取消置顶" else "置顶会话",
