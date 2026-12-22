@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.util.ChatTrace
+import android.app.NotificationManager
+import android.os.Build
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -103,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
@@ -896,8 +899,8 @@ private fun NotificationSettingsPage(
                 )
                 SettingsRowDivider()
                 SettingsSwitchRow(
-                    title = "常驻实时工作台",
-                    subtitle = "汇总待审批、待回答、异常和运行中的会话，点按进入优先会话",
+                    title = "任务实况",
+                    subtitle = "显示当前任务，点按优先进入待审批或待回答的会话",
                     checked = notifyLiveStatus,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
                 )
@@ -956,23 +959,46 @@ private fun NotificationSettingsPage(
         item {
             SettingsSectionTitle(title = "系统权限")
             SettingsGroupCard {
+                fun openSettings(action: String): Boolean = runCatching {
+                    context.startActivity(Intent(action).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }.isSuccess
+                if (notifyLiveStatus && Build.VERSION.SDK_INT >= 36) {
+                    var allowed by remember { mutableStateOf<Boolean?>(null) }
+                    LifecycleResumeEffect(context) {
+                        allowed = runCatching {
+                            context.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications()
+                        }.getOrNull()
+                        onPauseOrDispose {}
+                    }
+                    SettingsNavigationRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = "状态栏实时更新",
+                        subtitle = "由系统决定是否显示任务胶囊",
+                        trailingBadge = allowed?.let { if (it) "已允许" else "未允许" },
+                        trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        onClick = {
+                            if (!openSettings(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)) {
+                                openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            }
+                        },
+                    )
+                    SettingsRowDivider()
+                }
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Notifications,
-                    title = "系统通知与实况权限设置",
-                    subtitle = "管理通知渠道铃声、锁屏显示与实况权限",
+                    title = "系统通知设置",
+                    subtitle = "管理通知渠道、铃声和锁屏显示",
                     trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = {
-                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            data = Uri.fromParts("package", context.packageName, null)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (!openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)))
+                            }
                         }
-                        val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { context.startActivity(fallback) }
-                            .onFailure { runCatching { context.startActivity(intent) } }
                     },
                 )
             }
@@ -2063,7 +2089,7 @@ private fun buildNotificationSummary(
         if (notifyApprovals) add("审批强提醒")
         if (notifyTurnCompleted) add("回合提醒")
         if (notifyErrors) add("异常警示")
-        if (notifyLiveStatus) add("实况条")
+        if (notifyLiveStatus) add("任务实况")
     }
     if (active.isEmpty()) return "已全部关闭"
     val threshold = when (notifyMinTurnSeconds) {

@@ -15,8 +15,8 @@ internal val SessionActivityState.attentionOrder: Int
     get() = when (this) {
         SessionActivityState.APPROVAL -> 0
         SessionActivityState.INPUT -> 1
-        SessionActivityState.ERROR -> 2
-        SessionActivityState.WORKING -> 3
+        SessionActivityState.WORKING -> 2
+        SessionActivityState.ERROR -> 3
         SessionActivityState.IDLE -> 4
     }
 

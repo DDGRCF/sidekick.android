@@ -21,9 +21,9 @@ class AgentEventNotifierTest {
         val row = LiveSessionHeadline("b:s", "b", "s", "pi", "/repo", "修复投屏", "读取文件", SessionActivityState.WORKING, 1)
         val summary = LiveWorkSummary(workingCount = 1, sessions = listOf(row))
         assertEquals("修复投屏" to "读取文件", summary.notificationCopy(true))
-        assertEquals("工作中" to "点按查看会话", summary.notificationCopy(false))
+        assertEquals("运行中" to "点按查看会话", summary.notificationCopy(false))
         val approval = row.copy(state = SessionActivityState.APPROVAL, statusText = "读取文件")
-        assertEquals("1 待审批 · 1 运行中" to "修复投屏 · 待审批 · 读取文件",
+        assertEquals("2 个任务" to "修复投屏 · 待审批 · 读取文件",
             summary.copy(approvalCount = 1, sessions = listOf(approval, row)).notificationCopy(true))
         assertEquals("", mapOf("b" to "电脑").notificationHost("b"))
         assertEquals("电脑", mapOf("b" to "电脑", "a" to "笔记本").notificationHost("b"))
