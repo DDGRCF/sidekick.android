@@ -12,12 +12,20 @@ import dev.ddgrcf.sidekick.ui.ToolVisuals
 import android.graphics.drawable.Icon
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun Map<String, String>.notificationHost(id: String): String =
+    if (size > 1) get(id).orEmpty() else ""
+
+internal fun String.notificationTitle(tool: String, fallback: String): String =
+    trim().lineSequence().first().take(100).takeUnless {
+        it.isBlank() || it.equals(NotificationVisuals.displayToolName(tool), ignoreCase = true)
+    } ?: fallback
+
 internal object NotificationVisuals {
     const val COLOR_TURN_EMERALD = 0xFF10B981.toInt()
     const val COLOR_APPROVAL_AMBER = 0xFFF59E0B.toInt()
     const val COLOR_INPUT_INDIGO = 0xFF6366F1.toInt()
     const val COLOR_ERROR_CORAL = 0xFFEF4444.toInt()
-    const val COLOR_WORKING_BLUE = 0xFF2563EB.toInt()
+    const val COLOR_WORKING_JADE = 0xFF08775E.toInt()
     const val COLOR_NEUTRAL_SLATE = 0xFF475569.toInt()
 
     private val avatarCache = ConcurrentHashMap<String, Bitmap>()
@@ -66,8 +74,8 @@ internal object NotificationVisuals {
 
     fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
-    fun agentPerson(context: Context, tool: String): Person = Person.Builder()
-        .setName(displayToolName(tool))
+    fun agentPerson(context: Context, tool: String, name: String = displayToolName(tool)): Person = Person.Builder()
+        .setName(name)
         .setIcon(agentIcon(context, tool))
         .build()
 
@@ -102,7 +110,7 @@ internal object NotificationVisuals {
 
     fun formatNotificationSubText(bridgeName: String, cwd: String, extra: String = ""): String {
         return listOf(bridgeName.trim(), repoNameFromCwd(cwd), extra.trim())
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() }.distinct()
             .joinToString(" · ")
     }
 }

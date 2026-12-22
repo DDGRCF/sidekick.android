@@ -1348,6 +1348,7 @@ private fun HistoryRowContent(
 }
 
 internal val quotaTools = setOf("codex", "agy", "antigravity", "claude", "opencode", "devin", "omp", "grok")
+internal val sessionQuotaTools = quotaTools + "pi"
 
 internal fun pickerQuotaText(installed: Boolean, quota: QuotaInfoUi?): String? {
     if (!installed) return "未安装"

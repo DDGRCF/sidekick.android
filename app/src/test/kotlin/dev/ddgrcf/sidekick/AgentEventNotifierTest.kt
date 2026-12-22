@@ -17,6 +17,19 @@ import org.junit.Test
 
 class AgentEventNotifierTest {
     @Test
+    fun liveNotificationShowsOneTitleAndRespectsPreviewPreference() {
+        val row = LiveSessionHeadline("b:s", "b", "s", "pi", "/repo", "修复投屏", "读取文件", SessionActivityState.WORKING, 1)
+        val summary = LiveWorkSummary(workingCount = 1, sessions = listOf(row))
+        assertEquals("修复投屏" to "读取文件", summary.notificationCopy(true))
+        assertEquals("工作中" to "点按查看会话", summary.notificationCopy(false))
+        val approval = row.copy(state = SessionActivityState.APPROVAL, statusText = "读取文件")
+        assertEquals("1 待审批 · 1 运行中" to "修复投屏 · 待审批 · 读取文件",
+            summary.copy(approvalCount = 1, sessions = listOf(approval, row)).notificationCopy(true))
+        assertEquals("", mapOf("b" to "电脑").notificationHost("b"))
+        assertEquals("电脑", mapOf("b" to "电脑", "a" to "笔记本").notificationHost("b"))
+    }
+
+    @Test
     fun confirmedTurnSurvivesDraftEndAndMetadataButOnlyCompletesOnce() {
         val registry = LiveSessionActivityRegistry()
         val key = "b:s"
@@ -41,6 +54,17 @@ class AgentEventNotifierTest {
         assertFalse(needsWorkLock(ConnectionState.CONNECTED, 0))
         assertFalse(needsWorkLock(ConnectionState.OFFLINE, 2))
         assertTrue(needsWorkLock(ConnectionState.CONNECTED, 1))
+    }
+
+    @Test
+    fun expandedRowsPrioritizeRequestsAndKeepFullCounts() {
+        val registry = LiveSessionActivityRegistry()
+        repeat(8) { registry.onConfigUpdated("b:s$it", true) }
+        registry.onRuntimeRequest("b:s0", RuntimeRequest(request_id = "r", kind = RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL))
+        val summary = registry.liveWorkSummary()
+        assertEquals(4, summary.sessions.size)
+        assertEquals(7, summary.workingCount)
+        assertEquals("b:s0", summary.primarySession?.key)
     }
 
     @Test

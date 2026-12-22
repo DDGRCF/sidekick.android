@@ -154,6 +154,12 @@ data class QuotaInfoUi(
     val hasDetails: Boolean get() = plan.isNotBlank() || windows.isNotEmpty() || summary.isNotBlank()
 }
 
+// Pi 和 OMP 的额度由当前模型决定。空值表示已切换或身份不明确，不能回填全局额度。
+internal fun String.usesModelQuota() = equals("pi", true) || equals("omp", true)
+
+internal fun SessionConfigUi.resolveQuota(tool: String, previous: QuotaInfoUi?, global: QuotaInfoUi?): SessionConfigUi =
+    if (tool.usesModelQuota()) this else withLatestQuota(previous).withLatestQuota(global)
+
 internal fun SessionConfigUi.withLatestQuota(snapshot: QuotaInfoUi?): SessionConfigUi =
     if (snapshot != null && (quota == null || snapshot.updatedUnixMs > quota.updatedUnixMs)) {
         copy(quota = snapshot)

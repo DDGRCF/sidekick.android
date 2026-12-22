@@ -82,8 +82,10 @@ internal data class LiveWorkSummary(
     val inputCount: Int = 0,
     val errorCount: Int = 0,
     val idleCount: Int = 0,
-    val primarySession: LiveSessionHeadline? = null,
-)
+    val sessions: List<LiveSessionHeadline> = emptyList(),
+) {
+    val primarySession get() = sessions.firstOrNull()
+}
 
 /**
  * Global watcher turning bridge session lifecycle events into rich interactive system
@@ -458,8 +460,9 @@ internal class LiveSessionActivityRegistry {
         var input = 0
         var error = 0
         var idle = 0
-        var best: LiveSessionHeadline? = null
-        var bestRank = Int.MAX_VALUE
+        val rows = ArrayList<LiveSessionHeadline>(5)
+        val order = compareBy<LiveSessionHeadline> { it.state.attentionOrder }
+            .thenByDescending { it.sinceMs }.thenBy { it.key }
 
         for ((k, w) in watches) {
             val act = deriveActivityLocked(w)
@@ -470,20 +473,22 @@ internal class LiveSessionActivityRegistry {
                 SessionActivityState.ERROR -> error++
                 SessionActivityState.IDLE -> idle++
             }
-            val rank = act.state.attentionOrder
-            if (rank < bestRank || (rank == bestRank && act.sinceMs > (best?.sinceMs ?: -1L))) {
-                bestRank = rank
-                best = LiveSessionHeadline(
-                    key = k,
-                    bridgeId = w.bridgeId,
-                    sid = w.sid,
-                    tool = w.tool,
-                    cwd = w.cwd,
-                    title = w.title,
-                    statusText = act.statusText,
-                    state = act.state,
-                    sinceMs = act.sinceMs,
-                )
+            if (act.state == SessionActivityState.IDLE) continue
+            val row = LiveSessionHeadline(
+                key = k,
+                bridgeId = w.bridgeId,
+                sid = w.sid,
+                tool = w.tool,
+                cwd = w.cwd,
+                title = w.title,
+                statusText = act.statusText,
+                state = act.state,
+                sinceMs = act.sinceMs,
+            )
+            val index = rows.binarySearch(row, order).inv()
+            if (index in 0..3) {
+                rows.add(index, row)
+                if (rows.size > 4) rows.removeAt(4)
             }
         }
         LiveWorkSummary(
@@ -492,7 +497,7 @@ internal class LiveSessionActivityRegistry {
             inputCount = input,
             errorCount = error,
             idleCount = idle,
-            primarySession = best,
+            sessions = rows,
         )
     }
 }
@@ -631,7 +636,7 @@ class AgentEventNotifier @Inject constructor(
         if (!hasNotifyPermission() || notifId == 0) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val notification = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
-            .setContentTitle("${NotificationVisuals.displayToolName(tool)} · 操作未完成")
+            .setContentTitle("操作未完成")
             .setContentText(errorText)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
@@ -797,7 +802,6 @@ class AgentEventNotifier @Inject constructor(
         if (minMs > 0L && outcome.turnDurationMs in 1L until minMs) return
 
         val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key, outcome)
-        val toolLabel = NotificationVisuals.displayToolName(tool)
         val preview = if (prefs.notifyPreview) {
             outcome.lastReplyPreview.ifBlank { fallbackPreviewFromDb(bridgeId, outcome.convId) }
         } else {
@@ -805,9 +809,9 @@ class AgentEventNotifier @Inject constructor(
         }
         val bodyText = preview.ifBlank { "已完成本轮任务" }
         val durationText = NotificationVisuals.formatDurationCompact(outcome.turnDurationMs)
-        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
-        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, durationText)
-        val convTitle = "$toolLabel · $sessionTitle"
+        val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
+        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd.takeIf { prefs.notifyPreview }.orEmpty(), durationText)
+        val convTitle = if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, "本轮已完成") else "本轮已完成"
         val notifId = turnNotifId(key)
 
         val channel = if (prefs.notifyTurnSilent) {
@@ -818,10 +822,10 @@ class AgentEventNotifier @Inject constructor(
         val msgStyle = Notification.MessagingStyle(NotificationVisuals.userPerson())
             .setConversationTitle(convTitle)
             .setGroupConversation(false)
-            .addMessage(bodyText, System.currentTimeMillis(), NotificationVisuals.agentPerson(context, tool))
+            .addMessage(bodyText, System.currentTimeMillis(), NotificationVisuals.agentPerson(context, tool, convTitle))
 
         val builder = Notification.Builder(context, channel)
-            .setContentTitle("$toolLabel · 回合完成")
+            .setContentTitle(convTitle)
             .setContentText(bodyText)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
@@ -836,7 +840,7 @@ class AgentEventNotifier @Inject constructor(
                 buildInlineReplyAction(
                     requestCodeSeed = key,
                     label = "直接回复",
-                    hint = "继续指示 $toolLabel…",
+                    hint = "继续对话…",
                     bridgeId = bridgeId,
                     sid = sid,
                     agentTool = tool,
@@ -867,9 +871,8 @@ class AgentEventNotifier @Inject constructor(
         val remaining = request.deadlineMs?.minus(System.currentTimeMillis())
         if (remaining != null && remaining <= 0) return
         registry.registerApprovalNotif(key, req.request_id, notifId, req.tool_name)
-        val toolLabel = NotificationVisuals.displayToolName(tool)
-        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
-        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, sessionTitle)
+        val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
+        val subText = if (prefs.notifyPreview) NotificationVisuals.formatNotificationSubText(bridgeName, cwd) else bridgeName
         val isUserInput = req.kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT
 
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
@@ -879,7 +882,7 @@ class AgentEventNotifier @Inject constructor(
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setGroup(GROUP_SIDEKICK)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
         if (subText.isNotBlank()) {
@@ -889,15 +892,21 @@ class AgentEventNotifier @Inject constructor(
         if (remaining != null) builder.setTimeoutAfter(remaining)
         if (isUserInput) {
             val firstQ = req.questions.firstOrNull()
-            val title = if (request.blocking) "$toolLabel · 等你回答" else "$toolLabel · 可稍后回答"
+            val prompt = if (request.blocking) "等你回答" else "可稍后回答"
             val summaryText = firstQ?.question?.takeIf { it.isNotBlank() }
                 ?: req.title.ifBlank { "${req.questions.size.coerceAtLeast(1)} 个问题等待你的选择" }
-            val bigText = buildString {
+            val title = if (prefs.notifyPreview && req.questions.size <= 1) {
+                summaryText.notificationTitle(tool, prompt)
+            } else prompt
+            val subtitle = if (prefs.notifyPreview) {
+                sessionTitle.notificationTitle(tool, prompt).takeUnless { it == title } ?: prompt
+            } else "点按查看问题"
+            val bigText = if (!prefs.notifyPreview) subtitle else buildString {
                 if (req.questions.isNotEmpty()) {
                     req.questions.take(3).forEachIndexed { idx, q ->
                         if (idx > 0) append('\n')
                         if (req.questions.size > 1) append("${idx + 1}. ")
-                        append(q.question.ifBlank { q.header_ })
+                        if (req.questions.size > 1) append(q.question.ifBlank { q.header_ }) else append(subtitle)
                         if (q.options.isNotEmpty()) {
                             append(" [")
                             append(q.options.take(4).joinToString(" / ") { it.label })
@@ -905,7 +914,7 @@ class AgentEventNotifier @Inject constructor(
                         }
                     }
                 } else {
-                    append(summaryText)
+                    append(subtitle)
                     if (request.detail.isNotBlank() && request.detail != summaryText) {
                         append('\n').append(request.detail)
                     }
@@ -914,7 +923,7 @@ class AgentEventNotifier @Inject constructor(
 
             builder
                 .setContentTitle(title)
-                .setContentText(summaryText)
+                .setContentText(subtitle)
                 .setColor(NotificationVisuals.COLOR_INPUT_INDIGO)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
 
@@ -935,12 +944,9 @@ class AgentEventNotifier @Inject constructor(
                 )
             }
         } else {
-            val title = "$toolLabel · 等待审批"
-            val summaryText = buildString {
-                append(req.title.ifBlank { "Agent 请求执行权限" })
-                if (req.tool_name.isNotBlank()) append(" · ").append(req.tool_name)
-            }
-            val bigText = if (request.detail.isNotBlank() && request.detail != req.title) {
+            val title = if (prefs.notifyPreview && req.tool_name.isNotBlank()) "请求执行 ${req.tool_name.take(48)}" else "等待审批"
+            val summaryText = if (prefs.notifyPreview) req.title.ifBlank { sessionTitle } else "点按查看操作详情"
+            val bigText = if (prefs.notifyPreview && request.detail.isNotBlank() && request.detail != req.title) {
                 "$summaryText\n${request.detail}".take(400)
             } else {
                 summaryText.take(400)
@@ -1010,21 +1016,20 @@ class AgentEventNotifier @Inject constructor(
         if (!prefs.notifyErrors) return
 
         val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key, outcome)
-        val toolLabel = NotificationVisuals.displayToolName(tool)
-        val bridgeName = prefs.bridgeNames[bridgeId].orEmpty()
-        val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd, sessionTitle)
-        val detail = outcome.errorDetail.ifBlank { "会话执行异常中断，请点击查看详情" }
+        val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
+        val subText = if (prefs.notifyPreview) NotificationVisuals.formatNotificationSubText(bridgeName, cwd) else bridgeName
+        val detail = outcome.errorDetail.takeIf { prefs.notifyPreview && it.isNotBlank() } ?: "异常中断，点按查看详情"
         val notifId = errorNotifId(key)
 
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_ERROR)
-            .setContentTitle("$toolLabel · 异常中断")
+            .setContentTitle(if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, "异常中断") else "异常中断")
             .setContentText(detail)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
             .setColor(NotificationVisuals.COLOR_ERROR_CORAL)
             .setStyle(Notification.BigTextStyle().bigText(detail.take(400)))
             .setCategory(Notification.CATEGORY_ERROR)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
             .setAutoCancel(true)
             .setGroup(GROUP_SIDEKICK)
@@ -1060,12 +1065,12 @@ class AgentEventNotifier @Inject constructor(
         }
 
         val inbox = Notification.InboxStyle()
-            .setBigContentTitle("${children.size} 条 Agent 动态")
+            .setBigContentTitle("${children.size} 条未读提醒")
         children.take(6).forEach { sbn ->
             val extras = sbn.notification.extras
             val t = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
             val c = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            val line = listOf(t, c).filter { it.isNotBlank() }.joinToString(": ")
+            val line = listOf(t, c).filter { it.isNotBlank() }.distinct().joinToString(" · ").take(160)
             if (line.isNotBlank()) inbox.addLine(line)
         }
 
@@ -1079,10 +1084,9 @@ class AgentEventNotifier @Inject constructor(
         )
 
         val summary = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_TURN_SILENT)
-            .setContentTitle("Sidekick Agent")
-            .setContentText("${children.size} 条未读提醒")
+            .setContentTitle("${children.size} 条未读提醒")
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setColor(NotificationVisuals.COLOR_WORKING_BLUE)
+            .setColor(NotificationVisuals.COLOR_WORKING_JADE)
             .setStyle(inbox)
             .setGroup(GROUP_SIDEKICK)
             .setGroupSummary(true)
@@ -1103,25 +1107,25 @@ class AgentEventNotifier @Inject constructor(
     ) {
         if (!hasNotifyPermission()) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        val toolLabel = NotificationVisuals.displayToolName(tool.ifBlank { "Agent" })
-        val prefix = if (bridgeName.isNotBlank()) "$bridgeName · $toolLabel" else toolLabel
+        val prefs = loadPrefs()
+        val prefix = if (prefs.bridgeNames.size > 1 && bridgeName.isNotBlank()) "$bridgeName · " else ""
         val eventKind = kind.lowercase()
-        val channelId = loadPrefs().offlineChannel(eventKind) ?: return
+        val channelId = prefs.offlineChannel(eventKind) ?: return
         val target = if (bridgeId.isNotBlank() && sid.isNotBlank()) key(bridgeId, sid) else null
         if (target != null && eventKind != "test" && isViewing(target)) return
         val (title, body, accent) = when (eventKind) {
             "approval" -> Triple(
-                "$prefix · 等待审批",
+                "${prefix}等待审批",
                 "电脑端有操作等待你的审批，点击打开查看详情",
                 NotificationVisuals.COLOR_APPROVAL_AMBER,
             )
             "question" -> Triple(
-                "$prefix · 等你回答",
+                "${prefix}等你回答",
                 "Agent 发起了提问，点击打开回复",
                 NotificationVisuals.COLOR_INPUT_INDIGO,
             )
             "error" -> Triple(
-                "$prefix · 会话异常",
+                "${prefix}会话异常",
                 "Agent 会话出现错误，点击打开查看",
                 NotificationVisuals.COLOR_ERROR_CORAL,
             )
@@ -1131,7 +1135,7 @@ class AgentEventNotifier @Inject constructor(
                 NotificationVisuals.COLOR_TURN_EMERALD,
             )
             else -> Triple(
-                "$prefix · 回合已完成",
+                "${prefix}回合已完成",
                 "本轮回复已结束，点按查看结果",
                 NotificationVisuals.COLOR_TURN_EMERALD,
             )

@@ -48,6 +48,29 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+private fun SessionActivityState.notificationState() = when (this) {
+    SessionActivityState.APPROVAL -> "待审批" to NotificationVisuals.COLOR_APPROVAL_AMBER
+    SessionActivityState.INPUT -> "等你回答" to NotificationVisuals.COLOR_INPUT_INDIGO
+    SessionActivityState.ERROR -> "异常中断" to NotificationVisuals.COLOR_ERROR_CORAL
+    SessionActivityState.WORKING -> "工作中" to NotificationVisuals.COLOR_WORKING_JADE
+    SessionActivityState.IDLE -> "已连接" to NotificationVisuals.COLOR_NEUTRAL_SLATE
+}
+
+internal fun LiveWorkSummary.notificationCopy(preview: Boolean): Pair<String, String> {
+    val row = primarySession ?: return "已连接" to "加密通道已就绪"
+    val state = row.state.notificationState().first
+    val multiple = sessions.size > 1
+    val fallback = if (multiple) countLabel() else state
+    if (!preview) return fallback to "点按查看会话"
+    val name = row.title.notificationTitle(row.tool, state)
+    val action = row.statusText.trim().lineSequence().first().take(160)
+    val detail = state.takeUnless { row.state == SessionActivityState.WORKING }.orEmpty()
+    val title = if (multiple) fallback else name
+    val body = listOf(name, detail, action).filter { it.isNotBlank() && it != title }
+        .distinct().joinToString(" · ").take(240)
+    return title to body.ifBlank { if (title != state) state else "点按查看会话" }
+}
+
 internal fun LiveWorkSummary.countLabel(): String = buildList {
     if (approvalCount > 0) add("$approvalCount 待审批")
     if (inputCount > 0) add("$inputCount 待回答")
@@ -157,7 +180,7 @@ class RelayForegroundService : Service() {
 
     private fun buildStaticTunnelNotification(subText: String = "", starting: Boolean = false): Notification {
         val builder = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-            .setContentTitle("Sidekick 远程工作台")
+            .setContentTitle(if (starting) "连接中" else "已连接")
             .setContentText(if (starting) "正在检查连接…" else "加密通道运行中")
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
@@ -239,8 +262,7 @@ class RelayForegroundService : Service() {
         prefs: SecretPrefs,
         summary: LiveWorkSummary,
     ): Pair<String, Notification> {
-        val hostNames = prefs.bridgeNames.values.filter { it.isNotBlank() }.distinct()
-        val hostLabel = if (hostNames.size == 1) hostNames.first() else ""
+        val hostLabel = if (prefs.bridgeNames.size > 1) "${prefs.bridgeNames.size} 台电脑" else ""
 
         if (connState != ConnectionState.CONNECTED) {
             val statusLabel = when (connState) {
@@ -250,7 +272,7 @@ class RelayForegroundService : Service() {
             }
             val sig = "conn:${connState.name}:$hostLabel"
             val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-                .setContentTitle(if (connState == ConnectionState.OFFLINE) "Sidekick · 离线" else "Sidekick · 连接中")
+                .setContentTitle(if (connState == ConnectionState.OFFLINE) "离线" else "连接中")
                 .setContentText(statusLabel)
                 .setSmallIcon(R.drawable.ic_stat_sidekick)
                 .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
@@ -271,12 +293,12 @@ class RelayForegroundService : Service() {
         }
 
         val primary = summary.primarySession
-        if (primary == null || (primary.state == SessionActivityState.IDLE && summary.errorCount == 0)) {
+        if (primary == null) {
             val idleCount = summary.idleCount
             val body = if (idleCount > 0) "$idleCount 个在线会话空闲" else "加密通道已就绪"
             val sig = "idle:$hostLabel:$idleCount"
             val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-                .setContentTitle("Sidekick 已连接")
+                .setContentTitle("已连接")
                 .setContentText(body)
                 .setSmallIcon(R.drawable.ic_stat_sidekick)
                 .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
@@ -290,54 +312,17 @@ class RelayForegroundService : Service() {
             return sig to notif
         }
 
-        val toolDisplay = NotificationVisuals.displayToolName(primary.tool)
-        val bridgeName = prefs.bridgeNames[primary.bridgeId].orEmpty()
+        val bridgeName = prefs.bridgeNames.notificationHost(primary.bridgeId)
         val subText = NotificationVisuals.formatNotificationSubText(bridgeName, primary.cwd.takeIf { prefs.notifyPreview }.orEmpty())
-        val (headline, detail, colorInt, chipText, promoteLive) = when (primary.state) {
-            SessionActivityState.APPROVAL -> Quintuple(
-                "等待审批 · $toolDisplay",
-                primary.statusText.ifBlank { "需要确认工具执行权限" },
-                NotificationVisuals.COLOR_APPROVAL_AMBER,
-                "待审批",
-                true,
-            )
-            SessionActivityState.INPUT -> Quintuple(
-                "等你回答 · $toolDisplay",
-                primary.statusText.ifBlank { "等待你的选择" },
-                NotificationVisuals.COLOR_INPUT_INDIGO,
-                "等你回",
-                true,
-            )
-            SessionActivityState.WORKING -> Quintuple(
-                "$toolDisplay 工作中",
-                primary.statusText.ifBlank { primary.title.ifBlank { "正在处理…" } },
-                NotificationVisuals.COLOR_WORKING_BLUE,
-                "工作中",
-                true,
-            )
-            SessionActivityState.ERROR -> Quintuple(
-                "$toolDisplay 异常中断",
-                primary.statusText.ifBlank { "点击查看会话异常详情" },
-                NotificationVisuals.COLOR_ERROR_CORAL,
-                "异常",
-                false,
-            )
-            SessionActivityState.IDLE -> Quintuple(
-                "Sidekick 已连接",
-                "加密通道运行中",
-                NotificationVisuals.COLOR_NEUTRAL_SLATE,
-                "",
-                false,
-            )
-        }
-
-        val counts = summary.countLabel()
-        val multiple = summary.approvalCount + summary.inputCount + summary.errorCount + summary.workingCount > 1
-        val title = if (multiple) counts else headline
-        val text = if (prefs.notifyPreview) {
-            listOfNotNull(headline.takeIf { multiple }, primary.title, detail)
-                .filter { it.isNotBlank() }.distinct().joinToString(" · ").take(240)
-        } else if (multiple) headline else "点按查看会话"
+        val (headline, colorInt) = primary.state.notificationState()
+        val multiple = summary.sessions.size > 1
+        val promoteLive = !multiple && primary.state == SessionActivityState.WORKING
+        val (title, text) = summary.notificationCopy(prefs.notifyPreview)
+        val rows = if (multiple && prefs.notifyPreview) summary.sessions.map { row ->
+            val (label, _) = row.state.notificationState()
+            val name = row.title.notificationTitle(row.tool, label)
+            listOf(NotificationVisuals.displayToolName(row.tool), name, label).distinct().joinToString(" · ")
+        } else emptyList()
 
         val targetIntent = if (primary.bridgeId.isNotBlank() && primary.sid.isNotBlank()) {
             notifier.buildDeepLinkPendingIntent(primary.bridgeId, primary.sid)
@@ -349,20 +334,25 @@ class RelayForegroundService : Service() {
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(this@RelayForegroundService, primary.tool))
             .setColor(colorInt)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(targetIntent)
-        if (Build.VERSION.SDK_INT < 36 || !promoteLive) {
+        val icon = NotificationVisuals.agentIcon(this@RelayForegroundService, primary.tool)
+        if (!promoteLive || Build.VERSION.SDK_INT < 36) builder.setLargeIcon(icon)
+        if (rows.isNotEmpty()) {
+            val inbox = Notification.InboxStyle()
+            rows.forEach { inbox.addLine(it) }
+            builder.setStyle(inbox)
+        } else if (Build.VERSION.SDK_INT < 36 || !promoteLive) {
             builder.setStyle(Notification.BigTextStyle().bigText(text))
         }
 
         if (subText.isNotBlank()) {
             builder.setSubText(subText)
         }
-        if (promoteLive && primary.sinceMs > 0L) {
+        if (primary.state == SessionActivityState.WORKING && primary.sinceMs > 0L) {
             builder.setWhen(primary.sinceMs)
             builder.setShowWhen(true)
             builder.setUsesChronometer(true)
@@ -376,12 +366,13 @@ class RelayForegroundService : Service() {
                     Notification.ProgressStyle()
                         .setProgressIndeterminate(true)
                         .setStyledByProgress(true)
-                        .setProgressTrackerIcon(NotificationVisuals.agentIcon(this@RelayForegroundService, primary.tool)),
+                        .setProgressTrackerIcon(icon),
                 )
-                if (chipText.isNotBlank()) {
-                    builder.setShortCriticalText(chipText)
-                }
-            }.onFailure { Log.w(TAG, "ProgressStyle 设置失败，退回普通通知", it) }
+                builder.setShortCriticalText(headline)
+            }.onFailure {
+                builder.setLargeIcon(icon).setStyle(Notification.BigTextStyle().bigText(text))
+                Log.w(TAG, "ProgressStyle 设置失败，退回普通通知", it)
+            }
 
             // `setRequestPromotedOngoing` only exists from API 36.1. Calling it
             // directly on an API 36 device throws NoSuchMethodError; reflect so the
@@ -389,17 +380,9 @@ class RelayForegroundService : Service() {
             requestPromotedOngoing(builder)
         }
 
-        val sig = "${primary.key}|${primary.tool}|${primary.state}|$title|$text|$subText|${primary.sinceMs}|${Build.VERSION.SDK_INT >= 36}"
+        val sig = "${primary.key}|${primary.tool}|${primary.state}|$title|$text|$subText|$rows|${primary.sinceMs}|${Build.VERSION.SDK_INT >= 36}"
         return sig to builder.build()
     }
-
-    private data class Quintuple<A, B, C, D, E>(
-        val first: A,
-        val second: B,
-        val third: C,
-        val fourth: D,
-        val fifth: E,
-    )
 
     private fun registerNetworkObserver() {
         if (!callbackRegistered.compareAndSet(false, true)) return

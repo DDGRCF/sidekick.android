@@ -589,7 +589,7 @@ class SessionViewModel @Inject constructor(
             repo.markRpcSession(bridgeId, sid)
             _isRpcSession.value = true
         }
-        _sessionConfig.value = incoming.withLatestQuota(_sessionConfig.value?.quota).withLatestQuota(latestToolQuota)
+        _sessionConfig.value = incoming.resolveQuota(tool, _sessionConfig.value?.quota, latestToolQuota)
         if (incoming.isRunning && !_streamingDraft.value.active && !_compactingInFlight.value && !isCompactingTail()) {
             val fallbackModel = _messages.value
                 .lastOrNull { it.role.contains("ASSISTANT", ignoreCase = true) && !it.model.isNullOrBlank() }
@@ -1055,7 +1055,7 @@ class SessionViewModel @Inject constructor(
                 checkHistory(convId)
                 return@launch
             }
-            launch {
+            if (!tool.usesModelQuota()) launch {
                 val key = tool.trim().lowercase().let { if (it == "agy") "antigravity" else it }
                 repo.observeToolQuotas(bridgeId).map { it[key] }.distinctUntilChanged().collect { q ->
                     latestToolQuota = q?.toUi()
@@ -1509,7 +1509,9 @@ class SessionViewModel @Inject constructor(
                     se.config_updated != null -> {
                         if (evSeq == 1L) requests.startSnapshot()
                         val cfg = se.config_updated!!.toUi()
-                        se.config_updated!!.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
+                        if (!tool.usesModelQuota()) {
+                            se.config_updated!!.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
+                        }
                         val nowMs = System.currentTimeMillis()
                         if (cfg.isRunning) {
                             if (_compactingInFlight.value) {
@@ -2810,7 +2812,9 @@ class SessionViewModel @Inject constructor(
         val agent = tool
         if (bid.isBlank() || current.isBlank() || !_isRpcSession.value || _sessionConfigRefreshing.value) return
         runCatchingNonCancel { repo.getSessionConfig(bid, current) }
-            .onSuccess { cfg -> cfg?.quota?.let { repo.mergeToolQuotas(bid, mapOf(agent to it)) } }
+            .onSuccess { cfg ->
+                if (!agent.usesModelQuota()) cfg?.quota?.let { repo.mergeToolQuotas(bid, mapOf(agent to it)) }
+            }
             .onFailure { ChatTrace.w("vm.quota", "quota unavailable type=${it.javaClass.simpleName}") }
     }
 

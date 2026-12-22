@@ -351,8 +351,8 @@ fun SessionScreen(
         }.asReversed().associate { it.request.path to it.progress } }
     }
     val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
-    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly, isRpcSession) {
-        if (historyOnly || sessionClosed || sid.isBlank() || tool.lowercase() !in quotaTools ||
+    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly, isRpcSession, serverConfig?.model) {
+        if (historyOnly || sessionClosed || sid.isBlank() || tool.lowercase() !in sessionQuotaTools ||
             connState != ConnectionState.CONNECTED || !isRpcSession) return@LaunchedEffect
         sessionOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Entry already requests config. Updated snapshots arrive via config_updated.

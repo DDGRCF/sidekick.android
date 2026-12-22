@@ -909,7 +909,7 @@ private fun NotificationSettingsPage(
             SettingsGroupCard {
                 SettingsSwitchRow(
                     title = "通知内显示进度与回复摘要",
-                    subtitle = "关闭后隐藏常驻通知中的任务详情和完成提醒中的回复正文",
+                    subtitle = "关闭后隐藏会话标题、任务详情、问题和回复正文",
                     checked = notifyPreview,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
                 )

@@ -5,12 +5,24 @@ import dev.ddgrcf.sidekick.ui.quotaLifetimeMs
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
 import dev.ddgrcf.sidekick.vm.withLatestQuota
+import dev.ddgrcf.sidekick.vm.resolveQuota
 import dev.ddgrcf.sidekick.vm.QuotaWindowUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BindingWindowTest {
+    @Test
+    fun modelQuotaNeverInheritsThePickerOrAnotherSession() {
+        val other = QuotaInfoUi(updatedUnixMs = 20, plan = "other")
+        val current = QuotaInfoUi(updatedUnixMs = 10, plan = "current")
+        for (tool in listOf("pi", "OMP")) {
+            assertNull(SessionConfigUi().resolveQuota(tool, other, other).quota)
+            assertEquals(current, SessionConfigUi(quota = current).resolveQuota(tool, null, other).quota)
+        }
+        assertEquals(other, SessionConfigUi().resolveQuota("codex", current, other).quota)
+    }
+
     @Test
     fun quotaResetsUsePhoneCalendarAndDoNotPresentExpiredTimesAsUpcoming() {
         val now = java.time.Instant.parse("2026-12-19T15:30:00Z")
