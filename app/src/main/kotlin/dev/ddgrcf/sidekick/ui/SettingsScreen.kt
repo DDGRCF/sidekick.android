@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.util.ChatTrace
+import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
 import android.content.Intent
@@ -119,6 +120,7 @@ import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
 import dev.ddgrcf.sidekick.data.ModelTransferState
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
+import dev.ddgrcf.sidekick.service.RelayForegroundService
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
@@ -966,22 +968,42 @@ private fun NotificationSettingsPage(
                     })
                 }.isSuccess
                 if (notifyLiveStatus && Build.VERSION.SDK_INT >= 36) {
+                    val scope = rememberCoroutineScope()
                     var allowed by remember { mutableStateOf<Boolean?>(null) }
+                    var hint by remember { mutableStateOf("由系统决定是否显示任务胶囊") }
                     LifecycleResumeEffect(context) {
-                        allowed = runCatching {
-                            context.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications()
-                        }.getOrNull()
-                        onPauseOrDispose {}
+                        val check = scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
+                                    val permission = manager.canPostPromotedNotifications()
+                                    val current = manager.activeNotifications.firstOrNull {
+                                        it.id == RelayForegroundService.FOREGROUND_NOTIF_ID && it.tag == null
+                                    }?.notification
+                                    permission to when {
+                                        !manager.areNotificationsEnabled() -> "请先在系统设置中允许通知"
+                                        !permission -> "普通通知已开启，实时更新需系统单独允许"
+                                        current == null -> "当前没有连接通知"
+                                        current.flags and Notification.FLAG_PROMOTED_ONGOING != 0 -> "系统已将当前任务设为实时更新"
+                                        !current.shortCriticalText.isNullOrBlank() -> "已请求实时更新，系统仍按普通通知显示"
+                                        else -> "任务运行或等待处理时申请显示"
+                                    }
+                                }.getOrNull()
+                            }
+                            allowed = result?.first
+                            hint = result?.second ?: "无法读取系统状态，点按查看设置"
+                        }
+                        onPauseOrDispose { check.cancel() }
                     }
                     SettingsNavigationRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = "状态栏实时更新",
-                        subtitle = "由系统决定是否显示任务胶囊",
+                        subtitle = hint,
                         trailingBadge = allowed?.let { if (it) "已允许" else "未允许" },
                         trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                         onClick = {
                             if (!openSettings(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)) {
-                                openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                hint = "系统未提供可打开的实时更新设置，普通通知不受影响"
                             }
                         },
                     )

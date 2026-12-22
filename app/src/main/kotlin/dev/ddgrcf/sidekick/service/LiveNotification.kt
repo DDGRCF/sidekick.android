@@ -1,12 +1,47 @@
 package dev.ddgrcf.sidekick.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.SidekickApp
 import dev.ddgrcf.sidekick.data.SessionActivityState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal object LivePromotion {
+    private val permission = MutableStateFlow(false)
+    val allowed = permission.asStateFlow()
+
+    fun refresh(context: Context) {
+        if (Build.VERSION.SDK_INT < 36) return
+        permission.value = runCatching {
+            context.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications() == true
+        }.getOrDefault(false)
+    }
+}
+
+// Use the standard template and its theme-dependent foreground on translucent system panels.
+internal fun connectionNotification(
+    context: Context, target: PendingIntent, title: String, text: String,
+    host: String = "", connecting: Boolean = false,
+): Notification = Notification.Builder(context, SidekickApp.CHANNEL_RELAY)
+    .setSmallIcon(R.drawable.ic_stat_sidekick)
+    .setColorized(false)
+    .setContentTitle(title)
+    .setContentText(text)
+    .setStyle(Notification.BigTextStyle().bigText(text))
+    .setContentIntent(target)
+    .setOngoing(true)
+    .setOnlyAlertOnce(true)
+    .setShowWhen(false)
+    .apply {
+        if (host.isNotBlank()) setSubText(host)
+        if (connecting) setProgress(0, 0, true)
+    }
+    .build()
 
 private fun SessionActivityState.notificationState() = when (this) {
     SessionActivityState.APPROVAL -> "待审批" to NotificationVisuals.COLOR_APPROVAL_AMBER
@@ -51,10 +86,10 @@ internal data class LiveCard(
     val chip: String?,
     val since: Long,
 ) {
-    fun notification(context: Context, target: PendingIntent): Notification {
+    fun notification(context: Context, target: PendingIntent, allowed: Boolean): Notification {
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_RELAY)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setColor(color)
+            .setColorized(false)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(detail))
@@ -65,7 +100,8 @@ internal data class LiveCard(
             .setShowWhen(false)
         if (source.isNotBlank()) builder.setSubText(source)
         if (tool != null) builder.setLargeIcon(NotificationVisuals.agentIcon(context, tool))
-        if (chip != null && Build.VERSION.SDK_INT >= 36) {
+        if (allowed && chip != null && Build.VERSION.SDK_INT >= 36) {
+            builder.setColor(color)
             // API 36.0 supports the extra but lacks the 36.1 builder method.
             builder.extras.putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
             builder.setShortCriticalText(chip)
@@ -75,7 +111,7 @@ internal data class LiveCard(
         val notification = builder.build()
         // Early Android 16 accepted only colorized cards. Newer builds reject them.
         // Probe the local framework without posting a second notification.
-        if (chip != null && Build.VERSION.SDK_INT == 36 && !notification.hasPromotableCharacteristics()) {
+        if (allowed && chip != null && Build.VERSION.SDK_INT == 36 && !notification.hasPromotableCharacteristics()) {
             val legacy = builder.setColorized(true).build()
             if (legacy.hasPromotableCharacteristics()) return legacy
             return builder.setColorized(false).build()

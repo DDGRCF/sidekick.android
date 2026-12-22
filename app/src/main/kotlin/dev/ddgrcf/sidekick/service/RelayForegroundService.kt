@@ -22,7 +22,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.hilt.android.AndroidEntryPoint
 import dev.ddgrcf.sidekick.MainActivity
-import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.SidekickApp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
@@ -149,23 +148,18 @@ class RelayForegroundService : Service() {
     }
 
     private fun buildStaticTunnelNotification(subText: String = "", starting: Boolean = false): Notification {
-        val builder = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-            .setContentTitle(if (starting) "连接中" else "已连接")
-            .setContentText(if (starting) "正在检查连接…" else "加密通道运行中")
-            .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(openMainPendingIntent())
-        if (subText.isNotBlank()) {
-            builder.setSubText(subText)
-        }
-        return builder.build()
+        return connectionNotification(
+            this, openMainPendingIntent(),
+            if (starting) "连接中" else "已连接",
+            if (starting) "正在检查连接…" else "加密通道运行中",
+            subText,
+        )
     }
 
     private fun startForegroundLiveUpdater() {
         if (!liveUpdaterStarted.compareAndSet(false, true)) return
         scope.launch {
+            LivePromotion.refresh(this@RelayForegroundService)
             combine(
                 socketManager.connectionState,
                 notifier.liveActivities,
@@ -173,12 +167,13 @@ class RelayForegroundService : Service() {
             ) { connState, _, prefs ->
                 Triple(connState, prefs, if (prefs.notifyLiveStatus) notifier.liveWorkSummary() else LiveWorkSummary())
             }
+                .combine(LivePromotion.allowed) { state, allowed -> state to allowed }
                 .distinctUntilChanged()
                 .conflate()
-                .collect { (connState, prefs, summary) ->
-                    val (sig, notif) = buildLiveForegroundNotification(connState, prefs, summary)
+                .collect { (state, allowed) ->
+                    val (connState, prefs, summary) = state
+                    val (sig, notif) = buildLiveForegroundNotification(connState, prefs, summary, allowed)
                     if (sig != lastForegroundSig) {
-                        if (lastForegroundSig.isEmpty()) logPromotionDiagnostics()
                         runCatching {
                             getSystemService(NotificationManager::class.java)?.notify(FOREGROUND_NOTIF_ID, notif)
                         }.onSuccess { lastForegroundSig = sig }
@@ -189,28 +184,11 @@ class RelayForegroundService : Service() {
         }
     }
 
-    /**
-     * Logs once per notification-signature change why a live update may not show up.
-     * OEM Android builds (notably vivo OriginOS) report `canPostPromotedNotifications()`
-     * as false and drop promoted requests silently, so without this there is no way
-     * to tell "our bug" from "the ROM refuses".
-     */
-    private fun logPromotionDiagnostics() {
-        if (Build.VERSION.SDK_INT < 36) return
-        runCatching {
-            val nm = getSystemService(NotificationManager::class.java) ?: return
-            Log.i(
-                TAG,
-                "LiveUpdate 诊断: canPost=${nm.canPostPromotedNotifications()} " +
-                    "sdk=${Build.VERSION.SDK_INT} manufacturer=${Build.MANUFACTURER}",
-            )
-        }
-    }
-
     private fun buildLiveForegroundNotification(
         connState: ConnectionState,
         prefs: SecretPrefs,
         summary: LiveWorkSummary,
+        allowed: Boolean,
     ): Pair<String, Notification> {
         val hostLabel = if (prefs.bridgeNames.size > 1) "${prefs.bridgeNames.size} 台电脑" else ""
 
@@ -221,19 +199,11 @@ class RelayForegroundService : Service() {
                 else -> "加密通道等待中"
             }
             val sig = "conn:${connState.name}:$hostLabel"
-            val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-                .setContentTitle(if (connState == ConnectionState.OFFLINE) "离线" else "连接中")
-                .setContentText(statusLabel)
-                .setSmallIcon(R.drawable.ic_stat_sidekick)
-                .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
-                .apply { if (connState == ConnectionState.CONNECTING) setProgress(0, 0, true) }
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(openMainPendingIntent())
-                .apply {
-                    if (hostLabel.isNotBlank()) setSubText(hostLabel)
-                }
-                .build()
+            val notif = connectionNotification(
+                this, openMainPendingIntent(),
+                if (connState == ConnectionState.OFFLINE) "离线" else "连接中",
+                statusLabel, hostLabel, connecting = connState == ConnectionState.CONNECTING,
+            )
             return sig to notif
         }
 
@@ -247,18 +217,7 @@ class RelayForegroundService : Service() {
             val idleCount = summary.idleCount
             val body = if (idleCount > 0) "$idleCount 个在线会话空闲" else "加密通道已就绪"
             val sig = "idle:$hostLabel:$idleCount"
-            val notif = Notification.Builder(this, SidekickApp.CHANNEL_RELAY)
-                .setContentTitle("已连接")
-                .setContentText(body)
-                .setSmallIcon(R.drawable.ic_stat_sidekick)
-                .setColor(NotificationVisuals.COLOR_NEUTRAL_SLATE)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(openMainPendingIntent())
-                .apply {
-                    if (hostLabel.isNotBlank()) setSubText(hostLabel)
-                }
-                .build()
+            val notif = connectionNotification(this, openMainPendingIntent(), "已连接", body, hostLabel)
             return sig to notif
         }
 
@@ -269,8 +228,8 @@ class RelayForegroundService : Service() {
         }
 
         val card = summary.liveCard(prefs.notifyPreview, prefs.bridgeNames.notificationHost(primary.bridgeId))
-        val sig = "${primary.key}|${primary.sinceMs}|$card"
-        return sig to card.notification(this, targetIntent)
+        val sig = "${primary.key}|$allowed|$card"
+        return sig to card.notification(this, targetIntent, allowed)
     }
 
     private fun registerNetworkObserver() {
@@ -383,7 +342,7 @@ class RelayForegroundService : Service() {
     companion object {
         private const val TAG = "SidekickForeground"
 
-        private const val FOREGROUND_NOTIF_ID = 101
+        internal const val FOREGROUND_NOTIF_ID = 101
 
         // Each continuous working period has a hard cap. Idle and offline release immediately.
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L

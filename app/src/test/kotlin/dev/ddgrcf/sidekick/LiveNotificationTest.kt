@@ -17,10 +17,31 @@ class LiveNotificationTest {
     private val row = LiveSessionHeadline("b:s", "b", "s", "pi", "/repo", "优化投屏", "运行测试", SessionActivityState.WORKING, 123)
     private val single = LiveWorkSummary(workingCount = 1, sessions = listOf(row))
 
-    private fun LiveWorkSummary.build(preview: Boolean = true): Notification {
+    private fun LiveWorkSummary.build(preview: Boolean = true, allowed: Boolean = true): Notification {
         val context = RuntimeEnvironment.getApplication()
         val target = PendingIntent.getActivity(context, 0, Intent("open"), PendingIntent.FLAG_IMMUTABLE)
-        return liveCard(preview, "电脑").notification(context, target)
+        return liveCard(preview, "电脑").notification(context, target, allowed)
+    }
+
+    @Test fun idleAfterLiveReturnsToSystemTitleAndBackground() {
+        val context = RuntimeEnvironment.getApplication()
+        val target = PendingIntent.getActivity(context, 0, Intent("open"), PendingIntent.FLAG_IMMUTABLE)
+        val n = connectionNotification(context, target, "已连接", "2 个在线会话空闲")
+        assertEquals(Notification.COLOR_DEFAULT, n.color)
+        assertEquals(false, n.extras.get(Notification.EXTRA_COLORIZED))
+        assertEquals("已连接", n.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertNull(n.shortCriticalText)
+        assertFalse(n.extras.getBoolean("android.requestPromotedOngoing"))
+    }
+
+    @Test fun deniedPromotionKeepsOrdinaryCardAndTimer() {
+        val n = single.build(allowed = false)
+        assertEquals(Notification.COLOR_DEFAULT, n.color)
+        assertFalse(n.extras.getBoolean(Notification.EXTRA_COLORIZED))
+        assertFalse(n.extras.getBoolean("android.requestPromotedOngoing"))
+        assertTrue(n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertNull(n.shortCriticalText)
+        assertTrue(single.build(allowed = true).hasPromotableCharacteristics())
     }
 
     @Test fun singleUsesNativeStateChipAndAgentIcon() {

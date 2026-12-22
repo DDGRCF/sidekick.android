@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.nav.SidekickNavHost
+import dev.ddgrcf.sidekick.service.LivePromotion
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
 import dev.ddgrcf.sidekick.vm.AuthViewModel
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         dev.ddgrcf.sidekick.nav.ActiveSessionTracker.appForeground = true
         lifecycleScope.launch(Dispatchers.IO) {
             socketManagerProvider.get().onAppForeground()
+            LivePromotion.refresh(applicationContext)
         }
     }
 
