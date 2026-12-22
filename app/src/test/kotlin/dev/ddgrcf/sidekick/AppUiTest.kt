@@ -2314,13 +2314,39 @@ class AppUiTest {
         }
         composeRule.onNodeWithTag("pending_approval_card").assertIsDisplayed()
         composeRule.onNodeWithText("输入反馈以拒绝并引导 Agent…").assertIsDisplayed()
-        composeRule.onNodeWithText("本会话允许").performScrollTo().performClick()
+        composeRule.onNodeWithTag("session_agent_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("本会话允许").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("更多授权范围").performClick()
+        composeRule.onNodeWithText("本会话允许").performClick()
         assertEquals(Triple("req-app-1", "acceptForSession", ""), calls.last())
 
         // Sending composer text while an approval is pending declines and redirects the agent.
         composeRule.onNode(hasSetTextAction()).performTextInput("改用单测命令")
         composeRule.onNodeWithContentDescription("发送").performClick()
         assertEquals(Triple("req-app-1", "decline", "改用单测命令"), calls.last())
+    }
+
+    @Test
+    fun alwaysApprovalNeedsConfirmationAndCanBeCancelled() {
+        var decision = ""
+        val request = RuntimeRequestUi(
+            requestId = "persistent", kind = RuntimeRequestKindUi.APPROVAL, title = "测试授权",
+            approvalOptions = listOf(RuntimeRequestOptionUi("acceptAlways", "始终允许")),
+        )
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.DockedApprovalCard(request, onDecision = { decision = it })
+            }
+        }
+        composeRule.onNodeWithContentDescription("更多授权范围").performClick()
+        composeRule.onNodeWithText("始终允许").performClick()
+        composeRule.onNodeWithText("取消").performClick()
+        assertEquals("", decision)
+        composeRule.onNodeWithContentDescription("更多授权范围").performClick()
+        composeRule.onNodeWithText("始终允许").performClick()
+        composeRule.onNodeWithText("确认始终允许？").assertIsDisplayed()
+        composeRule.onNodeWithText("始终允许").performClick()
+        assertEquals("acceptAlways", decision)
     }
 
     @Test
@@ -2447,6 +2473,10 @@ class AppUiTest {
 
         composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Native RPC"))
         composeRule.onNodeWithText("Native RPC").performClick()
+        composeRule.onNodeWithText("下一步").performClick()
+        composeRule.onNodeWithText("上一步").performClick()
+        composeRule.onNodeWithText("下一步").assertIsEnabled().performClick()
+        assertEquals(null, submitted)
         composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Go Bridge"))
         composeRule.onNodeWithText("Go Bridge").performClick()
         composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Android App"))
@@ -3530,8 +3560,8 @@ class AppUiTest {
         composeRule.onNodeWithTag("pending_request_jump_banner").assertExists()
         composeRule.onAllNodesWithText("Scope")[0].assertExists()
         composeRule.onNodeWithText("go runtime").assertExists()
-        composeRule.onNodeWithText("0 / 2").assertExists()
-        composeRule.onNodeWithText("提交回答").assertIsNotEnabled()
+        composeRule.onNodeWithText("1 / 2").assertExists()
+        composeRule.onNodeWithText("下一步").assertIsNotEnabled()
 
         // Collapse card -> jump banner is prominently displayed -> tap it to re-expand card.
         composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
@@ -3543,7 +3573,8 @@ class AppUiTest {
         composeRule.onNodeWithTag("user_input_questions_list").performScrollToNode(hasText("Android"))
         composeRule.onNodeWithText("Android").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1 / 2").assertExists()
+        composeRule.onNodeWithText("下一步").performClick()
+        composeRule.onNodeWithText("2 / 2").assertExists()
         composeRule.onNodeWithText("提交回答").assertIsNotEnabled()
 
         // Collapse card, then type into the bottom composer and hit send -> routes to onRespondUserInput instead of raw prompt.

@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.Shield
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -1387,19 +1390,22 @@ fun SessionContent(
             val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
                 ?: pendingRuntimeRequests.firstOrNull()
             if (topPendingReq != null) {
-                val pendingBannerText = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) {
-                    "待确认审批 · ${topPendingReq.title.ifBlank { "需要你的确认" }}"
-                } else {
-                    val mode = if (topPendingReq.blocking) "等待作答" else "可稍后回答"
-                    if (pendingRuntimeRequests.size > 1) "$mode · 共 ${pendingRuntimeRequests.size} 项"
-                    else mode
+                val approval = topPendingReq.kind == RuntimeRequestKindUi.APPROVAL
+                val status = when {
+                    approval -> "待审批"
+                    topPendingReq.blocking -> "待回答"
+                    else -> "可稍后回答"
                 }
+                val pendingBannerText = if (pendingRuntimeRequests.size > 1) {
+                    "$status · 共 ${pendingRuntimeRequests.size} 项"
+                } else status
+                val accent = if (approval) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.secondary
                 Surface(
                     onClick = {
                         jumpToPendingSignal++
                         jumpToLatest++
                     },
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    color = accent.copy(alpha = 0.07f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
@@ -1413,6 +1419,12 @@ fun SessionContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            Icon(
+                                if (approval) Icons.Rounded.Shield else Icons.Rounded.QuestionAnswer,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Text(
                                 text = pendingBannerText,
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),

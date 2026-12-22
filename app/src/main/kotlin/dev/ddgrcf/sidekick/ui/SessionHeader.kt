@@ -222,7 +222,7 @@ internal fun SessionAdaptiveHeader(
                     )
                 }
 
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
@@ -238,8 +238,17 @@ internal fun SessionAdaptiveHeader(
                             stateDescription = if (expanded) "已展开会话信息" else "已收起会话信息"
                         }
                         .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
+                    if (viewMode == SessionViewMode.CHAT && tool.isNotBlank()) {
+                        ToolIcon(
+                            tool = tool,
+                            size = 23.dp,
+                            contentDescription = ToolVisuals.label(tool).takeIf { smartTitle.isNotBlank() },
+                            modifier = Modifier.testTag("session_agent_icon"),
+                        )
+                    }
                     Text(
                         text = smartTitle.ifBlank { ToolVisuals.label(tool) },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

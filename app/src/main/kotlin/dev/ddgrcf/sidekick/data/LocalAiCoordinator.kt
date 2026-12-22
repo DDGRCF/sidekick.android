@@ -508,10 +508,10 @@ class LocalAiCoordinator @Inject constructor(
                 temperature = 0.25,
                 maxOutputTokens = budget.outputLimit(compacted.userPrompt.length),
             ) { acc ->
-                val partial = TranscriptCompactor.summaryBody(acc)
+                val partial = TranscriptCompactor.streamingContent(acc)
                 progress(initial.copy(
                     loadingModel = false,
-                    smartTitle = TranscriptCompactor.summaryTitle(partial).ifBlank { fallback.smartTitle },
+                    smartTitle = fallback.smartTitle,
                     markdown = partial.ifBlank { fallback.markdown },
                     touchedFiles = touched,
                     backendUsed = engine.status.value.backendUsed,

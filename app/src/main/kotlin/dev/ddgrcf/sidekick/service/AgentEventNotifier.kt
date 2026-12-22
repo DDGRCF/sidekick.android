@@ -811,7 +811,7 @@ class AgentEventNotifier @Inject constructor(
         val durationText = NotificationVisuals.formatDurationCompact(outcome.turnDurationMs)
         val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
         val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd.takeIf { prefs.notifyPreview }.orEmpty(), durationText)
-        val convTitle = if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, "本轮已完成") else "本轮已完成"
+        val convTitle = eventTitle("已完成", sessionTitle, tool, prefs.notifyPreview)
         val notifId = turnNotifId(key)
 
         val channel = if (prefs.notifyTurnSilent) {
@@ -875,10 +875,17 @@ class AgentEventNotifier @Inject constructor(
         val subText = if (prefs.notifyPreview) NotificationVisuals.formatNotificationSubText(bridgeName, cwd) else bridgeName
         val isUserInput = req.kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_USER_INPUT
 
+        val openSession = buildDeepLinkPendingIntent(bridgeId, sid)
+        val status = when {
+            !isUserInput -> "待审批"
+            request.blocking -> "待回答"
+            else -> "可稍后回答"
+        }
+        val title = eventTitle(status, sessionTitle, tool, prefs.notifyPreview)
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
-            .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
+            .setContentIntent(openSession)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_ALARM)
@@ -892,34 +899,16 @@ class AgentEventNotifier @Inject constructor(
         if (remaining != null) builder.setTimeoutAfter(remaining)
         if (isUserInput) {
             val firstQ = req.questions.firstOrNull()
-            val prompt = if (request.blocking) "等你回答" else "可稍后回答"
-            val summaryText = firstQ?.question?.takeIf { it.isNotBlank() }
-                ?: req.title.ifBlank { "${req.questions.size.coerceAtLeast(1)} 个问题等待你的选择" }
-            val title = if (prefs.notifyPreview && req.questions.size <= 1) {
-                summaryText.notificationTitle(tool, prompt)
-            } else prompt
-            val subtitle = if (prefs.notifyPreview) {
-                sessionTitle.notificationTitle(tool, prompt).takeUnless { it == title } ?: prompt
-            } else "点按查看问题"
-            val bigText = if (!prefs.notifyPreview) subtitle else buildString {
-                if (req.questions.isNotEmpty()) {
-                    req.questions.take(3).forEachIndexed { idx, q ->
-                        if (idx > 0) append('\n')
-                        if (req.questions.size > 1) append("${idx + 1}. ")
-                        if (req.questions.size > 1) append(q.question.ifBlank { q.header_ }) else append(subtitle)
-                        if (q.options.isNotEmpty()) {
-                            append(" [")
-                            append(q.options.take(4).joinToString(" / ") { it.label })
-                            append(']')
-                        }
-                    }
-                } else {
-                    append(subtitle)
-                    if (request.detail.isNotBlank() && request.detail != summaryText) {
-                        append('\n').append(request.detail)
-                    }
-                }
+            val subtitle = when {
+                !prefs.notifyPreview -> "点按查看问题"
+                firstQ != null -> firstQ.question.ifBlank { firstQ.header_ }.ifBlank { "点按查看问题" }
+                else -> req.title.ifBlank { "点按查看问题" }
             }.take(400)
+            val bigText = if (prefs.notifyPreview && req.questions.size > 1) {
+                req.questions.take(3).mapIndexed { index, question ->
+                    "${index + 1}. ${question.question.ifBlank { question.header_ }.take(128)}"
+                }.joinToString("\n")
+            } else subtitle
 
             builder
                 .setContentTitle(title)
@@ -927,6 +916,7 @@ class AgentEventNotifier @Inject constructor(
                 .setColor(NotificationVisuals.COLOR_INPUT_INDIGO)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
 
+            builder.addAction(Notification.Action.Builder(null, "去回答", openSession).build())
             if (req.questions.size == 1 && firstQ != null && firstQ.allow_custom_answer) {
                 builder.addAction(
                     buildInlineReplyAction(
@@ -944,8 +934,12 @@ class AgentEventNotifier @Inject constructor(
                 )
             }
         } else {
-            val title = if (prefs.notifyPreview && req.tool_name.isNotBlank()) "请求执行 ${req.tool_name.take(48)}" else "等待审批"
-            val summaryText = if (prefs.notifyPreview) req.title.ifBlank { sessionTitle } else "点按查看操作详情"
+            val summaryText = when {
+                !prefs.notifyPreview -> "点按查看操作详情"
+                req.title.isNotBlank() -> req.title.take(160)
+                req.tool_name.isNotBlank() -> "申请执行 ${req.tool_name.take(48)}"
+                else -> "点按查看操作详情"
+            }
             val bigText = if (prefs.notifyPreview && request.detail.isNotBlank() && request.detail != req.title) {
                 "$summaryText\n${request.detail}".take(400)
             } else {
@@ -958,11 +952,20 @@ class AgentEventNotifier @Inject constructor(
                 .setContentText(summaryText)
                 .setColor(NotificationVisuals.COLOR_APPROVAL_AMBER)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
-                .addAction(
+                .addAction(Notification.Action.Builder(null, "查看审批", openSession).build())
+
+            // Broader grants require reviewing the request in the conversation.
+            for (option in request.approvalOptions.distinctBy { it.id }) {
+                val (action, fallback) = when (option.id) {
+                    "accept" -> NotificationActionReceiver.ACTION_APPROVE_ONCE to "允许本次"
+                    "decline" -> NotificationActionReceiver.ACTION_DECLINE to "拒绝"
+                    else -> continue
+                }
+                builder.addAction(
                     buildApprovalAction(
                         requestCodeSeed = reqSeed,
-                        action = NotificationActionReceiver.ACTION_APPROVE_ONCE,
-                        label = "允许一次",
+                        action = action,
+                        label = option.label.takeIf { prefs.notifyPreview && it.isNotBlank() && it != option.id } ?: fallback,
                         bridgeId = bridgeId,
                         sid = sid,
                         requestId = req.request_id,
@@ -971,32 +974,7 @@ class AgentEventNotifier @Inject constructor(
                         notifId = notifId,
                     ),
                 )
-                .addAction(
-                    buildApprovalAction(
-                        requestCodeSeed = reqSeed,
-                        action = NotificationActionReceiver.ACTION_APPROVE_SESSION,
-                        label = "本会话允许",
-                        bridgeId = bridgeId,
-                        sid = sid,
-                        requestId = req.request_id,
-                        toolName = req.tool_name,
-                        agentTool = tool,
-                        notifId = notifId,
-                    ),
-                )
-                .addAction(
-                    buildApprovalAction(
-                        requestCodeSeed = reqSeed,
-                        action = NotificationActionReceiver.ACTION_DECLINE,
-                        label = "拒绝",
-                        bridgeId = bridgeId,
-                        sid = sid,
-                        requestId = req.request_id,
-                        toolName = req.tool_name,
-                        agentTool = tool,
-                        notifId = notifId,
-                    ),
-                )
+            }
         }
 
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -1115,12 +1093,12 @@ class AgentEventNotifier @Inject constructor(
         if (target != null && eventKind != "test" && isViewing(target)) return
         val (title, body, accent) = when (eventKind) {
             "approval" -> Triple(
-                "${prefix}等待审批",
+                "${prefix}待审批",
                 "电脑端有操作等待你的审批，点击打开查看详情",
                 NotificationVisuals.COLOR_APPROVAL_AMBER,
             )
             "question" -> Triple(
-                "${prefix}等你回答",
+                "${prefix}待回答",
                 "Agent 发起了提问，点击打开回复",
                 NotificationVisuals.COLOR_INPUT_INDIGO,
             )

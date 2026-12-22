@@ -17,6 +17,13 @@ import org.junit.Test
 
 class AgentEventNotifierTest {
     @Test
+    fun requestTitleShowsStatusWithoutLeakingOrRepeatingSession() {
+        assertEquals("待回答 · 排查超时", eventTitle("待回答", "排查超时", "pi", true))
+        assertEquals("待审批", eventTitle("待审批", "私密项目", "codex", false))
+        assertEquals("已完成", eventTitle("已完成", "Codex", "codex", true))
+    }
+
+    @Test
     fun liveNotificationShowsOneTitleAndRespectsPreviewPreference() {
         val row = LiveSessionHeadline("b:s", "b", "s", "pi", "/repo", "修复投屏", "读取文件", SessionActivityState.WORKING, 1)
         val summary = LiveWorkSummary(workingCount = 1, sessions = listOf(row))

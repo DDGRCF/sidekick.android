@@ -1430,9 +1430,9 @@ private fun InteractiveQuestionCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("interactive_question_card"),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, extras.hairline),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extras.hairline),
     ) {
         Column(
             modifier = Modifier
@@ -1444,37 +1444,27 @@ private fun InteractiveQuestionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        .background(
-                            if (locked) extras.success else MaterialTheme.colorScheme.primary,
-                            RoundedCornerShape(2.dp),
-                        ),
+                Icon(
+                    if (locked) Icons.Rounded.Check else Icons.Rounded.QuestionAnswer,
+                    contentDescription = null,
+                    tint = extras.success,
+                    modifier = Modifier.size(18.dp),
                 )
-                if (prompt.header.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    ) {
-                        Text(
-                            text = prompt.header,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
                 Text(
-                    text = when {
-                        locked -> "已回答"
-                        canConfirm -> "待确认"
-                        else -> "等待你的选择"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (locked) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = prompt.header.ifBlank { "请回答" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = extras.success,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (locked || canConfirm) {
+                    Text(
+                        if (locked) "已回答" else "待确认",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -1532,28 +1522,20 @@ private fun InteractiveQuestionCard(
                                 },
                             ),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isPicked) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            width = if (isPicked) 1.dp else 0.5.dp,
-                            color = if (isPicked) MaterialTheme.colorScheme.primary else extras.hairline,
-                        ),
+                        color = if (isPicked) extras.successContainer else Color.Transparent,
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
                                 imageVector = if (isPicked) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
                                 contentDescription = null,
                                 tint = if (isPicked) {
-                                    MaterialTheme.colorScheme.primary
+                                    extras.onSuccessContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                 },
@@ -1570,7 +1552,7 @@ private fun InteractiveQuestionCard(
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Medium,
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (isPicked) extras.onSuccessContainer else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1610,15 +1592,7 @@ private fun InteractiveQuestionCard(
                             selectedIdx = -1
                         },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (customActive) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    border = BorderStroke(
-                        width = if (customActive) 1.dp else 0.5.dp,
-                        color = if (customActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
+                    color = if (customActive) extras.successContainer else Color.Transparent,
                 ) {
                     Row(
                         modifier = Modifier
@@ -1627,14 +1601,7 @@ private fun InteractiveQuestionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = "+",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Rounded.Edit, null, Modifier.size(17.dp), tint = extras.success)
                         Text(
                             text = "其他（自行输入）",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -1685,7 +1652,7 @@ private fun InteractiveQuestionCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "确认提交",
+                            text = "提交回答",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = if (canConfirm) {
                                 MaterialTheme.colorScheme.onPrimary

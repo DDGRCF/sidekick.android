@@ -20,6 +20,12 @@ internal fun String.notificationTitle(tool: String, fallback: String): String =
         it.isBlank() || it.equals(NotificationVisuals.displayToolName(tool), ignoreCase = true)
     } ?: fallback
 
+internal fun eventTitle(status: String, session: String, tool: String, preview: Boolean): String {
+    if (!preview) return status
+    val topic = session.notificationTitle(tool, "")
+    return if (topic.isBlank() || topic == status) status else "$status · $topic"
+}
+
 internal object NotificationVisuals {
     const val COLOR_TURN_EMERALD = 0xFF10B981.toInt()
     const val COLOR_APPROVAL_AMBER = 0xFFF59E0B.toInt()

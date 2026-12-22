@@ -16,6 +16,7 @@ class TranscriptCompactorTest {
         assertEquals("有效结论", TranscriptCompactor.summaryBody("<think>模型推理</think>有效结论"))
         assertEquals("主题配色", TranscriptCompactor.summaryTitle("## 主题：主题配色"))
         assertEquals("", TranscriptCompactor.summaryTitle("### 主题\n\n### 当前状态\n已完成"))
+        assertEquals("### 当前状态\n待验证", TranscriptCompactor.streamingContent("### 主题\n错误的草稿\n### 当前状态\n待验证"))
     }
 
     @Test fun incrementalSummaryPrioritizesLatestDecisionWithinBudget() {
@@ -166,7 +167,7 @@ class TranscriptCompactorTest {
         assertTrue(prompt.systemPrompt.contains("8 到 24 字"))
         assertTrue(prompt.systemPrompt.contains("### 当前状态"))
         val output = TranscriptCompactor.linkedSummary("### 主题：聊天翻页回退\n### 当前状态\n已修复", messages)
-        assertEquals("聊天翻页回退", output.title)
+        assertEquals("修复聊天翻页回退", output.title)
         assertEquals(output.title, TranscriptCompactor.summaryTitle(output.markdown))
         val fallback = TranscriptCompactor.linkedSummary("### 主题\n通知权限异常\n### 当前状态\n等待验证", messages)
         assertEquals("修复聊天翻页回退", fallback.title)
@@ -306,7 +307,7 @@ class TranscriptCompactorTest {
         assertTrue(prompt.userPrompt.contains("重连已修复"))
         assertTrue(prompt.userPrompt.endsWith(current))
         val linked = TranscriptCompactor.linkedSummary("### 主题\n$old\n### 当前状态\n已处理", messages, old, 1)
-        assertEquals(current, linked.title)
+        assertEquals("排查 $current", linked.title)
     }
 
     @Test fun shortSelectionKeepsContextAndRepeatedSummaryEndsOnce() {
@@ -315,8 +316,8 @@ class TranscriptCompactorTest {
         val text = "### 主题\n电脑屏幕预览\n### 当前状态\n已支持三种布局"
         for (suffix in listOf("\n【结束】\n多余输出", "\n### 当前状态\n旧状态", "\n$text")) {
             val result = TranscriptCompactor.linkedSummary(text + suffix, turns)
-            assertEquals("电脑屏幕预览", result.title)
-            assertEquals("### 主题\n电脑屏幕预览\n\n### 当前状态\n已支持三种布局", result.markdown)
+            assertEquals("支持电脑屏幕预览", result.title)
+            assertEquals("### 主题\n支持电脑屏幕预览\n\n### 当前状态\n已支持三种布局", result.markdown)
         }
     }
 
@@ -333,6 +334,35 @@ class TranscriptCompactorTest {
         assertTrue(summary.markdown.contains("Login.kt"))
         assertFalse(summary.markdown.contains("guess.sql"))
         assertFalse(TranscriptCompactor.isUsableSmartTitle("验证码倒计时（原 60 秒"))
+    }
+
+    @Test fun taskSentenceFollowsClarificationAndExplicitScope() {
+        fun title(raw: String, vararg turns: String): String {
+            val messages = turns.mapIndexed { i, text -> CompactMessage(i.toLong(), "USER", listOf(text)) }
+            val result = TranscriptCompactor.linkedSummary("【结束】\n### 主题\n$raw\n### 当前状态\n待验证", messages)
+            assertEquals(result.title, TranscriptCompactor.summaryTitle(result.markdown))
+            assertTrue(result.markdown.endsWith("待验证"))
+            return result.title
+        }
+        assertEquals("检查 Gemini 额度重置时间", title("检查 Gemini 额度重置时间",
+            "Gemini 额度重置时间显示错了", "我说的是模型选择页里的那个"))
+        assertEquals("实现鼠标控制", title("实现鼠标控制和键盘输入",
+            "支持键盘和鼠标控制", "不要键盘，只需要鼠标控制"))
+        assertEquals("检查键盘遮挡输入框", title("修复聊天重连并检查键盘遮挡输入框",
+            "修复聊天重连", "另外检查键盘遮挡输入框"))
+        assertEquals("调整验证码倒计时", title("已调整验证码倒计时至 1 分钟（实际 90 秒）", "调整验证码倒计时"))
+        assertEquals("排查投屏掉帧", title("正在排查投屏掉帧", "投屏掉帧", "可以的可以的，开始做吧"))
+        assertEquals("修复登录超时", title("修复登录超时" + "旧任务".repeat(8), "修复登录超时"))
+    }
+
+    @Test fun responseCanClarifyButCannotReplaceUsersSubject() {
+        val messages = listOf(
+            CompactMessage(1, "USER", listOf("我感觉小模型总结标题有点鸡肋，总结很不准")),
+            CompactMessage(2, "ASSISTANT", listOf("排查端侧会话标题生成准确性。另有通知权限异常。")),
+        )
+        fun title(raw: String) = TranscriptCompactor.linkedSummary("### 主题\n$raw\n### 当前状态\n排查中", messages).title
+        assertEquals("排查端侧会话标题生成准确性", title("排查端侧会话标题生成准确性"))
+        assertEquals("", title("排查通知权限异常"))
     }
 
     @Test fun outputScalesWithContextAndWorkload() {

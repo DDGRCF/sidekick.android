@@ -53,6 +53,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
@@ -1507,56 +1511,70 @@ fun DockedApprovalCard(
     val view = LocalView.current
     val title = request.title.ifBlank { "请求执行工具" }
     var detailExpanded by rememberSaveable(request.requestId) { mutableStateOf(false) }
-    val showToolTag = request.toolName.isNotBlank() &&
-        !title.contains(request.toolName, ignoreCase = true)
+    val clipboard = LocalClipboardManager.current
+    val actions = request.approvalOptions.associate { it.id to it.label }
+    val scopes = listOf("acceptForSession", "acceptAlways").filter { it in actions }
+    var showScopes by remember(request.requestId) { mutableStateOf(false) }
+    var confirmAlways by remember(request.requestId) { mutableStateOf(false) }
+    fun label(id: String, fallback: String) = actions[id]?.takeIf { it.isNotBlank() && it != id } ?: fallback
+    fun decide(id: String) {
+        if (id !in actions) return
+        if (id == "decline") SidekickHaptics.heavy(view) else SidekickHaptics.click(view)
+        onDecision(id)
+    }
 
+    if (confirmAlways && "acceptAlways" in actions) {
+        AlertDialog(
+            onDismissRequest = { confirmAlways = false },
+            title = { Text("确认始终允许？") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(title)
+                    if (request.detail.isNotBlank()) Text(request.detail, fontFamily = FontFamily.Monospace)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { confirmAlways = false; decide("acceptAlways") }) {
+                    Text(label("acceptAlways", "始终允许"))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmAlways = false }) { Text("取消") } },
+        )
+    }
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("pending_approval_card"),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, extras.hairline),
+        modifier = modifier.fillMaxWidth().testTag("pending_approval_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extras.hairline),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = extras.warning,
-                    modifier = Modifier.size(15.dp),
-                )
+                Icon(Icons.Rounded.Shield, null, Modifier.size(18.dp), tint = extras.warning)
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = request.toolName.takeUnless { it.isBlank() || title.contains(it, ignoreCase = true) }
+                        ?: "权限确认",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extras.warning,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (showToolTag) {
-                    Text(
-                        text = request.toolName,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
                 if (onOpenBtw != null) {
-                    DockedCardBtwPill(
-                        onClick = onOpenBtw,
-                        modifier = Modifier.testTag("approval_btw_button"),
-                    )
+                    DockedCardBtwPill(onClick = onOpenBtw, modifier = Modifier.testTag("approval_btw_button"))
                 }
             }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.heightIn(max = 80.dp).verticalScroll(rememberScrollState()),
+            )
             if (request.detail.isNotBlank()) {
                 val scrollModifier = if (detailExpanded) {
                     Modifier
@@ -1565,73 +1583,77 @@ fun DockedApprovalCard(
                 } else {
                     Modifier
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .clickable {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(extras.codeBg)
+                        .clickable(onClickLabel = if (detailExpanded) "收起详情" else "展开详情") {
                             SidekickHaptics.tick(view)
                             detailExpanded = !detailExpanded
                         }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = request.detail,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp),
+                        color = extras.codeText,
                         maxLines = if (detailExpanded) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(scrollModifier),
+                        modifier = Modifier.weight(1f).padding(vertical = 9.dp).then(scrollModifier),
                     )
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(request.detail))
+                        SidekickHaptics.tick(view)
+                    }) {
+                        Icon(Icons.Rounded.ContentCopy, "复制审批详情", Modifier.size(17.dp))
+                    }
                 }
             }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val options = request.approvalOptions.associateBy { it.id }
-                val defaults = mapOf(
-                    "accept" to "允许一次",
-                    "acceptForSession" to "本会话允许",
-                    "acceptAlways" to "始终允许",
-                    "decline" to "拒绝",
-                )
-                for ((decision, fallback) in defaults) {
-                    if (decision !in options) continue
-                    val label = options[decision]?.label?.takeIf { it.isNotBlank() && it != decision } ?: fallback
-                    val click = {
-                        if (decision == "decline") SidekickHaptics.heavy(view) else SidekickHaptics.click(view)
-                        onDecision(decision)
+                val shape = RoundedCornerShape(12.dp)
+                if ("decline" in actions) {
+                    TextButton(
+                        onClick = { decide("decline") },
+                        shape = shape,
+                        modifier = Modifier.weight(0.55f).background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text(label("decline", "拒绝"), color = MaterialTheme.colorScheme.error) }
+                }
+                if ("accept" in actions) {
+                    Button(
+                        onClick = { decide("accept") },
+                        shape = shape,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(label("accept", "允许本次"))
                     }
-                    if (decision == "accept") {
-                        FilledTonalButton(
-                            onClick = click,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
-                    } else {
-                        TextButton(
-                            onClick = click,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                }
+                if (scopes.isNotEmpty()) {
+                    Box {
+                        IconButton(
+                            onClick = { showScopes = true },
+                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (decision == "decline") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            )
+                            Icon(Icons.Rounded.MoreHoriz, "更多授权范围")
+                        }
+                        DropdownMenu(expanded = showScopes, onDismissRequest = { showScopes = false }) {
+                            scopes.forEach { id ->
+                                DropdownMenuItem(
+                                    text = { Text(label(id, if (id == "acceptAlways") "始终允许" else "本会话允许")) },
+                                    onClick = {
+                                        showScopes = false
+                                        if (id == "acceptAlways") confirmAlways = true else decide(id)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1911,7 +1933,7 @@ fun DockedUserInputCard(
 
     var collapsed by rememberSaveable(request.requestId) { mutableStateOf(false) }
     var expandedSheet by rememberSaveable(request.requestId) { mutableStateOf(false) }
-    var hoverPreview by remember { mutableStateOf<QuestionHoverPreview?>(null) }
+    var hoverPreview by remember(request.requestId) { mutableStateOf<QuestionHoverPreview?>(null) }
 
     val cardTitle = request.title.takeUnless {
         it.isBlank() || it == request.questions.firstOrNull()?.question || it == "是否允许使用该工具？"
@@ -1922,13 +1944,11 @@ fun DockedUserInputCard(
         !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
     }
     val canSubmit = request.validAnswers(request.answers())
-    val hasLongContent = remember(request.questions) {
-        request.questions.any { q ->
-            q.question.length > 60 || q.options.any { o ->
-                o.label.length > 48 || o.description.isNotBlank() || o.preview.isNotBlank()
-            }
-        }
-    }
+    var page by rememberSaveable(request.requestId) { mutableStateOf(0) }
+    val index = page.coerceIn(0, request.questions.lastIndex.coerceAtLeast(0))
+    val current = request.questions.getOrNull(index)
+    val currentAnswered = current != null &&
+        (!selectedMap[current.id].isNullOrEmpty() || !customMap[current.id].isNullOrBlank())
 
     LaunchedEffect(request.requestId, collapsed) {
         dev.ddgrcf.sidekick.util.ChatTrace.i("question.card", "collapsed=$collapsed count=${request.questions.size} options=${request.questions.sumOf { it.options.size }}")
@@ -1947,45 +1967,28 @@ fun DockedUserInputCard(
     }
 
     @Composable
-    fun QuestionsListBody(listModifier: Modifier) {
+    fun QuestionsListBody(listModifier: Modifier, allQuestions: Boolean = false) {
         LazyColumn(
             modifier = listModifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            itemsIndexed(request.questions, key = { index, _ -> index }) { index, q ->
+            itemsIndexed(
+                if (allQuestions) request.questions else listOfNotNull(current),
+                key = { position, _ -> if (allQuestions) position else index },
+            ) { position, q ->
                 val chosen = selectedMap[q.id].orEmpty()
                 val customText = customMap[q.id].orEmpty()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        val complete = chosen.isNotEmpty() || customText.isNotBlank()
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ) {
-                            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                if (complete) Icon(Icons.Rounded.Check, "已回答", Modifier.size(16.dp))
-                                else Text("${index + 1}", style = MaterialTheme.typography.labelMedium)
-                            }
+                    if (allQuestions) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                q.header.ifBlank { "问题 ${position + 1}" },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (q.multiSelect) Text("多选", style = MaterialTheme.typography.labelSmall)
                         }
-                        Text(
-                            q.header.trim().ifBlank { if (request.questions.size > 1) "问题 ${index + 1}" else "你的回答" },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            when {
-                                q.options.isEmpty() -> "文字回答"
-                                q.multiSelect -> "多选"
-                                else -> "单选"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
                     Box(
                         modifier = Modifier
@@ -2051,21 +2054,13 @@ fun DockedUserInputCard(
                                     },
                                 ),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isPicked) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            border = BorderStroke(
-                                width = if (isPicked) 1.5.dp else 0.5.dp,
-                                color = if (isPicked) MaterialTheme.colorScheme.primary else extras.hairline,
-                            ),
+                            color = if (isPicked) extras.successContainer else Color.Transparent,
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top,
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
@@ -2077,7 +2072,7 @@ fun DockedUserInputCard(
                                     },
                                     contentDescription = null,
                                     tint = if (isPicked) {
-                                        MaterialTheme.colorScheme.primary
+                                        extras.onSuccessContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     },
@@ -2094,7 +2089,7 @@ fun DockedUserInputCard(
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = if (isPicked) extras.onSuccessContainer else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -2139,6 +2134,7 @@ fun DockedUserInputCard(
                                     selectedMap.remove(q.id)
                                 }
                             },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(17.dp)) },
                             placeholder = { Text(if (q.options.isEmpty()) "输入回答…" else "其他回答…") },
                             maxLines = 4,
                             shape = RoundedCornerShape(10.dp),
@@ -2151,45 +2147,33 @@ fun DockedUserInputCard(
     }
 
     @Composable
-    fun ActionBar() {
+    fun ActionBar(allQuestions: Boolean = false) {
+        val hasNext = !allQuestions && index < request.questions.lastIndex
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (request.dismissible) {
-                TextButton(
-                    onClick = {
-                        SidekickHaptics.tick(view)
-                        onSubmit(emptyList(), true)
-                    },
-                    modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                ) {
-                    Text("取消")
-                }
+                TextButton(onClick = {
+                    SidekickHaptics.tick(view)
+                    onSubmit(emptyList(), true)
+                }) { Text("取消") }
             }
-            if (!canSubmit || hasLongContent) {
-                Text(
-                    text = if (!canSubmit) "还需回答 ${request.questions.size - answeredCount} 题" else "长按查看详情",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
+            if (!allQuestions && index > 0) {
+                TextButton(onClick = { page = index - 1 }) { Text("上一步") }
             }
             Button(
-                enabled = canSubmit,
+                enabled = if (hasNext) currentAnswered else canSubmit,
                 onClick = {
                     SidekickHaptics.click(view)
-                    onSubmit(request.answers(), false)
+                    if (hasNext) page = index + 1 else onSubmit(request.answers(), false)
                 },
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
             ) {
-                Text("提交回答")
+                Text(if (hasNext) "下一步" else "提交回答")
             }
         }
     }
@@ -2249,8 +2233,9 @@ fun DockedUserInputCard(
                     listModifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
+                    allQuestions = true,
                 )
-                ActionBar()
+                ActionBar(allQuestions = true)
             }
         }
     }
@@ -2297,9 +2282,9 @@ fun DockedUserInputCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pending_user_input_card"),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, extras.hairline),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extras.hairline),
     ) {
         Column(
             modifier = Modifier
@@ -2312,23 +2297,20 @@ fun DockedUserInputCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(16.dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
-                )
+                Icon(Icons.Rounded.QuestionAnswer, null, Modifier.size(18.dp), tint = extras.success)
                 Text(
-                    text = cardTitle,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    text = (current?.header?.takeIf { it.isNotBlank() } ?: cardTitle) +
+                        if (current?.multiSelect == true) " · 多选" else "",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = extras.success,
                     modifier = Modifier.weight(1f),
                 )
                 if (request.questions.size > 1) {
                     Text(
-                        text = "$answeredCount / ${request.questions.size}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        text = "${index + 1} / ${request.questions.size}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2367,23 +2349,14 @@ fun DockedUserInputCard(
                 }
             }
 
-            if (request.questions.size > 1) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    request.questions.forEach { q ->
-                        val done = !selectedMap[q.id].isNullOrEmpty() || !customMap[q.id].isNullOrBlank()
-                        Box(Modifier.weight(1f).height(3.dp).background(
-                            if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            RoundedCornerShape(50),
-                        ))
-                    }
-                }
+            androidx.compose.runtime.key(request.requestId, index) {
+                QuestionsListBody(
+                    listModifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxListHeight)
+                        .testTag("user_input_questions_list"),
+                )
             }
-            QuestionsListBody(
-                listModifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxListHeight)
-                    .testTag("user_input_questions_list"),
-            )
 
             ActionBar()
         }
