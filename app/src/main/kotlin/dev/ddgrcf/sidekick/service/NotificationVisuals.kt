@@ -15,10 +15,15 @@ import java.util.concurrent.ConcurrentHashMap
 internal fun Map<String, String>.notificationHost(id: String): String =
     if (size > 1) get(id).orEmpty() else ""
 
-internal fun String.notificationTitle(tool: String, fallback: String): String =
-    trim().lineSequence().first().take(100).takeUnless {
-        it.isBlank() || it.equals(NotificationVisuals.displayToolName(tool), ignoreCase = true)
-    } ?: fallback
+internal fun String.notificationTitle(tool: String, fallback: String): String {
+    val title = trim().lineSequence().first().trimEnd()
+    if (tool.isBlank()) return title.take(100).ifBlank { fallback }
+    // Only strip a complete agent field. Keep subjects such as “Codex 登录失败”.
+    val prefix = title.substringBefore('·').trim()
+    val matches = NotificationVisuals.normalizedToolKey(prefix) == NotificationVisuals.normalizedToolKey(tool)
+    val topic = if (matches) title.substringAfter('·', "").trim() else title
+    return topic.take(100).ifBlank { fallback }
+}
 
 internal fun eventTitle(status: String, session: String, tool: String, preview: Boolean): String {
     if (!preview) return status

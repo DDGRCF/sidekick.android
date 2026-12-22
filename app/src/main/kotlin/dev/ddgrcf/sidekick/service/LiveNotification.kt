@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
+import android.widget.RemoteViews
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.SidekickApp
 import dev.ddgrcf.sidekick.data.SessionActivityState
@@ -57,7 +59,7 @@ internal fun LiveWorkSummary.notificationCopy(preview: Boolean): Pair<String, St
     val multiple = totalTasks > 1
     val fallback = if (multiple) "${totalTasks} 个任务" else state
     if (!preview) return fallback to if (multiple) countLabel() else "点按查看会话"
-    val name = row.title.notificationTitle(row.tool, state)
+    val name = row.title.notificationTitle(row.tool, NotificationVisuals.repoNameFromCwd(row.cwd).ifBlank { state })
     val action = row.statusText.trim().lineSequence().first().take(160)
     val detail = state.takeUnless { row.state == SessionActivityState.WORKING }.orEmpty()
     val title = if (multiple) fallback else name
@@ -106,7 +108,19 @@ internal data class LiveCard(
             builder.extras.putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
             builder.setShortCriticalText(chip)
         } else if (since > 0L) {
-            builder.setWhen(since).setShowWhen(true).setUsesChronometer(true)
+            // OriginOS puts the template chronometer directly against the title.
+            // Keep the system frame and let SystemUI tick the clock in its own column.
+            val base = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - since).coerceAtLeast(0L)
+            fun content(body: String, lines: Int) = RemoteViews(context.packageName, R.layout.notification_running).apply {
+                setTextViewText(R.id.running_title, title)
+                setTextViewText(R.id.running_status, body)
+                setInt(R.id.running_status, "setMaxLines", lines)
+                setChronometer(R.id.running_elapsed, base, null, true)
+            }
+            builder.setWhen(since)
+                .setStyle(Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(content(text, 1))
+                .setCustomBigContentView(content(detail, 4))
         }
         val notification = builder.build()
         // Early Android 16 accepted only colorized cards. Newer builds reject them.
@@ -145,7 +159,10 @@ internal fun LiveWorkSummary.liveCard(preview: Boolean, host: String): LiveCard 
             listOf(label, name, agent).distinct().joinToString(" · ")
         }
     } else text
-    val source = if (preview && !multiple) NotificationVisuals.formatNotificationSubText(host, primary.cwd) else ""
+    val source = if (preview && !multiple) {
+        val repo = NotificationVisuals.repoNameFromCwd(primary.cwd)
+        NotificationVisuals.formatNotificationSubText(host, repo.takeUnless { it == title }.orEmpty())
+    } else ""
     return LiveCard(
         title, text, detail, source, primary.tool.takeIf { preview && !multiple }, color, chip,
         primary.sinceMs.takeIf { !multiple && primary.state == SessionActivityState.WORKING } ?: 0L,

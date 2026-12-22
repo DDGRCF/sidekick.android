@@ -21,6 +21,10 @@ class AgentEventNotifierTest {
         assertEquals("待回答 · 排查超时", eventTitle("待回答", "排查超时", "pi", true))
         assertEquals("待审批", eventTitle("待审批", "私密项目", "codex", false))
         assertEquals("已完成", eventTitle("已完成", "Codex", "codex", true))
+        assertEquals("已完成 · sidekick.nvim", eventTitle("已完成", "codex · sidekick.nvim", "codex", true))
+        assertEquals("排查掉帧", "Pi · 排查掉帧".notificationTitle("pi", "运行中"))
+        assertEquals("Codex 登录失败", "Codex 登录失败".notificationTitle("codex", "运行中"))
+        assertEquals("Pi · 登录失败", "Pi · 登录失败".notificationTitle("codex", "运行中"))
     }
 
     @Test

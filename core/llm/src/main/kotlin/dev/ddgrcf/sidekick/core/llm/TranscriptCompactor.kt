@@ -189,7 +189,7 @@ object TranscriptCompactor {
 
     // 独立的操作口令仍参与进度摘要，但不能替换正在处理的主题。
     private val actionOnly = Regex(
-        """(?:请|那就|再|直接|开始|继续|帮我|先|重新)*(?:开始|执行|改动|调整|优化|做|试试|打包|发布|部署|提交(?:修改|代码)?|更新|测试|验证|好了没|好了吗|进度如何|怎么样了)(?:一下|吧|了|啊|呀|嘛|apk|release)*""",
+        """(?:请|那就|再|直接|开始|继续|帮我|先|重新)*(?:开始|执行|改动|调整|优化|做|试试|打包|发布|release|部署|提交(?:修改|代码)?|更新|测试|验证|好了没|好了吗|进度如何|怎么样了)(?:一下|吧|了|啊|呀|嘛|apk|release)*""",
     )
     private val selectionOnly = Regex("""(?:支持|选|做|用|就用)?(?:[一二三四五两0-9]+种|这[个种样]|都要|方案[一二三abc]|[abc])(?:吧|就好)?""")
     private val correction = Regex("""(?:不对[，,]*)?(?:应该是|改为|改成)?\d+(?:[.：:]\d+)*(?:秒|分钟|小时|天|个|行|字|dp|px|ms|s|%)?""")
@@ -308,12 +308,13 @@ object TranscriptCompactor {
         val amendment = latestRequest?.takeIf { correction.matches(it.filterNot(Char::isWhitespace)) }
         val subject = if (amendment == null) focus else "$focus；最新更正：$amendment"
         val cue = if (focus.isBlank()) "" else "\n\n主题依据：" + subject.takeLast(budget / 8)
-        val prior = if (increment) {
-            val oldTitle = summaryTitle(existingSummary)
-            val changed = rows.any { topicRequest(it).isNotBlank() } && !isGroundedTitle(oldTitle, focus)
-            val history = if (changed) summaryContent(existingSummary) else existingSummary
-            "## 已有概要\n" + history.take(budget / 3) + "\n\n## 新增进展\n"
-        } else "## 会话记录\n"
+        // 旧标题是上次推理的结论，不能作为本次命名的依据。先剥离标题，再分配正文预算。
+        val history = if (increment) summaryContent(existingSummary).take(budget / 3) else ""
+        val prior = when {
+            !increment -> "## 会话记录\n"
+            history.isBlank() -> "## 新增进展\n"
+            else -> "## 已有概要\n$history\n\n## 新增进展\n"
+        }
         val fileList = if (files.isEmpty()) "" else "\n提及文件（不代表已修改）：" +
             files.joinToString(", ").take(budget / 10)
         var room = (budget - prior.length - fileList.length - cue.length).coerceAtLeast(0)

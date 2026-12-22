@@ -84,9 +84,23 @@ class TranscriptCompactorTest {
         )
         assertTrue(inc.isIncremental)
         assertEquals(3L, inc.coveredToSeq)
-        assertTrue(inc.userPrompt.contains("搭建端侧引擎底座"))
+        assertFalse(inc.userPrompt.contains("搭建端侧引擎底座"))
+        assertFalse(inc.userPrompt.contains("已有概要"))
         assertTrue(inc.userPrompt.contains("proc.go"))
         assertTrue(inc.touchedFiles.contains("proc.go"))
+    }
+
+    @Test fun previousTitleNeverEntersIncrementalPrompt() {
+        val body = "### 已完成进展\n已调低码率\n### 当前状态\n等待复测\n### 涉及关键文件\nPreview.kt"
+        val messages = listOf(
+            CompactMessage(1, "USER", listOf("修复投屏掉帧")),
+            CompactMessage(2, "ASSISTANT", listOf("复测通过")),
+        )
+        for (topic in listOf("### 主题\nrelease 一下", "### 主题：修复投屏掉帧旧版", "## 主题\n\n旧版标题")) {
+            val result = TranscriptCompactor.compactForSummary(messages, "$topic\n\n$body", 1)
+            assertTrue(result.isIncremental)
+            assertEquals("## 已有概要\n$body\n\n## 新增进展\n助手: 复测通过\n\n主题依据：修复投屏掉帧", result.userPrompt)
+        }
     }
 
     @Test
@@ -272,7 +286,7 @@ class TranscriptCompactorTest {
         val title = "Android 旁白追问界面优化"
         val result = "### 主题\n发布新版\n### 当前状态\n已发布"
         val first = CompactMessage(1, "USER", listOf("帮我优化旁白追问界面"))
-        for (command in listOf("release", "打包", "好了没？", "开始", "支持三种吧", "继续吧", "提交修改",
+        for (command in listOf("release", "release 一下", "Release一下吧", "打包", "好了没？", "开始", "支持三种吧", "继续吧", "提交修改",
             "为啥没反应啊", "Can you test it?", "发布吧")) {
             val messages = listOf(first, CompactMessage(2, "USER", listOf(command)))
             val linked = TranscriptCompactor.linkedSummary(result, messages, title, 1)
