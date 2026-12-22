@@ -3054,7 +3054,7 @@ class SessionViewModel @Inject constructor(
             sid = s,
             convId = convId,
             tool = tool,
-            fallbackTitle = _smartTitle.value.ifBlank { s },
+            fallbackTitle = s,
             cwd = sessionCwd,
         )
         summaryJob = viewModelScope.launch {
@@ -3112,7 +3112,7 @@ class SessionViewModel @Inject constructor(
             }
             if (bridgeId == bid && sid == s && convId == cid) {
                 _toast.value = result.fold(
-                    onSuccess = { it.error ?: "标题和概要已更新" },
+                    onSuccess = { it.error ?: if (it.smartTitle.isBlank()) "概要已更新，未提取到明确标题" else "标题和概要已更新" },
                     onFailure = { formatUserFacingError(it, "更新标题和概要失败") },
                 )
             }

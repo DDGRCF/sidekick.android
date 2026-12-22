@@ -3,7 +3,7 @@ package dev.ddgrcf.sidekick.data
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
 import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 
 internal data class SummaryKey(val bridge: String, val session: String)
+
+internal fun SessionAiMetaEntity.matchesModel(selected: String): Boolean =
+    modelId == selected && isLinked()
 
 // 旧版可能只写过标题，或独立刷新标题后仍留着旧概要。
 internal fun SessionAiMetaEntity.isLinked(): Boolean {
@@ -39,30 +42,52 @@ internal fun needsAutomaticSummary(messages: List<CompactMessage>, covered: Long
 /** 标题刷新、列表和聊天页共用一条生成流。页面退出只结束观察，生成成功仍会写入 Room。 */
 internal class SummaryRuns(private val scope: CoroutineScope) {
     private data class Frame(val state: SummaryStreamState, val finished: Boolean)
-    private val runs = ConcurrentHashMap<SummaryKey, MutableStateFlow<Frame?>>()
+    private class Run(val model: String, val full: Boolean) {
+        val stream = MutableStateFlow<Frame?>(null)
+        fun accepts(requested: String, mode: AiRefreshMode) =
+            model == requested && (mode != AiRefreshMode.FULL || full)
+    }
+    private val runs = mutableMapOf<SummaryKey, Run>()
 
     private fun MutableStateFlow<Frame?>.updates() = filterNotNull().transformWhile {
         emit(it.state)
         !it.finished
     }
 
-    fun active(key: SummaryKey): Flow<SummaryStreamState>? = runs[key]?.updates()
+    fun active(key: SummaryKey, model: String, mode: AiRefreshMode): Flow<SummaryStreamState>? =
+        synchronized(runs) { runs[key]?.takeIf { it.accepts(model, mode) }?.stream?.updates() }
 
     fun startOrJoin(
         key: SummaryKey,
+        model: String,
+        mode: AiRefreshMode,
+        trace: SummaryTrace? = null,
         generate: suspend ((SummaryStreamState) -> Unit) -> SummaryStreamState,
     ): Flow<SummaryStreamState> {
-        val stream = MutableStateFlow<Frame?>(null)
-        runs.putIfAbsent(key, stream)?.let { return it.updates() }
+        val run = Run(model, mode == AiRefreshMode.FULL)
+        val stream = run.stream
+        val previous = synchronized(runs) {
+            val current = runs[key]
+            if (current != null && current.accepts(model, mode)) {
+                trace?.event("joined concurrent=true")
+                return current.stream.updates()
+            }
+            runs.put(key, run)
+        }
         scope.launch {
             val result = try {
+                // 同一会话按顺序写库。全量重算等待增量结束，但不接收它的结果。
+                if (previous != null) {
+                    trace?.event("queued previousFull=${previous.full} modelChanged=${previous.model != model}")
+                    previous.stream.updates().last()
+                }
                 generate { stream.value = Frame(it, false) }
             } catch (_: CancellationException) {
                 SummaryStreamState(error = "生成已中断，请重试")
             } catch (e: Exception) {
                 SummaryStreamState(error = e.message ?: "生成概要失败")
             }
-            runs.remove(key, stream)
+            synchronized(runs) { runs.remove(key, run) }
             stream.value = Frame(result, true)
         }
         return stream.updates()

@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -155,13 +157,20 @@ class LocalAiCoordinator @Inject constructor(
         else -> null
     }
 
+    private val SecretPrefs.summaryModel get() = LocalModelCatalog.byId(localLlmModelId).id
+    private val selectedModel = secretStore.prefs.map { it.summaryModel }.distinctUntilChanged()
+
     fun observeMetaByBridge(bridgeId: String): Flow<Map<String, SessionAiMetaEntity>> =
-        db.sessionAiMetaDao().observeByBridge(bridgeId).map { list ->
-            list.associateBy { it.sessionKey }
-        }
+        db.sessionAiMetaDao().observeByBridge(bridgeId).combine(selectedModel) { list, model ->
+            list.filter { it.matchesModel(model) }.associateBy { it.sessionKey }
+        }.flowOn(Dispatchers.Default)
 
     fun observeMetaForSession(bridgeId: String, convId: String, sid: String): Flow<SessionAiMetaEntity?> =
-        metaKeyFor(convId, sid)?.let { db.sessionAiMetaDao().observeOne(bridgeId, it) }
+        metaKeyFor(convId, sid)?.let { key ->
+            db.sessionAiMetaDao().observeOne(bridgeId, key).combine(selectedModel) { row, model ->
+                row?.takeIf { it.matchesModel(model) }
+            }.flowOn(Dispatchers.Default)
+        }
             ?: kotlinx.coroutines.flow.flowOf(null)
 
     fun refreshInstalledModels() {
@@ -374,9 +383,9 @@ class LocalAiCoordinator @Inject constructor(
             if (prefs.localLlmPauseLowBattery && engine.isLowBattery()) return@withContext
             val key = SummaryKey(bridgeId, aiSessionKey(convId, sid))
             // 若上一轮仍在生成，先等它落库，再判断是否有下一轮，避免漏掉推理期间到达的消息。
-            summaries.active(key)?.last()
+            summaries.active(key, prefs.summaryModel, AiRefreshMode.INCREMENTAL)?.last()
             val existing = db.sessionAiMetaDao().getOne(bridgeId, key.session)
-            val covered = existing?.takeIf { it.isLinked() }?.coveredMsgSeq ?: 0L
+            val covered = existing?.takeIf { it.matchesModel(prefs.summaryModel) }?.coveredMsgSeq ?: 0L
             if (covered > 0L && convId == key.session && db.messageDao().maxSeq(bridgeId, convId) <= covered) {
                 return@withContext
             }
@@ -392,8 +401,9 @@ class LocalAiCoordinator @Inject constructor(
             }
             val compact = toCompactMessages(loadRows(bridgeId, convId, sid))
             if (!needsAutomaticSummary(compact, covered)) return@withContext
-            summaries.startOrJoin(key) { progress ->
-                generateSummary(key, sid, tool, convId, AiRefreshMode.INCREMENTAL, LlmTaskPriority.BACKGROUND, progress, compact)
+            val trace = SummaryTrace(key, AiRefreshMode.INCREMENTAL)
+            summaries.startOrJoin(key, prefs.summaryModel, AiRefreshMode.INCREMENTAL, trace) { progress ->
+                generateSummary(key, sid, tool, convId, prefs.summaryModel, AiRefreshMode.INCREMENTAL, LlmTaskPriority.BACKGROUND, progress, trace, compact)
             }.last()
             Unit
         }
@@ -412,9 +422,15 @@ class LocalAiCoordinator @Inject constructor(
             emit(it)
         }
         observeMetaForSession(bridgeId, convId, sid).collect { meta ->
-            if (meta != null && meta.isLinked() && (meta.updatedMs != displayed.updatedMs ||
+            if (meta == null && displayed.modelId.isNotBlank() && displayed.modelId != secretStore.current().summaryModel) {
+                displayed = SummaryStreamState()
+                emit(displayed)
+            }
+            if (meta != null && (meta.updatedMs != displayed.updatedMs ||
                     meta.smartTitle != displayed.smartTitle || meta.summaryMarkdown != displayed.markdown)
             ) {
+                SummaryTrace(key = SummaryKey(bridgeId, aiSessionKey(convId, sid)), mode = mode)
+                    .event("observe updated=${meta.updatedMs} replacedError=${displayed.error != null}")
                 displayed = cachedSummary(meta, convId, sid)
                 emit(displayed)
             }
@@ -429,16 +445,20 @@ class LocalAiCoordinator @Inject constructor(
         mode: AiRefreshMode = AiRefreshMode.OPEN,
     ): Flow<SummaryStreamState> = flow {
         val key = SummaryKey(bridgeId, aiSessionKey(convId, sid))
+        val model = secretStore.current().summaryModel
         val existing = db.sessionAiMetaDao().getOne(bridgeId, key.session)
-        val cache = existing?.takeIf { it.isLinked() && mode != AiRefreshMode.FULL }
+        val cache = existing?.takeIf { mode != AiRefreshMode.FULL && it.matchesModel(model) }
             ?.let { cachedSummary(it, convId, sid) }
-        val active = summaries.active(key)
-        if (cache != null && (mode == AiRefreshMode.OPEN || !cache.hasPendingNewMessages)) {
+        val active = summaries.active(key, model, mode)
+        val trace = SummaryTrace(key, mode)
+        val reuse = cache != null && (mode == AiRefreshMode.OPEN || !cache.hasPendingNewMessages)
+        trace.request(existing, model, active != null, reuse, convId.isNotBlank() && convId == key.session)
+        if (cache != null && reuse) {
             emit(cache)
             if (active == null) return@flow
         }
-        emitAll(active ?: summaries.startOrJoin(key) { progress ->
-            generateSummary(key, sid, tool, convId, mode, LlmTaskPriority.FOREGROUND, progress)
+        emitAll(active ?: summaries.startOrJoin(key, model, mode, trace) { progress ->
+            generateSummary(key, sid, tool, convId, model, mode, LlmTaskPriority.FOREGROUND, progress, trace)
         })
     }.flowOn(Dispatchers.IO)
 
@@ -447,25 +467,33 @@ class LocalAiCoordinator @Inject constructor(
         sid: String,
         tool: String,
         convId: String,
+        model: String,
         mode: AiRefreshMode,
         priority: LlmTaskPriority,
         progress: (SummaryStreamState) -> Unit,
+        trace: SummaryTrace,
         prepared: List<CompactMessage>? = null,
     ): SummaryStreamState {
-        val existing = db.sessionAiMetaDao().getOne(key.bridge, key.session)
-        val cached = existing?.takeIf { it.summaryMarkdown.isNotBlank() }?.snapshot()
+        val existing = db.sessionAiMetaDao().getOne(key.bridge, key.session)?.takeIf { it.matchesModel(model) }
+        val cached = existing?.snapshot()
         val fallback = cached?.copy(
             smartTitle = TranscriptCompactor.summaryTitle(cached.markdown).ifBlank { cached.smartTitle },
         ) ?: SummaryStreamState()
         try {
             // 注册共享任务前另一页可能刚好完成了同一批消息。
-            if (mode != AiRefreshMode.FULL && existing?.isLinked() == true) {
+            if (mode != AiRefreshMode.FULL && existing != null) {
                 val current = cachedSummary(existing, convId, sid)
-                if (mode == AiRefreshMode.OPEN || !current.hasPendingNewMessages) return current
+                if (mode == AiRefreshMode.OPEN || !current.hasPendingNewMessages) {
+                    trace.event("reuse updated=${current.updatedMs}")
+                    return current
+                }
             }
             val prefs = secretStore.current()
-            val installed = storage.resolveInstalled(prefs.localLlmModelId)
-            if (!hasLocalEngine(context) || installed == null) {
+            check(prefs.summaryModel == model) { "模型已切换，请重新生成" }
+            val installed = storage.resolveInstalled(model)
+            val engineReady = hasLocalEngine(context)
+            if (!engineReady || installed == null) {
+                trace.event("unavailable engine=$engineReady installed=${installed != null}")
                 return fallback.copy(
                     missingModel = true,
                     error = if (installed == null) "请先在设置中下载端侧模型" else "请先在设置中安装本地推理引擎",
@@ -475,15 +503,17 @@ class LocalAiCoordinator @Inject constructor(
             val compact = prepared ?: run {
                 var rows = loadRows(key.bridge, convId, sid)
                 if (rows.isEmpty() && convId.isNotBlank() && !convId.startsWith("_pending_")) {
+                    trace.event("fetch emptyLocal=true")
                     progress(fallback.copy(fetchingMessages = true, modelId = installed.spec.id))
                     repo.fetchMessages(key.bridge, tool, convId, sid = sid)
                     rows = loadRows(key.bridge, convId, sid)
                 }
                 toCompactMessages(rows)
             }
+            if (compact.isEmpty()) trace.event("empty messages=0")
             check(compact.isNotEmpty()) { "该会话暂无结构化消息可供总结" }
             val budget = resolveBudgetForPrefs(prefs, installed)
-            val prior = existing?.takeIf { mode != AiRefreshMode.FULL && it.isLinked() }
+            val prior = existing?.takeUnless { mode == AiRefreshMode.FULL }
             val compacted = TranscriptCompactor.compactForSummary(
                 messages = compact,
                 existingSummary = prior?.summaryMarkdown.orEmpty(),
@@ -498,6 +528,10 @@ class LocalAiCoordinator @Inject constructor(
                 loadingModel = engine.status.value.loadedModelId != installed.spec.id,
                 modelId = installed.spec.id,
             )
+            trace.event("infer priority=$priority model=${SummaryTrace.model(installed.spec.id)} " +
+                "stored=${SummaryTrace.model(existing?.modelId)} incremental=${compacted.isIncremental} " +
+                "oldLen=${existing?.smartTitle?.length} rows=${compact.size} users=${compact.count { it.isUser }} " +
+                "covered=${prior?.coveredMsgSeq ?: 0} to=${compacted.coveredToSeq} inputLen=${compacted.userPrompt.length}")
             progress(initial)
             val res = generateLocalAnswer(
                 installed = installed,
@@ -517,12 +551,15 @@ class LocalAiCoordinator @Inject constructor(
                     backendUsed = engine.status.value.backendUsed,
                 ))
             }
+            trace.event("output model=${SummaryTrace.model(res.modelId)} chars=${res.text.length}")
             val summary = TranscriptCompactor.linkedSummary(
                 res.text, compact,
-                previousTitle = existing?.smartTitle.orEmpty(),
+                previousTitle = prior?.smartTitle.orEmpty(),
                 coveredSeq = prior?.coveredMsgSeq ?: 0L,
                 knownFiles = touched,
+                onDecision = trace::decision,
             )
+            check(res.modelId == model && secretStore.current().summaryModel == model) { "模型已切换，请重新生成" }
             val saved = db.sessionAiMetaDao().saveSummary(
                 SessionAiMetaEntity(
                     bridgeId = key.bridge,
@@ -536,7 +573,12 @@ class LocalAiCoordinator @Inject constructor(
                     updatedMs = System.currentTimeMillis(),
                 ),
             )
-            if (saved.coveredMsgSeq != compacted.coveredToSeq) return cachedSummary(saved, convId, sid)
+            trace.event("save covered=${saved.coveredMsgSeq} newer=${saved.coveredMsgSeq != compacted.coveredToSeq} " +
+                "titleLen=${saved.smartTitle.length} updated=${saved.updatedMs}")
+            if (saved.coveredMsgSeq != compacted.coveredToSeq) {
+                check(saved.matchesModel(model)) { "会话记录已更新，请重新生成" }
+                return cachedSummary(saved, convId, sid)
+            }
             return saved.snapshot().copy(
                 cachedUsed = false,
                 backendUsed = res.backendUsed,
@@ -545,9 +587,11 @@ class LocalAiCoordinator @Inject constructor(
                 gpuFallbackReason = res.gpuFallbackReason,
             )
         } catch (cancel: CancellationException) {
+            trace.event("cancelled")
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             return fallback.copy(error = "生成已中断，请重试", cachedUsed = false)
         } catch (e: Exception) {
+            trace.event("failed type=${e.javaClass.simpleName} fallbackLen=${fallback.smartTitle.length}")
             android.util.Log.w("SidekickLlm", "生成会话标题和概要失败", e)
             return fallback.copy(error = e.message ?: "生成概要失败", cachedUsed = false)
         }

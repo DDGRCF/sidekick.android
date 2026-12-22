@@ -282,6 +282,39 @@ class TranscriptCompactorTest {
         assertFalse(TranscriptCompactor.isGroundedTitle("聊天消息搜索", "用户: 聊天页面支持电脑屏幕预览"))
     }
 
+    @Test fun fullRefreshIgnoresOldTitleAndVagueFollowUps() {
+        val task = "优化通知栏计时布局"
+        val raw = "### 主题\n可以帮忙修改\n### 当前状态\n正在处理"
+        for (command in listOf("可以帮忙修改", "处理 release 一下", "麻烦帮忙修改一下", "可以先改动")) {
+            val messages = listOf(CompactMessage(1, "USER", listOf(task)), CompactMessage(2, "USER", listOf(command)))
+            assertFalse(command, TranscriptCompactor.isUsableSmartTitle(command))
+            assertTrue(command, TranscriptCompactor.compactForSummary(messages).userPrompt.endsWith(task))
+            assertEquals(task, TranscriptCompactor.linkedSummary(raw, messages, command, 1).title)
+            assertEquals(task, TranscriptCompactor.linkedSummary(raw, messages, "调整通知栏计时布局").title)
+        }
+        val changed = listOf(CompactMessage(1, "USER", listOf("请修复 release 签名失败")))
+        assertTrue(TranscriptCompactor.compactForSummary(changed).userPrompt.endsWith("签名失败"))
+    }
+
+    @Test fun englishTaskKeepsItsVerbAndSummaryStopsAfterFiles() {
+        val title = "Fix Android WebRTC video preview startup crash"
+        val messages = listOf(CompactMessage(1, "USER", listOf(title)))
+        val raw = "### 主题\n$title\n### 当前状态\n已检查\n### 涉及关键文件\n虚构文档\n### 用户需求\n回显"
+        val result = TranscriptCompactor.linkedSummary(raw, messages)
+        assertEquals(title, result.title)
+        assertEquals("### 主题\n$title\n\n### 当前状态\n已检查", result.markdown)
+        assertFalse(TranscriptCompactor.streamingContent(raw).contains("回显"))
+    }
+
+    @Test fun longPromptKeepsRecentTaskAndDropsOldOpening() {
+        val messages = (1L..50L).map { CompactMessage(it, "USER", listOf("任务编号$it " + "背景".repeat(100))) } +
+            CompactMessage(51, "USER", listOf("修复投屏横屏黑边"))
+        val prompt = TranscriptCompactor.compactForSummary(messages, maxChars = 6800)
+        assertTrue(prompt.userPrompt.length <= 2400)
+        assertFalse(prompt.userPrompt.contains("任务编号1 "))
+        assertTrue(prompt.userPrompt.endsWith("修复投屏横屏黑边"))
+    }
+
     @Test fun followUpsCanUpdateProgressWithoutBecomingTitles() {
         val title = "Android 旁白追问界面优化"
         val result = "### 主题\n发布新版\n### 当前状态\n已发布"
@@ -307,7 +340,7 @@ class TranscriptCompactorTest {
         assertEquals("", summary.title)
         assertEquals("### 当前状态\n正在排查生成逻辑", summary.markdown)
         val retry = TranscriptCompactor.linkedSummary(raw, turns, "会话标题不准确")
-        assertEquals("会话标题不准确", retry.title)
+        assertEquals("", retry.title)
         assertEquals(retry.title, TranscriptCompactor.summaryTitle(retry.markdown))
     }
 
@@ -345,6 +378,10 @@ class TranscriptCompactorTest {
         assertTrue(prompt.userPrompt.endsWith("最新更正：不对，应该是 90 秒"))
         val raw = "### 主题\n登录页验证码倒计时\n### 当前状态\n已更正\n### 涉及关键文件\n- Login.kt\n- guess.sql"
         val summary = TranscriptCompactor.linkedSummary(raw, turns)
+        val stale = "修改登录页验证码倒计时至 1 分钟（60 秒）"
+        val corrected = TranscriptCompactor.linkedSummary("### 主题\n$stale\n### 当前状态\n已改为 90 秒", turns, stale, 1)
+        assertEquals("修改登录页验证码倒计时", corrected.title)
+        assertTrue(corrected.markdown.contains("90 秒"))
         assertTrue(summary.markdown.contains("Login.kt"))
         assertFalse(summary.markdown.contains("guess.sql"))
         assertFalse(TranscriptCompactor.isUsableSmartTitle("验证码倒计时（原 60 秒"))

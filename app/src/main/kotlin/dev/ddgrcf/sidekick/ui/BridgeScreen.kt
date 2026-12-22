@@ -99,6 +99,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
+import dev.ddgrcf.sidekick.data.SummaryKey
+import dev.ddgrcf.sidekick.data.SummaryTrace
 import dev.ddgrcf.sidekick.data.RestoreKey
 import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.core.store.SessionEntity
@@ -162,6 +164,16 @@ fun BridgeScreen(
     val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
     val restores by vm.restoreStatus.collectAsStateWithLifecycle()
     val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
+    if (summarySheet.visible) {
+        val sheet = summarySheet
+        val cid = sessions.firstOrNull { it.sid == sheet.sid }?.convId ?: sheet.convId
+        val key = cid.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: sheet.sid
+        val conversationTitle = aiTitlesByKey[cid]
+        val sessionTitle = aiTitlesByKey[sheet.sid]
+        LaunchedEffect(bridgeId, key, conversationTitle, sessionTitle, sheet.state.updatedMs, sheet.state.error != null) {
+            SummaryTrace.display(SummaryKey(bridgeId, key), conversationTitle != null, sessionTitle != null, sheet.state)
+        }
+    }
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
@@ -186,15 +198,15 @@ fun BridgeScreen(
         onBack = onBack,
         onRefresh = { vm.refresh(userInitiated = true) },
         onOpenSessionSummary = { s ->
-            val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
+            val resolvedTitle = s.title?.takeIf { it.isNotBlank() } ?: s.sid
             vm.openSessionSummary(s.sid, s.convId.orEmpty(), s.tool, resolvedTitle, s.cwd)
         },
         onOpenHistorySummary = { h ->
-            val resolvedTitle = aiTitlesByKey[h.convId] ?: (h.title ?: h.convId)
+            val resolvedTitle = h.title?.takeIf { it.isNotBlank() } ?: h.convId
             vm.openSessionSummary(h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
         },
         onClickSession = { s ->
-            val resolvedTitle = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid)
+            val resolvedTitle = s.title?.takeIf { it.isNotBlank() } ?: s.sid
             onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
         },
         onClickHistory = onOpenHistory,
@@ -247,9 +259,7 @@ fun BridgeScreen(
                 else it.liveKey() == ConversationKey(bridgeId, summarySheet.tool, summarySheet.convId)
             }
             if (liveMatch != null) {
-                val resolvedTitle = liveMatch.convId?.let { aiTitlesByKey[it] }
-                    ?: aiTitlesByKey[liveMatch.sid]
-                    ?: (liveMatch.title ?: liveMatch.sid)
+                val resolvedTitle = liveMatch.title?.takeIf { it.isNotBlank() } ?: liveMatch.sid
                 onOpenSession(
                     liveMatch.sid,
                     liveMatch.tool,
@@ -265,7 +275,7 @@ fun BridgeScreen(
                     onOpenSession(
                         summarySheet.sid,
                         summarySheet.tool,
-                        summarySheet.state.smartTitle.ifBlank { summarySheet.fallbackTitle },
+                        summarySheet.fallbackTitle,
                         summarySheet.convId,
                         vm.isStructured(summarySheet.tool),
                     )

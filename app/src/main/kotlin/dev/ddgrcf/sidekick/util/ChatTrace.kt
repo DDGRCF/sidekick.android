@@ -22,7 +22,7 @@ object ChatTrace {
     // copy arbitrary logcat output, exceptions or message bodies into the buffer.
     private val exportable = setOf(
         "output.first", "output.frame", "question.event", "question.card", "question.reply", "input.request", "input.ack", "input.failed", "vm.optimistic",
-        "history.reset", "history.merge", "ui.timeline", "repo.incoming", "vm.incoming", "event.sequence",
+        "ai.summary", "history.reset", "history.merge", "ui.timeline", "repo.incoming", "vm.incoming", "event.sequence",
     )
     private val recent = ArrayDeque<Pair<Long, String>>()
 

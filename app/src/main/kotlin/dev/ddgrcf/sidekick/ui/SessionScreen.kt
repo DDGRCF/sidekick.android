@@ -620,7 +620,7 @@ fun SessionScreen(
         ConversationSummarySheet(
             visible = summarySheet.visible,
             tool = tool,
-            fallbackTitle = smartTitle.ifBlank { title },
+            fallbackTitle = title,
             cwd = summarySheet.cwd,
             state = summarySheet.state,
             showOpenSessionButton = false,

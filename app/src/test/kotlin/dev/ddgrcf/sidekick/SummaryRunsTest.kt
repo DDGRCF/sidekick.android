@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
+import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
+import dev.ddgrcf.sidekick.util.ChatTrace
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -13,6 +15,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SummaryRunsTest {
+    @Test fun summaryDiagnosticsExplainTheDecisionWithoutExportingTextOrIdentifiers() {
+        ChatTrace.clear()
+        try {
+            val privateKey = SummaryKey("private-bridge", "private-session")
+            val trace = SummaryTrace(privateKey, AiRefreshMode.FULL)
+            val title = "优化通知栏计时布局"
+            val input = listOf(CompactMessage(1, "USER", listOf(title)))
+            val raw = "### 主题\n可以帮忙修改\n### 当前状态\n内部进展"
+            val meta = SessionAiMetaEntity(privateKey.bridge, privateKey.session, smartTitle = title,
+                summaryMarkdown = "### 主题\n$title\n内部进展", modelId = "private-model")
+            trace.request(meta, "private-selected", active = false, cache = false, byConversation = true)
+            val result = TranscriptCompactor.linkedSummary(raw, input, title, onDecision = trace::decision)
+            assertEquals(TranscriptCompactor.linkedSummary(raw, input, title), result)
+            SummaryTrace.display(privateKey, true, false, saved)
+            val log = ChatTrace.snapshot()
+            assertTrue(log.contains("[ai.summary]"))
+            assertTrue(log.contains("mode=FULL"))
+            assertTrue(log.contains("source=REQUEST firstReject=VAGUE"))
+            assertTrue(log.contains("list=conversation"))
+            listOf("private-", title, "可以帮忙修改", "内部进展", saved.smartTitle).forEach {
+                assertFalse(log.contains(it))
+            }
+        } finally {
+            ChatTrace.clear()
+        }
+    }
+
     @Test fun automaticSummaryReservesMemoryAboveSystemThreshold() {
         val mib = 1024L * 1024
         assertFalse(automaticSummaryFits(4096*mib, 512*mib, true, 0))
@@ -28,7 +57,7 @@ class SummaryRunsTest {
         val runs = SummaryRuns(this)
         val release = CompletableDeferred<Unit>()
         var calls = 0
-        val auto = runs.startOrJoin(key) { update ->
+        val auto = runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) { update ->
             calls++
             update(SummaryStreamState(streaming = true))
             release.await()
@@ -36,31 +65,62 @@ class SummaryRunsTest {
         }
         val observer = async(start = CoroutineStart.UNDISPATCHED) { auto.last() }
         assertTrue(auto.first().streaming)
-        val chat = runs.startOrJoin(key) { error("重复生成") }
-        val history = requireNotNull(runs.active(key))
+        val chat = runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) { error("重复生成") }
+        val history = requireNotNull(runs.active(key, "a", AiRefreshMode.OPEN))
         observer.cancelAndJoin()
         release.complete(Unit)
         assertEquals(saved, chat.last())
         assertEquals(saved, history.last())
-        assertNull(runs.active(key))
+        assertNull(runs.active(key, "a", AiRefreshMode.OPEN))
         assertEquals(1, calls)
         val refreshed = saved.copy(smartTitle = "更新后的标题")
-        assertEquals(refreshed, runs.startOrJoin(key) { refreshed }.last())
+        assertEquals(refreshed, runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) { refreshed }.last())
+    }
+
+    @Test fun fullRefreshAndModelChangeWaitWithoutTakingThePreviousResult() = runBlocking {
+        val runs = SummaryRuns(this)
+        val gate = CompletableDeferred<Unit>()
+        val order = mutableListOf<String>()
+        val auto = runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) {
+            gate.await()
+            order += "auto"
+            saved
+        }
+        assertNull(runs.active(key, "a", AiRefreshMode.FULL))
+        val full = runs.startOrJoin(key, "a", AiRefreshMode.FULL) {
+            order += "full"
+            saved.copy(updatedMs = 2)
+        }
+        val duplicate = runs.startOrJoin(key, "a", AiRefreshMode.FULL) { error("重复全量推理") }
+        assertNull(runs.active(key, "b", AiRefreshMode.OPEN))
+        val switched = runs.startOrJoin(key, "b", AiRefreshMode.OPEN) {
+            order += "switched"
+            saved.copy(modelId = "b")
+        }
+        gate.complete(Unit)
+        assertEquals("b", switched.last().modelId)
+        assertEquals(listOf("auto", "full", "switched"), order)
+        assertEquals(saved, auto.last())
+        assertEquals(2L, full.last().updatedMs)
+        assertEquals(full.last(), duplicate.last())
     }
 
     @Test fun failuresClearTheInFlightRunAndBridgesAreIsolated() = runBlocking {
         val runs = SummaryRuns(this)
-        val failure = runs.startOrJoin(key) { error("失败") }
-        val other = runs.startOrJoin(key.copy(bridge = "other")) { saved }
+        val failure = runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) { error("失败") }
+        val other = runs.startOrJoin(key.copy(bridge = "other"), "a", AiRefreshMode.OPEN) { saved }
         assertEquals("失败", failure.last().error)
         assertEquals(saved, other.last())
-        assertEquals(saved, runs.startOrJoin(key) { saved }.last())
+        assertEquals(saved, runs.startOrJoin(key, "a", AiRefreshMode.INCREMENTAL) { saved }.last())
     }
 
     @Test fun cachedPairRequiresTheSameTopicAndMessageBoundary() {
         val meta = SessionAiMetaEntity("b", "c", smartTitle = saved.smartTitle,
             summaryMarkdown = saved.markdown, titleMsgSeq = 42, coveredMsgSeq = 42)
         assertTrue(meta.isLinked())
+        assertTrue(meta.copy(modelId = "a").matchesModel("a"))
+        assertFalse(meta.copy(modelId = "a").matchesModel("b"))
+        assertFalse(meta.matchesModel("b"))
         val untitled = meta.copy(smartTitle = "", summaryMarkdown = "### 当前状态\n已发布")
         assertTrue(untitled.isLinked())
         assertFalse(untitled.copy(titleMsgSeq = 41).isLinked())
