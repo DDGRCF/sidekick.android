@@ -1,3 +1,4 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.nav
 
 import kotlinx.serialization.Serializable
@@ -31,6 +32,8 @@ sealed interface AppRoute {
         val pendingResume: Boolean = false,
         val resumeCwd: String = "",
         val initialTerminalMode: Boolean = false,
+        val historySeq: Long = 0L,
+        val historyMessageId: String = "",
     ) : AppRoute
 
     @Serializable

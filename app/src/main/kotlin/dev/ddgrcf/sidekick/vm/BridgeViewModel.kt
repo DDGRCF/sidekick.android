@@ -1,3 +1,4 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.vm
 
 import androidx.lifecycle.ViewModel
@@ -135,6 +136,9 @@ class BridgeViewModel @Inject constructor(
     private var quietRefreshJob: Job? = null
     private var summaryJob: Job? = null
     private var browseDirJob: Job? = null
+
+    /** 将正文搜索限定在请求发起时的电脑。 */
+    internal suspend fun searchHistoryText(bridge: String, term: String) = repo.searchHistoryText(bridge, term)
 
     fun onScreenVisible(bridgeId: String) {
         if (_bridgeId.value != bridgeId) {

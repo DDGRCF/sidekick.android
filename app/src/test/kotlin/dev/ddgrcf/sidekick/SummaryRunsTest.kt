@@ -1,3 +1,4 @@
+// 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
@@ -15,6 +16,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SummaryRunsTest {
+    /** 复现历史重置后的四十条非用户消息，补页后只取已覆盖的主题。 */
+    @Test fun resetTailRecoversTitleWithoutAnotherInference() = runBlocking {
+        val tail = (224L..263L).map { CompactMessage(it, "ASSISTANT", listOf("正在检查")) }
+        val request = CompactMessage(223, "ROLE_USER", listOf("修复远程控制闪退"))
+        val newRequest = CompactMessage(264, "ROLE_USER", listOf("调整通知栏布局"))
+        var pages = 0
+        val rows = summaryWithRequests(tail, { 224L }, { pages++; true }, { listOf(request) + tail })
+        assertEquals(1, pages)
+        val old = SessionAiMetaEntity("b", "c", summaryMarkdown = "### 当前状态\n正在检查",
+            coveredMsgSeq = 263, titleMsgSeq = 263)
+        assertEquals("修复远程控制闪退", old.recoveredTitle(rows + newRequest))
+        assertEquals("", old.recoveredTitle(tail + newRequest))
+        assertEquals(rows, summaryWithRequests(rows, { error("无需补页") }, { false }, { emptyList() }))
+    }
+
+    /** 工具密集历史有页数上限，锚点重置后重新读取当前窗口。 */
+    @Test fun requestLookupIsBoundedAndStopsOnReset() = runBlocking {
+        val tail = listOf(CompactMessage(800, "ASSISTANT", listOf("检查中")))
+        var pages = 0
+        summaryWithRequests(tail, { 800L - pages }, { pages++; true }, { tail })
+        assertEquals(3, pages)
+        assertTrue(summaryWithRequests(tail, { 800L }, { false }, { emptyList() }).isEmpty())
+    }
+
     @Test fun rejectedIncrementalTitleKeepsLastGoodTitleAndAdvancesProgress() {
         val old = "优化通知栏布局"
         val previous = SessionAiMetaEntity("b", "c", smartTitle = old,

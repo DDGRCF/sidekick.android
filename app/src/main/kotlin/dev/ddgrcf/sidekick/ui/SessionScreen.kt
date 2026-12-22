@@ -1,3 +1,4 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.material3.SnackbarDuration
@@ -197,6 +198,8 @@ fun SessionScreen(
     convId: String,
     structuredHistory: Boolean,
     vm: SessionViewModel,
+    historySeq: Long = 0L,
+    historyMessageId: String = "",
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit = { _, _, _, _, _ -> },
     historyOnly: Boolean = false,
@@ -213,6 +216,9 @@ fun SessionScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     LaunchedEffect(bridgeId, sid, convId) {
+        if (convId.isNotBlank() && !convId.startsWith("_pending_")) {
+            rememberHistoryVisit(context, bridgeId, tool, convId)
+        }
         vm.attach(
             bridgeId = bridgeId,
             sid = sid,
@@ -224,7 +230,7 @@ fun SessionScreen(
             resumeCwd = resumeCwd,
             initialTerminalMode = initialTerminalMode,
         )
-        if (historyOnly && historyResumable && relation != "subagent") {
+        if (historySeq == 0L && historyOnly && historyResumable && relation != "subagent") {
             vm.resumeConversation(joinOnly = true) { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) }
         }
     }
@@ -411,6 +417,8 @@ fun SessionScreen(
             terminalFontSize = terminalFontSize,
             onTerminalFontSizeChange = vm::setTerminalFontSize,
             sessionId = sid,
+            historySeq = historySeq,
+            historyMessageId = historyMessageId,
             historyOnly = historyOnly,
             live = !historyOnly && !sessionClosed,
             onEnterActive = previewOwner?.takeIf { historyOnly }?.let { owner ->
@@ -642,6 +650,8 @@ fun SessionContent(
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onExpandTranscript: () -> Boolean = { false },
+    historySeq: Long = 0L,
+    historyMessageId: String = "",
     connectionState: ConnectionState,
     messages: List<MessageEntity>,
     decodeParts: (String) -> List<UiPart>,
@@ -1058,6 +1068,31 @@ fun SessionContent(
 
     var searching by remember(sessionId, viewMode) { mutableStateOf(false) }
     var searchTarget by remember(sessionId, viewMode) { mutableStateOf<String?>(null) }
+    var located by rememberSaveable(sessionId, historySeq) { mutableStateOf(false) }
+    // 仅在目标确实超出当前窗口时展开缓存，复用原有消息定位与高亮。
+    LaunchedEffect(historySeq, messages, turns) {
+        if (historySeq <= 0 || located || messages.isEmpty()) return@LaunchedEffect
+        val target = messages.firstOrNull {
+            if (historyMessageId.isBlank()) it.seq == historySeq else it.messageId == historyMessageId
+        }
+        if (target == null) {
+            if (historySeq !in messages.first().seq..messages.last().seq && onExpandTranscript()) return@LaunchedEffect
+            if (messages.last().seq >= historySeq) {
+                located = true
+                android.widget.Toast.makeText(context, "历史已更新，原消息不在本机缓存中", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return@LaunchedEffect
+        }
+        val turn = turns.firstOrNull { target.seq in it.seq..it.lastSeq } ?: return@LaunchedEffect
+        located = true
+        searchTarget = turn.key
+    }
+    LaunchedEffect(searchTarget, searching) {
+        if (!searching && searchTarget != null) {
+            delay(1800)
+            searchTarget = null
+        }
+    }
     val useImmersiveTerminal = viewMode == SessionViewMode.TERMINAL && !isRpcSession
     Scaffold(
         containerColor = if (useImmersiveTerminal) TerminalCanvasBg else MaterialTheme.colorScheme.background,

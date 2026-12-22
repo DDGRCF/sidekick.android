@@ -1,3 +1,4 @@
+// 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.data
 
 import android.content.Context
@@ -437,6 +438,18 @@ class LocalAiCoordinator @Inject constructor(
         }
     }.flowOn(Dispatchers.IO)
 
+    /** 仅在前台且会话已分配时向前补页。后台任务继续只用本地记录。 */
+    private suspend fun withTitleContext(
+        bridge: String, tool: String, conv: String, sid: String, rows: List<CompactMessage>, trace: SummaryTrace,
+    ): List<CompactMessage> {
+        if (conv.isBlank() || conv.startsWith("_pending_")) return rows
+        return summaryWithRequests(rows, { db.messageDao().minSeq(bridge, conv) }, {
+            trace.event("fetch missingRequests=true")
+            repo.fetchOlderMessages(bridge, tool, conv, sid, limit = 96)
+        }, { toCompactMessages(loadRows(bridge, conv, sid)) })
+    }
+
+    /** 打开空标题缓存也进入共享任务，防止多个入口重复补页。 */
     fun streamConversationSummary(
         bridgeId: String,
         sid: String,
@@ -452,16 +465,18 @@ class LocalAiCoordinator @Inject constructor(
         val active = summaries.active(key, model, mode)
         val trace = SummaryTrace(key, mode)
         val reuse = cache != null && (mode == AiRefreshMode.OPEN || !cache.hasPendingNewMessages)
+        val repair = mode == AiRefreshMode.OPEN && cache?.smartTitle?.isBlank() == true && convId == key.session && convId.isNotBlank()
         trace.request(existing, model, active != null, reuse, convId.isNotBlank() && convId == key.session)
         if (cache != null && reuse) {
             emit(cache)
-            if (active == null) return@flow
+            if (active == null && !repair) return@flow
         }
         emitAll(active ?: summaries.startOrJoin(key, model, mode, trace) { progress ->
             generateSummary(key, sid, tool, convId, model, mode, LlmTaskPriority.FOREGROUND, progress, trace)
         })
     }.flowOn(Dispatchers.IO)
 
+    /** 优先在不加载模型的情况下修复已有概要。 */
     private suspend fun generateSummary(
         key: SummaryKey,
         sid: String,
@@ -483,6 +498,17 @@ class LocalAiCoordinator @Inject constructor(
             // 注册共享任务前另一页可能刚好完成了同一批消息。
             if (mode != AiRefreshMode.FULL && existing != null) {
                 val current = cachedSummary(existing, convId, sid)
+                if (mode == AiRefreshMode.OPEN && existing.smartTitle.isBlank() &&
+                    convId.isNotBlank() && convId == key.session && !convId.startsWith("_pending_")
+                ) {
+                    val rows = withTitleContext(key.bridge, tool, convId, sid,
+                        toCompactMessages(loadRows(key.bridge, convId, sid)), trace)
+                    val title = existing.recoveredTitle(rows)
+                    trace.event("repair users=${rows.count { it.isUser }} titleLen=${title.length}")
+                    if (title.isBlank()) return current
+                    val repaired = db.sessionAiMetaDao().repairMissingTitle(existing, title, System.currentTimeMillis())
+                    return repaired?.takeIf { it.matchesModel(model) }?.let { cachedSummary(it, convId, sid) } ?: current
+                }
                 if (mode == AiRefreshMode.OPEN || !current.hasPendingNewMessages) {
                     trace.event("reuse updated=${current.updatedMs}")
                     return current
@@ -508,7 +534,7 @@ class LocalAiCoordinator @Inject constructor(
                     repo.fetchMessages(key.bridge, tool, convId, sid = sid)
                     rows = loadRows(key.bridge, convId, sid)
                 }
-                toCompactMessages(rows)
+                withTitleContext(key.bridge, tool, convId, sid, toCompactMessages(rows), trace)
             }
             if (compact.isEmpty()) trace.event("empty messages=0")
             check(compact.isNotEmpty()) { "该会话暂无结构化消息可供总结" }

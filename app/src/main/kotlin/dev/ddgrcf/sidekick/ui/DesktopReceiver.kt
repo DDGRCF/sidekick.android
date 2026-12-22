@@ -1,3 +1,4 @@
+// 2026-12-22 从视频媒体段读取 MID，禁止向 WebRTC JNI 传空标识。
 package dev.ddgrcf.sidekick.ui
 
 import android.content.Context
@@ -20,6 +21,15 @@ internal fun videoOnlyOffer(offer: String, pointer: Boolean = false): Boolean {
         (!pointer || media.last().matches(Regex("m=application [0-9]+ UDP/DTLS/SCTP webrtc-datachannel"))) &&
         "a=sendonly" in lines.takeWhile { !it.startsWith("m=application ") } &&
         lines.none { it == "a=sendrecv" || it == "a=recvonly" }
+}
+
+/** v5 仅转发第零条媒体的候选，后续数据通道的 MID 不属于视频。 */
+internal fun desktopVideoMid(offer: String): String {
+    val mid = offer.lineSequence().map { it.trim() }
+        .dropWhile { !it.startsWith("m=") }.drop(1).takeWhile { !it.startsWith("m=") }
+        .filter { it.startsWith("a=mid:") }.singleOrNull()?.removePrefix("a=mid:")
+    check(!mid.isNullOrEmpty() && mid.all { it in '!'..'~' }) { "视频通道标识无效" }
+    return mid
 }
 
 private object RtcRuntime {
@@ -57,10 +67,13 @@ internal class DesktopReceiver(
     @Volatile var gathered = false
         private set
     fun drainIce() = candidates.drain()
+    private lateinit var videoMid: String
+
+    /** 仅在远端描述和本地应答均设置成功后接收候选。 */
     fun addIce(values: List<String>) {
         check(values.size <= 32) { "网络候选过多" }
         for (candidate in values) {
-            check(validCandidate(candidate) && peer?.addIceCandidate(IceCandidate(null, 0, candidate)) == true) {
+            check(validCandidate(candidate) && peer?.addIceCandidate(IceCandidate(videoMid, 0, candidate)) == true) {
                 "无效的网络候选"
             }
         }
@@ -102,8 +115,10 @@ internal class DesktopReceiver(
         }
     }
 
+    /** 在进入原生协商之前验证视频通道标识。 */
     suspend fun answer(offer: String): String {
         check(videoOnlyOffer(offer, pointer)) { "电脑提供的投屏通道与当前模式不符" }
+        videoMid = desktopVideoMid(offer)
         val rtc = checkNotNull(peer)
         val remote = DescriptionCallback()
         rtc.setRemoteDescription(remote, SessionDescription(SessionDescription.Type.OFFER, offer))

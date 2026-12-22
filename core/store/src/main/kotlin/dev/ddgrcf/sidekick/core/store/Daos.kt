@@ -1,3 +1,5 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
+// 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.core.store
 
 import androidx.room3.Dao
@@ -56,6 +58,14 @@ private fun MessageEntity.isStaleStartAfter(old: MessageEntity): Boolean =
 
 @Dao
 interface MessageDao {
+    /** 沿现有会话主键倒序分页，字面匹配不把百分号和下划线解释为通配符。 */
+    @Query(
+        "SELECT * FROM messages WHERE bridgeId = :bridge AND role IN ('ROLE_USER','ROLE_ASSISTANT','USER','ASSISTANT') " +
+            "AND (:beforeId IS NULL OR convId < :beforeId OR (convId = :beforeId AND seq < :beforeSeq)) " +
+            "AND instr(lower(partsJson), lower(:needle)) > 0 ORDER BY convId DESC, seq DESC LIMIT 32",
+    )
+    suspend fun searchTextPage(bridge: String, needle: String, beforeId: String?, beforeSeq: Long): List<MessageEntity>
+
     @Query(
         "SELECT seq, length(CAST(partsJson AS BLOB)) AS bytes FROM messages " +
             "WHERE bridgeId = :bridge AND convId = :conversation AND seq <= :through ORDER BY seq DESC LIMIT 201",
@@ -343,6 +353,15 @@ interface SessionAiMetaDao {
             hasNewSessionRequest(item.bridgeId, item.sessionKey, item.coveredMsgSeq)
         }
         return if (superseded) null else saveSummary(item)
+    }
+
+    /** 补题不能覆盖并发刷新，也不能以旧请求为新一轮命名。 */
+    @androidx.room3.Transaction
+    suspend fun repairMissingTitle(old: SessionAiMetaEntity, title: String, now: Long): SessionAiMetaEntity? {
+        require(old.smartTitle.isBlank() && title.isNotBlank())
+        val current = getOne(old.bridgeId, old.sessionKey)
+        if (current != old || hasNewRequest(old.bridgeId, old.sessionKey, old.coveredMsgSeq)) return current
+        return saveSummary(old.copy(smartTitle = title, summaryMarkdown = "### 主题\n$title\n\n${old.summaryMarkdown}", updatedMs = now))
     }
 
     // 同一批消息只发布一份完整结果。过时的推理不能覆盖新进展，手动刷新允许重写同一批消息。

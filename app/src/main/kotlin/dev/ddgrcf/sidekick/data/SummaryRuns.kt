@@ -1,3 +1,4 @@
+// 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
@@ -11,6 +12,36 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
+
+/** 只在主题依据缺失时补页，游标不再前移或历史重置时立即结束。 */
+internal suspend fun summaryWithRequests(
+    initial: List<CompactMessage>,
+    oldest: suspend () -> Long?,
+    fetch: suspend () -> Boolean,
+    reload: suspend () -> List<CompactMessage>,
+): List<CompactMessage> {
+    var rows = initial
+    var previous = Long.MAX_VALUE
+    repeat(3) {
+        if (TranscriptCompactor.compactForTitle(rows.filter { it.isUser }).isNotBlank()) return rows
+        val before = oldest() ?: return rows
+        if (before <= 1 || before >= previous) return rows
+        previous = before
+        val added = fetch()
+        rows = reload()
+        if (!added) return rows
+    }
+    return rows
+}
+
+/** 仅以缓存覆盖范围内的用户意图补题，保留原概要正文和文件列表。 */
+internal fun SessionAiMetaEntity.recoveredTitle(rows: List<CompactMessage>): String {
+    if (smartTitle.isNotBlank() || rows.none { it.isUser && it.seq <= coveredMsgSeq }) return ""
+    return TranscriptCompactor.linkedSummary(
+        summaryMarkdown, rows.filter { it.seq <= coveredMsgSeq },
+        knownFiles = touchedFilesCsv.split(',').filter { it.isNotBlank() },
+    ).title
+}
 
 internal data class SummaryKey(val bridge: String, val session: String)
 

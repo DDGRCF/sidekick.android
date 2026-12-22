@@ -1,3 +1,4 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.nav
 
 import dev.ddgrcf.sidekick.ui.SidekickMotion
@@ -251,6 +252,9 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                             )
                         },
                         onOpenHistory = { backStack.add(historyPreview(it)) },
+                        onOpenHit = { entry, seq, id ->
+                            backStack.add(historyPreview(entry).copy(historySeq = seq, historyMessageId = id))
+                        },
                         onOpenSettings = {
                             backStack.add(AppRoute.SettingsRoute)
                         },
@@ -267,6 +271,8 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         convId = route.convId,
                         structuredHistory = route.structuredHistory,
                         historyOnly = route.historyOnly,
+                        historySeq = route.historySeq,
+                        historyMessageId = route.historyMessageId,
                         historyResumable = route.historyResumable,
                         parentId = route.parentId,
                         relation = route.relation,

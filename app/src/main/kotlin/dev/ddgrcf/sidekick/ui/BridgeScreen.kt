@@ -1,6 +1,14 @@
+// 2026-12-23 拖放创建工程并以动态轮廓指示归属。
+// 2026-12-22 历史返回定位、正文结果和文件夹式会话工程。
 package dev.ddgrcf.sidekick.ui
 
 import androidx.compose.material3.TabRowDefaults
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.animation.animateColorAsState
+import dev.ddgrcf.sidekick.data.HistoryHit
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Layers
@@ -9,7 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,6 +131,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.clickable
 
+/** 按电脑展示会话、工程与本地可检索历史。 */
 @Composable
 fun BridgeScreen(
     bridgeId: String,
@@ -131,6 +140,7 @@ fun BridgeScreen(
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
     onOpenHistory: (HistoryEntity) -> Unit,
+    onOpenHit: (HistoryEntity, Long, String) -> Unit,
     onOpenSettings: () -> Unit = {},
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
@@ -210,6 +220,8 @@ fun BridgeScreen(
             onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
         },
         onClickHistory = onOpenHistory,
+        searchBody = vm::searchHistoryText,
+        onOpenHit = onOpenHit,
         onStartNew = { tool, cwd ->
             if (tool.equals("shell", ignoreCase = true)) {
                 vm.startShellTerminal(cwd) { sid, title ->
@@ -309,6 +321,8 @@ internal fun BridgeContent(
     onRefresh: () -> Unit,
     onClickSession: (SessionEntity) -> Unit,
     onClickHistory: (HistoryEntity) -> Unit,
+    searchBody: suspend (String, String) -> Map<String, HistoryHit> = { _, _ -> emptyMap() },
+    onOpenHit: (HistoryEntity, Long, String) -> Unit = { h, _, _ -> onClickHistory(h) },
     onStartNew: (tool: String, cwd: String) -> Unit,
     onDeleteSession: (SessionEntity) -> Unit = {},
     onDeleteHistory: (HistoryEntity) -> Unit = {},
@@ -355,25 +369,85 @@ internal fun BridgeContent(
         prefs.edit().putStringSet("pinned", pinned).apply()
     }
     val liveByKey = remember(sessions) { liveConversations(sessions) }
-    fun openEntry(entry: HistoryEntity) {
-        val live = liveByKey[entry.historyKey()]
-        if (live != null && entry.relation != "subagent") onClickSession(live) else onClickHistory(entry)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val storageKey = "projects:$bridgeId"
+    var projects by remember(bridgeId) {
+        mutableStateOf(prefs.getString(storageKey, null)?.let { Json.decodeFromString<List<ConversationProject>>(it) }.orEmpty())
     }
-    val matches = remember(query, sessions, history, aiTitlesByKey, pinned, archived, showArchived) {
-        val term = query.trim()
+    var projectSheet by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var moving by remember { mutableStateOf<String?>(null) }
+    var expanded by rememberSaveable(bridgeId) { mutableStateOf("") }
+    var group by rememberSaveable(bridgeId) { mutableStateOf("") }
+    fun manage(id: String? = null, key: String? = null) {
+        editing = id
+        moving = key
+        projectSheet = true
+    }
+    fun saveProjects(next: List<ConversationProject>) {
+        projects = next
+        if (next.none { it.id == group }) group = ""
+        if (next.none { it.id == expanded }) expanded = ""
+        if (!isDemo) prefs.edit().putString(storageKey, Json.encodeToString(next)).apply()
+    }
+    LaunchedEffect(sessions, projects) {
+        val bound = projects.bindSessions(sessions)
+        if (bound != projects) saveProjects(bound)
+    }
+    val owners = remember(projects) { projects.flatMap { p -> p.members.map { it to p } }.toMap() }
+    var recent by rememberSaveable(bridgeId) { mutableStateOf(false) }
+    var days by rememberSaveable(bridgeId) { mutableIntStateOf(0) }
+    var project by rememberSaveable(bridgeId) { mutableStateOf("") }
+    var tool by rememberSaveable(bridgeId) { mutableStateOf("") }
+    val filtered = recent || days != 0 || project.isNotEmpty() || tool.isNotEmpty() || group.isNotEmpty()
+    fun resetFilters() { recent = false; days = 0; project = ""; tool = ""; group = "" }
+    val visits = remember(bridgeId, recent, tabIdx) {
+        if (recent) recentVisits(context, bridgeId).withIndex().associate { it.value to it.index } else emptyMap()
+    }
+    val term = query.trim()
+    val lookup = if (tabIdx == 1 && searching) term else ""
+    var hits by remember(bridgeId, lookup) { mutableStateOf(emptyMap<String, HistoryHit>()) }
+    var pending by remember(bridgeId, lookup) { mutableStateOf(lookup.isNotEmpty()) }
+    var failed by remember(bridgeId, lookup) { mutableStateOf(false) }
+    LaunchedEffect(bridgeId, lookup) {
+        if (lookup.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(260)
+        try {
+            hits = searchBody(bridgeId, lookup)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (e: Exception) {
+            failed = true
+            android.util.Log.w("HistoryFinder", "历史正文查询失败 ${e.javaClass.simpleName}")
+        } finally {
+            pending = false
+        }
+    }
+    val visibleHistory = remember(history, archived, showArchived) {
+        history.filter { (it.pinKey() in archived) == showArchived }
+    }
+    val matches = remember(term, sessions, visibleHistory, aiTitlesByKey, pinned, owners, days, today, project, tool, group, recent, visits, hits) {
         fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
         val active = if (term.isEmpty()) sessions else sessions.filter {
-            match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get))
+            match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get), owners[it.memberKey()]?.name)
         }
-        val past = history.filter {
-            (it.pinKey() in archived) == showArchived &&
-                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId])
+        val since = historySince(today, days)
+        val past = visibleHistory.filter {
+            val owner = owners[it.memberKey()]
+            (!recent || it.branchKey() in visits) && it.updatedMs >= since &&
+                (project.isBlank() || it.cwd == project) && (tool.isBlank() || it.tool == tool) &&
+                (group.isBlank() || group == owner?.id) && (it.convId in hits ||
+                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId], owner?.name))
         }
-        if (pinned.isEmpty()) active to past else active.sortedByDescending { it.pinKey() in pinned } to
-            past.sortedByDescending { it.pinKey() in pinned }
+        active.sortedByDescending { it.pinKey() in pinned } to
+            if (recent) past.sortedBy { visits[it.branchKey()] } else past.sortedByDescending { it.pinKey() in pinned }
     }
-    val groups = remember(matches.second, query.isNotBlank()) {
-        historyGroups(matches.second, searching = query.isNotBlank())
+    val groups = remember(matches.second, term, filtered) {
+        historyGroups(matches.second, searching = term.isNotBlank() || filtered)
+    }
+    val blocks = remember(matches.first, projects, term) {
+        if (term.isNotBlank() || projects.isEmpty()) emptyList() else projectBlocks(matches.first, projects, owners)
     }
     var relatedKey by rememberSaveable(bridgeId) { mutableStateOf<String?>(null) }
     val relatedGroup = relatedKey?.let { key -> groups.find { it.main.branchKey() == key && it.related.isNotEmpty() } }
@@ -394,17 +468,92 @@ internal fun BridgeContent(
         scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
+    val drag = remember(bridgeId) { ProjectDrag() }
+    var actionsId by remember(bridgeId) { mutableStateOf<String?>(null) }
+    val bySid = remember(sessions) { sessions.associateBy { it.sid } }
+    fun display(s: SessionEntity) = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid
+    val newName = remember(drag.source, projects, aiTitlesByKey) {
+        drag.source?.let { projectTitle(display(it), projects) }.orEmpty()
+    }
+    val gesture = if (tabIdx != 0) Modifier else projectGestures(drag, sessionsListState,
+        resolve = resolve@{ source, key ->
+            val member = source.memberKey()
+            if (bySid[source.sid]?.memberKey() != member) return@resolve null
+            if (key.isEmpty()) return@resolve owners[member]?.let { ProjectDrop("", it.id, null, it.name, remove = true) }
+            val other = bySid[key]?.memberKey()
+            if (other == member) return@resolve null
+            val folder = if (other != null) owners[other] else projects.find { "folder:${it.id}" == key }
+            when {
+                folder != null && member !in folder.members -> ProjectDrop(key, folder.id, null, folder.name)
+                folder == null && other != null && newName.isNotEmpty() -> ProjectDrop(key, null, other, newName)
+                else -> null
+            }
+        },
+        menu = { sheetSession = it },
+        drop = { source, target ->
+            if (target.remove) {
+                saveProjects(projects.removeMember(source.memberKey()))
+                source.sid
+            } else {
+                val folder = if (target.folder != null) projects.first { it.id == target.folder }
+                    else ConversationProject(java.util.UUID.randomUUID().toString(), target.name,
+                        setOfNotNull(target.other), automatic = true, anchor = target.other)
+                saveProjects(projects.putProject(folder.copy(members = folder.members + source.memberKey())))
+                if (searching) { searching = false; query = "" }
+                if (expanded == folder.id) source.sid else "folder:${folder.id}"
+            }
+        })
+
     val hasArchive = remember(history, archived) { history.any { it.pinKey() in archived } }
     val searchFocus = remember { FocusRequester() }
     fun closeSearch() {
         searching = false
         query = ""
     }
-    LaunchedEffect(tabIdx, showArchived, query) {
-        revealedKey = null
-        if (searching || showArchived) {
-            if (tabIdx == 0) sessionsListState.scrollToItem(0) else historyListState.scrollToItem(0)
+    var focusOnOpen by remember { mutableStateOf(false) }
+    var anchor by rememberSaveable(bridgeId) { mutableStateOf("") }
+    var anchorY by rememberSaveable(bridgeId) { mutableIntStateOf(0) }
+    var anchorIndex by rememberSaveable(bridgeId) { mutableIntStateOf(0) }
+    var highlight by remember { mutableStateOf("") }
+    val headers = 1 + (if (error.isNullOrBlank()) 0 else 1) + (if (hiddenHistoryCount > 0) 1 else 0)
+    fun openEntry(entry: HistoryEntity) {
+        val key = entry.branchKey()
+        val i = historyAnchorIndex(groups, key, 0)
+        anchor = groups.getOrNull(i)?.main?.branchKey() ?: key
+        anchorIndex = i
+        anchorY = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchor }?.offset ?: 0
+        val hit = hits[entry.convId]
+        val live = liveByKey[entry.historyKey()]
+        when {
+            hit != null -> onOpenHit(entry, hit.seq, hit.id)
+            live != null && entry.relation != "subagent" -> onClickSession(live)
+            else -> onClickHistory(entry)
         }
+    }
+    // 恢复时等待正文结果，避免先按不完整列表定位。只有主动修改条件才回顶。
+    val conditions = listOf(tabIdx, showArchived, term, days, recent, project, tool, group)
+    var previous by remember { mutableStateOf(conditions) }
+    val returning = remember { anchor }
+    LaunchedEffect(conditions) {
+        if (previous != conditions) {
+            val old = previous
+            previous = conditions
+            revealedKey = null
+            anchor = ""
+            if (old[0] == tabIdx) {
+                if (tabIdx == 0) sessionsListState.scrollToItem(0) else historyListState.scrollToItem(0)
+            }
+        }
+    }
+    LaunchedEffect(returning, pending, groups, headers) {
+        if (returning.isEmpty() || anchor != returning || pending || groups.isEmpty()) return@LaunchedEffect
+        val i = historyAnchorIndex(groups, returning, anchorIndex)
+        historyListState.scrollToItem(headers + i, -anchorY)
+        highlight = returning
+        anchor = ""
+    }
+    LaunchedEffect(highlight) {
+        if (highlight.isNotEmpty()) { kotlinx.coroutines.delay(1500); highlight = "" }
     }
     LaunchedEffect(sessionsListState.isScrollInProgress) {
         if (sessionsListState.isScrollInProgress) revealedKey = null
@@ -414,7 +563,6 @@ internal fun BridgeContent(
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(lifecycle, tabIdx) {
         if (tabIdx != 1) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -429,6 +577,11 @@ internal fun BridgeContent(
 
     val historyRow: @Composable (HistoryEntity, Int, String?) -> Unit = { h, count, groupId ->
         val rowKey = "h::${h.branchKey()}"
+        val rowColor by animateColorAsState(when {
+            highlight == h.branchKey() -> MaterialTheme.colorScheme.secondaryContainer
+            groupId == null -> MaterialTheme.colorScheme.background
+            else -> MaterialTheme.colorScheme.surface
+        })
         SwipeRevealActionRow(
             revealed = revealedKey == rowKey,
             actionLabel = "移除",
@@ -436,7 +589,7 @@ internal fun BridgeContent(
             actionIcon = Icons.Rounded.VisibilityOff,
             actionContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             actionContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            backgroundColor = if (groupId == null) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+            backgroundColor = rowColor,
             onRevealChange = { open ->
                 revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
             },
@@ -457,6 +610,9 @@ internal fun BridgeContent(
             HistoryRowContent(
                 entry = h,
                 displayTitle = title(h),
+                query = term,
+                hit = hits[h.convId],
+                projectBadge = owners[h.memberKey()],
                 restoreStatus = restoreStatus(h),
                 activity = liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
                 sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
@@ -479,11 +635,13 @@ internal fun BridgeContent(
         topBar = {
             SearchBarTransition(searching) { isSearching ->
                 if (isSearching) {
-                    LaunchedEffect(searching) { if (searching) searchFocus.requestFocus() }
+                    LaunchedEffect(searching) {
+                        if (searching && focusOnOpen) { searchFocus.requestFocus(); focusOnOpen = false }
+                    }
                     SidekickTopSearchBar(
                         query = query,
                         onQueryChange = { query = it },
-                        placeholder = "搜索会话、工具或项目路径",
+                        placeholder = if (tabIdx == 1) "搜索标题、工程和已同步正文" else "搜索会话、工程或路径",
                         onClose = { closeSearch() },
                         focusRequester = searchFocus,
                     )
@@ -513,6 +671,9 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
+                            if (tabIdx == 0) IconButton({ manage() }) {
+                                Icon(Icons.Rounded.Folder, "工程管理")
+                            }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
@@ -520,6 +681,7 @@ internal fun BridgeContent(
                             }
                             IconButton({
                                 SidekickHaptics.tick(view)
+                                focusOnOpen = true
                                 searching = true
                             }) { Icon(Icons.Rounded.Search, contentDescription = "搜索会话") }
                             IconButton(onClick = {
@@ -594,12 +756,24 @@ internal fun BridgeContent(
                     },
                 )
             }
+            if (tabIdx == 1) {
+                HistoryFilters(projects, group, { group = it }, visibleHistory, recent, days, project, tool,
+                    { recent = it }, { days = it }, { project = it }, { tool = it })
+                if (lookup.isNotBlank()) {
+                    Text(when {
+                        pending -> "正在查找已同步正文…"
+                        failed -> "正文查询失败，当前仅显示标题等匹配"
+                        else -> "${groups.size} 条对话  ·  ${groups.count { it.main.convId in hits }} 条命中本机正文"
+                    }, Modifier.padding(start = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             androidx.activity.compose.BackHandler(enabled = !searching && tabIdx == 1 && showArchived) { showArchived = false }
             if (searching) {
                 androidx.activity.compose.BackHandler { closeSearch() }
                 val onSessionsEmpty = tabIdx == 0 && matches.first.isEmpty() && (sessions.isNotEmpty() || !loading)
                 val onHistoryEmpty = tabIdx == 1 && matches.second.isEmpty() && (history.isNotEmpty() || (!loading && !syncingHistory))
-                if (query.isNotBlank() && error.isNullOrBlank() && (onSessionsEmpty || onHistoryEmpty)) {
+                if (!pending && !failed && query.isNotBlank() && error.isNullOrBlank() && (onSessionsEmpty || onHistoryEmpty)) {
                     val otherCount = if (tabIdx == 0) groups.size else matches.first.size
                     val otherLabel = if (tabIdx == 1) "会话" else if (showArchived) "已归档" else "全部历史"
                     EmptyStateView(
@@ -622,7 +796,10 @@ internal fun BridgeContent(
                     )
                 }
             }
-            if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
+            if (tabIdx == 1 && filtered && matches.second.isEmpty() && query.isBlank() && !loading) {
+                EmptyStateView(icon = Icons.Rounded.History, title = if (recent) "暂无最近查看的对话" else "没有符合条件的对话",
+                    subtitle = "试试其他日期、工程或工具", actionLabel = "清除筛选", onAction = { resetFilters() })
+            } else if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
                 EmptyStateView(
                     icon = if (showArchived) Icons.Rounded.Archive else Icons.Rounded.History,
                     title = if (showArchived) "暂无归档" else "历史已归档",
@@ -654,7 +831,7 @@ internal fun BridgeContent(
             PullToRefreshBox(
                 isRefreshing = pullRefreshing,
                 onRefresh = onRefresh,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().then(gesture),
             ) {
                 if (tabIdx == 0) {
                     RefreshListColumn(
@@ -674,7 +851,7 @@ internal fun BridgeContent(
                                     ListRowSkeleton(count = 4)
                                 }
                             }
-                            sessions.isEmpty() && query.isBlank() && error.isNullOrBlank() -> {
+                            sessions.isEmpty() && projects.isEmpty() && query.isBlank() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
                                         icon = TerminalIcon,
@@ -691,56 +868,86 @@ internal fun BridgeContent(
                                     )
                                 }
                             }
-                            sessions.isNotEmpty() -> {
-                                itemsIndexed(
-                                    matches.first,
-                                    key = { _, it -> it.sid },
-                                    contentType = { _, _ -> "live_session" },
-                                ) { idx, s ->
-                                    val rowKey = "s::${s.sid}"
-                                    SwipeRevealActionRow(
-                                        revealed = revealedKey == rowKey,
-                                        actionLabel = if (s.live) null else "移除",
-                                        actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
-                                        actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
-                                        actionContainerColor = if (s.live) SessionStopStyle.background else MaterialTheme.colorScheme.error,
-                                        actionContentColor = if (s.live) SessionStopStyle.foreground else MaterialTheme.colorScheme.onError,
-                                        onRevealChange = { open ->
-                                            revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
-                                        },
-                                        onClick = {
-                                            SidekickHaptics.click(view)
-                                            onClickSession(s)
-                                        },
-                                        onLongClick = {
-                                            sheetSession = s
-                                        },
-                                        onAction = {
-                                            revealedKey = null
-                                            if (s.live) {
-                                                pendingStopSession = s
-                                            } else {
-                                                onDeleteSession(s)
+                            sessions.isNotEmpty() || projects.isNotEmpty() -> {
+                                fun LazyListScope.conversations(rows: List<SessionEntity>, inside: Boolean = false) {
+                                    itemsIndexed(
+                                        rows,
+                                        key = { _, it -> it.sid },
+                                        contentType = { _, _ -> "live_session" },
+                                    ) { idx, s ->
+                                        val rowKey = "s::${s.sid}"
+                                        Box(Modifier.animateItem(placementSpec = tween(350, easing = ProjectEasing), fadeInSpec = tween(210), fadeOutSpec = tween(200)).departure(drag, s.sid).projectFrame(drag, s.sid, inside, last = idx == rows.lastIndex, tint = owners[s.memberKey()]?.tint)) {
+                                            SwipeRevealActionRow(
+                                                revealed = revealedKey == rowKey,
+                                                actionLabel = if (s.live) null else "移除",
+                                                actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
+                                                actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
+                                                actionContainerColor = if (s.live) SessionStopStyle.background else MaterialTheme.colorScheme.error,
+                                                actionContentColor = if (s.live) SessionStopStyle.foreground else MaterialTheme.colorScheme.onError,
+                                                onRevealChange = { open ->
+                                                    revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
+                                                },
+                                                onClick = {
+                                                    SidekickHaptics.click(view)
+                                                    onClickSession(s)
+                                                },
+                                                onLongClick = {
+                                                    if (drag.tracking) drag.lift(s, sessionsListState, blocks, expanded) else sheetSession = s
+                                                },
+                                                onAction = {
+                                                    revealedKey = null
+                                                    if (s.live) {
+                                                        pendingStopSession = s
+                                                    } else {
+                                                        onDeleteSession(s)
+                                                    }
+                                                },
+                                            ) {
+                                                SessionItemRow(
+                                                    session = s,
+                                                    activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
+                                                    displayTitle = display(s),
+                                                    onOpenSummary = onOpenSessionSummary?.let { cb ->
+                                                        {
+                                                            SidekickHaptics.tick(view)
+                                                            cb(s)
+                                                        }
+                                                    },
+                                                )
                                             }
-                                        },
-                                    ) {
-                                        SessionItemRow(
-                                            session = s,
-                                            activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
-                                            displayTitle = s.convId?.let { aiTitlesByKey[it] }
-                                                ?: aiTitlesByKey[s.sid]
-                                                ?: (s.title ?: s.sid),
-                                            onOpenSummary = onOpenSessionSummary?.let { cb ->
-                                                {
-                                                    SidekickHaptics.tick(view)
-                                                    cb(s)
-                                                }
-                                            },
-                                        )
+                                            MergeMark(drag, s)
+                                        }
+                                        if (!inside) SessionRowDivider(last = idx == rows.lastIndex)
                                     }
-                                    SessionRowDivider(last = idx == matches.first.lastIndex)
+                                }
+                                val preview = drag.holdLayout
+                                if (!preview && (term.isNotBlank() || projects.isEmpty())) conversations(matches.first)
+                                else {
+                                    for ((folder, rows) in if (preview) drag.previousBlocks else blocks) {
+                                        if (folder == null) {
+                                            conversations(rows)
+                                            continue
+                                        }
+                                        item(key = "folder:${folder.id}") {
+                                            val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
+                                            Box(Modifier.animateItem(placementSpec = tween(350, easing = ProjectEasing), fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", open, first = true, tint = folder.tint)) {
+                                                ProjectFolder(folder, rows, open, onOpen = {
+                                                    if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
+                                                    else expanded = if (expanded == folder.id) "" else folder.id
+                                                }, onEdit = { manage(folder.id) }, onMenu = { actionsId = folder.id })
+                                            }
+                                            if (!open) HairlineDivider()
+                                        }
+                                        if (expanded == folder.id || (preview && drag.group?.id == folder.id)) conversations(rows, inside = true)
+                                    }
                                 }
                             }
+                        }
+                    }
+                    drag.source?.let { row ->
+                        ProjectDragPreview(drag, sessionsListState, owners.containsKey(row.memberKey())) {
+                            SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
+                                onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
                         }
                     }
                 } else {
@@ -814,9 +1021,23 @@ internal fun BridgeContent(
                             }
                         }
                     }
+                    if (!recent) HistoryDateHandle(historyListState, groups, headers)
                 }
             }
         }
+    }
+
+    projects.find { it.id == actionsId }?.let { folder ->
+        ProjectActions(folder, projects, { manage(folder.id) }, ::saveProjects) { actionsId = null }
+    }
+    if (projectSheet) {
+        val choices = remember(sessions, history, aiTitlesByKey) {
+            buildMap {
+                sessions.forEach { s -> put(s.memberKey(), s.convId?.let(aiTitlesByKey::get) ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid) }
+                history.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
+            }
+        }
+        ProjectManager(projects, editing, moving, choices, ::saveProjects) { projectSheet = false }
     }
 
     pendingStopSession?.let { target ->
@@ -871,6 +1092,9 @@ internal fun BridgeContent(
                 )
                 if (s.live) SessionActivityBadge(sessionActivities[s.sid] ?: s.toFallbackActivity(), details = true)
                 Spacer(Modifier.height(8.dp))
+                SheetActionRow(icon = Icons.Rounded.Folder,
+                    label = owners[s.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
+                    onClick = { sheetSession = null; manage(key = s.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (s.pinKey() in pinned) "取消置顶" else "置顶会话",
@@ -988,6 +1212,9 @@ internal fun BridgeContent(
                     details = true,
                 )
                 Spacer(Modifier.height(8.dp))
+                SheetActionRow(icon = Icons.Rounded.Folder,
+                    label = owners[h.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
+                    onClick = { sheetHistory = null; manage(key = h.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (h.pinKey() in pinned) "取消置顶" else "置顶会话",
@@ -1126,14 +1353,14 @@ internal fun BridgeContent(
     }
 }
 
-private val SessionRowInset = 16.dp
+private val SessionRowInset = ProjectInset
 private val SessionIconSize = 22.dp
-private val SessionIconGap = 14.dp
+private val SessionIconGap = ProjectGap
 private val SessionLineGap = 2.dp
 
 @Composable
 private fun SessionRowDivider(last: Boolean = false) {
-    val inset = SessionRowInset + SessionIconSize + SessionIconGap
+    val inset = SessionRowInset + ProjectIconSlot + SessionIconGap
     HairlineDivider(if (last) Modifier else Modifier.padding(start = inset))
 }
 
@@ -1147,16 +1374,19 @@ private fun SessionListRow(
     relation: String? = null,
     toolDescription: String = tool,
     endPadding: Dp = SessionRowInset,
+    query: String = "",
+    projectBadge: ConversationProject? = null,
+    bodyHit: Boolean = false,
     trailing: @Composable () -> Unit,
 ) {
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 72.dp)
-            .padding(start = SessionRowInset, end = endPadding, top = 12.dp, bottom = 12.dp),
+            .projectRow(endPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+        Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
+            ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+        }
         Spacer(Modifier.width(SessionIconGap))
         Column(
             modifier = Modifier.weight(1f),
@@ -1164,7 +1394,7 @@ private fun SessionListRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = title,
+                    text = historyHighlight(title, query),
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
@@ -1181,13 +1411,15 @@ private fun SessionListRow(
                     )
                 }
             }
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (projectBadge != null) Surface(shape = RoundedCornerShape(6.dp), color = projectColor(projectBadge.tint).copy(alpha = .18f)) {
+                    Text(projectBadge.name, Modifier.widthIn(max = 96.dp).padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(historyHighlight(detail, query), Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (bodyHit) 2 else 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Spacer(Modifier.width(8.dp))
         SessionActivityBadge(activity, restoreStatus)
@@ -1215,18 +1447,13 @@ private fun SessionItemRow(
     }
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
+            .fillMaxWidth(),
     ) {
         if (accentColor != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(3.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 10.dp)
-                    .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)),
-            )
+            Box(Modifier.matchParentSize()) {
+                Spacer(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
+                    .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)))
+            }
         }
         SessionListRow(
             tool = session.tool,
@@ -1298,6 +1525,9 @@ private fun RelatedHistorySheet(
 @Composable
 private fun HistoryRowContent(
     entry: HistoryEntity,
+    query: String,
+    hit: HistoryHit?,
+    projectBadge: ConversationProject?,
     displayTitle: String,
     sourceName: String?,
     showRelation: Boolean,
@@ -1323,7 +1553,10 @@ private fun HistoryRowContent(
         tool = entry.tool,
         toolDescription = ToolVisuals.label(entry.tool),
         title = displayTitle,
-        detail = detail,
+        detail = hit?.excerpt ?: detail,
+        query = query,
+        projectBadge = projectBadge,
+        bodyHit = hit != null,
         activity = activity,
         restoreStatus = restoreStatus,
         relation = entry.relation.takeIf { showRelation },

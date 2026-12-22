@@ -1,3 +1,4 @@
+// 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.data
 
 import android.content.Context
@@ -214,6 +215,27 @@ class SessionRepository @Inject constructor(
 
     fun observeMessages(bridgeId: String, convId: String): Flow<List<MessageEntity>> =
         db.messageDao().observeMessages(bridgeId, convId)
+
+    /** 每个会话保留最新正文命中。分页间响应取消，避免把工具文本放进渲染缓存。 */
+    internal suspend fun searchHistoryText(bridge: String, term: String): Map<String, HistoryHit> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val hits = mutableMapOf<String, HistoryHit>()
+            if (term.isBlank() || bridge.isBlank()) return@withContext hits
+            val needle = json.encodeToString(kotlinx.serialization.serializer<String>(), term).drop(1).dropLast(1)
+            var cursor: MessageEntity? = null
+            while (true) {
+                kotlinx.coroutines.yield()
+                val page = db.messageDao().searchTextPage(bridge, needle, cursor?.convId, cursor?.seq ?: 0)
+                for (row in page) {
+                    if (row.convId in hits) continue
+                    val snippet = historyExcerpt(json.decodeFromString<List<UiPart>>(row.partsJson), term) ?: continue
+                    hits[row.convId] = HistoryHit(row.seq, row.messageId, snippet)
+                }
+                if (page.size < 32) break
+                cursor = page.last()
+            }
+            hits
+        }
 
     fun decodeParts(partsJson: String): List<UiPart> =
         dev.ddgrcf.sidekick.ui.RenderCaches.getOrDecodeParts(partsJson) { raw ->
