@@ -5164,7 +5164,7 @@ class AppUiTest {
 
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h720dp")
-    fun btwSuggestionsStayInOneRowAndSendOriginalQuestions() {
+    fun btwQuestionsStartCollapsedSendVisibleTextAndPreserveDraft() {
         val sent = mutableListOf<String>()
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -5176,19 +5176,34 @@ class AppUiTest {
                 )
             }
         }
-        val tops = listOf("看进展", "查改动", "下一步").map { label ->
-            val node = composeRule.onNodeWithText(label).assertIsDisplayed()
-            val top = node.fetchSemanticsNode().boundsInRoot.top
-            node.performClick()
-            top
+        val questions = listOf("目前进展到哪了？", "刚才改了哪些文件？", "下一步要注意什么？")
+        val toggle = composeRule.onNodeWithContentDescription("展开快捷提问")
+        val field = composeRule.onNodeWithTag("btw_input_field").assertIsDisplayed()
+        composeRule.onNodeWithText("看进展").assertDoesNotExist()
+        composeRule.onNodeWithText(questions.first()).assertDoesNotExist()
+        toggle.performClick()
+        val tops = questions.map { question ->
+            composeRule.onNodeWithText(question).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         }
-        assertEquals(1, tops.distinct().size)
-        assertEquals(listOf("总结目前进展", "刚才改了哪些文件？", "下一步需要注意什么？"), sent)
-        composeRule.onNodeWithTag("btw_input_field").assertIsDisplayed()
+        assertTrue(tops.zipWithNext().all { (first, second) -> first < second })
+        composeRule.onNodeWithContentDescription("收起快捷提问").performClick()
+        composeRule.onNodeWithText(questions.first()).assertDoesNotExist()
+        toggle.performClick()
+        field.performTextInput("草稿")
+        composeRule.onNodeWithText(questions.first()).assertDoesNotExist()
+        for (question in questions) {
+            toggle.performClick()
+            composeRule.onNodeWithText(question).performClick()
+            composeRule.onNodeWithText(question).assertDoesNotExist()
+        }
+        assertEquals(questions, sent)
+        field.assertTextContains("草稿")
+        composeRule.onNodeWithTag("btw_send_button").performClick()
+        assertEquals(questions + "草稿", sent)
     }
 
     @Test
-    fun btwBottomSheetSupportsQuickChipsLoadingCancelRetryAndMarkdown() {
+    fun btwBottomSheetSupportsQuotedQuestionsLoadingCancelRetryAndMarkdown() {
         val state = androidx.compose.runtime.mutableStateOf(
             BtwSheetState(
                 visible = true,
@@ -5216,9 +5231,14 @@ class AppUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("旁白追问").assertIsDisplayed()
-        composeRule.onNodeWithText("解释").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("解释这段内容").performClick()
+        composeRule.onNodeWithText("旁白").assertIsDisplayed()
+        composeRule.onNodeWithText("解释这段内容").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("展开快捷提问").performClick()
+        composeRule.onNodeWithText("这里有什么潜在风险？").assertIsDisplayed()
+        composeRule.onNodeWithText("总结关键结论").assertIsDisplayed()
+        composeRule.onNodeWithText("目前进展到哪了？").assertDoesNotExist()
+        composeRule.onNodeWithText("解释这段内容").performClick()
+        composeRule.onNodeWithText("解释这段内容").assertDoesNotExist()
         assertEquals(listOf("解释这段内容"), sentQuestions)
 
         state.value = state.value.copy(
@@ -5226,6 +5246,7 @@ class AppUiTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("正在思考…").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("展开快捷提问").assertIsNotEnabled()
         composeRule.onNodeWithTag("btw_stop_button").performClick()
         assertEquals(1, cancelClicks)
 

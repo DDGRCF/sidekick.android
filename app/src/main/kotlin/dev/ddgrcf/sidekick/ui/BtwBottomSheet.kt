@@ -48,15 +48,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.Difference
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.ShortText
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.NearMe
+import androidx.compose.material.icons.outlined.NorthWest
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.ShortText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -71,6 +73,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -125,10 +128,17 @@ fun BtwBottomSheet(
     val listState = rememberLazyListState()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val listMaxHeight = (screenHeightDp * 0.72f).dp.coerceIn(260.dp, 680.dp)
-    val toolLabel = remember(tool) { ToolVisuals.label(tool) }
+    var showQuestions by remember(state.pendingQuote, state.isBusy) { mutableStateOf(false) }
 
-    LaunchedEffect(state.turns.size, state.turns.lastOrNull()?.isLoading, state.turns.lastOrNull()?.answer) {
-        if (state.turns.isNotEmpty()) {
+    fun send(question: String) {
+        showQuestions = false
+        onSendQuestion(question)
+    }
+
+    LaunchedEffect(showQuestions, state.turns.size, state.turns.lastOrNull()?.isLoading, state.turns.lastOrNull()?.answer) {
+        if (showQuestions) {
+            listState.scrollToItem(state.turns.size)
+        } else if (state.turns.isNotEmpty()) {
             listState.animateScrollToItem(state.turns.lastIndex)
         }
     }
@@ -137,6 +147,10 @@ fun BtwBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = {
+            Box(Modifier.padding(top = 9.dp, bottom = 4.dp).size(32.dp, 4.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f), CircleShape))
+        },
     ) {
         Column(
             modifier = Modifier
@@ -145,27 +159,24 @@ fun BtwBottomSheet(
                 .padding(bottom = 12.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(start = 19.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ToolIcon(tool = tool, size = 28.dp, contentDescription = toolLabel)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        tr(R.string.docklet_aside_follow_up),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        tr(R.string.docklet_not_added_to_the_main_conversation),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                ToolIcon(tool = tool, size = 23.dp, contentDescription = ToolVisuals.label(tool))
+                Spacer(Modifier.width(9.dp))
+                Text(tr(R.string.docklet_aside), style = MaterialTheme.typography.titleMedium,
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    tr(R.string.docklet_not_added_to_the_main_conversation),
+                    modifier = Modifier.weight(1f).padding(start = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (state.turns.isNotEmpty()) {
                     TextButton(
                         onClick = {
                             SidekickHaptics.tick(view)
+                            showQuestions = false
                             onClearHistory()
                         },
                         enabled = !state.isBusy,
@@ -182,10 +193,7 @@ fun BtwBottomSheet(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp),
-                ) {
+                IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = tr(R.string.docklet_close_aside),
@@ -204,56 +212,21 @@ fun BtwBottomSheet(
                     .weight(1f, fill = false)
                     .heightIn(max = listMaxHeight)
                     .testTag("btw_sheet_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (state.turns.isEmpty()) 6.dp else 16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (state.turns.isEmpty()) 0.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                if (state.turns.isEmpty()) {
-                    item(key = "btw-empty") {
-                        val suggestions = remember(state.pendingQuote != null) {
-                            if (state.pendingQuote != null) listOf(
-                                Triple(tr(R.string.docklet_explain), Icons.Rounded.Lightbulb, tr(R.string.docklet_explain_this_content)),
-                                Triple(tr(R.string.docklet_find_risks), Icons.Rounded.ErrorOutline, tr(R.string.docklet_what_are_the_potential_risks_here)),
-                                Triple(tr(R.string.docklet_key_points), Icons.Rounded.ShortText, tr(R.string.docklet_summarize_the_key_conclusions)),
-                            ) else listOf(
-                                Triple(tr(R.string.docklet_check_progress), Icons.Rounded.Checklist, tr(R.string.docklet_summarize_progress_so_far)),
-                                Triple(tr(R.string.docklet_review_changes), Icons.Rounded.Difference, tr(R.string.docklet_which_files_were_just_changed)),
-                                Triple(tr(R.string.docklet_next_steps), Icons.Rounded.Flag, tr(R.string.docklet_what_should_i_consider_next)),
-                            )
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            suggestions.forEach { (label, icon, question) ->
-                                Surface(
-                                    onClick = {
-                                        SidekickHaptics.tick(view)
-                                        onSendQuestion(question)
-                                    },
-                                    enabled = !state.isBusy,
-                                    modifier = Modifier.weight(1f).semantics { contentDescription = question },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                ) {
-                                    Row(
-                                        Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(icon, null, Modifier.size(17.dp))
-                                        Text(label, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    items(state.turns, key = { it.id }) { turn ->
-                        BtwTurnCard(
-                            turn = turn,
-                            onRetry = { onRetryTurn(turn.id) },
-                            retryEnabled = !state.isBusy,
-                            onCopyText = onCopyText,
-                            onInsertToMainComposer = onInsertToMainComposer,
-                        )
+                items(state.turns, key = { it.id }) { turn ->
+                    BtwTurnCard(
+                        turn = turn,
+                        onRetry = { onRetryTurn(turn.id) },
+                        retryEnabled = !state.isBusy,
+                        onCopyText = onCopyText,
+                        onInsertToMainComposer = onInsertToMainComposer,
+                    )
+                }
+                if (showQuestions) {
+                    item {
+                        BtwQuestions(quoted = state.pendingQuote != null, onSend = ::send)
                     }
                 }
             }
@@ -262,9 +235,43 @@ fun BtwBottomSheet(
                 isBusy = state.isBusy,
                 pendingQuote = state.pendingQuote,
                 onClearQuote = onClearQuote,
-                onSend = onSendQuestion,
+                showQuestions = showQuestions,
+                onQuestionsChange = { showQuestions = it },
+                onSend = ::send,
                 onCancel = onCancelQuery,
             )
+        }
+    }
+}
+
+@Composable
+private fun BtwQuestions(quoted: Boolean, onSend: (String) -> Unit) {
+    val view = LocalView.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val questions = if (quoted) listOf(
+        Icons.Outlined.Lightbulb to R.string.docklet_explain_this_content,
+        Icons.Outlined.ErrorOutline to R.string.docklet_what_are_the_potential_risks_here,
+        Icons.Outlined.ShortText to R.string.docklet_summarize_the_key_conclusions,
+    ) else listOf(
+        Icons.Outlined.Schedule to R.string.docklet_summarize_progress_so_far,
+        Icons.Outlined.Difference to R.string.docklet_which_files_were_just_changed,
+        Icons.Outlined.NearMe to R.string.docklet_what_should_i_consider_next,
+    )
+    Column {
+        for ((icon, label) in questions) {
+            val question = tr(label)
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    SidekickHaptics.tick(view)
+                    onSend(question)
+                }.heightIn(min = 48.dp).padding(horizontal = 7.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(13.dp),
+            ) {
+                Icon(icon, null, Modifier.size(17.dp), tint = muted)
+                Text(question, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Icon(Icons.Outlined.NorthWest, null, Modifier.size(15.dp), tint = muted.copy(alpha = 0.65f))
+            }
         }
     }
 }
@@ -532,6 +539,8 @@ private fun BtwThinkingRow(turnId: String) {
 @Composable
 private fun BtwComposerRow(
     isBusy: Boolean,
+    showQuestions: Boolean,
+    onQuestionsChange: (Boolean) -> Unit,
     pendingQuote: QuotedMessage? = null,
     onClearQuote: () -> Unit = {},
     onSend: (String) -> Unit,
@@ -585,7 +594,7 @@ private fun BtwComposerRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(19.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             1.dp,
@@ -705,17 +714,37 @@ private fun BtwComposerRow(
                     .padding(start = 4.dp, end = 10.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            SidekickHaptics.tick(view)
+                            onQuestionsChange(!showQuestions)
+                        },
+                    ) {
+                        Icon(
+                            if (showQuestions) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.Bolt,
+                            tr(if (showQuestions) R.string.docklet_hide_quick_questions else R.string.docklet_show_quick_questions),
+                            Modifier.size(23.dp),
+                            tint = if (isBusy) LocalContentColor.current else MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    Box(Modifier.width(1.dp).height(16.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)))
+                }
                 TextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = {
+                        draft = it
+                        onQuestionsChange(false)
+                    },
                     placeholder = {
                         Text(
                             text = if (isBusy) tr(R.string.docklet_responding) else if (pendingQuote != null) tr(R.string.docklet_ask_about_the_quote) else tr(R.string.docklet_enter_a_follow_up),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                    textStyle = MaterialTheme.typography.bodyLarge,
                     singleLine = false,
                     maxLines = 4,
                     colors = TextFieldDefaults.colors(

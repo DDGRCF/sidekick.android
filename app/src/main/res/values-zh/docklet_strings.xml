@@ -91,6 +91,8 @@
     <string name="docklet_aside_follow_up">旁白追问</string>
     <string name="docklet_aside_follow_up_not_added_to">旁白追问（不写入主对话上下文）</string>
     <string name="docklet_aside_query_failed">旁白查询失败</string>
+    <string name="docklet_show_quick_questions">展开快捷提问</string>
+    <string name="docklet_hide_quick_questions">收起快捷提问</string>
     <string name="docklet_aside_response">旁白回答</string>
     <string name="docklet_ask_about_the_quote">针对引用提问…</string>
     <string name="docklet_attachment">附件</string>
@@ -178,7 +180,6 @@
     <string name="docklet_check_for_updates">检查更新</string>
     <string name="docklet_check_for_updates_after_the_session">会话建立后可检查更新</string>
     <string name="docklet_check_mobile_touch_targets_and_contrast">核查移动端热区与对比度</string>
-    <string name="docklet_check_progress">看进展</string>
     <string name="docklet_check_the_protocol_chunk_size_limit">帮我看下协议分片上限，并顺便生成一张效果预览图</string>
     <string name="docklet_checking_connection">正在检查连接…</string>
     <string name="docklet_checking_for_updates">正在检查更新…</string>
@@ -502,7 +503,7 @@
     <string name="docklet_engine_status_has_changed_check_for">引擎状态已变化，请重新检查更新</string>
     <string name="docklet_enter_a_10_digit_one_time">输入 10 位一次性恢复码</string>
     <string name="docklet_enter_a_folder_name">请输入文件夹名称</string>
-    <string name="docklet_enter_a_follow_up">输入追问…</string>
+    <string name="docklet_enter_a_follow_up">想追问什么？</string>
     <string name="docklet_enter_a_font_url_first">先填入字体 URL</string>
     <string name="docklet_enter_a_one_time_connection_code">输入一次性连接码，连接你的工作站</string>
     <string name="docklet_enter_a_prompt">输入指令…</string>
@@ -533,7 +534,6 @@
     <string name="docklet_expand_question_details">展开问题详情</string>
     <string name="docklet_expand_quote_preview">展开引用预览</string>
     <string name="docklet_expand_session_information">展开会话信息</string>
-    <string name="docklet_explain">解释</string>
     <string name="docklet_explain_this_content">解释这段内容</string>
     <string name="docklet_failed">失败</string>
     <string name="docklet_failed_send_again_to_retry">失败 · 重新发送可重试</string>
@@ -611,7 +611,6 @@
     <string name="docklet_filter_current_directory">筛选当前目录</string>
     <string name="docklet_filter_loaded_files_and_directories">筛选已加载的文件和目录</string>
     <string name="docklet_find_code">查找代码</string>
-    <string name="docklet_find_risks">查风险</string>
     <string name="docklet_find_screenshots_from_the_last_90">在聊天页查找最近 90 秒的截图，轻触后加入附件</string>
     <string name="docklet_find_sessions_or_history">查找会话或历史</string>
     <string name="docklet_fingerprint">指纹 %1$s · %2$s</string>
@@ -741,7 +740,6 @@
     <string name="docklet_keep_original_files_on_computer">保留电脑原文件</string>
     <string name="docklet_keep_the_encrypted_connection_open_and">保持安全加密通道并显示 Agent 实时执行进度</string>
     <string name="docklet_keeps_the_latest_120_send_receive">仅在内存保留最近 120 条收发与显示记录，不含消息正文</string>
-    <string name="docklet_key_points">提要点</string>
     <string name="docklet_lab">实验室</string>
     <string name="docklet_last_30_days">近 30 天</string>
     <string name="docklet_last_7_days">近 7 天</string>
@@ -1110,7 +1108,6 @@
     <string name="docklet_return_to_home_directory">回到主目录</string>
     <string name="docklet_returned_from_settings_installation_allowed">授权返回，允许安装</string>
     <string name="docklet_returned_from_settings_installation_not_allowed">授权返回，未允许安装</string>
-    <string name="docklet_review_changes">查改动</string>
     <string name="docklet_review_code_changes">代码变更审查</string>
     <string name="docklet_review_request">查看审批</string>
     <string name="docklet_revoke">吊销 %1$s</string>
@@ -1313,7 +1310,7 @@
     <string name="docklet_subtask_stopped">子任务已停止</string>
     <string name="docklet_successfully_paired">已成功配对 %1$s</string>
     <string name="docklet_suggest_recently_copied_text_or_images">在聊天页提示刚复制的文字或图片，轻触后才读取内容</string>
-    <string name="docklet_summarize_progress_so_far">总结目前进展</string>
+    <string name="docklet_summarize_progress_so_far">目前进展到哪了？</string>
     <string name="docklet_summarize_the_key_conclusions">总结关键结论</string>
     <string name="docklet_supports_documents_and_media_up_to">支持 ≤ 16 MiB 的文档与媒体，可按目录授权</string>
     <string name="docklet_switch_automatic_approval_mode">切换自动审批模式</string>
@@ -1572,7 +1569,7 @@
     <string name="docklet_wechat">微信</string>
     <string name="docklet_wechat_qq_feishu">微信 · QQ · 飞书</string>
     <string name="docklet_what_are_the_potential_risks_here">这里有什么潜在风险？</string>
-    <string name="docklet_what_should_i_consider_next">下一步需要注意什么？</string>
+    <string name="docklet_what_should_i_consider_next">下一步要注意什么？</string>
     <string name="docklet_when_disabled_hide_session_titles_task">关闭后隐藏会话标题、任务详情、问题和回复正文</string>
     <string name="docklet_when_disabled_only_source_information_and">关闭时仅发送来源信息和填写的指令</string>
     <string name="docklet_when_off_show_thumbnails_first_tap">关闭后优先显示缩略图，点按查看原图</string>

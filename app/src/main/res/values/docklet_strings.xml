@@ -91,6 +91,8 @@
     <string name="docklet_aside_follow_up">Aside follow-up</string>
     <string name="docklet_aside_follow_up_not_added_to">Aside follow-up (not added to the main conversation context)</string>
     <string name="docklet_aside_query_failed">Aside query failed</string>
+    <string name="docklet_show_quick_questions">Show quick questions</string>
+    <string name="docklet_hide_quick_questions">Hide quick questions</string>
     <string name="docklet_aside_response">Aside response</string>
     <string name="docklet_ask_about_the_quote">Ask about the quote…</string>
     <string name="docklet_attachment">Attachment</string>
@@ -180,7 +182,6 @@
     <string name="docklet_check_for_updates">Check for updates</string>
     <string name="docklet_check_for_updates_after_the_session">Check for updates after the session starts</string>
     <string name="docklet_check_mobile_touch_targets_and_contrast">Check mobile touch targets and contrast</string>
-    <string name="docklet_check_progress">Check progress</string>
     <string name="docklet_check_the_protocol_chunk_size_limit">Check the protocol chunk size limit and generate a preview image</string>
     <string name="docklet_checking_connection">Checking connection…</string>
     <string name="docklet_checking_for_updates">Checking for updates…</string>
@@ -513,7 +514,7 @@
     <string name="docklet_engine_status_has_changed_check_for">Engine status has changed. Check for updates again.</string>
     <string name="docklet_enter_a_10_digit_one_time">Enter a 10-digit one-time recovery code</string>
     <string name="docklet_enter_a_folder_name">Enter a folder name</string>
-    <string name="docklet_enter_a_follow_up">Enter a follow-up…</string>
+    <string name="docklet_enter_a_follow_up">Ask a follow-up…</string>
     <string name="docklet_enter_a_font_url_first">Enter a font URL first</string>
     <string name="docklet_enter_a_one_time_connection_code">Enter a one-time connection code to connect to your workstation</string>
     <string name="docklet_enter_a_prompt">Enter a prompt…</string>
@@ -544,7 +545,6 @@
     <string name="docklet_expand_question_details">Expand question details</string>
     <string name="docklet_expand_quote_preview">Expand quote preview</string>
     <string name="docklet_expand_session_information">Expand session information</string>
-    <string name="docklet_explain">Explain</string>
     <string name="docklet_explain_this_content">Explain this content</string>
     <string name="docklet_failed">Failed</string>
     <string name="docklet_failed_send_again_to_retry">Failed · Send again to retry</string>
@@ -624,7 +624,6 @@
     <string name="docklet_filter_current_directory">Filter current directory</string>
     <string name="docklet_filter_loaded_files_and_directories">Filter loaded files and directories</string>
     <string name="docklet_find_code">Find code</string>
-    <string name="docklet_find_risks">Find risks</string>
     <string name="docklet_find_screenshots_from_the_last_90">Suggest screenshots taken in the last 90 seconds. Tap to attach.</string>
     <string name="docklet_find_sessions_or_history">Find sessions or history</string>
     <string name="docklet_fingerprint">Fingerprint %1$s · %2$s</string>
@@ -757,7 +756,6 @@
     <string name="docklet_keep_original_files_on_computer">Keep original files on computer</string>
     <string name="docklet_keep_the_encrypted_connection_open_and">Keep the encrypted connection open and show agent progress</string>
     <string name="docklet_keeps_the_latest_120_send_receive">Keeps the latest 120 send, receive, and display records in memory only, without message content</string>
-    <string name="docklet_key_points">Key points</string>
     <string name="docklet_lab">Lab</string>
     <string name="docklet_last_30_days">Last 30 days</string>
     <string name="docklet_last_7_days">Last 7 days</string>
@@ -875,7 +873,7 @@
     <string name="docklet_no_valid_offline_push_endpoint_available">No valid offline push endpoint available</string>
     <string name="docklet_no_wrap">No wrap</string>
     <string name="docklet_noise_direct_transfer_2_mib">Noise direct transfer (≤2 MiB)</string>
-    <string name="docklet_not_added_to_the_main_conversation">Not added to the main conversation</string>
+    <string name="docklet_not_added_to_the_main_conversation">Outside the main chat</string>
     <string name="docklet_not_allowed">Not allowed</string>
     <string name="docklet_not_connected_to_the_bridge_host">Not connected to the bridge host</string>
     <string name="docklet_not_enough_storage">Not enough storage</string>
@@ -1132,7 +1130,6 @@
     <string name="docklet_return_to_home_directory">Return to home directory</string>
     <string name="docklet_returned_from_settings_installation_allowed">Returned from settings; installation allowed</string>
     <string name="docklet_returned_from_settings_installation_not_allowed">Returned from settings; installation not allowed</string>
-    <string name="docklet_review_changes">Review changes</string>
     <string name="docklet_review_code_changes">Review code changes</string>
     <string name="docklet_review_request">Review request</string>
     <string name="docklet_revoke">Revoke %1$s</string>
@@ -1339,7 +1336,7 @@
     <string name="docklet_subtask_stopped">Subtask stopped</string>
     <string name="docklet_successfully_paired">Successfully paired %1$s</string>
     <string name="docklet_suggest_recently_copied_text_or_images">Suggest copied text or images. Docklet only reads them when you tap.</string>
-    <string name="docklet_summarize_progress_so_far">Summarize progress so far</string>
+    <string name="docklet_summarize_progress_so_far">How far along are we?</string>
     <string name="docklet_summarize_the_key_conclusions">Summarize the key conclusions</string>
     <string name="docklet_supports_documents_and_media_up_to">Supports documents and media up to 16 MiB; grant access by folder</string>
     <string name="docklet_switch_automatic_approval_mode">Switch automatic approval mode</string>
@@ -1599,11 +1596,11 @@
     <string name="docklet_wechat">WeChat</string>
     <string name="docklet_wechat_qq_feishu">WeChat · QQ · Feishu</string>
     <string name="docklet_what_are_the_potential_risks_here">What are the potential risks here?</string>
-    <string name="docklet_what_should_i_consider_next">What should I consider next?</string>
+    <string name="docklet_what_should_i_consider_next">What should I do next?</string>
     <string name="docklet_when_disabled_hide_session_titles_task">When disabled, hide session titles, task details, questions, and replies</string>
     <string name="docklet_when_disabled_only_source_information_and">When disabled, only source information and your instructions are sent</string>
     <string name="docklet_when_off_show_thumbnails_first_tap">When off, show thumbnails first; tap to view the original</string>
-    <string name="docklet_which_files_were_just_changed">Which files were just changed?</string>
+    <string name="docklet_which_files_were_just_changed">Which files changed?</string>
     <string name="docklet_window">Window</string>
     <string name="docklet_wisteria">Wisteria</string>
     <string name="docklet_work_handed_off_to">Work handed off to %1$s</string>
