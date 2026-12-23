@@ -43,6 +43,11 @@ class EngineConfirmationTest {
         assertEquals("", log.read())
     }
 
+    @Test fun videoEngineStillAllowsImport() {
+        compose.setContent { EngineInstaller(NativeEngine.VIDEO) }
+        compose.onNodeWithText("导入引擎").assertIsDisplayed()
+    }
+
     @Test fun foregroundConfirmationCanBeRetriedAndErrorsRemainVisible() {
         val app = RuntimeEnvironment.getApplication()
         val receiver = EngineInstallReceiver()
@@ -64,8 +69,9 @@ class EngineConfirmationTest {
         report(PackageInstaller.STATUS_FAILURE_STORAGE)
         compose.onNodeWithText("存储空间不足，请清理后重试").assertIsDisplayed()
         compose.onNodeWithText("打开安装确认").assertDoesNotExist()
-        compose.onNodeWithText("导入引擎").assertIsDisplayed()
+        compose.onNodeWithText("导入引擎").assertDoesNotExist()
+        compose.onNodeWithText("下载并安装").assertIsDisplayed()
         report(PackageInstaller.STATUS_PENDING_USER_ACTION)
-        compose.onNodeWithText("系统未返回安装确认窗口，请重新导入").assertIsDisplayed()
+        compose.onNodeWithText("系统未返回安装确认窗口，请重试").assertIsDisplayed()
     }
 }

@@ -275,12 +275,7 @@ internal fun TerminalFontSettingsPage(
                     }
                     progress?.let { (done, total) ->
                         Spacer(Modifier.height(6.dp))
-                        TransferProgressBar(bytes = done, total = total, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            text = "${formatByteSize(done)}" + if (total > 0) " / ${formatByteSize(total)}" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        TransferProgressDetail(done, total)
                     }
                 }
             }

@@ -5045,6 +5045,21 @@ class AppUiTest {
     }
 
     @Test
+    fun sharedTransferShowsMeasuredAndUnknownLengths() {
+        val total = androidx.compose.runtime.mutableStateOf(400L)
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                dev.ddgrcf.sidekick.ui.TransferProgressDetail(100L, total.value)
+            }
+        }
+        composeRule.onNodeWithText("25%", substring = true).assertIsDisplayed()
+        composeRule.runOnIdle { total.value = 0L }
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
+        composeRule.onNode(androidx.compose.ui.test.hasProgressBarRangeInfo(
+            androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+    }
+
+    @Test
     fun settingsLocalModelDropdownDetailsAndDeleteConfirmWork() {
         val selectedModelState = androidx.compose.runtime.mutableStateOf(LocalModelCatalog.ID_MINICPM5_2B)
         val enabledState = androidx.compose.runtime.mutableStateOf(false)
@@ -5099,6 +5114,7 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("选择端侧模型").assertIsDisplayed()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("下载模型"))
+        composeRule.onNodeWithText("导入模型").assertIsDisplayed()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("LFM3-1.7B (mixed int4)", substring = true).onFirst().performClick()
         composeRule.waitForIdle()

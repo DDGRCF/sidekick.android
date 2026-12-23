@@ -53,10 +53,11 @@ internal suspend fun copyEngine(input: InputStream, output: OutputStream, expect
         progress(total)
     }
     val actual = digest.digest().joinToString("") { "%02x".format(it) }
-    require(total > 0 && actual == expected) { "引擎与当前安装包不匹配，请选择配套的引擎文件" }
+    require(total > 0 && actual == expected) { "引擎与当前安装包不匹配，请检查引擎版本后重试" }
 }
 
-private suspend fun installEngine(context: Context, engine: NativeEngine, uri: Uri?, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+private suspend fun installEngine(context: Context, engine: NativeEngine, uri: Uri?, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+    require(uri == null || engine == NativeEngine.VIDEO) { "本地推理引擎只支持在线安装" }
     val log = EngineLog(context)
     log.record("读取内置校验值")
     val expected = context.assets.open(engine.digest).bufferedReader().use { it.readText().trim() }
@@ -74,9 +75,12 @@ private suspend fun installEngine(context: Context, engine: NativeEngine, uri: U
                     if (uri.scheme != "content") log.record("不支持的文件地址类型")
                     require(uri.scheme == "content") { "请选择系统文件管理器中的引擎文件" }
                     log.record("正在打开所选文件")
-                    checkNotNull(context.contentResolver.openInputStream(uri)).use {
-                        log.record("文件已打开，开始读取")
-                        copyEngine(it, output, expected, progress)
+                    val descriptor = checkNotNull(context.contentResolver.openAssetFileDescriptor(uri, "r"))
+                    descriptor.use { file ->
+                        val size = file.length
+                        file.createInputStream().use { input ->
+                            copyEngine(input, output, expected) { progress(it, size) }
+                        }
                     }
                 } else {
                     val url = URL("https://github.com/DDGRCF/sidekick.android/releases/download/v${BuildConfig.VERSION_NAME}/${engine.file}")
@@ -86,8 +90,11 @@ private suspend fun installEngine(context: Context, engine: NativeEngine, uri: U
                         connection.readTimeout = 30000
                         val code = connection.responseCode
                         log.record("下载响应 HTTP $code")
-                        check(code == 200) { "当前版本的引擎暂不可下载，可导入配套文件" }
-                        connection.inputStream.use { copyEngine(it, output, expected, progress) }
+                        check(code == 200) { "当前版本的引擎暂不可下载，请稍后重试" }
+                        val size = connection.contentLengthLong
+                        connection.inputStream.use { input ->
+                            copyEngine(input, output, expected) { progress(it, size) }
+                        }
                     } finally {
                         connection.disconnect()
                     }
@@ -146,8 +153,8 @@ class EngineInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_INVALID, PackageInstaller.STATUS_FAILURE_CONFLICT ->
                 "系统拒绝了引擎分包，请检查主程序和引擎版本（错误 $code）"
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "此设备不兼容该引擎"
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> "系统未返回安装确认窗口，请重新导入"
-            else -> "引擎安装失败（错误 $code），请重新导入"
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> "系统未返回安装确认窗口，请重试"
+            else -> "引擎安装失败（错误 $code），请重试"
         }
         log.record(message)
         engineStatus = InstallStatus(id, message, waiting = false, engine = engine)
@@ -163,6 +170,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     var hint by rememberSaveable { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     var bytes by remember { mutableLongStateOf(0L) }
+    var total by remember { mutableLongStateOf(0L) }
     var pendingImport by rememberSaveable { mutableStateOf(false) }
     val status = engineStatus?.takeIf { it.engine == engine }
     val log = remember(context) { EngineLog(context) }
@@ -180,11 +188,13 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
             return
         }
         bytes = 0
+        total = 0
         hint = if (uri == null) "正在下载引擎…" else "正在读取并校验引擎…"
         job = scope.launch {
             try {
                 var next = 1L
-                installEngine(context.applicationContext, engine, uri) {
+                installEngine(context.applicationContext, engine, uri) { it, size ->
+                    total = size
                     bytes = it
                     if (it >= next) {
                         log.record("已读取 $it 字节")
@@ -201,7 +211,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
                 engineStatus = null
                 hint = when (e) {
                     is SecurityException -> "权限不足，请检查文件读取和安装未知应用权限"
-                    is IllegalArgumentException, is IllegalStateException -> e.message ?: "无法安装引擎，请重新导入"
+                    is IllegalArgumentException, is IllegalStateException -> e.message ?: "无法安装引擎，请重试"
                     else -> "无法读取引擎，请检查网络、文件和可用空间"
                 }
             } finally {
@@ -215,7 +225,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         if (uri != null) start(uri) else hint = "未选择引擎文件"
     }
     fun proceed(import: Boolean) {
-        if (!import) return start(null)
+        if (!import || engine != NativeEngine.VIDEO) return start(null)
         hint = "请选择与当前版本配套的引擎文件"
         picking = true
         log.record("请求系统文件选择器")
@@ -257,7 +267,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         log.record("打开系统安装确认")
         runCatching { checkNotNull(activity).startActivity(intent) }.onFailure {
             log.failure("打开确认失败", it)
-            engineStatus = current.copy(message = "无法打开系统安装窗口，请重试或重新导入", waiting = false)
+            engineStatus = current.copy(message = "无法打开系统安装窗口，请重试", waiting = false)
         }
     }
     LaunchedEffect(status) {
@@ -275,7 +285,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(engine.title, style = MaterialTheme.typography.titleMedium)
         Text(if (engine == NativeEngine.VIDEO) "首次使用需下载约 12 MB。仅接收画面，不采集声音或鼠标。安装后重新打开预览。"
-            else "仅端侧摘要和智能标题需要。引擎约 19 MB，模型另行下载。引擎分包请在这里导入，无法单独安装。",
+            else "仅端侧摘要和智能标题需要。引擎约 19 MB，模型可下载或从本地导入。",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
@@ -291,12 +301,14 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
             }
             status?.waiting == true -> LinearProgressIndicator(Modifier.fillMaxWidth())
             job != null -> {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                SettingsButton(SettingsAction.Quiet, onClick = { job?.cancel() }) { Text("取消 · 已读取 ${humanSize(bytes)}") }
+                TransferProgressDetail(bytes, total)
+                SettingsButton(SettingsAction.Quiet, onClick = { job?.cancel() }) { Text("取消") }
             }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsButton(SettingsAction.Primary, onClick = { request(false) }) { Text("下载并安装") }
-                SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text("导入引擎") }
+                if (engine == NativeEngine.VIDEO) {
+                    SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text("导入引擎") }
+                }
             }
         }
     }

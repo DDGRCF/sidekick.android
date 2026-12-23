@@ -1,6 +1,10 @@
 package dev.ddgrcf.sidekick.core.llm
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.InputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +79,27 @@ class LocalModelStorage(
         return deleted
     }
 
+    suspend fun importDocument(
+        modelId: String, uri: Uri, onProgress: (Long, Long) -> Unit,
+    ): InstalledLocalModel = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content") { "请从系统文件管理器选择模型" }
+        val resolver = context.contentResolver
+        val spec = LocalModelCatalog.byId(modelId)
+        val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null, null, null)?.use { cursor ->
+            check(cursor.moveToFirst()) { "无法读取模型信息" }
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)).orEmpty() to
+                if (sizeIndex < 0 || cursor.isNull(sizeIndex)) 0L else cursor.getLong(sizeIndex)
+        } ?: error("无法读取所选文件")
+        require(LocalModelCatalog.matchFilename(name)?.id == spec.id) {
+            "请选择与 ${spec.displayName} 匹配的文件，例如 ${spec.filename}"
+        }
+        checkNotNull(resolver.openInputStream(uri)) { "无法打开模型文件" }.use { input ->
+            importModelFile(modelsDir(), spec, input, size, onProgress)
+        }
+    }
+
     suspend fun downloadFromUrl(
         modelId: String,
         url: String,
@@ -116,7 +141,7 @@ class LocalModelStorage(
             val total = when {
                 append && contentLen > 0L -> existing + contentLen
                 contentLen > 0L -> contentLen
-                else -> spec.approxSizeBytes
+                else -> 0L
             }
             var written = if (append) existing else 0L
             onProgress(written, total)
@@ -131,7 +156,7 @@ class LocalModelStorage(
                         if (n > 0) {
                             out.write(buf, 0, n)
                             written += n
-                            if (written - lastReport >= 2 * 1024 * 1024L || written >= total) {
+                            if (written - lastReport >= 2 * 1024 * 1024L || (total > 0 && written >= total)) {
                                 lastReport = written
                                 onProgress(written, total)
                             }
@@ -146,5 +171,40 @@ class LocalModelStorage(
             onProgress(written, written)
             InstalledLocalModel(spec, target, target.length())
         }
+    }
+}
+
+// 导入和断点续传使用不同临时文件，失败时原模型及下载进度都保留。
+internal suspend fun importModelFile(
+    dir: File, spec: LocalModelSpec, input: InputStream, size: Long, progress: (Long, Long) -> Unit,
+): InstalledLocalModel {
+    val target = File(dir, spec.filename)
+    val temp = File.createTempFile("model-", ".import", dir)
+    try {
+        val header = ByteArray(8)
+        DataInputStream(input).readFully(header)
+        require(header.contentEquals("LITERTLM".toByteArray())) { "文件不是有效的 LiteRT-LM 模型" }
+        var written = header.size.toLong()
+        progress(0L, size)
+        FileOutputStream(temp).use { out ->
+            out.write(header)
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                coroutineContext.ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                written += n
+                progress(written, size)
+            }
+            out.fd.sync()
+        }
+        coroutineContext.ensureActive()
+        check(written > header.size && (size <= 0 || size == written)) { "模型文件不完整，请重新选择" }
+        check(temp.renameTo(target)) { "保存模型文件失败" }
+        File(dir, "${spec.filename}.part").delete()
+        return InstalledLocalModel(spec, target, written)
+    } finally {
+        temp.delete()
     }
 }

@@ -69,7 +69,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -1056,7 +1055,10 @@ internal fun VideoPlayerDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             ) {
-                                if (status.busy) {
+                                if (status.busy && source == null) {
+                                    TransferProgressBar(progress?.first ?: 0L, progress?.second ?: 0L,
+                                        modifier = Modifier.width(200.dp), height = 4.dp)
+                                } else if (status.busy) {
                                     CircularProgressIndicator(
                                         strokeWidth = 2.5.dp,
                                         color = Color.White,

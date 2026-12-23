@@ -204,8 +204,7 @@ internal fun AppUpdateDialog() {
                     Text(if (release.splits.isEmpty()) "仅更新主程序 · ${humanSize(release.bytes)}"
                         else "同步更新主程序和${release.splits.keys.joinToString("、") { it.title }} · ${humanSize(release.bytes)}")
                     if (updates.downloading) {
-                        LinearProgressIndicator(progress = { updates.bytes.toFloat() / release.bytes }, modifier = Modifier.fillMaxWidth())
-                        Text("已下载 ${humanSize(updates.bytes)} / ${humanSize(release.bytes)}")
+                        TransferProgressDetail(updates.bytes, release.bytes)
                     }
                 }
                 if (updates.checking) Text("正在检查更新…")

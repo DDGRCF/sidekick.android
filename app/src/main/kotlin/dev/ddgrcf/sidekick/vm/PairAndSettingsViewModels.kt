@@ -320,6 +320,10 @@ class SettingsViewModel @Inject constructor(
         localAi.downloadModel(modelId, customUrl)
     }
 
+    fun importLocalModel(modelId: String, uri: android.net.Uri) {
+        localAi.importModel(modelId, uri)
+    }
+
     fun cancelLocalModelTransfer() {
         localAi.cancelTransfer()
     }

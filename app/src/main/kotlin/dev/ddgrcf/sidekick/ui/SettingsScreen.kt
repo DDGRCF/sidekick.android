@@ -67,7 +67,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -206,6 +207,7 @@ fun SettingsScreen(
         modelsDirPath = vm.modelsDirPath,
         onUpdateLocalLlmPrefs = vm::updateLocalLlmPrefs,
         onDownloadLocalModel = vm::downloadLocalModel,
+        onImportLocalModel = vm::importLocalModel,
         onCancelLocalModelTransfer = vm::cancelLocalModelTransfer,
         onDeleteLocalModel = vm::deleteLocalModel,
         onUnloadLocalModel = vm::unloadLocalModel,
@@ -287,6 +289,7 @@ fun SettingsContent(
         maxTokens: Int?,
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onDownloadLocalModel: (String, String) -> Unit = { _, _ -> },
+    onImportLocalModel: (String, Uri) -> Unit = { _, _ -> },
     onCancelLocalModelTransfer: () -> Unit = {},
     onDeleteLocalModel: (String) -> Unit = {},
     onUnloadLocalModel: () -> Unit = {},
@@ -405,7 +408,7 @@ fun SettingsContent(
                         installedModels = installedLocalModels,
                         transfer = localModelTransfer,
                     ),
-                    localModelProgress = if (localModelTransfer.active) localModelTransfer.progress else null,
+                    localModelProgress = localModelTransfer.takeIf { it.active },
                     relayUrl = relayUrl,
                     deviceId = deviceId,
                     devices = devices,
@@ -467,6 +470,7 @@ fun SettingsContent(
                     modelsDirPath = modelsDirPath,
                     onUpdateLocalLlmPrefs = onUpdateLocalLlmPrefs,
                     onDownloadLocalModel = onDownloadLocalModel,
+                    onImportLocalModel = onImportLocalModel,
                     onCancelLocalModelTransfer = onCancelLocalModelTransfer,
                     onDeleteLocalModel = onDeleteLocalModel,
                     onUnloadLocalModel = onUnloadLocalModel,
@@ -634,7 +638,7 @@ private fun SettingsHomePage(
     offlinePushSummary: String,
     offlinePushActive: Boolean,
     localModelSummary: String,
-    localModelProgress: Float?,
+    localModelProgress: ModelTransferState?,
     relayUrl: String,
     deviceId: String,
     devices: List<RelayDevice>,
@@ -754,12 +758,10 @@ private fun SettingsHomePage(
                     onClick = onOpenLocalModel,
                 )
                 if (localModelProgress != null) {
-                    LinearProgressIndicator(
-                        progress = { localModelProgress.coerceIn(0f, 1f) },
+                    TransferProgressBar(localModelProgress.transferredBytes, localModelProgress.totalBytes,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 50.dp, end = 16.dp, bottom = 12.dp)
-                            .height(3.dp),
+                            .padding(start = 50.dp, end = 16.dp, bottom = 12.dp),
                     )
                 }
             }
@@ -1056,6 +1058,7 @@ private fun LocalModelSettingsPage(
         maxTokens: Int?,
     ) -> Unit,
     onDownloadLocalModel: (String, String) -> Unit,
+    onImportLocalModel: (String, Uri) -> Unit,
     onCancelLocalModelTransfer: () -> Unit,
     onDeleteLocalModel: (String) -> Unit,
     onUnloadLocalModel: () -> Unit,
@@ -1070,6 +1073,24 @@ private fun LocalModelSettingsPage(
     var confirmDeleteModelId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadDialogModelId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadDialogUrl by rememberSaveable { mutableStateOf("") }
+
+    val pickerContext = LocalContext.current
+    var importId by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = importId
+        importId = null
+        if (uri != null && id != null) onImportLocalModel(id, uri)
+    }
+    fun pickModel(id: String) {
+        importId = id
+        detailModelId = null
+        try {
+            picker.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            importId = null
+            android.widget.Toast.makeText(pickerContext, "请先启用系统文件管理器", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     val installedById = remember(installedLocalModels) {
         installedLocalModels.associateBy { it.spec.id }
@@ -1100,57 +1121,6 @@ private fun LocalModelSettingsPage(
         }
 
         if ((localLlmEnabled && engineReady) || localModelTransfer.active) {
-            if (localModelTransfer.active) {
-                item {
-                    val pct = (localModelTransfer.progress * 100f).toInt().coerceIn(0, 100)
-                    SettingsSectionTitle(title = "下载进度")
-                    SettingsGroupCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = localModelTransfer.sourceLabel.ifBlank { "正在下载模型" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SettingsButton(
-                                    SettingsAction.Quiet,
-                                    onClick = onCancelLocalModelTransfer,
-                                ) {
-                                    Text("取消")
-                                }
-                            }
-                            if (localModelTransfer.totalBytes > 0L) {
-                                LinearProgressIndicator(
-                                    progress = { localModelTransfer.progress },
-                                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                                )
-                                Text(
-                                    text = "$pct% · ${formatModelBytes(localModelTransfer.transferredBytes)} / ${formatModelBytes(localModelTransfer.totalBytes)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
-                            }
-                        }
-                    }
-                }
-            } else if (!localModelTransfer.error.isNullOrBlank()) {
-                item {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        ErrorBanner(localModelTransfer.error)
-                    }
-                }
-            }
-
             item {
                 SettingsSectionTitle(title = "选择端侧模型")
                 SettingsGroupCard {
@@ -1239,6 +1209,22 @@ private fun LocalModelSettingsPage(
 
                     SettingsRowDivider()
 
+                    if (localModelTransfer.active) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(localModelTransfer.sourceLabel, Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall)
+                                SettingsButton(SettingsAction.Quiet, onClick = onCancelLocalModelTransfer) {
+                                    Text("取消")
+                                }
+                            }
+                            TransferProgressDetail(localModelTransfer.transferredBytes, localModelTransfer.totalBytes)
+                        }
+                    } else if (!localModelTransfer.error.isNullOrBlank()) {
+                        Box(Modifier.padding(12.dp)) { ErrorBanner(localModelTransfer.error) }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1261,6 +1247,10 @@ private fun LocalModelSettingsPage(
                                 Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("下载模型", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            SettingsButton(SettingsAction.Secondary, onClick = { pickModel(selectedSpec.id) },
+                                enabled = !localModelTransfer.active, modifier = Modifier.weight(1f)) {
+                                Text("导入模型", maxLines = 1, softWrap = false)
                             }
                         } else {
                             SettingsButton(
@@ -1691,6 +1681,10 @@ private fun LocalModelSettingsPage(
                         Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("下载模型", maxLines = 1, softWrap = false)
+                    }
+                    SettingsButton(SettingsAction.Secondary, onClick = { pickModel(spec.id) },
+                        enabled = !localModelTransfer.active, modifier = Modifier.fillMaxWidth()) {
+                        Text("导入模型")
                     }
                 } else {
                     Row(
@@ -2134,8 +2128,8 @@ private fun buildLocalModelSummary(
     transfer: ModelTransferState,
 ): String {
     if (transfer.active) {
-        val pct = (transfer.progress * 100f).toInt().coerceIn(0, 100)
-        return "正在下载模型 · $pct%"
+        val action = if (transfer.mode == "import") "正在导入模型" else "正在下载模型"
+        return "$action · ${transferProgressLabel(transfer.transferredBytes, transfer.totalBytes)}"
     }
     if (!enabled) return "未启用 · 完全离线运行"
     val spec = LocalModelCatalog.byId(modelId)

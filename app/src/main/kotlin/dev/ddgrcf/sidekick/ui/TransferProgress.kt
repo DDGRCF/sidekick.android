@@ -75,6 +75,15 @@ internal fun TransferProgressBar(
 }
 
 @Composable
+internal fun TransferProgressDetail(bytes: Long, total: Long) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TransferProgressBar(bytes, total, modifier = Modifier.fillMaxWidth(), height = 4.dp)
+        Text(transferProgressLabel(bytes, total), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun TransferProgressRow(
     bytes: Long,
     total: Long,

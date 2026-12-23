@@ -53,8 +53,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -770,37 +768,22 @@ internal fun BridgeContent(
         },
         floatingActionButton = {
             if (!searching && projectDialog == null) {
-                var menu by remember(bridgeId) { mutableStateOf(false) }
-                Box {
-                    FloatingActionButton(
-                        onClick = {
-                            SidekickHaptics.click(view)
-                            menu = true
-                        },
-                        shape = ProjectTileShape,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        elevation = FloatingActionButtonDefaults.elevation(
-                            defaultElevation = 1.dp,
-                            pressedElevation = 2.dp,
-                            focusedElevation = 1.dp,
-                            hoveredElevation = 2.dp,
-                        ),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "新建")
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
-                        DropdownMenuItem(text = { Text("新建会话") }, enabled = tools.isNotEmpty(),
-                            leadingIcon = { Icon(TerminalIcon, null) }, onClick = {
-                                menu = false
-                                showStartSheet = true
-                            })
-                        DropdownMenuItem(text = { Text("新建工程") },
-                            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) }, onClick = {
-                                menu = false
-                                projectDialog = ProjectDialog.Create()
-                            })
-                    }
+                FloatingActionButton(
+                    onClick = {
+                        SidekickHaptics.click(view)
+                        showStartSheet = true
+                    },
+                    shape = ProjectTileShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 1.dp,
+                        pressedElevation = 2.dp,
+                        focusedElevation = 1.dp,
+                        hoveredElevation = 2.dp,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "新建会话")
                 }
             }
         },

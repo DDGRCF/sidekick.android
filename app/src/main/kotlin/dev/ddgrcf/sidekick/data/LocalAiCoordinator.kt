@@ -50,7 +50,7 @@ enum class AiRefreshMode {
 
 data class ModelTransferState(
     val activeModelId: String = "",
-    val mode: String = "", // "download"
+    val mode: String = "", // "download" 或 "import"
     val sourceLabel: String = "",
     val transferredBytes: Long = 0L,
     val totalBytes: Long = 0L,
@@ -182,8 +182,6 @@ class LocalAiCoordinator @Inject constructor(
 
     fun cancelTransfer() {
         transferJob?.cancel()
-        transferJob = null
-        _transferState.value = ModelTransferState()
     }
 
     fun deleteModel(modelId: String) {
@@ -239,33 +237,38 @@ class LocalAiCoordinator @Inject constructor(
         scope.launch { engine.unload() }
     }
 
-    fun downloadModel(modelId: String, customUrl: String = "") {
-        if (_transferState.value.active) return
+    fun downloadModel(modelId: String, customUrl: String = "") =
+        transferModel(modelId, customUrl, null)
+
+    fun importModel(modelId: String, uri: android.net.Uri) = transferModel(modelId, "", uri)
+
+    private fun transferModel(modelId: String, customUrl: String, uri: android.net.Uri?) {
+        if (transferJob?.isCompleted == false) return
+        val spec = LocalModelCatalog.byId(modelId)
+        val action = if (uri == null) "下载" else "导入"
         transferJob = scope.launch {
-            val spec = LocalModelCatalog.byId(modelId)
-            val url = customUrl.trim().ifBlank {
-                secretStore.current().localLlmCustomUrls[spec.id].orEmpty()
-            }.ifBlank { spec.defaultDownloadUrl }
             _transferState.value = ModelTransferState(
                 activeModelId = spec.id,
-                mode = "download",
-                sourceLabel = "从 HuggingFace 下载 ${spec.displayName}",
-                totalBytes = spec.approxSizeBytes,
+                mode = if (uri == null) "download" else "import",
+                sourceLabel = "正在$action ${spec.displayName}",
             )
+            val progress = { written: Long, total: Long ->
+                _transferState.value = _transferState.value.copy(transferredBytes = written, totalBytes = total)
+            }
             runCatching {
-                storage.downloadFromUrl(spec.id, url) { written, total ->
-                    _transferState.value = _transferState.value.copy(
-                        transferredBytes = written,
-                        totalBytes = total,
-                    )
+                val installed = if (uri != null) {
+                    storage.importDocument(spec.id, uri, progress)
+                } else {
+                    val url = customUrl.trim().ifBlank { secretStore.current().localLlmCustomUrls[spec.id].orEmpty() }
+                    storage.downloadFromUrl(spec.id, url, progress)
                 }
-            }.onSuccess {
                 refreshInstalledModels()
-                secretStore.updateLocalLlmPrefs(enabled = true, modelId = it.spec.id)
+                secretStore.updateLocalLlmPrefs(enabled = true, modelId = installed.spec.id)
+            }.onSuccess {
                 _transferState.value = ModelTransferState()
             }.onFailure { err ->
                 if (err !is CancellationException) {
-                    _transferState.value = ModelTransferState(error = err.message ?: "下载失败")
+                    _transferState.value = ModelTransferState(error = err.message?.takeIf { it.isNotBlank() } ?: "${action}失败，请检查模型文件和可用空间")
                 } else {
                     _transferState.value = ModelTransferState()
                 }

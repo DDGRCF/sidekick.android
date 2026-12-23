@@ -23,18 +23,15 @@ import org.robolectric.annotation.Config
 class ConversationProjectUiTest {
     @get:Rule val ui = createComposeRule()
 
-    private fun createProject(name: String) {
-        ui.onNodeWithContentDescription("新建工程").assertDoesNotExist()
-        ui.onNodeWithContentDescription("新建").performClick()
-        ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+    private fun createProject(name: String, member: String) {
+        ui.onNodeWithText(member).performTouchInput { longClick() }
+        ui.onNodeWithText("移入工程").performClick()
         ui.onNodeWithText("新建工程").performClick()
         ui.onNodeWithText("查找会话或历史").assertDoesNotExist()
         ui.onNodeWithText("创建").assertIsNotEnabled()
         ui.onNodeWithText("工程名称").performTextInput(name)
         ui.onNodeWithText("创建").performClick()
         ui.onNodeWithText("工程").assertDoesNotExist()
-        ui.onNodeWithContentDescription("工程操作 $name").performClick()
-        ui.onNodeWithText("管理对话").performClick()
     }
 
     @Test fun assignProjectOnlyAfterStart() {
@@ -48,8 +45,8 @@ class ConversationProjectUiTest {
                     onStartNew = { _, _, success -> started = success })
             }
         }
-        ui.onNodeWithContentDescription("新建").performClick()
-        ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).performClick()
+        ui.onNodeWithContentDescription("新建会话").performClick()
+        ui.onNodeWithText("新建工程").assertDoesNotExist()
         ui.onNodeWithText("不加入工程").performClick()
         ui.onNodeWithText("新建工程").performClick()
         ui.onNodeWithText("启动会话").assertIsNotEnabled()
@@ -59,8 +56,8 @@ class ConversationProjectUiTest {
         ui.runOnIdle { requireNotNull(started)("agent", "conv") }
         ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
         fun start(button: String) {
-            ui.onNodeWithContentDescription("新建").performClick()
-            ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithContentDescription("新建会话").performClick()
+            ui.onNodeWithText("新建工程").assertDoesNotExist()
             ui.onNodeWithText("不加入工程").performClick()
             ui.onNode(hasText("Work") and hasAnyAncestor(isPopup())).performClick()
             ui.onNodeWithText(button).performClick()
@@ -72,7 +69,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("0 个当前会话 · 共 2 个对话").assertIsDisplayed()
     }
 
-    /** 长按空白不建组、加号新建、展开、历史标记、删除分组后会话仍在。 */
+    /** 长按空白不建组、移入时新建、展开、历史标记、删除分组后会话仍在。 */
     @Test fun folderLifecycle() {
         val live = SessionEntity("b", "s", "codex", "/", "Alpha", "c", true, 1, 1)
         val past = HistoryEntity("b", "c", "codex", "/", "Alpha", null, 1L, null)
@@ -85,9 +82,7 @@ class ConversationProjectUiTest {
         }
         ui.onNode(hasScrollToIndexAction()).performTouchInput { longClick(center) }
         ui.onNodeWithText("新建工程").assertDoesNotExist()
-        createProject("Group A")
-        ui.onAllNodesWithText("Alpha").onLast().performClick()
-        ui.onNodeWithText("保存").performClick()
+        createProject("Group A", "Alpha")
         ui.onNodeWithText("Alpha").assertDoesNotExist()
         ui.onNodeWithText("Group A").performClick()
         ui.onNodeWithText("Alpha").assertIsDisplayed()
@@ -125,8 +120,10 @@ class ConversationProjectUiTest {
                     onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
-        createProject("Work")
-        for (i in 1..2) ui.onAllNodesWithText("Row $i").onLast().performClick()
+        createProject("Work", "Row 1")
+        ui.onNodeWithContentDescription("工程操作 Work").performClick()
+        ui.onNodeWithText("管理对话").performClick()
+        ui.onAllNodesWithText("Row 2").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
         ui.onNodeWithText("2 个运行中").assertIsDisplayed()
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.top
