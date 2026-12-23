@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Features
-- 手机上传路径统一为 `.docklet/attachments/`，不再识别旧路径。
+- 手机上传路径统一为 `.docklet/attachments/`，不再识别旧路径。请同步升级 Bridge，旧版 Bridge 无法完成新版手机的附件上传。
 - Android 新建会话时可选择或新建所属工程，Agent 或终端启动成功后自动归组。
 - Android 右下角加号统一新建会话和工程，行内输入工程名称，统一图标底座圆角并用绿点标记运行中的工程。
 - 工作区只保留文件和 Git 变更，移除 Neovim 菜单、移交及上下文注入，保留改动摘要。
