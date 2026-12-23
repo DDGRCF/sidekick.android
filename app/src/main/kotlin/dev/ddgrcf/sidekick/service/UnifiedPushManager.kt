@@ -66,7 +66,7 @@ class UnifiedPushManager @Inject constructor(
             setPackage(pkg)
             putExtra(EXTRA_TOKEN, token)
             putExtra(EXTRA_APPLICATION, context.packageName)
-            putExtra(EXTRA_MESSAGE, "OMS 后台离线提醒通道")
+            putExtra(EXTRA_MESSAGE, "Docklet 后台离线提醒通道")
         }
         context.sendBroadcast(broadcast)
         return token

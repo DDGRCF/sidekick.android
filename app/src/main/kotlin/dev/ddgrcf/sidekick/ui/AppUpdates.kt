@@ -175,13 +175,13 @@ internal fun AppUpdateDialog() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (activity.packageManager.canRequestPackageInstalls()) updates.start(activity)
-        else updates.message = "需要允许 Sidekick 安装应用后才能更新"
+        else updates.message = "需要允许 Docklet 安装应用后才能更新"
     }
     fun install() {
         if (activity.packageManager.canRequestPackageInstalls()) updates.start(activity)
         else runCatching {
             permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-        }.onFailure { updates.message = "请在系统设置中允许 Sidekick 安装未知应用" }
+        }.onFailure { updates.message = "请在系统设置中允许 Docklet 安装未知应用" }
     }
     val pending = updates.confirmation
     fun confirm() {

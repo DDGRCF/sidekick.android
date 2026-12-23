@@ -141,7 +141,7 @@ class EngineInstallReceiver : BroadcastReceiver() {
         val message = when (code) {
             PackageInstaller.STATUS_SUCCESS -> "${engine.title}安装完成，请重新打开应用"
             PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消引擎安装"
-            PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查 Sidekick 的安装未知应用权限"
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查 Docklet 的安装未知应用权限"
             PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，请清理后重试"
             PackageInstaller.STATUS_FAILURE_INVALID, PackageInstaller.STATUS_FAILURE_CONFLICT ->
                 "系统拒绝了引擎分包，请检查主程序和引擎版本（错误 $code）"
@@ -230,7 +230,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         val allowed = context.packageManager.canRequestPackageInstalls()
         log.record(if (allowed) "授权返回，允许安装" else "授权返回，未允许安装")
         if (allowed) proceed(pendingImport)
-        else hint = "未获得安装权限，请允许 Sidekick 安装未知应用后重试"
+        else hint = "未获得安装权限，请允许 Docklet 安装未知应用后重试"
     }
     fun request(import: Boolean) {
         if (engineStatus?.waiting == true) {
@@ -242,11 +242,11 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         if (context.packageManager.canRequestPackageInstalls()) return proceed(import)
         log.record("请求安装权限")
         pendingImport = import
-        hint = "请允许 Sidekick 安装未知应用，返回后将自动继续"
+        hint = "请允许 Docklet 安装未知应用，返回后将自动继续"
         runCatching {
             permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
         }.onFailure { log.failure("启动权限设置失败", it)
-            hint = "无法打开权限设置，请在系统设置中允许 Sidekick 安装未知应用" }
+            hint = "无法打开权限设置，请在系统设置中允许 Docklet 安装未知应用" }
     }
 
     var opened by rememberSaveable { mutableIntStateOf(-1) }

@@ -1108,7 +1108,7 @@ class AgentEventNotifier @Inject constructor(
                 NotificationVisuals.COLOR_ERROR_CORAL,
             )
             "test" -> Triple(
-                "Sidekick · 离线推送测试成功",
+                "Docklet · 离线推送测试成功",
                 "后台离线推送通道已打通，锁屏时也可及时收到审批与完成提醒",
                 NotificationVisuals.COLOR_TURN_EMERALD,
             )

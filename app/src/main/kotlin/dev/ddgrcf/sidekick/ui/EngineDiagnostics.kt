@@ -51,7 +51,7 @@ internal fun EngineDiagnostics(onCopy: (String, String) -> Unit) {
         entries = log.read()
         onDispose { log.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val version = "Sidekick ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android API ${Build.VERSION.SDK_INT}"
+    val version = "Docklet ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android API ${Build.VERSION.SDK_INT}"
     DiagnosticLogSheet(
         title = "引擎诊断日志",
         log = "$version\n\n" + entries.ifEmpty { "暂无记录" },

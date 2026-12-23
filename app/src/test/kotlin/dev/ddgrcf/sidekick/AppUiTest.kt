@@ -504,7 +504,7 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.onNodeWithText("OMS").assertIsDisplayed()
+        composeRule.onNodeWithText(if (BuildConfig.OFFICIAL) "Docklet" else "Docklet Rust Lab").assertIsDisplayed()
         composeRule.onNodeWithText("使用 GitHub 登录").performClick()
         assertTrue(clicked)
     }
