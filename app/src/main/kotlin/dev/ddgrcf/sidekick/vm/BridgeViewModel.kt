@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** null 表示本机还未返回首批数据，空列表表示确实没有当前会话。 */
+internal data class BridgeSessions(val bridgeId: String, val rows: List<SessionEntity>)
+
 @HiltViewModel
 class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
@@ -39,15 +42,17 @@ class BridgeViewModel @Inject constructor(
     private val localAi: LocalAiCoordinator,
 ) : ViewModel() {
     private val _bridgeId = MutableStateFlow("")
-    private val _sessions = MutableStateFlow<List<SessionEntity>>(emptyList())
-    val sessions: StateFlow<List<SessionEntity>> = _sessions.asStateFlow()
+    private val _sessionSnapshot = MutableStateFlow<BridgeSessions?>(null)
+    internal val sessionSnapshot = _sessionSnapshot.asStateFlow()
+    private val sessions = sessionSnapshot.map { it?.rows.orEmpty() }
 
     val sessionActivities: StateFlow<Map<String, SessionLiveActivity>> =
-        combine(_bridgeId, _sessions, notifier.liveActivities) { bid, list, liveMap ->
-            if (bid.isBlank()) {
+        combine(sessionSnapshot, notifier.liveActivities) { snapshot, liveMap ->
+            if (snapshot == null) {
                 emptyMap()
             } else {
-                list.associate { s ->
+                val bid = snapshot.bridgeId
+                snapshot.rows.associate { s ->
                     s.sid to (liveMap["$bid:${s.sid}"] ?: s.toFallbackActivity())
                 }
             }
@@ -171,7 +176,7 @@ class BridgeViewModel @Inject constructor(
     fun load(bridgeId: String) {
         if (_bridgeId.value == bridgeId) return
         quietRefreshJob?.cancel()
-        _sessions.value = emptyList()
+        _sessionSnapshot.value = null
         _history.value = emptyList()
         _tools.value = emptyList()
         _workspaces.value = emptyList()
@@ -184,7 +189,11 @@ class BridgeViewModel @Inject constructor(
         }
         observeJob?.cancel()
         observeJob = viewModelScope.launch {
-            launch { repo.observeSessions(bridgeId).collect { _sessions.value = it.filter(SessionEntity::live) } }
+            launch {
+                repo.observeSessions(bridgeId).collect {
+                    _sessionSnapshot.value = BridgeSessions(bridgeId, it.filter(SessionEntity::live))
+                }
+            }
             launch { repo.observeHistory(bridgeId).collect { _history.value = it } }
             launch { repo.observeHiddenHistoryCount(bridgeId).collect { _hiddenHistoryCount.value = it } }
             launch {

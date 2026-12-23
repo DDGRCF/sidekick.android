@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.SessionActivityState
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import org.junit.Rule
@@ -34,8 +36,7 @@ class ConversationProjectUiTest {
         }
         ui.onNode(hasScrollToIndexAction()).performTouchInput { longClick(center) }
         ui.onNodeWithText("新建工程").assertDoesNotExist()
-        ui.onNodeWithContentDescription("工程管理").performClick()
-        ui.onNodeWithText("新建工程").performClick()
+        ui.onNodeWithContentDescription("新建工程").performClick()
         ui.onNodeWithText("工程名称").performTextInput("Group A")
         ui.onAllNodesWithText("Alpha").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
@@ -45,11 +46,103 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("全部历史 (1)").performClick()
         ui.onNodeWithText("Group A").assertIsDisplayed()
         ui.onNodeWithText("会话 (1)").performClick()
-        ui.onNodeWithContentDescription("编辑工程 Group A").performClick()
-        ui.onNodeWithContentDescription("删除工程").performClick()
+        ui.onNodeWithContentDescription("工程操作 Group A").performClick()
+        ui.onNodeWithText("重命名").assertIsDisplayed()
+        ui.onNodeWithText("更改颜色").assertIsDisplayed()
+        ui.onNodeWithText("管理对话").performClick()
+        ui.onNodeWithText("工程名称").assertDoesNotExist()
+        ui.onNodeWithText("已选 1 个对话").assertIsDisplayed()
+        ui.onAllNodesWithText("Alpha").onLast().performClick()
+        ui.onNodeWithText("已选 0 个对话").assertIsDisplayed()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithContentDescription("工程操作 Group A").performClick()
+        ui.onNodeWithText("删除工程").performClick()
         ui.onNodeWithText("删除工程").performClick()
         ui.onNodeWithText("Alpha").assertIsDisplayed()
         ui.onNodeWithText("Group A").assertDoesNotExist()
+    }
+
+    /** 重新打开页面时先读到工程，再读到会话。第一帧就应位于普通会话下方。 */
+    @Test fun projectPositionAndActivityOnEntry() {
+        val rows = List(3) { SessionEntity("b", "s$it", "codex", "/", "Row $it", "c$it", true, 1, 1, activity = "WORKING") }
+        val visible = androidx.compose.runtime.mutableStateOf(true)
+        val ready = androidx.compose.runtime.mutableStateOf(true)
+        val activities = androidx.compose.runtime.mutableStateOf(emptyMap<String, SessionLiveActivity>())
+        val restore = StateRestorationTester(ui)
+        restore.setContent {
+            if (visible.value) SidekickTheme(darkTheme = false) {
+                BridgeContent(bridgeId = "entry", bridgeName = "Demo", sessions = if (ready.value) rows else emptyList(),
+                    sessionsReady = ready.value, sessionActivities = activities.value, history = emptyList(),
+                    tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+            }
+        }
+        ui.onNodeWithContentDescription("新建工程").performClick()
+        ui.onNodeWithText("工程名称").performTextInput("Work")
+        for (i in 1..2) ui.onAllNodesWithText("Row $i").onLast().performClick()
+        ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("2 个运行中").assertIsDisplayed()
+        fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.top
+        val y = top("Work")
+        org.junit.Assert.assertTrue(y > top("Row 0"))
+        ui.runOnIdle { visible.value = false }
+        ui.runOnIdle { ready.value = false; visible.value = true }
+        ui.onNodeWithText("Work").assertDoesNotExist()
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { ready.value = true }
+        // 逐帧找到首个有工程行的布局，包含整个 350ms 排序动画窗口。
+        ui.waitForIdle()
+        for (frame in 1..12) {
+            ui.mainClock.advanceTimeByFrame()
+            if (ui.onAllNodesWithText("Work").fetchSemanticsNodes().isNotEmpty()) break
+        }
+        repeat(25) {
+            org.junit.Assert.assertEquals("第 $it 帧", y, top("Work"), 1f)
+            ui.mainClock.advanceTimeByFrame()
+        }
+        ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Work").performClick()
+        ui.onNodeWithText("Row 1").assertIsDisplayed()
+        restore.emulateSavedInstanceStateRestore()
+        ui.onNodeWithText("Row 1").assertIsDisplayed()
+        org.junit.Assert.assertEquals(y, top("Work"), 1f)
+        ui.runOnIdle { activities.value = mapOf("s1" to SessionLiveActivity(SessionActivityState.APPROVAL)) }
+        ui.onNodeWithText("1 个运行中").assertIsDisplayed()
+        ui.runOnIdle { activities.value = activities.value + ("s2" to SessionLiveActivity(SessionActivityState.IDLE)) }
+        ui.onNodeWithText("个运行中", substring = true).assertDoesNotExist()
+        org.junit.Assert.assertEquals(y, top("Work"), 1f)
+    }
+
+    /** 单条移动保留预选的会话，历史也可加入同一工程。 */
+    @Test fun moveFromSessionAndHistory() {
+        val live = SessionEntity("move", "s", "codex", "/", "Live", "c", true, 1, 1)
+        val past = HistoryEntity("move", "other", "codex", "/", "Past", null, 1L, null)
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(bridgeId = "move", bridgeName = "Demo", sessions = listOf(live), history = listOf(past),
+                    tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+            }
+        }
+        ui.onNodeWithText("Live").performTouchInput { longClick() }
+        ui.onNodeWithText("移入工程").performClick()
+        ui.onNodeWithText("新建工程").performClick()
+        ui.onNodeWithText("已选 1 个对话").assertIsDisplayed()
+        ui.onNodeWithText("工程名称").performTextInput("Shared")
+        ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("Live").assertDoesNotExist()
+        ui.onNodeWithText("全部历史 (1)").performClick()
+        ui.onNodeWithText("Past").performTouchInput { longClick() }
+        ui.onNodeWithText("移入工程").performClick()
+        ui.onAllNodesWithText("Shared").onLast().performClick()
+        ui.onNodeWithText("会话 (1)").performClick()
+        ui.onNodeWithText("1 个当前会话 · 共 2 个对话").assertIsDisplayed()
+        ui.onNodeWithText("Shared").performClick()
+        ui.onNodeWithText("Live").performTouchInput { longClick() }
+        ui.onNodeWithText("更改工程 · Shared").performClick()
+        ui.onNodeWithText("移出工程").performClick()
+        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        ui.onNodeWithText("Live").assertIsDisplayed()
     }
 
     /** 模拟导航移除页面后从保存状态恢复。 */
@@ -109,13 +202,13 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Task 1").assertExists()
         ui.onNodeWithText("Task 1").assertIsDisplayed()
         drag("Task 0", "Task 1", true)
-        ui.onNodeWithContentDescription("编辑工程 Task 0").assertIsDisplayed()
+        ui.onNodeWithContentDescription("工程操作 Task 0").assertIsDisplayed()
         ui.onNodeWithText("Task 1").assertDoesNotExist()
         ui.onNodeWithText("Task 0").performClick()
         drag("Task 1", "", true, pullBack = true)
-        ui.onNodeWithContentDescription("编辑工程 Task 0").assertIsDisplayed()
+        ui.onNodeWithContentDescription("工程操作 Task 0").assertIsDisplayed()
         drag("Task 1", "", true)
-        ui.onNodeWithContentDescription("编辑工程 Task 0").assertDoesNotExist()
+        ui.onNodeWithContentDescription("工程操作 Task 0").assertDoesNotExist()
         ui.onNodeWithText("Task 1").assertIsDisplayed()
         drag("Task 0", "Task 1", true)
         ui.onNodeWithText("Task 0").performTouchInput { longClick() }
@@ -135,7 +228,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Task 2").assertIsDisplayed()
         drag("Task 2", "", true)
         drag("Task 1", "", true)
-        ui.onNodeWithContentDescription("编辑工程 Team").assertIsDisplayed()
+        ui.onNodeWithContentDescription("工程操作 Team").assertIsDisplayed()
         ui.onNodeWithText("Task 1").assertExists()
         ui.onNodeWithText("Task 1").assertIsDisplayed()
     }
@@ -198,7 +291,7 @@ class ConversationProjectUiTest {
         ui.mainClock.autoAdvance = true
         ui.mainClock.advanceTimeBy(550)
         move(0, 1, true, detach = true)
-        ui.onNodeWithContentDescription("编辑工程 Item 0").assertDoesNotExist()
+        ui.onNodeWithContentDescription("工程操作 Item 0").assertDoesNotExist()
         restore.emulateSavedInstanceStateRestore()
         checkOrder(1, 0, 2, 3)
     }

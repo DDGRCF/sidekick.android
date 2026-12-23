@@ -161,7 +161,9 @@ fun BridgeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val snapshot by vm.sessionSnapshot.collectAsStateWithLifecycle()
+    val current = snapshot?.takeIf { it.bridgeId == bridgeId }
+    val sessions = current?.rows.orEmpty()
     val history by vm.history.collectAsStateWithLifecycle()
     val tools by vm.tools.collectAsStateWithLifecycle()
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
@@ -193,6 +195,7 @@ fun BridgeScreen(
         bridgeName = bridgeName,
         bridgeId = bridgeId,
         sessions = sessions,
+        sessionsReady = current != null,
         history = history,
         sessionActivities = sessionActivities,
         restoreStatus = { entry -> restores[RestoreKey(entry.bridgeId, entry.tool, entry.convId, entry.cwd)] },
@@ -313,6 +316,7 @@ internal fun BridgeContent(
     refreshPickerQuotas: suspend () -> Unit = {},
     sessionActivities: Map<String, SessionLiveActivity> = emptyMap(),
     restoreStatus: (HistoryEntity) -> RestoreStatus? = { null },
+    sessionsReady: Boolean = true,
     loading: Boolean = false,
     syncingHistory: Boolean = false,
     pullRefreshing: Boolean = false,
@@ -374,38 +378,32 @@ internal fun BridgeContent(
     val context = androidx.compose.ui.platform.LocalContext.current
     var today by remember { mutableStateOf(LocalDate.now()) }
     val storageKey = "projects:$bridgeId"
-    var projects by remember(bridgeId) {
+    var savedProjects by remember(bridgeId) {
         mutableStateOf(prefs.getString(storageKey, null)?.let { Json.decodeFromString<List<ConversationProject>>(it) }.orEmpty())
     }
     val orderKey = "order:$bridgeId"
-    var order by remember(bridgeId) {
+    var savedOrder by remember(bridgeId) {
         mutableStateOf(prefs.getString(orderKey, null)?.let { Json.decodeFromString<ConversationOrder>(it) } ?: ConversationOrder())
     }
+    // 首次排版就用正式对话标识，落盘时不再触发一次重排。
+    val projects = remember(savedProjects, sessions) { savedProjects.bindSessions(sessions) }
+    val order = remember(savedOrder, sessions) { savedOrder.bind(sessions) }
     fun saveOrder(next: ConversationOrder) {
-        order = next
+        savedOrder = next
         if (!isDemo) prefs.edit().putString(orderKey, Json.encodeToString(next)).apply()
     }
-    var projectSheet by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var moving by remember { mutableStateOf<String?>(null) }
+    var projectDialog by remember(bridgeId) { mutableStateOf<ProjectDialog?>(null) }
     var expanded by rememberSaveable(bridgeId) { mutableStateOf("") }
     var group by rememberSaveable(bridgeId) { mutableStateOf("") }
-    fun manage(id: String? = null, key: String? = null) {
-        editing = id
-        moving = key
-        projectSheet = true
-    }
     fun saveProjects(next: List<ConversationProject>) {
-        projects = next
+        savedProjects = next
         if (next.none { it.id == group }) group = ""
         if (next.none { it.id == expanded }) expanded = ""
         if (!isDemo) prefs.edit().putString(storageKey, Json.encodeToString(next)).apply()
     }
-    LaunchedEffect(sessions, projects) {
-        val boundOrder = order.bind(sessions)
-        if (boundOrder != order) saveOrder(boundOrder)
-        val bound = projects.bindSessions(sessions)
-        if (bound != projects) saveProjects(bound)
+    LaunchedEffect(bridgeId, order, projects) {
+        if (order != savedOrder) saveOrder(order)
+        if (projects != savedProjects) saveProjects(projects)
     }
     val owners = remember(projects) { projects.flatMap { p -> p.members.map { it to p } }.toMap() }
     var recent by rememberSaveable(bridgeId) { mutableStateOf(false) }
@@ -503,7 +501,6 @@ internal fun BridgeContent(
         }
     }
     val drag = remember(bridgeId) { ProjectDrag() }
-    var actionsId by remember(bridgeId) { mutableStateOf<String?>(null) }
     val bySid = remember(sessions) { sessions.associateBy { it.sid } }
     fun display(s: SessionEntity) = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid
     val newName = remember(drag.source, projects, aiTitlesByKey) {
@@ -546,7 +543,7 @@ internal fun BridgeContent(
             }
             ProjectDrop(edge, null, null, "", remove, InsertAt(scopeId, anchor, after))
         },
-        menu = { if (it.session != null) sheetSession = it.session else actionsId = it.block?.folder?.id },
+        menu = { if (it.session != null) sheetSession = it.session else projectDialog = it.block?.folder?.let { folder -> ProjectDialog.Actions(folder.id) } },
         drop = { source, target ->
             val insertion = target.insert
             if (target.remove || insertion != null) {
@@ -744,8 +741,8 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
-                            if (tabIdx == 0) IconButton({ manage() }) {
-                                Icon(Icons.Rounded.Folder, "工程管理")
+                            if (tabIdx == 0) IconButton({ projectDialog = ProjectDialog.Members() }) {
+                                Icon(Icons.Rounded.CreateNewFolder, "新建工程")
                             }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
@@ -906,7 +903,10 @@ internal fun BridgeContent(
                 onRefresh = onRefresh,
                 modifier = Modifier.weight(1f).fillMaxWidth().then(gesture),
             ) {
-                if (tabIdx == 0) {
+                if (tabIdx == 0 && (!sessionsReady || (loading && sessions.isEmpty()))) {
+                    // 暂不挂载列表，避免把工程当空组置顶，或用占位行覆盖已保存的滚动位置。
+                    ListRowSkeleton(count = 4)
+                } else if (tabIdx == 0) {
                     RefreshListColumn(
                         state = sessionsListState,
                         showProgress = !pullRefreshing && (loading || startingSession),
@@ -919,11 +919,6 @@ internal fun BridgeContent(
                             }
                         }
                         when {
-                            loading && sessions.isEmpty() -> {
-                                item {
-                                    ListRowSkeleton(count = 4)
-                                }
-                            }
                             sessions.isEmpty() && projects.isEmpty() && query.isBlank() && error.isNullOrBlank() -> {
                                 item {
                                     EmptyStateView(
@@ -1009,12 +1004,12 @@ internal fun BridgeContent(
                                         item(key = "folder:${folder.id}") {
                                             val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
                                             Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", open, first = true, tint = folder.tint)) {
-                                                ProjectFolder(folder, rows, open, onOpen = {
+                                                ProjectFolder(folder, rows, open, sessionActivities, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
                                                     else toggleFolder(folder.id)
-                                                }, onEdit = { manage(folder.id) }, onMenu = {
+                                                }, onMenu = { projectDialog = ProjectDialog.Actions(folder.id) }, onLongPress = {
                                                     if (drag.tracking) drag.lift(DraggedRow(null, ProjectBlock(folder, rows)), sessionsListState, blocks, expanded)
-                                                    else actionsId = folder.id
+                                                    else projectDialog = ProjectDialog.Actions(folder.id)
                                                 }, motion = motion)
                                             }
                                             if (!open) HairlineDivider()
@@ -1033,7 +1028,7 @@ internal fun BridgeContent(
                             if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
                                 onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
                             else source.block?.let { block ->
-                                ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, {}, {}, {})
+                                ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, sessionActivities, {}, {}, {})
                             }
                         }
                     }
@@ -1114,17 +1109,24 @@ internal fun BridgeContent(
         }
     }
 
-    projects.find { it.id == actionsId }?.let { folder ->
-        ProjectActions(folder, projects, { manage(folder.id) }, ::saveProjects) { actionsId = null }
-    }
-    if (projectSheet) {
-        val choices = remember(sessions, history, aiTitlesByKey) {
-            buildMap {
-                sessions.forEach { s -> put(s.memberKey(), s.convId?.let(aiTitlesByKey::get) ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid) }
-                history.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
+    when (val prompt = projectDialog) {
+        is ProjectDialog.Actions -> projects.find { it.id == prompt.id }?.let { folder ->
+            ProjectActions(folder, projects, { projectDialog = ProjectDialog.Members(folder.id) }, ::saveProjects) {
+                projectDialog = null
             }
         }
-        ProjectManager(projects, editing, moving, choices, ::saveProjects) { projectSheet = false }
+        is ProjectDialog.Move -> MoveToProject(projects, prompt.key,
+            { projectDialog = ProjectDialog.Members(include = prompt.key) }, ::saveProjects) { projectDialog = null }
+        is ProjectDialog.Members -> {
+            val choices = remember(sessions, history, aiTitlesByKey) {
+                buildMap {
+                    sessions.forEach { s -> put(s.memberKey(), display(s)) }
+                    history.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
+                }
+            }
+            ProjectMembers(projects, prompt, choices, ::saveProjects) { projectDialog = null }
+        }
+        null -> Unit
     }
 
     pendingStopSession?.let { target ->
@@ -1181,7 +1183,7 @@ internal fun BridgeContent(
                 Spacer(Modifier.height(8.dp))
                 SheetActionRow(icon = Icons.Rounded.Folder,
                     label = owners[s.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
-                    onClick = { sheetSession = null; manage(key = s.memberKey()) })
+                    onClick = { sheetSession = null; projectDialog = ProjectDialog.Move(s.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (s.pinKey() in pinned) "取消置顶" else "置顶会话",
@@ -1298,7 +1300,7 @@ internal fun BridgeContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = { sheetHistory = null; manage(key = h.memberKey()) }) {
+                    TextButton(onClick = { sheetHistory = null; projectDialog = ProjectDialog.Move(h.memberKey()) }) {
                         Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (h.memberKey() in owners) "更改工程" else "移入工程")
