@@ -133,7 +133,7 @@ internal fun HistoryFilters(
         HistoryMenu(dates.find { it.first == days.toString() }?.second ?: tr(R.string.docklet_date), Icons.Rounded.DateRange,
             if (days == 0) "" else days.toString(), dates) { onDays(it.toIntOrNull() ?: 0) }
         HistoryMenu(if (project.isEmpty()) tr(R.string.docklet_directory) else project.trimEnd('/').substringAfterLast('/').ifBlank { "/" },
-            Icons.Rounded.Folder, project, listOf("" to tr(R.string.docklet_all_directories)) + directories, onProject)
+            FolderIcon, project, listOf("" to tr(R.string.docklet_all_directories)) + directories, onProject)
         HistoryMenu(if (tool.isEmpty()) tr(R.string.docklet_tool) else ToolVisuals.label(tool), Icons.Rounded.Layers,
             tool, listOf("" to tr(R.string.docklet_all_tools)) + tools, onTool)
     }

@@ -70,7 +70,6 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
@@ -991,7 +990,7 @@ internal fun SessionComposer(
                 Spacer(Modifier.height(12.dp))
                 HairlineDivider()
                 MediaPickerTile(
-                    icon = Icons.Rounded.FolderOpen,
+                    icon = OpenFolderIcon,
                     title = tr(R.string.docklet_chat_app_files),
                     subtitle = tr(R.string.docklet_wechat_qq_feishu),
                     onClick = {

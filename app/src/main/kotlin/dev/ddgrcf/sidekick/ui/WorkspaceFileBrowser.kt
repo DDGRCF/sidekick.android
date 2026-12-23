@@ -39,12 +39,10 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image as ImageIcon
 import androidx.compose.material.icons.rounded.Language
@@ -503,8 +501,8 @@ private fun WorkspaceTreeNodeRow(
         name = node.name,
         icon = when {
             !node.isDir -> iconForFilename(node.name)
-            expanded -> Icons.Rounded.FolderOpen
-            else -> Icons.Rounded.Folder
+            expanded -> OpenFolderIcon
+            else -> FolderIcon
         },
         onClick = onClick,
         highlighted = node.isDir && expanded,

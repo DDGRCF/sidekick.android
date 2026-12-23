@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -96,10 +95,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -332,12 +330,12 @@ internal fun BridgeContent(
         if (!isDemo) prefs.edit().putString(orderKey, Json.encodeToString(next)).apply()
     }
     var projectDialog by remember(bridgeId) { mutableStateOf<ProjectDialog?>(null) }
-    var expanded by rememberSaveable(bridgeId) { mutableStateOf("") }
+    var expanded by rememberSaveable(bridgeId) { mutableStateOf(emptySet<String>()) }
     var group by rememberSaveable(bridgeId) { mutableStateOf("") }
     fun saveProjects(next: List<ConversationProject>) {
         savedProjects = next
         if (next.none { it.id == group }) group = ""
-        if (next.none { it.id == expanded }) expanded = ""
+        expanded = expanded.intersect(next.map { it.id })
         if (!isDemo) prefs.edit().putString(storageKey, Json.encodeToString(next)).apply()
     }
     LaunchedEffect(bridgeId, order, projects) {
@@ -427,15 +425,12 @@ internal fun BridgeContent(
 
     val folding = remember(bridgeId) { androidx.compose.runtime.mutableStateMapOf<String, FolderMotion>() }
     fun toggleFolder(id: String) {
-        val old = expanded
-        val next = if (old == id) "" else id
-        expanded = next
-        for (key in setOf(old, next).filter { it.isNotBlank() }) {
-            val motion = folding.getOrPut(key) { FolderMotion(key == old) }
-            scope.launch {
-                motion.move(key == next)
-                if ((expanded == key) == (next == key)) folding.remove(key)
-            }
+        val open = id !in expanded
+        expanded = if (open) expanded + id else expanded - id
+        val motion = folding.getOrPut(id) { FolderMotion(!open) }
+        scope.launch {
+            motion.move(open)
+            if ((id in expanded) == open) folding.remove(id)
         }
     }
     val drag = remember(bridgeId) { ProjectDrag() }
@@ -476,7 +471,7 @@ internal fun BridgeContent(
                 inside || to.folder == null -> key
                 remove && from == to && to.folder.automatic && to.folder.members.size <= 2 ->
                     to.rows.firstOrNull { it.sid != source.sid }?.sid ?: key
-                !after || expanded != to.folder.id -> to.orderKey()
+                !after || to.folder.id !in expanded -> to.orderKey()
                 else -> to.rows.lastOrNull { it.sid != source.sid }?.sid ?: to.orderKey()
             }
             ProjectDrop(edge, null, null, "", remove, InsertAt(scopeId, anchor, after))
@@ -509,7 +504,7 @@ internal fun BridgeContent(
                 saveProjects(projects.putProject(folder.copy(members = folder.members + source.key)))
                 if (searching) { searching = false; query = "" }
                 drag.landedFolder = folder.id
-                if (expanded == folder.id) source.sid else "folder:${folder.id}"
+                if (folder.id in expanded) source.sid else "folder:${folder.id}"
             }
         })
 
@@ -883,7 +878,6 @@ internal fun BridgeContent(
                             }
                             sessions.isNotEmpty() || projects.isNotEmpty() -> {
                                 fun LazyListScope.conversations(rows: List<SessionEntity>, folder: ConversationProject? = null, motion: FolderMotion? = null) {
-                                    val inside = folder != null
                                     itemsIndexed(
                                         rows,
                                         key = { _, it -> it.sid },
@@ -895,12 +889,10 @@ internal fun BridgeContent(
                                             fadeInSpec = if (motion == null) tween(210) else null,
                                             fadeOutSpec = if (motion == null) tween(200) else null,
                                         ).revealMember(motion, idx).departure(drag, s.sid).projectFrame(
-                                            drag, s.sid, folder, grouped = inside, last = idx == rows.lastIndex,
+                                            drag, s.sid, folder, last = idx == rows.lastIndex,
                                         )) {
                                             SwipeRevealActionRow(
                                                 revealed = revealedKey == rowKey,
-                                                backgroundColor = if (inside) folderBackground(folder?.tint, member = true)
-                                                    else MaterialTheme.colorScheme.background,
                                                 actionLabel = if (s.live) null else tr(R.string.docklet_remove),
                                                 actionContentDescription = if (s.live) tr(R.string.docklet_stop_session, s.sid) else tr(R.string.docklet_remove_session, s.sid),
                                                 actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
@@ -927,40 +919,41 @@ internal fun BridgeContent(
                                             ) {
                                                 SessionItemRow(
                                                     session = s,
-                                                    inside = inside,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
                                                 )
                                             }
-                                            MergeMark(drag, s, inside)
+                                            MergeMark(drag, s)
                                         }
-                                        if (!inside) SessionRowDivider(last = idx == rows.lastIndex)
+                                        if (folder == null && idx == rows.lastIndex) HairlineDivider()
                                     }
                                 }
                                 val preview = drag.holdLayout
                                 if (!preview && term.isNotBlank()) conversations(matches.first)
                                 else {
                                     val visibleBlocks = if (preview) drag.previousBlocks else blocks
-                                    // 只在连续区段起点插入标题，保留置顶和手动排序。无工程时不显示分区。
-                                    val showSections = visibleBlocks.any { it.folder != null }
-                                    var sectionEnd = 0
-                                    for ((index, block) in visibleBlocks.withIndex()) {
-                                        val (folder, rows) = block
-                                        if (showSections && index == sectionEnd) {
-                                            val grouped = folder != null
-                                            while (sectionEnd < visibleBlocks.size &&
-                                                (visibleBlocks[sectionEnd].folder != null) == grouped) sectionEnd++
-                                            val count = sectionEnd - index
-                                            item { ProjectSectionHeader(grouped, count) }
-                                        }
+                                    // 保留置顶与手动排序，仅在有工程时标记独立会话。
+                                    val hasProjects = visibleBlocks.any { it.folder != null }
+                                    for ((folder, rows) in visibleBlocks) {
                                         if (folder == null) {
+                                            if (hasProjects) item {
+                                                Text(tr(R.string.docklet_ungrouped),
+                                                    Modifier.fillMaxWidth().semantics { heading() }
+                                                        .padding(start = 18.dp, top = 14.dp, bottom = 5.dp),
+                                                    style = MaterialTheme.typography.labelLarge, fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
                                             conversations(rows)
                                             continue
                                         }
                                         val motion = folding[folder.id]
-                                        item(key = "folder:${folder.id}") {
-                                            val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
-                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", folder, last = !open)) {
+                                        val open = rows.isNotEmpty() && (folder.id in expanded || (preview && drag.group?.id == folder.id))
+                                        val key = "folder:${folder.id}"
+                                        item(key = key) {
+                                            Box(Modifier.animateItem(
+                                                placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null,
+                                                fadeInSpec = tween(260), fadeOutSpec = tween(240),
+                                            ).departure(drag, key).projectFrame(drag, key, folder, last = !open && motion == null)) {
                                                 ProjectFolder(folder, rows, open, sessionActivities, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
                                                     else toggleFolder(folder.id)
@@ -970,7 +963,7 @@ internal fun BridgeContent(
                                                 }, motion = motion)
                                             }
                                         }
-                                        if (motion != null || expanded == folder.id || (preview && drag.group?.id == folder.id)) {
+                                        if (motion != null || open) {
                                             conversations(rows, folder, motion)
                                         }
                                     }
@@ -981,10 +974,9 @@ internal fun BridgeContent(
                     drag.source?.let { source ->
                         ProjectDragPreview(drag, sessionsListState, owners.containsKey(source.key)) {
                             val row = source.session
-                            if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
-                                inside = owners.containsKey(source.key))
+                            if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row))
                             else source.block?.let { block ->
-                                ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, sessionActivities, {}, {}, {})
+                                ProjectFolder(requireNotNull(block.folder), block.rows, block.folder.id in expanded, sessionActivities, {}, {}, {})
                             }
                         }
                     }
@@ -1412,21 +1404,6 @@ private fun SessionRowDivider(last: Boolean = false) {
     HairlineDivider(if (last) Modifier else Modifier.padding(start = inset))
 }
 
-/** 在原有缩进内绘制独立的短折线，不参与测量，也不改变图标的点击位置。 */
-@Composable
-private fun Modifier.memberElbow(inside: Boolean): Modifier {
-    if (!inside) return this
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .54f)
-    return drawBehind {
-        val rtl = layoutDirection == LayoutDirection.Rtl
-        val x = if (rtl) size.width - 14.dp.toPx() else 14.dp.toPx()
-        val corner = Offset(x, center.y + 4.dp.toPx())
-        val stroke = 1.25.dp.toPx()
-        drawLine(ink, Offset(x, corner.y - 9.dp.toPx()), corner, stroke, StrokeCap.Round)
-        drawLine(ink, corner, Offset(x + (if (rtl) -8.dp else 8.dp).toPx(), corner.y), stroke, StrokeCap.Round)
-    }
-}
-
 @Composable
 private fun SessionListRow(
     tool: String,
@@ -1440,21 +1417,16 @@ private fun SessionListRow(
     query: String = "",
     projectBadge: ConversationProject? = null,
     bodyHit: Boolean = false,
-    inside: Boolean = false,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
-        modifier = Modifier
-            .memberElbow(inside)
-            .padding(start = if (inside) MemberIndent else 0.dp)
-            .projectRow(endPadding),
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 68.dp)
+            .padding(start = SessionRowInset, end = endPadding, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
-                ProjectTileShape), contentAlignment = Alignment.Center) {
-                ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
-            }
+        Box(Modifier.size(ProjectIconSlot).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
+            ProjectTileShape), contentAlignment = Alignment.Center) {
+            ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
         }
         Spacer(Modifier.width(SessionIconGap))
         Column(
@@ -1464,6 +1436,7 @@ private fun SessionListRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = historyHighlight(title, query),
+                    fontSize = 15.sp,
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
@@ -1501,7 +1474,6 @@ private fun SessionItemRow(
     session: SessionEntity,
     activity: SessionLiveActivity,
     displayTitle: String = session.title ?: session.sid,
-    inside: Boolean = false,
 ) {
     val extras = SidekickThemeExtras.colors
     val needsAttention = session.live && (
@@ -1520,7 +1492,7 @@ private fun SessionItemRow(
     ) {
         if (accentColor != null) {
             Box(Modifier.matchParentSize()) {
-                Spacer(Modifier.padding(start = if (inside) 6.dp else 0.dp).width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
+                Spacer(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
                     .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)))
             }
         }
@@ -1528,7 +1500,6 @@ private fun SessionItemRow(
             tool = session.tool,
             title = displayTitle,
             detail = historyPreview(session.lastReplyPreview).takeIf { it.isNotBlank() && it != displayTitle } ?: session.cwd,
-            inside = inside,
             activity = activity.takeIf { session.live },
         )
     }
@@ -1842,9 +1813,9 @@ private fun StartSessionSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Folder,
+                            imageVector = FolderIcon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
+                            tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(Modifier.width(12.dp))

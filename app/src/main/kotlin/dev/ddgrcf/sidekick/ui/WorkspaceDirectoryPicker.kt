@@ -28,8 +28,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
@@ -370,7 +368,7 @@ fun WorkspaceDirectoryPickerDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.FolderOpen,
+                                    imageVector = OpenFolderIcon,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(36.dp),
@@ -495,7 +493,7 @@ private fun HostDirRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    WorkspaceEntryRow(entry.name, Icons.Rounded.Folder, onClick, enabled, entry.is_workspace) {
+    WorkspaceEntryRow(entry.name, FolderIcon, onClick, enabled, entry.is_workspace) {
         if (entry.is_workspace) {
             HostDirBadge(
                 label = tr(R.string.docklet_added),

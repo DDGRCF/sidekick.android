@@ -40,7 +40,6 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Stop
@@ -172,7 +171,7 @@ internal fun SessionActivityBadge(
     val warning = SidekickThemeExtras.colors.warning
     val (label, icon, tone) = when (activity?.state) {
         SessionActivityState.WORKING -> Triple(tr(R.string.docklet_working_2), null, colors.secondary)
-        SessionActivityState.IDLE -> Triple(tr(R.string.docklet_idle), Icons.Rounded.RadioButtonUnchecked, colors.onSurfaceVariant)
+        SessionActivityState.IDLE -> Triple(tr(R.string.docklet_idle), null, colors.onSurfaceVariant)
         SessionActivityState.INPUT -> Triple(tr(R.string.docklet_waiting_for_your_answer), Icons.Rounded.HelpOutline, warning)
         SessionActivityState.APPROVAL -> Triple(tr(R.string.docklet_awaiting_approval), Icons.Rounded.GppMaybe, warning)
         SessionActivityState.ERROR -> Triple(tr(R.string.docklet_unexpected_interruptions), Icons.Rounded.ErrorOutline, colors.error)
@@ -189,10 +188,11 @@ internal fun SessionActivityBadge(
             Modifier.size(size).clearAndSetSemantics { if (!details) contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
-            if (icon == null) {
-                CircularProgressIndicator(Modifier.size(size - 4.dp), color = tone, strokeWidth = 2.dp)
-            } else {
-                Icon(icon, null, Modifier.size(size), tint = tone)
+            when {
+                icon != null -> Icon(icon, null, Modifier.size(size), tint = tone)
+                activity?.state == SessionActivityState.IDLE ->
+                    Box(Modifier.size(6.dp).background(tone.copy(alpha = .65f), CircleShape))
+                else -> CircularProgressIndicator(Modifier.size(size - 4.dp), color = tone, strokeWidth = 2.dp)
             }
         }
         if (details) {
@@ -564,7 +564,8 @@ internal fun SheetActionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
+                tint = if (destructive) tint else MaterialTheme.colorScheme.onSurfaceVariant)
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = label, style = MaterialTheme.typography.bodyLarge, color = tint)
                 if (!subtitle.isNullOrBlank()) {

@@ -96,7 +96,7 @@ internal fun HeaderWorkspacePill(
                             })
                         if (running) (overview.start ?: turnStartedMs)?.takeIf { it > 0 }?.let { WorkspaceTimer(it) }
                     } else {
-                        Icon(if (branch.isNotBlank() || changes > 0) Icons.Rounded.AccountTree else Icons.Rounded.FolderOpen,
+                        Icon(if (branch.isNotBlank() || changes > 0) Icons.Rounded.AccountTree else OpenFolderIcon,
                             if (summary.isBlank()) tr(R.string.docklet_workspace) else null, Modifier.size(15.dp), tint = tone)
                         if (summary.isNotBlank()) Text(summary, Modifier.weight(1f, fill = false),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)

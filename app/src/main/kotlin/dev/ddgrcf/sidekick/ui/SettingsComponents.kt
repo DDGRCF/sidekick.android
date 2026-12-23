@@ -156,7 +156,7 @@ internal fun SettingsNavigationRow(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
-    iconTint: Color = MaterialTheme.colorScheme.secondary,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     trailingIcon: ImageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
     trailingBadge: String? = null,
@@ -247,7 +247,7 @@ internal fun SettingsSwitchRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                 modifier = Modifier.size(SettingsTokens.LeadingIconSize),
             )
         }
@@ -306,7 +306,7 @@ internal fun SettingsCopyRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(SettingsTokens.LeadingIconSize),
         )
         Spacer(Modifier.width(14.dp))
@@ -337,7 +337,7 @@ internal fun SettingsCopyRow(
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
                     contentDescription = tr(R.string.docklet_copy_2, label),
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
             }

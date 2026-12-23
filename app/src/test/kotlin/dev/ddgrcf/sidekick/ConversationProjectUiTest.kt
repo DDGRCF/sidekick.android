@@ -55,7 +55,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("启动会话").performClick()
         ui.onNodeWithText("Work").assertDoesNotExist()
         ui.runOnIdle { requireNotNull(started)("agent", "conv") }
-        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("0 个当前会话 · 共 1 个对话", useUnmergedTree = true).assertIsDisplayed()
         fun start(button: String) {
             ui.onNodeWithContentDescription("新建会话").performClick()
             ui.onNodeWithText("新建工程").assertDoesNotExist()
@@ -64,10 +64,10 @@ class ConversationProjectUiTest {
             ui.onNodeWithText(button).performClick()
         }
         start("启动会话")
-        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("0 个当前会话 · 共 1 个对话", useUnmergedTree = true).assertIsDisplayed()
         start("终端")
         ui.runOnIdle { requireNotNull(started)("shell", null) }
-        ui.onNodeWithText("0 个当前会话 · 共 2 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("0 个当前会话 · 共 2 个对话", useUnmergedTree = true).assertIsDisplayed()
     }
 
     /** 长按空白不建组、移入时新建、展开、历史标记、删除分组后会话仍在。 */
@@ -108,7 +108,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("工程分组").assertDoesNotExist()
     }
 
-    @Test fun adjacentProjectsShareHeaderAndHaveNoGap() {
+    @Test fun adjacentProjectsExpandIndependently() {
         val rows = List(2) { SessionEntity("b", "s$it", "codex", "/", "Row $it", "c$it", true, 1, 1) }
         ui.setContent {
             SidekickTheme(darkTheme = false) {
@@ -119,12 +119,19 @@ class ConversationProjectUiTest {
         }
         createProject("First", "Row 0")
         createProject("Second", "Row 1")
-        ui.onNodeWithText("工程分组").assertIsDisplayed()
-        ui.onNodeWithText("2 个工程").assertIsDisplayed()
+        ui.onNodeWithText("工程分组").assertDoesNotExist()
+        ui.onAllNodesWithContentDescription("1 个当前会话 · 共 1 个对话", useUnmergedTree = true).assertCountEquals(2)
         ui.onNodeWithText("未分组").assertDoesNotExist()
         fun bounds(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot
         val ordered = listOf("First", "Second").sortedBy { bounds(it).top }
         org.junit.Assert.assertEquals(bounds(ordered.first()).bottom, bounds(ordered.last()).top, 1f)
+        ui.onNodeWithText("First").performClick()
+        ui.onNodeWithText("Second").performClick()
+        ui.onNodeWithText("Row 0").assertIsDisplayed()
+        ui.onNodeWithText("Row 1").assertIsDisplayed()
+        ui.onNodeWithText("Second").performClick()
+        ui.onNodeWithText("Row 1").assertDoesNotExist()
+        ui.onNodeWithText("Row 0").assertIsDisplayed()
     }
 
     /** 重新打开页面时先读到工程，再读到会话。第一帧就应位于普通会话下方。 */
@@ -150,8 +157,8 @@ class ConversationProjectUiTest {
         ui.onAllNodesWithText("Row 2").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
         ui.onNodeWithText("未分组").assertIsDisplayed()
-        ui.onNodeWithText("工程分组").assertIsDisplayed()
-        ui.onNodeWithText("1 个工程").assertIsDisplayed()
+        ui.onNodeWithText("工程分组").assertDoesNotExist()
+        ui.onNodeWithContentDescription("2 个当前会话 · 共 2 个对话", useUnmergedTree = true).assertIsDisplayed()
         ui.onNodeWithText("2 个运行中").assertIsDisplayed()
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.top
         val y = top("Work")
@@ -175,15 +182,15 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Work").performClick()
         ui.onNodeWithText("Row 1").assertIsDisplayed()
         fun left(name: String) = ui.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
-        val indent = with(ui.density) { 12.dp.toPx() }
-        org.junit.Assert.assertEquals("工程色条不占宽度", left("Row 0"), left("Work"), 1f)
-        org.junit.Assert.assertEquals("折线不增加标题缩进", indent, left("Row 1") - left("Work"), 1f)
+
+        org.junit.Assert.assertEquals("工程标题与会话标题对齐", left("Row 0"), left("Work"), 1f)
+        org.junit.Assert.assertEquals("工程内外标题对齐", left("Row 0"), left("Row 1"), 1f)
         val icons = ui.onAllNodesWithContentDescription("codex", useUnmergedTree = true)
             .fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
         org.junit.Assert.assertEquals(3, icons.size)
         for (icon in icons.drop(1)) {
-            org.junit.Assert.assertEquals("成员图标仅缩进 12dp", indent,
-                icon.boundsInRoot.center.x - icons.first().boundsInRoot.center.x, 1f)
+            org.junit.Assert.assertEquals("工程内外图标对齐", icons.first().boundsInRoot.center.x,
+                icon.boundsInRoot.center.x, 1f)
         }
         ui.onNodeWithText("运行中").assertDoesNotExist()
         val working = ui.onAllNodesWithContentDescription("工作中", useUnmergedTree = true)
@@ -237,12 +244,12 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("移入工程").performClick()
         ui.onAllNodesWithText("Shared").onLast().performClick()
         ui.onNodeWithText("会话 (1)").performClick()
-        ui.onNodeWithText("1 个当前会话 · 共 2 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("1 个当前会话 · 共 2 个对话", useUnmergedTree = true).assertIsDisplayed()
         ui.onNodeWithText("Shared").performClick()
         ui.onNodeWithText("Live").performTouchInput { longClick() }
         ui.onNodeWithText("更改工程 · Shared").performClick()
         ui.onNodeWithText("移出工程").performClick()
-        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("0 个当前会话 · 共 1 个对话", useUnmergedTree = true).assertIsDisplayed()
         ui.onNodeWithText("Live").assertIsDisplayed()
     }
 
@@ -337,7 +344,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Task 2").assertIsDisplayed()
         drag("Task 2", "", true)
         drag("Task 2", "Task 1", true)
-        ui.onNodeWithText("3 个当前会话 · 共 3 个对话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("3 个当前会话 · 共 3 个对话", useUnmergedTree = true).assertIsDisplayed()
         drag("Task 2", "", true)
         drag("Task 1", "", true)
         ui.onNodeWithContentDescription("工程操作 Team").assertIsDisplayed()

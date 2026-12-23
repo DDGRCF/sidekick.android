@@ -65,7 +65,6 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
@@ -2764,7 +2763,7 @@ private fun WorkspaceSheetSegmentedTabs(
             )
             WorkspaceSegmentTab(
                 label = tr(R.string.docklet_file),
-                icon = Icons.Rounded.FolderOpen,
+                icon = OpenFolderIcon,
                 selected = filesSelected,
                 onClick = onSelectFiles,
                 modifier = Modifier

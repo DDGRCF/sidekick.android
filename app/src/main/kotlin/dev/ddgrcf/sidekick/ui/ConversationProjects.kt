@@ -12,8 +12,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,10 +29,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,42 +143,30 @@ internal fun projectBlocks(rows: List<SessionEntity>, projects: List<Conversatio
     return blocks
 }
 
-/** 工程与独立会话的图标中心固定在 32dp，成员行额外缩进。 */
+/** 工程内外的会话和拖动预览共用同一列。 */
 internal val ProjectTileShape = RoundedCornerShape(27)
-internal val ProjectIconSlot = 40.dp
-internal val ProjectInset = 12.dp
-internal val MemberIndent = 12.dp
-internal val ProjectGap = 12.dp
+internal val ProjectIconSlot = 34.dp
+internal val ProjectInset = 18.dp
+internal val ProjectGap = 13.dp
 internal val ProjectCenter = ProjectInset + ProjectIconSlot / 2
-
-/** 行内容至少占 48dp，大字体下按文字高度增长。 */
-internal fun Modifier.projectRow(end: androidx.compose.ui.unit.Dp) =
-    fillMaxWidth().padding(start = ProjectInset, end = end, top = 12.dp, bottom = 12.dp).heightIn(min = 48.dp)
-
-@Composable
-internal fun folderBackground(tint: String?, member: Boolean = false): Color {
-    val colors = MaterialTheme.colorScheme
-    if (tint == null || tint == "默认") return if (member) colors.surfaceContainerLow else colors.surfaceContainer
-    return projectColor(tint).copy(alpha = if (member) .06f else .12f).compositeOver(colors.background)
-}
 
 /** 保存稳定标识，显示名称和图标资源可以独立调整。 */
 internal enum class ProjectIcon(val key: String, private val labelId: Int, val image: ImageVector) {
-    Folder("folder", R.string.docklet_folder, Icons.Rounded.Folder),
-    Code("code", R.string.docklet_code, Icons.Rounded.Code),
-    Terminal("terminal", R.string.docklet_terminal, Icons.Rounded.Terminal),
-    Database("database", R.string.docklet_database, Icons.Rounded.Storage),
-    Server("server", R.string.docklet_server, Icons.Rounded.Dns),
-    Phone("phone", R.string.docklet_phone, Icons.Rounded.PhoneAndroid),
-    Desktop("desktop", R.string.docklet_computer, Icons.Rounded.Computer),
-    Web("web", R.string.docklet_web, Icons.Rounded.Language),
-    Robot("robot", R.string.docklet_robot, Icons.Rounded.SmartToy),
-    Cloud("cloud", R.string.docklet_cloud, Icons.Rounded.Cloud),
-    Document("document", R.string.docklet_document, Icons.Rounded.Description),
-    Bookmark("bookmark", R.string.docklet_bookmark, Icons.Rounded.Bookmark),
-    Star("star", R.string.docklet_star, Icons.Rounded.Star),
-    Tools("tools", R.string.docklet_tool, Icons.Rounded.Build),
-    Science("science", R.string.docklet_lab, Icons.Rounded.Science);
+    Folder("folder", R.string.docklet_folder, FolderIcon),
+    Code("code", R.string.docklet_code, ProjectIcons.Code),
+    Terminal("terminal", R.string.docklet_terminal, TerminalIcon),
+    Database("database", R.string.docklet_database, ProjectIcons.Database),
+    Server("server", R.string.docklet_server, ProjectIcons.Server),
+    Phone("phone", R.string.docklet_phone, ProjectIcons.Phone),
+    Desktop("desktop", R.string.docklet_computer, ProjectIcons.Desktop),
+    Web("web", R.string.docklet_web, ProjectIcons.Web),
+    Robot("robot", R.string.docklet_robot, ProjectIcons.Robot),
+    Cloud("cloud", R.string.docklet_cloud, ProjectIcons.Cloud),
+    Document("document", R.string.docklet_document, ProjectIcons.Document),
+    Bookmark("bookmark", R.string.docklet_bookmark, ProjectIcons.Bookmark),
+    Star("star", R.string.docklet_star, ProjectIcons.Star),
+    Tools("tools", R.string.docklet_tool, ProjectIcons.Tools),
+    Science("science", R.string.docklet_lab, ProjectIcons.Science);
 
     val label: String get() = tr(labelId)
 }
@@ -185,15 +175,9 @@ internal val ConversationProject?.symbol: ProjectIcon
     get() = ProjectIcon.entries.firstOrNull { it.key == this?.icon } ?: ProjectIcon.Folder
 
 @Composable
-private fun FolderIcon(project: ConversationProject) {
-    Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
-        Icon(project.symbol.image, null, Modifier.size(27.dp), tint = projectIconColor(project.tint))
-    }
+private fun ProjectSymbol(project: ConversationProject) {
+    Icon(project.symbol.image, null, Modifier.size(18.dp), tint = projectColor(project.tint))
 }
-
-@Composable
-internal fun projectIconColor(tint: String?) =
-    if (tint == null || tint == "默认") MaterialTheme.colorScheme.secondary else projectColor(tint)
 
 @Composable
 internal fun SessionProjectPicker(
@@ -207,7 +191,7 @@ internal fun SessionProjectPicker(
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer)
             .clickable { open = true }.padding(horizontal = 12.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(selected.symbol.image, null, Modifier.size(20.dp), tint = projectIconColor(selected?.tint))
+            Icon(selected.symbol.image, null, Modifier.size(20.dp), tint = projectColor(selected?.tint))
             Spacer(Modifier.width(10.dp))
             Text(tr(R.string.docklet_project_3), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.weight(1f))
@@ -225,7 +209,7 @@ internal fun SessionProjectPicker(
             for (folder in listOf(null) + projects) {
                 DropdownMenuItem(onClick = { open = false; select(folder?.id) },
                     leadingIcon = { Icon(if (folder == null) Icons.Rounded.Close else folder.symbol.image,
-                        null, tint = projectIconColor(folder?.tint)) },
+                        null, tint = projectColor(folder?.tint)) },
                     text = { Text(folder?.name ?: tr(R.string.docklet_no_project), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingIcon = { if (!creating && folder == selected) Icon(Icons.Rounded.Check, tr(R.string.docklet_selected_2), tint = colors.secondary) })
             }
@@ -233,62 +217,49 @@ internal fun SessionProjectPicker(
     }
 }
 
-/** 不占用行宽，组头、成员与配色预览沿用同一条色带。 */
-@Composable
-internal fun Modifier.projectStripe(tint: String?): Modifier {
-    val ink = projectIconColor(tint)
-    return drawWithContent {
-        drawContent()
-        drawRect(ink, size = Size(3.dp.toPx(), size.height))
-    }
-}
-
-@Composable
-internal fun ProjectSectionHeader(grouped: Boolean, count: Int) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 40.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val ink = MaterialTheme.colorScheme.onSurfaceVariant
-        Text(if (grouped) tr(R.string.docklet_project_groups) else tr(R.string.docklet_ungrouped), style = MaterialTheme.typography.labelLarge, color = ink)
-        Text(if (grouped) quantity(R.plurals.docklet_projects, count) else quantity(R.plurals.docklet_sessions_3, count), style = MaterialTheme.typography.bodySmall, color = ink)
-        HairlineDivider(Modifier.weight(1f))
-    }
-}
-
-/** 通栏组头只显示工程图标，Agent 图标留给成员行。 */
+/** 工程标题只占一行，运行数量在折叠后仍可见。 */
 @Composable
 internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntity>, expanded: Boolean,
     activities: Map<String, SessionLiveActivity>, onOpen: () -> Unit, onMenu: () -> Unit,
     onLongPress: () -> Unit, motion: FolderMotion? = null) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    Row(Modifier.fillMaxWidth().background(folderBackground(project.tint)).projectStripe(project.tint)
+    val working = rows.count {
+        it.live && (activities[it.sid] ?: it.toFallbackActivity()).state == SessionActivityState.WORKING
+    }
+    val counts = tr(R.string.docklet_current_sessions_conversations_total, rows.size, project.members.size)
+    Row(Modifier.fillMaxWidth()
         .combinedClickable(onClick = onOpen, onLongClick = { SidekickHaptics.heavy(view); onLongPress() })
-        .projectRow(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FolderIcon(project)
-        Spacer(Modifier.width(ProjectGap))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val working = rows.count { it.live && (activities[it.sid] ?: it.toFallbackActivity()).state == SessionActivityState.WORKING }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(project.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (working > 0) {
-                    Spacer(Modifier.width(8.dp))
-                    val palette = SidekickThemeExtras.colors
-                    Row(Modifier.background(palette.successContainer, RoundedCornerShape(7.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).background(palette.success, CircleShape))
-                        Spacer(Modifier.width(5.dp))
-                        Text(tr(R.string.docklet_running_5, working), style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSuccessContainer, maxLines = 1)
-                    }
-                }
-            }
-            Text(tr(R.string.docklet_current_sessions_conversations_total, rows.size, project.members.size), style = MaterialTheme.typography.bodySmall,
+        .semantics { heading() }
+        .padding(start = 14.dp, end = 6.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.ChevronRight,
+            if (expanded) tr(R.string.docklet_collapse_project) else tr(R.string.docklet_open_project),
+            Modifier.size(17.dp).graphicsLayer {
+                rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f)
+            }, tint = colors.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        ProjectSymbol(project)
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(project.name, Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(rows.size.toString(), Modifier.clearAndSetSemantics { contentDescription = counts },
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (working > 0) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(6.dp).background(SidekickThemeExtras.colors.runningDot, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(tr(R.string.docklet_running_5, working), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreHoriz, tr(R.string.docklet_project_actions, project.name), Modifier.size(19.dp)) }
-        Icon(Icons.Rounded.ChevronRight,
-            if (expanded) tr(R.string.docklet_collapse_project) else tr(R.string.docklet_open_project), Modifier.padding(end = 10.dp).size(20.dp).graphicsLayer { rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f) }, tint = colors.secondary)
+        IconButton(onClick = onMenu) {
+            Icon(Icons.Rounded.MoreHoriz, tr(R.string.docklet_project_actions, project.name),
+                Modifier.size(19.dp), tint = colors.onSurfaceVariant)
+        }
     }
 }
 
@@ -443,24 +414,34 @@ internal fun ProjectActions(project: ConversationProject, projects: List<Convers
                 Spacer(Modifier.height(8.dp))
                 SheetActionRow(Icons.Rounded.Edit, tr(R.string.docklet_rename)) { action = "rename" }
                 SheetActionRow(project.symbol.image, tr(R.string.docklet_icon_and_color), subtitle = "${project.symbol.label} · ${tintLabel(project.tint)}") { action = "appearance" }
-                SheetActionRow(Icons.Rounded.Folder, tr(R.string.docklet_manage_conversations_2), onClick = manageMembers)
+                SheetActionRow(FolderIcon, tr(R.string.docklet_manage_conversations_2), onClick = manageMembers)
                 SheetActionRow(Icons.Rounded.DeleteOutline, tr(R.string.docklet_delete_project), destructive = true) { action = "delete" }
             }
         }
     }
 }
 
-/** 只保存颜色名称，底色在当前主题表面上透明混合。 */
+/** 只保存颜色名称，用于工程图标和拖动高亮。 */
 private val palette = linkedMapOf(
-    "默认" to Color.Unspecified, "海蓝" to Color(0xFF458BEC), "青绿" to Color(0xFF19ADA0),
-    "薄荷" to Color(0xFF55B86E), "琥珀" to Color(0xFFE6A024), "珊瑚" to Color(0xFFEF715E),
-    "玫瑰" to Color(0xFFDC629B), "紫藤" to Color(0xFF9671EC),
+    "默认" to (Color.Unspecified to Color.Unspecified),
+    "海蓝" to (Color(0xFF4779C8) to Color(0xFF88B3FF)),
+    "青绿" to (Color(0xFF168477) to Color(0xFF60CBB8)),
+    "薄荷" to (Color(0xFF40894E) to Color(0xFF84D697)),
+    "琥珀" to (Color(0xFFB67212) to Color(0xFFFFC26A)),
+    "珊瑚" to (Color(0xFFCC5849) to Color(0xFFFF9989)),
+    "玫瑰" to (Color(0xFFBF5087) to Color(0xFFF394C4)),
+    "紫藤" to (Color(0xFF835BC5) to Color(0xFFBEA0F9)),
 )
 
-/** 默认颜色跟随主题。 */
 @Composable
-internal fun projectColor(name: String?): Color =
-    palette[name]?.takeUnless { it == Color.Unspecified } ?: MaterialTheme.colorScheme.primary
+internal fun projectColor(name: String?): Color {
+    val pair = palette[name]
+    return when {
+        pair == null || name == "默认" -> MaterialTheme.colorScheme.secondary
+        SidekickThemeExtras.colors.isDark -> pair.second
+        else -> pair.first
+    }
+}
 
 /** 先预览再保存，取消不更改归属或配色。 */
 @Composable
@@ -468,11 +449,12 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
     var chosen by remember(project.id) { mutableStateOf(project.tint) }
     var symbol by remember(project.id) { mutableStateOf(project.symbol) }
     val preview = project.copy(icon = symbol.key, tint = chosen)
+    val ink = projectColor(chosen)
     AlertDialog(onDismissRequest = dismiss, title = { Text(tr(R.string.docklet_icon_and_color)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth().background(folderBackground(chosen)).projectStripe(chosen).padding(8.dp),
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                FolderIcon(preview)
+                ProjectSymbol(preview)
                 Spacer(Modifier.width(10.dp))
                 Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             }
@@ -482,13 +464,12 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
                     for (line in ProjectIcon.entries.chunked(5)) Row(Modifier.fillMaxWidth()) {
                         for (option in line) {
                             val active = option == symbol
-                            val colors = MaterialTheme.colorScheme
-                            Box(Modifier.weight(1f).height(48.dp).clip(CircleShape)
-                                .background(if (active) colors.secondaryContainer else Color.Transparent)
+                            Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp))
+                                .background(if (active) ink.copy(alpha = .12f) else Color.Transparent)
                                 .selectable(active, role = Role.RadioButton, onClick = { symbol = option }),
                                 contentAlignment = Alignment.Center) {
                                 Icon(option.image, option.label, Modifier.size(24.dp),
-                                    tint = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant)
+                                    tint = if (active) ink else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -503,8 +484,9 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
                                 .selectable(selected, role = Role.RadioButton, onClick = { chosen = name }).padding(vertical = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(Modifier.size(36.dp).border(2.dp, if (selected) swatch else Color.Transparent, CircleShape)
-                                    .padding(4.dp).background(swatch.copy(alpha = .58f), CircleShape), contentAlignment = Alignment.Center) {
-                                    if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp))
+                                    .padding(4.dp).background(swatch, CircleShape), contentAlignment = Alignment.Center) {
+                                    if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp),
+                                        tint = if (SidekickThemeExtras.colors.isDark) Color.Black else Color.White)
                                 }
                                 Text(tintLabel(name), style = MaterialTheme.typography.labelSmall)
                             }

@@ -123,7 +123,7 @@ internal class ProjectDrag {
     var edgeSpeed by mutableFloatStateOf(0f)
 
     /** 按下位置保留在原行内，拖起时不居中、不切换布局。 */
-    fun lift(row: DraggedRow, list: LazyListState, blocks: List<ProjectBlock>, expanded: String) {
+    fun lift(row: DraggedRow, list: LazyListState, blocks: List<ProjectBlock>, expanded: Set<String>) {
         val item = list.layoutInfo.visibleItemsInfo.find { it.key == row.sid } ?: return
         down = touch
         finger = touch
@@ -133,7 +133,7 @@ internal class ProjectDrag {
         settle = Animatable(0f)
         coverStart = null
         coverEnd = null
-        group = blocks.find { it.folder?.id == expanded && row.session != null && row.session in it.rows }?.let { block ->
+        group = blocks.find { it.folder?.id in expanded && row.session != null && row.session in it.rows }?.let { block ->
             val folder = requireNotNull(block.folder)
             val ids = block.rows.mapTo(mutableSetOf()) { it.sid }
             val visible = list.layoutInfo.visibleItemsInfo
@@ -405,9 +405,9 @@ internal fun ProjectDrop.highlights(key: String, folderId: String?): Boolean =
 
 @Composable
 internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, folder: ConversationProject?,
-    grouped: Boolean = false, last: Boolean = false): Modifier {
+    last: Boolean = false): Modifier {
     val divider = SidekickThemeExtras.colors.hairline
-    val color = projectIconColor(folder?.tint)
+    val color = projectColor(folder?.tint)
     val landed = folder != null && folder.id == drag.landedFolder
     val focus = landed || drag.target?.highlights(key, folder?.id) == true
     val ready = landed || drag.ready?.highlights(key, folder?.id) == true
@@ -415,8 +415,7 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, folder: Conve
     val highlight by animateFloatAsState(if (ready) 1f else if (focus) .55f else 0f,
         tween(if (focus) 110 else 180, easing = FastOutSlowInEasing))
     val raised by animateFloatAsState(if (lift) 1f else 0f, tween(if (lift) 90 else 0))
-    val frame = if (grouped && folder != null) projectStripe(folder.tint) else this
-    return frame.graphicsLayer {
+    return graphicsLayer {
         val t = drag.settle.value
         val hide = if (lift) raised * (1f - motionPart(t, .89f, 1f)) else 0f
         alpha = 1f - hide
@@ -428,10 +427,9 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, folder: Conve
         scaleY = scaleX
     }.drawWithContent {
         drawContent()
-        if (folder != null && (grouped || last) && size.height > 0f) {
-            val inset = if (last) 0f else (ProjectInset + ProjectIconSlot + ProjectGap + MemberIndent).toPx()
+        if (folder != null && last && size.height > 0f) {
             val y = size.height - .5f
-            drawLine(divider, Offset(inset, y), Offset(size.width, y), 1f)
+            drawLine(divider, Offset(0f, y), Offset(size.width, y), 1f)
         }
         if (highlight > 0f) {
             drawRect(color.copy(alpha = .18f * highlight))
@@ -442,7 +440,7 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, folder: Conve
 
 /** 目标图标原位变成双图标预览，退出期间保留最后的图标。 */
 @Composable
-internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity, inside: Boolean) {
+internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity) {
     val incoming = drag.source?.session?.tool?.takeIf { drag.target?.row == row.sid && drag.target?.other != null }
     var previous by remember(row.sid) { mutableStateOf<String?>(null) }
     SideEffect { if (incoming != null) previous = incoming }
@@ -450,7 +448,7 @@ internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity, inside: B
         tween(if (incoming == null) 170 else 210, easing = FastOutSlowInEasing))
     if (progress <= 0f) return
     val other = incoming ?: previous ?: return
-    Box(Modifier.align(Alignment.CenterStart).padding(start = ProjectInset + if (inside) MemberIndent else 0.dp).graphicsLayer {
+    Box(Modifier.align(Alignment.CenterStart).padding(start = ProjectInset).graphicsLayer {
         alpha = progress
         scaleX = .55f + .45f * progress
         scaleY = scaleX

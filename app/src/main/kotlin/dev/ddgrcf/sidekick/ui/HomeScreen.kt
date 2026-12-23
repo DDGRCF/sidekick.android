@@ -598,7 +598,7 @@ private fun BridgeDeviceRow(
                 contentDescription = null,
                 tint = when {
                     !paired -> MaterialTheme.colorScheme.secondary
-                    dev.online -> MaterialTheme.colorScheme.primary
+                    dev.online -> mutedVariant
                     else -> mutedVariant.copy(alpha = 0.65f)
                 },
                 modifier = Modifier.size(22.dp),

@@ -74,7 +74,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -284,7 +283,7 @@ internal fun SessionAdaptiveHeader(
                         anchorBottom = anchorBottom,
                         onDismissRequest = onDismissOverflow,
                     ) {
-                        val menuColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.secondary)
+                        val menuColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant)
                         val inTerminal = viewMode == SessionViewMode.TERMINAL
                         if (!inTerminal && onOpenTasks != null) {
                             DropdownMenuItem(
@@ -298,7 +297,7 @@ internal fun SessionAdaptiveHeader(
                             DropdownMenuItem(
                                 colors = menuColors,
                                 text = { Text(tr(R.string.docklet_workspace_files)) },
-                                leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
+                                leadingIcon = { Icon(OpenFolderIcon, null) },
                                 onClick = { onDismissOverflow(); onOpenWorkspaceSheet() },
                             )
                         }

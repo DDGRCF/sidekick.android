@@ -40,6 +40,7 @@ enum class ThemeMode(val key: String, private val labelId: Int) {
 data class SidekickExtendedColors(
     val isDark: Boolean,
     val hairline: Color,
+    val runningDot: Color,
     val success: Color,
     val successContainer: Color,
     val onSuccessContainer: Color,
@@ -67,6 +68,7 @@ data class SidekickExtendedColors(
 private val DarkExtendedColors = SidekickExtendedColors(
     isDark = true,
     hairline = Color(0xFF303136),
+    runningDot = Color(0xFF72CDA1),
     success = Color(0xFFB8C6FF),
     successContainer = Color(0xFF292E43),
     onSuccessContainer = Color(0xFFB8C6FF),
@@ -93,6 +95,7 @@ private val DarkExtendedColors = SidekickExtendedColors(
 private val LightExtendedColors = SidekickExtendedColors(
     isDark = false,
     hairline = Color(0xFFE6E4DE),
+    runningDot = Color(0xFF388464),
     success = Color(0xFF404D83),
     successContainer = Color(0xFFE9EBF5),
     onSuccessContainer = Color(0xFF404D83),

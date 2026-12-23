@@ -980,7 +980,7 @@ private fun DevicesSettingsPage(
                         Icon(
                             imageVector = if (isBridge) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
                             contentDescription = null,
-                            tint = if (dev.online) MaterialTheme.colorScheme.primary else mutedVariant.copy(alpha = 0.65f),
+                            tint = if (dev.online) mutedVariant else mutedVariant.copy(alpha = 0.65f),
                             modifier = Modifier.size(SettingsTokens.LeadingIconSize),
                         )
                         Spacer(Modifier.width(14.dp))
@@ -1076,7 +1076,7 @@ private fun TotpSetupSheet(
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
