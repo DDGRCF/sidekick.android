@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.ddgrcf.sidekick.core.store.SessionEntity
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -52,7 +51,7 @@ internal fun projectTitle(title: String, projects: List<ConversationProject>): S
 }
 
 /** 同一行改了归属时，旧的松手确认作废。 */
-internal data class ProjectDrop(val row: String, val folder: String?, val other: String?, val name: String, val remove: Boolean = false)
+internal data class ProjectDrop(val row: String, val folder: String?, val other: String?, val name: String, val remove: Boolean = false, val insert: InsertAt? = null)
 
 /** 以拖起之前的轮廓判定进出，收拢后的尺寸不会改变命中区。 */
 internal data class DragGroup(val id: String, val top: Float, val bottom: Float,
@@ -99,7 +98,7 @@ internal fun Modifier.departure(drag: ProjectDrag, key: String): Modifier {
 /** 长按由行识别，列表追踪手指，源行滚出屏幕后拖动仍可继续。 */
 @Stable
 internal class ProjectDrag {
-    var source by mutableStateOf<SessionEntity?>(null)
+    var source by mutableStateOf<DraggedRow?>(null)
     var finger by mutableStateOf(Offset.Zero)
     var moving by mutableStateOf(false)
     var target by mutableStateOf<ProjectDrop?>(null)
@@ -121,7 +120,7 @@ internal class ProjectDrag {
     var edgeSpeed by mutableFloatStateOf(0f)
 
     /** 按下位置保留在原行内，拖起时不居中、不切换布局。 */
-    fun lift(row: SessionEntity, list: LazyListState, blocks: List<ProjectBlock>, expanded: String) {
+    fun lift(row: DraggedRow, list: LazyListState, blocks: List<ProjectBlock>, expanded: String) {
         val item = list.layoutInfo.visibleItemsInfo.find { it.key == row.sid } ?: return
         down = touch
         finger = touch
@@ -131,7 +130,7 @@ internal class ProjectDrag {
         settle = Animatable(0f)
         coverStart = null
         coverEnd = null
-        group = blocks.find { it.folder?.id == expanded && row in it.rows }?.let { block ->
+        group = blocks.find { it.folder?.id == expanded && row.session != null && row.session in it.rows }?.let { block ->
             val folder = requireNotNull(block.folder)
             val ids = block.rows.mapTo(mutableSetOf()) { it.sid }
             val visible = list.layoutInfo.visibleItemsInfo
@@ -175,10 +174,12 @@ internal class ProjectDrag {
 /** 用列表本地坐标命中，避免状态栏、搜索栏和错误横幅改变偏移。 */
 @Composable
 internal fun projectGestures(
-    drag: ProjectDrag, list: LazyListState, resolve: (SessionEntity, String) -> ProjectDrop?,
-    menu: (SessionEntity) -> Unit, drop: (SessionEntity, ProjectDrop) -> String,
+    drag: ProjectDrag, list: LazyListState, resolve: (DraggedRow, String) -> ProjectDrop?,
+    insert: (DraggedRow, String, Boolean, Boolean) -> ProjectDrop?,
+    menu: (DraggedRow) -> Unit, drop: (DraggedRow, ProjectDrop) -> String,
 ): Modifier {
     val resolveNow by rememberUpdatedState(resolve)
+    val insertion by rememberUpdatedState(insert)
     val openMenu by rememberUpdatedState(menu)
     val commit by rememberUpdatedState(drop)
     val view = LocalView.current
@@ -203,28 +204,48 @@ internal fun projectGestures(
         val p = drag.finger
         val layout = list.layoutInfo
         if (p.x !in 0f..layout.viewportSize.width.toFloat() || p.y !in 0f..layout.viewportSize.height.toFloat()) return null
-        val item = layout.visibleItemsInfo.firstOrNull { p.y >= it.offset && p.y < it.offset + it.size }
-        val delta = p - drag.down
         val group = drag.group
-        if (group != null) {
-            if (!group.outside(p.y, delta.x, detach, margin, drag.target?.remove == true)) return null
-            val other = (item?.key as? String)?.let { resolveNow(s, it) }
-            if (other?.folder != null && other.folder != group.id && abs(delta.x) < detach) return other
+        val dx = p.x - drag.down.x
+        val dy = p.y - drag.down.y
+        val outside = group?.outside(p.y, dx, detach, margin, drag.target?.remove == true) == true
+        val items = layout.visibleItemsInfo.filter { it.key is String && it.size > 0 }
+        val item = items.firstOrNull { p.y >= it.offset && p.y < it.offset + it.size }
+        val key = item?.key as? String
+        if (outside) {
+            // 拖出后只参考仍然可见的外层行，收起后的源行不能再作为参照。
+            val other = key?.let { resolveNow(s, it) }
+            if (other?.folder != null && other.folder != group?.id && abs(dx) < detach &&
+                item != null && abs(p.y - item.offset - item.size / 2f) < item.size * .22f) return other
+            val nearest = items.filter { it.key != s.sid }.minByOrNull { abs(p.y - it.offset - it.size / 2f) }
+            if (nearest != null) {
+                insertion(s, nearest.key as String, p.y >= nearest.offset + nearest.size / 2f, true)?.let { return it }
+            }
             return resolveNow(s, "")
         }
-        return (item?.key as? String)?.let { resolveNow(s, it) }
+        if (item == null || key == null) {
+            val nearest = items.minByOrNull { abs(p.y - it.offset - it.size / 2f) } ?: return null
+            return insertion(s, nearest.key as String, p.y >= nearest.offset + nearest.size / 2f, false)
+        }
+        if (key == s.sid) return null
+        val fraction = (p.y - item.offset) / item.size
+        // 会话中央保留合并区；工程本身和同组成员可在整行换位。
+        if (fraction < .28f || fraction > .72f || group != null || s.block != null) {
+            val after = if (fraction in 0.28f..0.72f) dy > 0 else fraction > .5f
+            insertion(s, key, after, false)?.let { return it }
+        }
+        return if (group == null && s.session != null) resolveNow(s, key) else null
     }
     fun update() {
         val p = drag.finger
         val bounds = list.layoutInfo.viewportSize
         val next = hit()
         drag.edgeSpeed = when {
-            drag.group != null || p.y !in 0f..bounds.height.toFloat() || p.x !in 0f..bounds.width.toFloat() -> 0f
+            (drag.group != null && next?.insert == null) || p.y !in 0f..bounds.height.toFloat() || p.x !in 0f..bounds.width.toFloat() -> 0f
             p.y < edge && list.canScrollBackward -> p.y - edge
             p.y > bounds.height - edge && list.canScrollForward -> p.y - bounds.height + edge
             else -> 0f
         }
-        drag.hover(if (drag.edgeSpeed == 0f) next else null)
+        drag.hover(if (drag.edgeSpeed == 0f || next?.insert != null) next else null)
     }
     // 仅在边缘逐帧滚动，速度取决于停留深度，不随屏幕刷新率改变。
     val scrolling by remember(drag) { derivedStateOf { drag.edgeSpeed != 0f } }
@@ -241,7 +262,7 @@ internal fun projectGestures(
     }
     LaunchedEffect(drag.target) {
         val target = drag.target ?: return@LaunchedEffect
-        if (!target.remove) delay(175)
+        if (!target.remove && target.insert == null) delay(175)
         if (target == drag.target && hit() == target) {
             drag.ready = target
             SidekickHaptics.tick(view)
@@ -259,14 +280,18 @@ internal fun projectGestures(
                     if (change.id != down.id || change.isConsumed) break
                     val source = drag.source?.takeIf { drag.landing == null }
                     if (source != null) {
+                        // 收拢动画会改变行坐标。手指没有再移动时，沿用用户看到的插入线。
+                        val shown = drag.target?.takeIf {
+                            it.insert != null && !change.pressed && change.position == drag.finger
+                        }
                         drag.finger = change.position
                         if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) drag.moving = true
-                        if (drag.moving) update()
+                        if (drag.moving && shown == null) update()
                         if (!change.pressed) {
                             if (!drag.moving) openMenu(source)
                             else {
-                                val candidate = hit()
-                                if (candidate != null && (candidate.remove || candidate == drag.ready)) {
+                                val candidate = shown ?: hit()
+                                if (candidate != null && (candidate.remove || candidate.insert != null || candidate == drag.ready)) {
                                     destination = commit(source, candidate)
                                 }
                             }
@@ -293,7 +318,7 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
     var end by remember(generation) { mutableStateOf(Offset.Zero) }
     val target = drag.target
     val ready = drag.ready
-    val focus by animateFloatAsState(if ((target != null && !target.remove) || (landing != null && drag.merging)) 1f else 0f, spring(.9f, 350f))
+    val focus by animateFloatAsState(if ((target != null && target.insert == null && !target.remove) || (landing != null && drag.merging)) 1f else 0f, spring(.9f, 350f))
     LaunchedEffect(generation) { lift.animateTo(1f, spring(.84f, 450f)) }
     LaunchedEffect(landing, generation, drag.holdLayout) {
         if (landing == null || drag.holdLayout) return@LaunchedEffect
@@ -335,12 +360,27 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
         Surface(color = lerp(colors.background, colors.surfaceContainerHigh, .48f)) { content() }
     }
     if (drag.moving) {
+        val insert = target?.insert
+        if (insert != null) {
+            val ink = colors.primary
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val row = list.layoutInfo.visibleItemsInfo.find { it.key == target.row } ?: return@Canvas
+                val edge = row.offset + if (insert.after) row.size else 0
+                val y = edge.toFloat().coerceIn(0f, size.height)
+                val pad = 14.dp.toPx()
+                drawLine(ink, Offset(pad, y), Offset(size.width - pad, y), 2.5.dp.toPx())
+                drawCircle(ink, 4.dp.toPx(), Offset(pad, y))
+                drawCircle(ink, 4.dp.toPx(), Offset(size.width - pad, y))
+            }
+        }
         val hint = when {
+            target?.insert != null -> if (target.remove) "松手移出工程并放在此处" else "松手放在此处"
             ready?.remove == true -> "松手移出工程"
             ready?.folder != null -> "松手加入 · ${ready.name}"
             ready != null -> "松手新建工程 · ${ready.name}"
             target?.remove == true -> "移出工程"
             target != null -> "停留片刻确认"
+            drag.source?.block != null -> "拖到目标位置调整工程顺序"
             grouped -> "横向拖出工程，或拖到其他工程"
             else -> "拖到其他会话或工程上"
         }
@@ -359,7 +399,7 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
 internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Boolean = false,
     first: Boolean = false, last: Boolean = false, tint: String? = null): Modifier {
     val color by androidx.compose.animation.animateColorAsState(projectColor(tint))
-    val focus = drag.target?.row == key
+    val focus = drag.target?.row == key && drag.target?.insert == null
     val lift = drag.source?.sid == key
     val bloom by animateFloatAsState(if (focus) 1f else 0f,
         tween(if (focus) 215 else 175, easing = FastOutSlowInEasing))
@@ -409,7 +449,7 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Bool
 /** 目标图标原位变成双图标预览，退出期间保留最后的图标。 */
 @Composable
 internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity) {
-    val incoming = drag.source?.tool?.takeIf { drag.target?.row == row.sid }
+    val incoming = drag.source?.session?.tool?.takeIf { drag.target?.row == row.sid && drag.target?.insert == null }
     var previous by remember(row.sid) { mutableStateOf<String?>(null) }
     SideEffect { if (incoming != null) previous = incoming }
     val progress by animateFloatAsState(if (incoming == null) 0f else 1f,

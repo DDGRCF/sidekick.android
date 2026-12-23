@@ -377,6 +377,14 @@ internal fun BridgeContent(
     var projects by remember(bridgeId) {
         mutableStateOf(prefs.getString(storageKey, null)?.let { Json.decodeFromString<List<ConversationProject>>(it) }.orEmpty())
     }
+    val orderKey = "order:$bridgeId"
+    var order by remember(bridgeId) {
+        mutableStateOf(prefs.getString(orderKey, null)?.let { Json.decodeFromString<ConversationOrder>(it) } ?: ConversationOrder())
+    }
+    fun saveOrder(next: ConversationOrder) {
+        order = next
+        if (!isDemo) prefs.edit().putString(orderKey, Json.encodeToString(next)).apply()
+    }
     var projectSheet by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<String?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
@@ -394,6 +402,8 @@ internal fun BridgeContent(
         if (!isDemo) prefs.edit().putString(storageKey, Json.encodeToString(next)).apply()
     }
     LaunchedEffect(sessions, projects) {
+        val boundOrder = order.bind(sessions)
+        if (boundOrder != order) saveOrder(boundOrder)
         val bound = projects.bindSessions(sessions)
         if (bound != projects) saveProjects(bound)
     }
@@ -448,8 +458,17 @@ internal fun BridgeContent(
     val groups = remember(matches.second, term, filtered) {
         historyGroups(matches.second, searching = term.isNotBlank() || filtered)
     }
-    val blocks = remember(matches.first, projects, term) {
-        if (term.isNotBlank() || projects.isEmpty()) emptyList() else projectBlocks(matches.first, projects, owners)
+    val blocks = remember(matches.first, projects, term, order, pinned) {
+        if (term.isNotBlank()) emptyList()
+        else orderedBlocks(matches.first, projects, owners, order) { it.pinKey() in pinned }
+    }
+    val blockByRow = remember(blocks) {
+        buildMap {
+            for (block in blocks) {
+                if (block.folder != null) put(block.orderKey(), block)
+                for (row in block.rows) put(row.sid, block)
+            }
+        }
     }
     var relatedKey by rememberSaveable(bridgeId) { mutableStateOf<String?>(null) }
     val relatedGroup = relatedKey?.let { key -> groups.find { it.main.branchKey() == key && it.related.isNotEmpty() } }
@@ -475,11 +494,11 @@ internal fun BridgeContent(
     val bySid = remember(sessions) { sessions.associateBy { it.sid } }
     fun display(s: SessionEntity) = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid
     val newName = remember(drag.source, projects, aiTitlesByKey) {
-        drag.source?.let { projectTitle(display(it), projects) }.orEmpty()
+        drag.source?.session?.let { projectTitle(display(it), projects) }.orEmpty()
     }
     val gesture = if (tabIdx != 0) Modifier else projectGestures(drag, sessionsListState,
         resolve = resolve@{ source, key ->
-            val member = source.memberKey()
+            val member = source.session?.memberKey() ?: return@resolve null
             if (bySid[source.sid]?.memberKey() != member) return@resolve null
             if (key.isEmpty()) return@resolve owners[member]?.let { ProjectDrop("", it.id, null, it.name, remove = true) }
             val other = bySid[key]?.memberKey()
@@ -491,16 +510,55 @@ internal fun BridgeContent(
                 else -> null
             }
         },
-        menu = { sheetSession = it },
+        insert = insert@{ source, key, after, remove ->
+            if (term.isNotBlank()) return@insert null
+            val from = blockByRow[source.sid] ?: return@insert null
+            val to = blockByRow[key] ?: return@insert null
+            val inside = source.session != null && from.folder != null && !remove
+            val anchor = if (inside) {
+                if (from !== to) return@insert null
+                bySid[key]?.memberKey() ?: return@insert null
+            } else to.orderKey()
+            if (source.key == anchor || (source.block != null && from == to)) return@insert null
+            val pinnedSource = source.session?.pinKey() in pinned
+            val pinnedTarget = (inside || to.folder == null) && bySid[key]?.pinKey() in pinned
+            if (pinnedSource != pinnedTarget) return@insert null
+            val scopeId = if (inside) requireNotNull(from.folder).id else ""
+            val edge = when {
+                inside || to.folder == null -> key
+                remove && from == to && to.folder.automatic && to.folder.members.size <= 2 ->
+                    to.rows.firstOrNull { it.sid != source.sid }?.sid ?: key
+                !after || expanded != to.folder.id -> to.orderKey()
+                else -> to.rows.lastOrNull { it.sid != source.sid }?.sid ?: to.orderKey()
+            }
+            ProjectDrop(edge, null, null, "", remove, InsertAt(scopeId, anchor, after))
+        },
+        menu = { if (it.session != null) sheetSession = it.session else actionsId = it.block?.folder?.id },
         drop = { source, target ->
-            if (target.remove) {
-                saveProjects(projects.removeMember(source.memberKey()))
+            val insertion = target.insert
+            if (target.remove || insertion != null) {
+                val old = blockByRow[source.sid]
+                val nextProjects = if (target.remove) projects.removeMember(source.key) else projects
+                var nextOrder = order
+                val dissolved = target.remove && old?.folder != null && nextProjects.none { it.id == old.folder.id }
+                val replacement = if (dissolved) old?.rows?.firstOrNull { it.memberKey() != source.key }?.memberKey() else null
+                if (replacement != null) nextOrder = nextOrder.replace(requireNotNull(old).orderKey(), replacement)
+                if (insertion != null) {
+                    val visible = if (insertion.scope.isEmpty()) {
+                        blocks.mapNotNull { if (dissolved && it == old) replacement else it.orderKey() }
+                    } else old?.rows.orEmpty().map { it.memberKey() }
+                    val anchor = if (dissolved && insertion.anchor == old?.orderKey()) replacement else insertion.anchor
+                    if (anchor != null) nextOrder = nextOrder.move(insertion.scope, visible, source.key, anchor, insertion.after)
+                }
+                if (nextOrder != order) saveOrder(nextOrder)
+                if (target.remove) saveProjects(nextProjects)
                 source.sid
             } else {
                 val folder = if (target.folder != null) projects.first { it.id == target.folder }
                     else ConversationProject(java.util.UUID.randomUUID().toString(), target.name,
                         setOfNotNull(target.other), automatic = true, anchor = target.other)
-                saveProjects(projects.putProject(folder.copy(members = folder.members + source.memberKey())))
+                if (target.other != null) saveOrder(order.replace(target.other, "folder:${folder.id}"))
+                saveProjects(projects.putProject(folder.copy(members = folder.members + source.key)))
                 if (searching) { searching = false; query = "" }
                 if (expanded == folder.id) source.sid else "folder:${folder.id}"
             }
@@ -894,7 +952,7 @@ internal fun BridgeContent(
                                                     onClickSession(s)
                                                 },
                                                 onLongClick = {
-                                                    if (drag.tracking) drag.lift(s, sessionsListState, blocks, expanded) else sheetSession = s
+                                                    if (drag.tracking) drag.lift(DraggedRow(s), sessionsListState, blocks, expanded) else sheetSession = s
                                                 },
                                                 onAction = {
                                                     revealedKey = null
@@ -923,7 +981,7 @@ internal fun BridgeContent(
                                     }
                                 }
                                 val preview = drag.holdLayout
-                                if (!preview && (term.isNotBlank() || projects.isEmpty())) conversations(matches.first)
+                                if (!preview && term.isNotBlank()) conversations(matches.first)
                                 else {
                                     for ((folder, rows) in if (preview) drag.previousBlocks else blocks) {
                                         if (folder == null) {
@@ -936,7 +994,10 @@ internal fun BridgeContent(
                                                 ProjectFolder(folder, rows, open, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
                                                     else expanded = if (expanded == folder.id) "" else folder.id
-                                                }, onEdit = { manage(folder.id) }, onMenu = { actionsId = folder.id })
+                                                }, onEdit = { manage(folder.id) }, onMenu = {
+                                                    if (drag.tracking) drag.lift(DraggedRow(null, ProjectBlock(folder, rows)), sessionsListState, blocks, expanded)
+                                                    else actionsId = folder.id
+                                                })
                                             }
                                             if (!open) HairlineDivider()
                                         }
@@ -946,10 +1007,14 @@ internal fun BridgeContent(
                             }
                         }
                     }
-                    drag.source?.let { row ->
-                        ProjectDragPreview(drag, sessionsListState, owners.containsKey(row.memberKey())) {
-                            SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
+                    drag.source?.let { source ->
+                        ProjectDragPreview(drag, sessionsListState, owners.containsKey(source.key)) {
+                            val row = source.session
+                            if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
                                 onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
+                            else source.block?.let { block ->
+                                ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, {}, {}, {})
+                            }
                         }
                     }
                 } else {

@@ -48,6 +48,9 @@ private fun member(tool: String, id: String, temporary: Boolean = false) =
 internal fun SessionEntity.memberKey() = convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
     ?.let { member(tool, it) } ?: member(tool, sid, true)
 
+/** 手动顺序与工程使用同一个临时标识。 */
+internal fun SessionEntity.temporaryMemberKey() = member(tool, sid, true)
+
 /** 历史和已恢复实例共用同一个成员键。 */
 internal fun HistoryEntity.memberKey() = member(tool, convId)
 

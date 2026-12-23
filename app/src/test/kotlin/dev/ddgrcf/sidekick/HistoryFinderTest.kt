@@ -113,4 +113,17 @@ class HistoryFinderTest {
         assertEquals(0f, motionPart(.4f, .44f, .98f), .0001f)
         assertEquals(1f, motionPart(1f, .44f, .98f), .0001f)
     }
+
+    /** 工程和成员独立记录排序，置顶分区优先，临时会话转正后不丢顺序。 */
+    @Test fun orderScopes() {
+        val keys = listOf("folder:a", "x", "y")
+        val order = ConversationOrder().move("", keys, "folder:a", "x", true)
+            .move("a", listOf("p", "q"), "q", "p", false)
+        assertEquals(listOf("x", "folder:a", "y"), order.sorted("", keys.reversed(), { false }) { it })
+        assertEquals(listOf("y", "x", "folder:a"), order.sorted("", keys, { it == "y" }) { it })
+        assertEquals(listOf("q", "p"), order.scopes["a"])
+        val pending = active.copy(convId = null)
+        val bound = order.move("", keys, pending.memberKey(), "x", true).bind(listOf(active))
+        assertEquals(active.memberKey(), bound.scopes.getValue("")[2])
+    }
 }

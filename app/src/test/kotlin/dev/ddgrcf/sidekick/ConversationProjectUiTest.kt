@@ -139,4 +139,50 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Task 1").assertExists()
         ui.onNodeWithText("Task 1").assertIsDisplayed()
     }
+
+    /** 最新会话先移到第二位，再从工程拖回第二位，刷新和重新进入都不回顶。 */
+    @Test fun secondSlotSurvivesRefreshAndDetach() {
+        val initial = List(4) { SessionEntity("b", "s$it", "codex", "/", "Item $it", "c$it", true, 1, 10L - it) }
+        val live = androidx.compose.runtime.mutableStateOf(initial)
+        val restore = StateRestorationTester(ui)
+        restore.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(bridgeId = "order", bridgeName = "Demo", sessions = live.value, history = emptyList(),
+                    tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+            }
+        }
+        fun bounds(i: Int) = ui.onAllNodesWithText("Item $i").onLast().fetchSemanticsNode().boundsInRoot
+        fun checkOrder(vararg expected: Int) {
+            ui.waitForIdle()
+            org.junit.Assert.assertEquals(expected.toList(), expected.sortedBy { bounds(it).top })
+        }
+        fun move(i: Int, j: Int, edge: Boolean, detach: Boolean = false) {
+            val root = ui.onNode(hasScrollToIndexAction())
+            val origin = root.fetchSemanticsNode().boundsInRoot.topLeft
+            val start = bounds(i).center - origin
+            val target = bounds(j)
+            val end = androidx.compose.ui.geometry.Offset(target.center.x + if (detach) 100f else 0f,
+                if (edge) target.bottom - 5f else target.center.y) - origin
+            root.performTouchInput { down(start); advanceEventTime(700); moveTo(start) }
+            ui.mainClock.advanceTimeBy(80)
+            root.performTouchInput { moveTo(end) }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(560)
+            ui.onNodeWithText("松手", substring = true).assertExists()
+            root.performTouchInput { up() }
+            ui.mainClock.advanceTimeBy(900)
+        }
+        move(0, 1, true)
+        checkOrder(1, 0, 2, 3)
+        ui.runOnIdle { live.value = initial.reversed() }
+        restore.emulateSavedInstanceStateRestore()
+        checkOrder(1, 0, 2, 3)
+        move(0, 1, false)
+        ui.onNodeWithText("Item 0").performClick()
+        move(0, 1, true, detach = true)
+        ui.onNodeWithContentDescription("编辑工程 Item 0").assertDoesNotExist()
+        restore.emulateSavedInstanceStateRestore()
+        checkOrder(1, 0, 2, 3)
+    }
 }
