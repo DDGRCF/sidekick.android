@@ -959,7 +959,9 @@ class SessionViewModel @Inject constructor(
                 val key = ConversationKey(bridgeId, tool, convId)
                 launch {
                     repo.observeSessions(bridgeId).collect { rows ->
-                        _previewOwner.value = rows.firstOrNull { it.liveKey() == key }?.sid
+                        val owner = rows.firstOrNull { it.liveKey() == key }
+                        _previewOwner.value = owner?.sid
+                        _nativeTitle.value = owner?.title.orEmpty()
                     }
                 }
                 messagesJob = launch {

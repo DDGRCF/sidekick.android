@@ -135,6 +135,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1352,7 +1353,7 @@ fun SessionSettingsBottomSheet(
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("settings_sheet_switch_rpc_btn"),
                                         ) {
-                                            Text(tr(R.string.docklet_switch_to_streaming), maxLines = 1, softWrap = false)
+                                            Text(tr(R.string.docklet_switch_to_streaming), textAlign = TextAlign.Center)
                                         }
                                     }
                                     if (onOpenTerminalModelPicker != null) {
@@ -1368,7 +1369,7 @@ fun SessionSettingsBottomSheet(
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("settings_sheet_terminal_model_btn"),
                                         ) {
-                                            Text(tr(R.string.docklet_terminal_model), maxLines = 1, softWrap = false)
+                                            Text(tr(R.string.docklet_terminal_model), textAlign = TextAlign.Center)
                                         }
                                     }
                                 }
@@ -2877,8 +2878,7 @@ private fun WorkspaceActionButton(
                     fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }

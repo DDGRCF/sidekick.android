@@ -30,8 +30,8 @@
     <string name="docklet_all_dates">All dates</string>
     <string name="docklet_all_directories">All directories</string>
     <string name="docklet_all_disabled">All disabled</string>
-    <string name="docklet_all_history">All history (%1$s)</string>
-    <string name="docklet_all_history_2">All history</string>
+    <string name="docklet_all_history">History (%1$s)</string>
+    <string name="docklet_all_history_2">History</string>
     <string name="docklet_all_projects">All projects</string>
     <string name="docklet_all_tools">All tools</string>
     <string name="docklet_allow_automatic_file_edits_handle_other">Allow automatic file edits; handle other operations according to local policy</string>
@@ -122,7 +122,7 @@
     <string name="docklet_back_to_history">Back to history</string>
     <string name="docklet_back_to_list">Back to list</string>
     <string name="docklet_back_to_settings">Back to settings</string>
-    <string name="docklet_background_offline_push">Background offline push</string>
+    <string name="docklet_background_offline_push">Offline push</string>
     <string name="docklet_background_offline_push_disabled">Background offline push disabled</string>
     <string name="docklet_background_task">Background task</string>
     <string name="docklet_background_task_completed">Background task completed</string>
@@ -130,7 +130,7 @@
     <string name="docklet_background_task_started">Background task started</string>
     <string name="docklet_background_task_stopped">Background task stopped</string>
     <string name="docklet_background_tasks">"%1$s background tasks, "</string>
-    <string name="docklet_bind_reset">Bind / Reset</string>
+    <string name="docklet_bind_reset">Set up or reset</string>
     <string name="docklet_bookmark">Bookmark</string>
     <string name="docklet_bridge_did_not_send_hello_protocol">Bridge did not send Hello. Protocol capabilities are unknown.</string>
     <string name="docklet_browse">Browse</string>
@@ -170,8 +170,8 @@
     <string name="docklet_change_project_2">Change project</string>
     <string name="docklet_change_the_current_conversation_model">Change the current conversation model</string>
     <string name="docklet_changed_files_in_workspace">Changed files in workspace (%1$s):</string>
-    <string name="docklet_changes_diff">Changes diff (%1$s)</string>
-    <string name="docklet_changes_diff_2">Changes diff</string>
+    <string name="docklet_changes_diff">Changes (%1$s)</string>
+    <string name="docklet_changes_diff_2">Changes</string>
     <string name="docklet_chat_and_local_files">Chat and local files</string>
     <string name="docklet_chat_app_files">Chat app files</string>
     <string name="docklet_chat_input">Chat input</string>
@@ -188,7 +188,7 @@
     <string name="docklet_choose_from_files">Choose from files</string>
     <string name="docklet_choose_model">Choose model (%1$s)</string>
     <string name="docklet_choose_save_location">Choose save location</string>
-    <string name="docklet_choose_workspace_directory">Choose workspace directory</string>
+    <string name="docklet_choose_workspace_directory">Choose workspace folder</string>
     <string name="docklet_clean_up_templated_ai_visuals_and">Clean up templated AI visuals and improve interactions</string>
     <string name="docklet_clear">Clear</string>
     <string name="docklet_clear_2">Clear</string>
@@ -527,7 +527,7 @@
     <string name="docklet_enter_the_6_digit_code_from">Enter the 6-digit code from your authenticator app</string>
     <string name="docklet_enter_your_answer">Enter your answer…</string>
     <string name="docklet_enter_your_answer_and_submit">Enter your answer and submit…</string>
-    <string name="docklet_error_alerts">Error alerts</string>
+    <string name="docklet_error_alerts">Errors</string>
     <string name="docklet_error_and_interruption_alerts">Error and interruption alerts</string>
     <string name="docklet_errors">Errors: %1$s</string>
     <string name="docklet_establishing_direct_video_connection">Establishing direct video connection…</string>
@@ -625,7 +625,7 @@
     <string name="docklet_filter_loaded_files_and_directories">Filter loaded files and directories</string>
     <string name="docklet_find_code">Find code</string>
     <string name="docklet_find_risks">Find risks</string>
-    <string name="docklet_find_screenshots_from_the_last_90">Find screenshots from the last 90 seconds in chat and tap to attach</string>
+    <string name="docklet_find_screenshots_from_the_last_90">Suggest screenshots taken in the last 90 seconds. Tap to attach.</string>
     <string name="docklet_find_sessions_or_history">Find sessions or history</string>
     <string name="docklet_fingerprint">Fingerprint %1$s · %2$s</string>
     <string name="docklet_fingerprint_2">Fingerprint %1$s</string>
@@ -676,7 +676,7 @@
     <string name="docklet_hide_hidden_directories">Hide hidden directories</string>
     <string name="docklet_hide_keyboard">Hide keyboard</string>
     <string name="docklet_hide_performance_data">Hide performance data</string>
-    <string name="docklet_high_priority_approval_alerts">High-priority approval alerts</string>
+    <string name="docklet_high_priority_approval_alerts">Priority approvals</string>
     <string name="docklet_high_priority_approval_and_question_alerts">High-priority approval and question alerts</string>
     <string name="docklet_history">History</string>
     <string name="docklet_history_archived">History archived</string>
@@ -727,7 +727,7 @@
     <string name="docklet_inject_into_running_session">Inject into running session</string>
     <string name="docklet_input">Input %1$s</string>
     <string name="docklet_input_cancelled">Input cancelled…</string>
-    <string name="docklet_insert_change_summary">Insert change summary</string>
+    <string name="docklet_insert_change_summary">Insert summary</string>
     <string name="docklet_insert_into_main_input">Insert into main input</string>
     <string name="docklet_inserted_into_main_input">Inserted into main input</string>
     <string name="docklet_install">Install</string>
@@ -812,7 +812,7 @@
     <string name="docklet_multiple_choice">Multiple choice</string>
     <string name="docklet_multiple_choice_2">" · Multiple choice"</string>
     <string name="docklet_multiple_running_instances_detected_select_one">Multiple running instances detected. Select one from the running sessions list.</string>
-    <string name="docklet_my_computers">My computers</string>
+    <string name="docklet_my_computers">Computers</string>
     <string name="docklet_n_ms_frame">\n%1$s · %2$s · %3$s ms/frame</string>
     <string name="docklet_n_recent_conversation_context_included">\n(Recent conversation context included)</string>
     <string name="docklet_name_cannot_contain_slashes_or_null">Name cannot contain slashes or null characters</string>
@@ -884,7 +884,7 @@
     <string name="docklet_not_registered">Not registered</string>
     <string name="docklet_not_set">Not set</string>
     <string name="docklet_not_subscribed">Not subscribed</string>
-    <string name="docklet_notifications_and_live_alerts">Notifications and live alerts</string>
+    <string name="docklet_notifications_and_live_alerts">Alerts and live updates</string>
     <string name="docklet_notifications_and_push">Notifications and push</string>
     <string name="docklet_notify_immediately_when_a_background_session">Notify immediately when a background session errors or exits unexpectedly</string>
     <string name="docklet_ntfy_https_topic_url">ntfy HTTPS topic URL</string>
@@ -910,7 +910,7 @@
     <string name="docklet_only_app_cache_older_than_24">Only app cache older than 24 hours will be cleared. Saved files, downloads awaiting a save location, and unfinished chunks are retained.</string>
     <string name="docklet_only_authorized_images_are_visible_new">Only authorized images are visible; new screenshots may not appear</string>
     <string name="docklet_only_https_addresses_are_accepted">Only HTTPS addresses are accepted</string>
-    <string name="docklet_only_notify_on_completion_after_this">Only notify on completion after this duration</string>
+    <string name="docklet_only_notify_on_completion_after_this">Notify me when a turn lasts at least</string>
     <string name="docklet_only_selected_photos_are_visible_new">Only selected photos are visible; new screenshots may not be detected</string>
     <string name="docklet_only_the_latest_80_import_and">Only the latest 80 import and installation records are kept on this device</string>
     <string name="docklet_only_the_project_grouping_will_be">Only the project grouping will be removed. All sessions and history will be retained.</string>
@@ -1054,7 +1054,7 @@
     <string name="docklet_reasoning_effort_switch_not_confirmed">Reasoning effort switch not confirmed</string>
     <string name="docklet_received_analysis_is_streaming_in_chat">Received “%1$s”. Analysis is streaming in Chat; the full record will follow when the structured turn is saved.</string>
     <string name="docklet_recent_conversation_context">+ Recent conversation context</string>
-    <string name="docklet_recent_screenshot_suggestions">Recent screenshot suggestions</string>
+    <string name="docklet_recent_screenshot_suggestions">Recent screenshots</string>
     <string name="docklet_recent_screenshot_suggestions_enabled">Recent screenshot suggestions enabled</string>
     <string name="docklet_recently_viewed">Recently viewed</string>
     <string name="docklet_recommended_sources">Recommended sources</string>
@@ -1338,7 +1338,7 @@
     <string name="docklet_subtask_read_only">Subtask · Read-only</string>
     <string name="docklet_subtask_stopped">Subtask stopped</string>
     <string name="docklet_successfully_paired">Successfully paired %1$s</string>
-    <string name="docklet_suggest_recently_copied_text_or_images">Suggest recently copied text or images in chat; content is read only when tapped</string>
+    <string name="docklet_suggest_recently_copied_text_or_images">Suggest copied text or images. Docklet only reads them when you tap.</string>
     <string name="docklet_summarize_progress_so_far">Summarize progress so far</string>
     <string name="docklet_summarize_the_key_conclusions">Summarize the key conclusions</string>
     <string name="docklet_supports_documents_and_media_up_to">Supports documents and media up to 16 MiB; grant access by folder</string>
@@ -1349,7 +1349,7 @@
     <string name="docklet_switch_to_direct_ntfy">Switch to direct ntfy</string>
     <string name="docklet_switch_to_landscape">Switch to landscape</string>
     <string name="docklet_switch_to_portrait">Switch to portrait</string>
-    <string name="docklet_switch_to_streaming">Switch to streaming</string>
+    <string name="docklet_switch_to_streaming">Use streaming</string>
     <string name="docklet_switch_to_streaming_mode_or_run">Switch to streaming mode or run /model in the terminal to change models</string>
     <string name="docklet_switch_to_terminal">Switch to terminal &gt;_</string>
     <string name="docklet_switch_to_view_only">Switch to view only</string>
@@ -1386,7 +1386,7 @@
     <string name="docklet_terminal_connecting">Terminal connecting</string>
     <string name="docklet_terminal_font">Terminal font</string>
     <string name="docklet_terminal_mode_active">Terminal mode active</string>
-    <string name="docklet_terminal_model">Terminal /model</string>
+    <string name="docklet_terminal_model">Run /model</string>
     <string name="docklet_terminal_selection_copied">Terminal selection copied</string>
     <string name="docklet_test_push">Test push</string>
     <string name="docklet_text_recently_copied_tap_to_paste">Text recently copied. Tap to paste.</string>
@@ -1468,14 +1468,14 @@
     <string name="docklet_try_again">Try again</string>
     <string name="docklet_try_another_date_project_or_tool">Try another date, project, or tool</string>
     <string name="docklet_try_different_keywords_or_clear_the">Try different keywords or clear the search</string>
-    <string name="docklet_turn_alerts">Turn alerts</string>
+    <string name="docklet_turn_alerts">Completions</string>
     <string name="docklet_turn_complete">Turn complete</string>
     <string name="docklet_turn_complete_2">%1$sTurn complete</string>
     <string name="docklet_turn_complete_silent">Turn complete (silent)</string>
-    <string name="docklet_turn_completion_alerts">Turn completion alerts</string>
+    <string name="docklet_turn_completion_alerts">Completion alerts</string>
     <string name="docklet_turn_completion_makes_no_sound_or">Turn completion makes no sound or vibration; approval and error alerts remain active</string>
     <string name="docklet_two_step_verification">Two-step verification</string>
-    <string name="docklet_two_step_verification_totp">Two-step verification (TOTP)</string>
+    <string name="docklet_two_step_verification_totp">Two-step verification</string>
     <string name="docklet_type_a_direct_answer_to_the">Type a direct answer to the current question…</string>
     <string name="docklet_unable_to_get_working_directory_refresh">Unable to get working directory. Refresh and try again.</string>
     <string name="docklet_unable_to_locate_this_file">Unable to locate this file</string>
@@ -1552,7 +1552,7 @@
     <string name="docklet_video_preview">Video preview</string>
     <string name="docklet_view">View</string>
     <string name="docklet_view_2">View %1$s (%2$s)</string>
-    <string name="docklet_view_all_full_screen">View all full screen</string>
+    <string name="docklet_view_all_full_screen">Full screen</string>
     <string name="docklet_view_archive">View archive</string>
     <string name="docklet_view_available_quota">View available quota</string>
     <string name="docklet_view_background_tasks">View background tasks</string>

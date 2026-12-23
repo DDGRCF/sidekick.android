@@ -97,6 +97,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -125,6 +126,7 @@ import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
 import dev.ddgrcf.sidekick.vm.liveConversations
+import dev.ddgrcf.sidekick.vm.liveKey
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import java.time.Instant
@@ -311,7 +313,23 @@ internal fun BridgeContent(
         pinned = if (id in pinned) pinned - id else pinned + id
         prefs.edit().putStringSet("pinned", pinned).apply()
     }
-    val liveByKey = remember(sessions) { liveConversations(sessions) }
+    val namedHistory = remember(sessions, history) { historyWithLiveTitles(history, liveConversations(sessions)) }
+    val sources = remember(namedHistory) { namedHistory.associateBy { it.historyKey() } }
+    val namedSessions = remember(sessions, sources) {
+        sessions.map { row ->
+            val title = sources[row.liveKey()]?.title
+            if (title == null || title == row.title) row else row.copy(title = title)
+        }
+    }
+    val liveByKey = remember(namedSessions) { liveConversations(namedSessions) }
+    val sessionGroups = remember(namedHistory, namedSessions, archived) {
+        sessionRelations(namedHistory.filterNot { it.pinKey() in archived }, namedSessions)
+    }
+    fun runningChildren(group: HistoryGroup) = group.related.count { child ->
+        val live = liveByKey[child.historyKey()] ?: return@count false
+        child.relation == "subagent" &&
+            (sessionActivities[live.sid] ?: live.toFallbackActivity()).state == SessionActivityState.WORKING
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     var today by remember { mutableStateOf(LocalDate.now()) }
     val storageKey = "projects:$bridgeId"
@@ -371,12 +389,12 @@ internal fun BridgeContent(
             pending = false
         }
     }
-    val visibleHistory = remember(history, archived, showArchived) {
-        history.filter { (it.pinKey() in archived) == showArchived }
+    val visibleHistory = remember(namedHistory, archived, showArchived) {
+        namedHistory.filter { (it.pinKey() in archived) == showArchived }
     }
-    val matches = remember(term, sessions, visibleHistory, pinned, owners, days, today, project, tool, group, recent, visits, hits) {
+    val matches = remember(term, namedSessions, visibleHistory, pinned, owners, days, today, project, tool, group, recent, visits, hits) {
         fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
-        val active = if (term.isEmpty()) sessions else sessions.filter {
+        val active = if (term.isEmpty()) namedSessions else namedSessions.filter {
             match(it.sid, it.title, it.tool, it.cwd, it.lastReplyPreview, owners[it.memberKey()]?.name)
         }
         val since = historySince(today, days)
@@ -406,11 +424,13 @@ internal fun BridgeContent(
         }
     }
     var relatedKey by rememberSaveable(bridgeId) { mutableStateOf<String?>(null) }
-    val relatedGroup = relatedKey?.let { key -> groups.find { it.main.branchKey() == key && it.related.isNotEmpty() } }
+    val relatedGroup = relatedKey?.let { key ->
+        val candidates = if (tabIdx == 0) sessionGroups.values else groups
+        candidates.find { it.main.branchKey() == key && it.related.isNotEmpty() }
+    }
     LaunchedEffect(relatedKey, relatedGroup == null) {
         if (relatedGroup == null) relatedKey = null
     }
-    val sources = remember(history) { history.associateBy { it.historyKey() } }
     fun title(h: HistoryEntity) = h.title?.takeIf { it.isNotBlank() } ?: h.convId
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
@@ -521,12 +541,14 @@ internal fun BridgeContent(
     var highlight by remember { mutableStateOf("") }
     val headers = 1 + (if (error.isNullOrBlank()) 0 else 1) + (if (hiddenHistoryCount > 0) 1 else 0)
     fun openEntry(entry: HistoryEntity) {
-        val key = entry.branchKey()
-        val i = historyAnchorIndex(groups, key, 0)
-        anchor = groups.getOrNull(i)?.main?.branchKey() ?: key
-        anchorIndex = i
-        anchorY = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchor }?.offset ?: 0
-        val hit = hits[entry.convId]
+        if (tabIdx == 1) {
+            val key = entry.branchKey()
+            val i = historyAnchorIndex(groups, key, 0)
+            anchor = groups.getOrNull(i)?.main?.branchKey() ?: key
+            anchorIndex = i
+            anchorY = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchor }?.offset ?: 0
+        }
+        val hit = if (tabIdx == 1) hits[entry.convId] else null
         val live = liveByKey[entry.historyKey()]
         when {
             hit != null -> onOpenHit(entry, hit.seq, hit.id)
@@ -579,7 +601,7 @@ internal fun BridgeContent(
         }
     }
 
-    val historyRow: @Composable (HistoryEntity, Int, String?) -> Unit = { h, count, groupId ->
+    val historyRow: @Composable (HistoryEntity, HistoryGroup?, String?) -> Unit = { h, family, groupId ->
         val rowKey = "h::${h.branchKey()}"
         val rowColor by animateColorAsState(when {
             highlight == h.branchKey() -> MaterialTheme.colorScheme.secondaryContainer
@@ -623,7 +645,8 @@ internal fun BridgeContent(
                     else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
                 showRelation = groupId == null,
                 today = today,
-                count = count,
+                count = family?.related?.size ?: 0,
+                running = family?.let(::runningChildren) ?: 0,
                 onOpenRelated = {
                     SidekickHaptics.tick(view)
                     revealedKey = null
@@ -884,6 +907,7 @@ internal fun BridgeContent(
                                         contentType = { _, _ -> "live_session" },
                                     ) { idx, s ->
                                         val rowKey = "s::${s.sid}"
+                                        val family = sessionGroups[s.liveKey()]
                                         Box(Modifier.animateItem(
                                             placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null,
                                             fadeInSpec = if (motion == null) tween(210) else null,
@@ -921,6 +945,13 @@ internal fun BridgeContent(
                                                     session = s,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
+                                                    relatedCount = family?.related?.size ?: 0,
+                                                    running = family?.let(::runningChildren) ?: 0,
+                                                    onOpenRelated = {
+                                                        SidekickHaptics.tick(view)
+                                                        revealedKey = null
+                                                        relatedKey = family?.main?.branchKey()
+                                                    },
                                                 )
                                             }
                                             MergeMark(drag, s)
@@ -1045,7 +1076,7 @@ internal fun BridgeContent(
                                     key = { _, group -> group.main.branchKey() },
                                     contentType = { _, _ -> "history_entry" },
                                 ) { idx, group ->
-                                    historyRow(group.main, group.related.size, null)
+                                    historyRow(group.main, group, null)
                                     SessionRowDivider(last = idx == groups.lastIndex)
                                 }
                             }
@@ -1067,10 +1098,10 @@ internal fun BridgeContent(
             { projectDialog = ProjectDialog.Create(prompt.key) }, ::saveProjects) { projectDialog = null }
         is ProjectDialog.Create -> Unit // 输入框位于标签页下方。
         is ProjectDialog.Members -> {
-            val choices = remember(sessions, history) {
+            val choices = remember(namedSessions, namedHistory) {
                 buildMap {
-                    sessions.forEach { s -> put(s.memberKey(), display(s)) }
-                    history.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
+                    namedSessions.forEach { s -> put(s.memberKey(), display(s)) }
+                    namedHistory.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
                 }
             }
             ProjectMembers(projects, prompt, choices, ::saveProjects) { projectDialog = null }
@@ -1205,7 +1236,7 @@ internal fun BridgeContent(
             group = group,
             title = title(group.main),
             onDismiss = { relatedKey = null; revealedKey = null },
-        ) { entry -> historyRow(entry, 0, group.main.convId) }
+        ) { entry -> historyRow(entry, null, group.main.convId) }
     }
 
     sheetHistory?.let { h ->
@@ -1417,6 +1448,9 @@ private fun SessionListRow(
     query: String = "",
     projectBadge: ConversationProject? = null,
     bodyHit: Boolean = false,
+    relatedCount: Int = 0,
+    running: Int = 0,
+    onOpenRelated: () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
@@ -1464,6 +1498,12 @@ private fun SessionListRow(
             }
         }
         Spacer(Modifier.width(8.dp))
+        if (relatedCount > 0) {
+            Box(Modifier.clickable(onClick = onOpenRelated).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
+                contentAlignment = Alignment.Center) {
+                RelatedCount(relatedCount, running)
+            }
+        }
         SessionActivityBadge(activity, restoreStatus)
         trailing()
     }
@@ -1474,6 +1514,9 @@ private fun SessionItemRow(
     session: SessionEntity,
     activity: SessionLiveActivity,
     displayTitle: String = session.title ?: session.sid,
+    relatedCount: Int = 0,
+    running: Int = 0,
+    onOpenRelated: () -> Unit = {},
 ) {
     val extras = SidekickThemeExtras.colors
     val needsAttention = session.live && (
@@ -1501,6 +1544,9 @@ private fun SessionItemRow(
             title = displayTitle,
             detail = historyPreview(session.lastReplyPreview).takeIf { it.isNotBlank() && it != displayTitle } ?: session.cwd,
             activity = activity.takeIf { session.live },
+            relatedCount = relatedCount,
+            running = running,
+            onOpenRelated = onOpenRelated,
         )
     }
 }
@@ -1513,8 +1559,9 @@ private fun RelatedHistorySheet(
     onDismiss: () -> Unit,
     row: @Composable (HistoryEntity) -> Unit,
 ) {
-    val sections = remember(group.related) {
-        listOf("fork" to "Fork", "subagent" to tr(R.string.docklet_subtask_read_only)).mapNotNull { (kind, label) ->
+    val readOnly = tr(R.string.docklet_subtask_read_only)
+    val sections = remember(group.related, readOnly) {
+        listOf("fork" to "Fork", "subagent" to readOnly).mapNotNull { (kind, label) ->
             val entries = group.related.filter { it.relation == kind }
             if (entries.isEmpty()) null else label to entries
         }
@@ -1547,6 +1594,29 @@ private fun RelatedHistorySheet(
     }
 }
 
+/** 关联数量与主会话的活动状态独立，只有子任务明确工作时才标记绿色。 */
+@Composable
+private fun RelatedCount(count: Int, running: Int, iconSize: Dp = 16.dp) {
+    val tint = if (running > 0) SidekickThemeExtras.colors.runningDot else MaterialTheme.colorScheme.secondary
+    val description = tr(R.string.docklet_view_related_sessions, count)
+    val status = if (running > 0) tr(R.string.docklet_running_5, running) else null
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            Icon(Icons.Rounded.Layers, description, Modifier.size(iconSize).semantics {
+                if (status != null) stateDescription = status
+            }, tint = tint)
+            if (running > 0) {
+                Box(Modifier.align(Alignment.TopEnd).size(8.dp)
+                    .background(MaterialTheme.colorScheme.background, androidx.compose.foundation.shape.CircleShape)
+                    .padding(1.dp)
+                    .background(tint, androidx.compose.foundation.shape.CircleShape))
+            }
+        }
+        Text(count.toString(), color = tint,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+    }
+}
+
 @Composable
 private fun HistoryRowContent(
     entry: HistoryEntity,
@@ -1560,6 +1630,7 @@ private fun HistoryRowContent(
     restoreStatus: RestoreStatus?,
     today: LocalDate,
     count: Int,
+    running: Int,
     onOpenRelated: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1602,11 +1673,7 @@ private fun HistoryRowContent(
                 maxLines = 1,
             )
             if (count > 0) {
-                val tint = MaterialTheme.colorScheme.secondary
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Layers, tr(R.string.docklet_view_related_sessions, count), Modifier.size(minOf(16.dp, detailHeight)), tint = tint)
-                    Text(count.toString(), color = tint, style = metaStyle, maxLines = 1)
-                }
+                RelatedCount(count, running, minOf(16.dp, detailHeight))
             } else {
                 // 没有关联会话时仍让时间与标题对齐。
                 Spacer(Modifier.height(detailHeight))

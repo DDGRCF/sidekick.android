@@ -291,6 +291,9 @@ fun SessionScreen(
     val parentConversation = activeConvId.ifBlank { convId }
     val taskHistory by remember(vm, bridgeId) { vm.taskHistory(bridgeId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val currentRecord = if (historyOnly) historyRecord else remember(taskHistory, bridgeId, parentConversation, tool) {
+        taskHistory.firstOrNull { it.bridgeId == bridgeId && it.tool == tool && it.convId == parentConversation }
+    }
     val children = remember(taskHistory, parentConversation, tool) {
         taskHistory.filter { parentConversation.isNotBlank() && it.parentId == parentConversation &&
             it.tool == tool && it.relation == "subagent" }
@@ -398,7 +401,8 @@ fun SessionScreen(
             onResumeConversation = if (canResume && (sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
                 { vm.resumeConversation { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
             } else null,
-            title = nativeTitle.ifBlank { title },
+            title = if (currentRecord != null) conversationTitle(nativeTitle, currentRecord)
+                else nativeTitle.ifBlank { title },
             tool = tool,
             convId = convId,
             structuredHistory = structuredHistory,

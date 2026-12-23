@@ -190,7 +190,7 @@ internal fun SettingsNavigationRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = titleColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {

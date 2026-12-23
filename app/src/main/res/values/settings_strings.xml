@@ -18,5 +18,6 @@
     <string name="pref_transfer_network_error">Network or server error. Try again.</string>
     <string name="pref_transfer_eta_minutes">" · About %1$s min"</string>
     <string name="pref_transfer_eta_seconds">" · About %1$s sec"</string>
+    <string name="docklet_theme">Theme</string>
     <string name="docklet_language">Language</string>
 </resources>

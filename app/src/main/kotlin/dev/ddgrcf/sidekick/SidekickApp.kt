@@ -52,6 +52,7 @@ class SidekickApp : Application() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        dev.ddgrcf.sidekick.i18n.initializeStrings(resources)
         updateNotificationChannels()
     }
 

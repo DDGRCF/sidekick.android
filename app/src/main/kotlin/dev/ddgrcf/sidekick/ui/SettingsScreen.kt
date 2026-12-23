@@ -17,7 +17,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,23 +37,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PermDeviceInformation
-import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.AlertDialog
@@ -550,18 +546,13 @@ private fun SettingsHomePage(
     val context = LocalContext.current
     val view = LocalView.current
     val extras = SidekickThemeExtras.colors
-    val terminalFontLabel by produceState(
-        initialValue = if (terminalFontId.isBlank()) tr(R.string.docklet_system_monospace_default) else tr(R.string.docklet_custom_font),
-        key1 = terminalFontId,
-    ) {
-        value = if (terminalFontId.isBlank()) {
-            tr(R.string.docklet_system_monospace_default)
-        } else {
-            withContext(Dispatchers.IO) {
-                TerminalFonts.find(context, terminalFontId)?.displayName ?: tr(R.string.docklet_custom_font)
-            }
+    val fontName by produceState<String?>(null, terminalFontId) {
+        value = if (terminalFontId.isBlank()) null else withContext(Dispatchers.IO) {
+            TerminalFonts.find(context, terminalFontId)?.displayName
         }
     }
+    val terminalFontLabel = if (terminalFontId.isBlank()) tr(R.string.docklet_system_monospace_default)
+        else fontName ?: tr(R.string.docklet_custom_font)
     val onlineCount = devices.count { it.online }
     val devicesSummary = if (devices.isEmpty()) {
         tr(R.string.docklet_no_registered_devices)
@@ -576,68 +567,10 @@ private fun SettingsHomePage(
         item {
             SettingsSectionTitle(title = tr(R.string.docklet_appearance), isFirst = true)
             SettingsGroupCard {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(SettingsTokens.CardContentPadding),
-                ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        ThemeMode.entries.forEachIndexed { idx, mode ->
-                            val icon = when (mode) {
-                                ThemeMode.SYSTEM -> Icons.Rounded.SettingsBrightness
-                                ThemeMode.DARK -> Icons.Rounded.DarkMode
-                                ThemeMode.LIGHT -> Icons.Rounded.LightMode
-                            }
-                            SegmentedButton(
-                                selected = currentTheme == mode,
-                                onClick = {
-                                    SidekickHaptics.tick(view)
-                                    onSetThemeMode(mode.key)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = ThemeMode.entries.size),
-                                icon = {
-                                    if (currentTheme == mode) {
-                                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                },
-                            ) {
-                                Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
+                AppearanceChoices(currentTheme, onSetThemeMode)
                 SettingsRowDivider(insetWithIcon = true)
-                if (Build.VERSION.SDK_INT >= 33) {
-                    val manager = context.getSystemService(android.app.LocaleManager::class.java)
-                    if (manager != null) {
-                        val selected = manager.applicationLocales.takeUnless { it.isEmpty }?.get(0)?.language
-                        val choices = listOf(null to tr(R.string.docklet_follow_system), "zh" to "简体中文", "en" to "English")
-                        Column(Modifier.padding(SettingsTokens.CardContentPadding)) {
-                            Text(tr(R.string.docklet_language), style = MaterialTheme.typography.titleSmall)
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                choices.forEachIndexed { index, (language, label) ->
-                                    SegmentedButton(
-                                        selected = selected == language,
-                                        onClick = {
-                                            manager.applicationLocales = android.os.LocaleList.forLanguageTags(
-                                                when (language) {
-                                                    "zh" -> "zh-Hans"
-                                                    "en" -> "en"
-                                                    else -> ""
-                                                },
-                                            )
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                                        icon = {},
-                                    ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                }
-                            }
-                        }
-                        SettingsRowDivider(insetWithIcon = true)
-                    }
-                }
                 SettingsNavigationRow(
-                    icon = Icons.Rounded.FontDownload,
+                    icon = Icons.Outlined.FontDownload,
                     title = tr(R.string.docklet_terminal_font),
                     subtitle = terminalFontLabel,
                     onClick = onOpenTerminalFont,
@@ -842,9 +775,7 @@ private fun NotificationSettingsPage(
                         text = tr(R.string.docklet_only_notify_on_completion_after_this),
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    val thresholds = remember {
-                        listOf(0 to tr(R.string.docklet_all), 10 to "10s+", 30 to "30s+", 60 to "1m+")
-                    }
+                    val thresholds = listOf(0 to tr(R.string.docklet_all), 10 to "10s+", 30 to "30s+", 60 to "1m+")
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         thresholds.forEachIndexed { idx, (sec, label) ->
                             SegmentedButton(

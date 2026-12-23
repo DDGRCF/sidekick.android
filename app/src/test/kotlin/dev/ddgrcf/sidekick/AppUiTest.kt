@@ -4856,6 +4856,51 @@ class AppUiTest {
     }
 
     @Test
+    fun liveRelationsShareSheetWithoutChangingHeightOrParentActivity() {
+        val root = HistoryEntity("b", "p", "codex", "/", "旧标题", null, 1L, null)
+        val child = root.copy(convId = "c", title = "子会话", relation = "subagent", parentId = "p")
+        val main = SessionEntity("b", "main", "codex", "/", "实时标题", "p", true, 1L, 1L)
+        val liveChild = main.copy(sid = "agent", title = "子会话", convId = "c")
+        var activity by mutableStateOf(SessionActivityState.WORKING)
+        var title by mutableStateOf("实时标题")
+        var opened = ""
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(
+                    bridgeName = "test", sessions = listOf(main.copy(title = title), liveChild),
+                    history = listOf(root, child),
+                    sessionActivities = mapOf("agent" to SessionLiveActivity(activity)),
+                    tools = emptyList(), workspaces = emptyList(), error = null,
+                    onBack = {}, onRefresh = {}, onClickSession = { opened = it.sid },
+                    onClickHistory = { opened = it.convId }, onStartNew = { _, _, _ -> },
+                )
+            }
+        }
+        fun bounds(label: String) = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds("子会话").height, bounds(title).height, 1f)
+        composeRule.onNode(hasStateDescription("1 个运行中"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(title).performClick()
+        composeRule.runOnIdle { assertEquals("main", opened) }
+        composeRule.onNodeWithContentDescription("查看 1 条关联会话").performClick()
+        composeRule.onNodeWithText("关联会话").assertIsDisplayed()
+        composeRule.onAllNodesWithText("子会话").onLast().performClick()
+        composeRule.runOnIdle {
+            assertEquals("c", opened)
+            activity = SessionActivityState.IDLE
+        }
+        composeRule.onNode(hasStateDescription("1 个运行中"), useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("查看 1 条关联会话").assertIsDisplayed()
+        composeRule.onNodeWithText("全部历史 (1)").performClick()
+        composeRule.onNodeWithText("旧标题").assertDoesNotExist()
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        composeRule.runOnIdle { title = "更新的原生标题" }
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("查看 1 条关联会话").performClick()
+        composeRule.onNodeWithText("关联会话").assertIsDisplayed()
+        composeRule.onNodeWithText("子会话").assertIsDisplayed()
+    }
+
+    @Test
     fun relatedHistorySheetKeepsPrimaryClickAndSearchDirect() {
         val root = HistoryEntity("b", "p", "codex", "/", "主会话", null, 1L, null)
         val child = root.copy(convId = "c", title = "uniquechild", relation = "subagent", parentId = "p")
@@ -4945,7 +4990,8 @@ class AppUiTest {
         composeRule.onNodeWithText("历史甲").assertIsDisplayed()
         composeRule.runOnIdle { active = listOf(live) }
         composeRule.onNodeWithText("全部历史 (2)").assertIsDisplayed()
-        composeRule.onNodeWithText("历史甲").assertIsDisplayed()
+        composeRule.onNodeWithText("历史甲").assertDoesNotExist()
+        composeRule.onNodeWithText("已恢复甲").assertIsDisplayed()
         composeRule.onNodeWithText("历史乙").assertIsDisplayed()
         composeRule.runOnIdle { active = emptyList() }
         composeRule.onNodeWithText("历史甲").assertIsDisplayed()
