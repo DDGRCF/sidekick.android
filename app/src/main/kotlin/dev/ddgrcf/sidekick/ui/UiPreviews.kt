@@ -68,7 +68,7 @@ internal object DemoSampleData {
     )
 
     val workspaces = listOf(
-        Workspace(cwd = "/home/dev/sidekick.nvim"),
+        Workspace(cwd = "/home/dev/docklet"),
         Workspace(cwd = "/home/dev/sidekick-backend"),
     )
 
@@ -77,7 +77,7 @@ internal object DemoSampleData {
             bridgeId = "bridge-mac-studio",
             sid = "codex-59bb8424",
             tool = "codex",
-            cwd = "/home/dev/sidekick.nvim",
+            cwd = "/home/dev/docklet",
             title = "Refactor Noise chunking & E2E media",
             convId = "conv-codex-1",
             live = true,
@@ -99,7 +99,7 @@ internal object DemoSampleData {
             bridgeId = "bridge-mac-studio",
             sid = "antigravity-01de",
             tool = "antigravity",
-            cwd = "/home/dev/sidekick.nvim",
+            cwd = "/home/dev/docklet",
             title = "Live TUI & Chat sync",
             convId = "conv-agy-1",
             live = true,
@@ -113,7 +113,7 @@ internal object DemoSampleData {
             bridgeId = "bridge-mac-studio",
             convId = "conv-codex-1",
             tool = "codex",
-            cwd = "/home/dev/sidekick.nvim",
+            cwd = "/home/dev/docklet",
             title = "Refactor Noise chunking & E2E media",
             preview = "Implemented Tier A/B E2E encrypted media architecture and Dual Theme UI.",
             updatedMs = 1764000000000L,
@@ -178,7 +178,7 @@ internal object DemoSampleData {
                             const val MAX_FRAME_BYTES = 8 * 1024 * 1024
                             ```
 
-                            > 图片在传输前自动剥离 EXIF 元数据，参见 [设计规范](https://github.com/DDGRCF/sidekick.nvim)。
+                            > 图片在传输前自动剥离 EXIF 元数据，参见 [项目说明](https://github.com/DDGRCF/docklet)。
                             """.trimIndent(),
                         ),
                         UiPart.Media(
@@ -272,7 +272,7 @@ internal object DemoSampleData {
 
     val terminalLines: List<AnsiLine> by lazy {
         AnsiParser.parse(
-            "\u001B[1;36m~/Scripts/sidekick.nvim\u001B[0m \u001B[32m(main)\u001B[0m\n" +
+            "\u001B[1;36m~/Scripts/docklet\u001B[0m \u001B[32m(main)\u001B[0m\n" +
                 "\u001B[1;34m>\u001B[0m go test -race -p 2 ./...\n" +
                 "\u001B[32mok\u001B[0m  github.com/DDGRCF/sidekick.server/internal/noise  \u001B[90m1.164s\u001B[0m\n" +
                 "\u001B[32mok\u001B[0m  github.com/DDGRCF/sidekick.server/internal/e2etest \u001B[90m1.346s\u001B[0m\n" +

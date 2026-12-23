@@ -44,8 +44,6 @@ import dev.ddgrcf.sidekick.proto.v1.ListHistoryRequest
 import dev.ddgrcf.sidekick.proto.v1.ListSessionsRequest
 import dev.ddgrcf.sidekick.proto.v1.Message
 import dev.ddgrcf.sidekick.proto.v1.NativeStart
-import dev.ddgrcf.sidekick.proto.v1.OpenInNvimRequest
-import dev.ddgrcf.sidekick.proto.v1.OpenInNvimResponse
 import dev.ddgrcf.sidekick.proto.v1.Presence
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
 import dev.ddgrcf.sidekick.proto.v1.PtyResizeRequest
@@ -540,29 +538,6 @@ class SessionRepository @Inject constructor(
             )
         }
         return resp.workspace_context
-    }
-
-    suspend fun openInNvim(
-        bridgeId: String,
-        sid: String,
-        tool: String,
-        cwd: String,
-        convId: String,
-        stopRemoteRpc: Boolean = true,
-    ): OpenInNvimResponse? {
-        val resp = socketManager.request(bridgeId) { id ->
-            Frame(
-                id = id,
-                open_in_nvim = OpenInNvimRequest(
-                    session_id = sid,
-                    tool = tool,
-                    cwd = cwd,
-                    conversation_id = convId,
-                    stop_remote_rpc = stopRemoteRpc,
-                ),
-            )
-        }
-        return resp.open_in_nvim_resp
     }
 
     suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean, optId: String? = null) {

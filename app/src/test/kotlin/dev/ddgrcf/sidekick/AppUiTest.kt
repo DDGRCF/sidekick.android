@@ -75,11 +75,8 @@ import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
-import dev.ddgrcf.sidekick.proto.v1.Backend
-import dev.ddgrcf.sidekick.proto.v1.Conversation
 import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
 import dev.ddgrcf.sidekick.proto.v1.Key
-import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
@@ -109,7 +106,6 @@ import dev.ddgrcf.sidekick.vm.MediaKind
 import dev.ddgrcf.sidekick.vm.ModelOptionUi
 import dev.ddgrcf.sidekick.vm.InteractiveDialogOptionUi
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
-import dev.ddgrcf.sidekick.vm.NvimHandoverState
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.PendingAttachment
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
@@ -127,12 +123,11 @@ import dev.ddgrcf.sidekick.vm.SlashCommandSuggestion
 import dev.ddgrcf.sidekick.vm.StreamingMessageState
 import dev.ddgrcf.sidekick.vm.TranscriptLoadState
 import dev.ddgrcf.sidekick.vm.WorkspaceContextUi
+import dev.ddgrcf.sidekick.vm.toUi
 import dev.ddgrcf.sidekick.vm.ChangedFileUi
-import dev.ddgrcf.sidekick.vm.DiagnosticItemUi
 import dev.ddgrcf.sidekick.vm.WorkspaceFileSuggestion
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import dev.ddgrcf.sidekick.vm.coreBuiltinSlashCommands
-import dev.ddgrcf.sidekick.vm.findNvimMuxSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -2633,20 +2628,13 @@ class AppUiTest {
     }
 
     @Test
-    fun sidekickContextBarShowsGitDiffNvimContextAndOpenInNvim() {
-        var openedInNvim = false
+    fun workspaceMenuKeepsFilesAndGitSummaryWithoutEditor() {
         var sentPayload = ""
         val wc = WorkspaceContextUi(
             cwd = "/repo/sidekick.nvim",
             gitBranch = "feat-deep-bind",
             changedFiles = listOf(ChangedFileUi("lua/sidekick/init.lua", "M", added = 5, removed = 1)),
             gitDiff = "diff --git a/lua/sidekick/init.lua b/lua/sidekick/init.lua\n+setup()",
-            nvimConnected = true,
-            nvimServer = "/run/user/1000/nvim.1.0",
-            nvimFile = "lua/sidekick/init.lua",
-            nvimLine = 18,
-            diagnostics = listOf(DiagnosticItemUi("lua/sidekick/init.lua", 18, 3, "error", "undefined field", "lua_ls")),
-            openBuffers = listOf("lua/sidekick/init.lua"),
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -2669,58 +2657,21 @@ class AppUiTest {
                     onBack = {},
                     onSendInput = { txt, _ -> sentPayload = txt },
                     onSendKey = {},
-                    onOpenInNvim = { openedInNvim = true },
                     onFocusChanged = {},
                 )
             }
         }
-        composeRule.onNodeWithTag("sidekick_context_bar").assertDoesNotExist()
         composeRule.onNodeWithTag("header_workspace_pill").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("workspace_sheet_tab_files").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace_diff_sheet").assertDoesNotExist()
-        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("nvim_context_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("插入当前文件").performClick()
+        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertDoesNotExist()
+        composeRule.onNodeWithTag("workspace_sheet_tab_diff").performClick()
+        composeRule.onNodeWithText("插入改动摘要").performClick()
         composeRule.onNodeWithContentDescription("发送").performClick()
-        assertEquals("@lua/sidekick/init.lua:18 ", sentPayload)
-
+        assertTrue(sentPayload.contains("feat-deep-bind"))
+        assertTrue(sentPayload.contains("lua/sidekick/init.lua (+5 -1)"))
         composeRule.onNodeWithContentDescription("更多操作").performClick()
-        composeRule.onNodeWithText("Neovim 打开").performClick()
-        assertTrue(openedInNvim)
-    }
-
-    @Test
-    fun resumeCommandFallbackDialogCopiesAndDismisses() {
-        var dismissed = false
-        composeRule.setContent {
-            SidekickTheme(darkTheme = false) {
-                SessionContent(
-                    title = "codex rpc",
-                    tool = "codex",
-                    sessionId = "codex 1234 abcd",
-                    structuredHistory = true,
-                    isRpcSession = true,
-                    live = true,
-                    connectionState = ConnectionState.CONNECTED,
-                    messages = emptyList(),
-                    lastResumeCommand = """cd "/repo/sidekick.nvim" && codex resume "thr-123"""",
-                    onDismissResumeCommand = { dismissed = true },
-                    decodeParts = { emptyList() },
-                    screenLines = emptyList(),
-                    screenRevision = 1L,
-                    toast = null,
-                    onClearToast = {},
-                    onBack = {},
-                    onSendInput = { _, _ -> },
-                    onSendKey = {},
-                    onFocusChanged = {},
-                )
-            }
-        }
-        composeRule.onNodeWithText("在本地终端接续会话").assertIsDisplayed()
-        composeRule.onNodeWithText("""cd "/repo/sidekick.nvim" && codex resume "thr-123"""").assertIsDisplayed()
-        composeRule.onNodeWithText("复制命令").performClick()
-        assertTrue(dismissed)
+        composeRule.onNodeWithText("Neovim 打开").assertDoesNotExist()
     }
 
     @Test
@@ -3221,7 +3172,6 @@ class AppUiTest {
                     initialTab = "diff",
                     onRefresh = { _ -> },
                     onAttachDiffSummary = {},
-                    onInsertNvimSnippet = {},
                     onDismiss = {},
                 )
             }
@@ -3282,116 +3232,6 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("发送").performClick()
         assertEquals("explain main loop", sentPayload)
-    }
-
-    @Test
-    fun findNvimMuxSessionMatchesConversationOrNewMuxSession() {
-        val oldMux = Session(
-            id = "codex 1111 existing",
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            backend = Backend.BACKEND_TMUX,
-            live = true,
-            last_activity_unix_ms = 100L,
-        )
-        val sameConvMux = Session(
-            id = "codex 1111 new-conv",
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            backend = Backend.BACKEND_TMUX,
-            live = true,
-            conversation = Conversation(id = "conv-123", provider = "codex", resumable = true),
-            last_activity_unix_ms = 200L,
-        )
-        val rpcTwin = Session(
-            id = "codex 1111 rpc-new",
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            backend = Backend.BACKEND_RPC,
-            live = true,
-            conversation = Conversation(id = "conv-123", provider = "codex", resumable = true),
-            last_activity_unix_ms = 300L,
-        )
-        val matchedByConv = findNvimMuxSession(
-            sessions = listOf(oldMux, rpcTwin, sameConvMux),
-            previousSid = "codex 1111 rpc-prev",
-            existingSidsBeforeHandover = setOf(oldMux.id, "codex 1111 rpc-prev"),
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            convId = "conv-123",
-        )
-        assertEquals(sameConvMux.id, matchedByConv?.id)
-
-        val freshAnonMux = Session(
-            id = "codex 1111 anon",
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim/",
-            backend = Backend.BACKEND_ZELLIJ,
-            live = true,
-            last_activity_unix_ms = 250L,
-        )
-        val matchedByNewMux = findNvimMuxSession(
-            sessions = listOf(oldMux, freshAnonMux),
-            previousSid = "codex 1111 rpc-prev",
-            existingSidsBeforeHandover = setOf(oldMux.id, "codex 1111 rpc-prev"),
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            convId = "conv-999",
-        )
-        assertEquals(freshAnonMux.id, matchedByNewMux?.id)
-
-        val noMatch = findNvimMuxSession(
-            sessions = listOf(oldMux, rpcTwin),
-            previousSid = "codex 1111 rpc-prev",
-            existingSidsBeforeHandover = setOf(oldMux.id, "codex 1111 rpc-prev"),
-            tool = "codex",
-            cwd = "/repo/sidekick.nvim",
-            convId = "conv-other",
-        )
-        assertNull(noMatch)
-    }
-
-    @Test
-    fun sessionContentShowsNvimHandoverBannerWithTakeoverAndBackActions() {
-        var tookOver = false
-        var wentBack = false
-        composeRule.setContent {
-            SidekickTheme(darkTheme = false) {
-                SessionContent(
-                    title = "codex rpc",
-                    tool = "codex",
-                    sessionId = "codex 1",
-                    convId = "conv-1",
-                    structuredHistory = true,
-                    isRpcSession = true,
-                    live = true,
-                    connectionState = ConnectionState.CONNECTED,
-                    messages = emptyList(),
-                    nvimHandover = NvimHandoverState(
-                        active = true,
-                        switching = false,
-                        message = "会话已移交至本地 Neovim（开启 cli.mux 可双端实时同步）",
-                        canTakeOverBack = true,
-                    ),
-                    decodeParts = { emptyList() },
-                    screenLines = emptyList(),
-                    screenRevision = 1L,
-                    toast = null,
-                    onClearToast = {},
-                    onBack = { wentBack = true },
-                    onSendInput = { _, _ -> },
-                    onSendKey = {},
-                    onTakeOverAsRpc = { tookOver = true },
-                    onFocusChanged = {},
-                )
-            }
-        }
-        composeRule.onNodeWithTag("nvim_handover_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("会话已移交至本地 Neovim（开启 cli.mux 可双端实时同步）").assertIsDisplayed()
-        composeRule.onNodeWithText("切换流式").assertIsDisplayed().performClick()
-        assertTrue(tookOver)
-        composeRule.onNodeWithText("返回列表").assertIsDisplayed().performClick()
-        assertTrue(wentBack)
     }
 
     @Test
@@ -6238,34 +6078,32 @@ class AppUiTest {
     }
 
     @Test
-    fun workspaceSheetFallsBackToDiffWhenEditorDisconnects() {
-        val connected = androidx.compose.runtime.mutableStateOf(true)
-        val wc = WorkspaceContextUi(
-            cwd = "/repo/sidekick.nvim",
-            gitBranch = "main",
-            nvimFile = "previous.kt",
-        )
+    fun workspaceIgnoresLegacyEditorTab() {
+        val wc = dev.ddgrcf.sidekick.proto.v1.WorkspaceContext(
+            cwd = "/repo/sample",
+            git_branch = "main",
+            nvim_connected = true,
+            nvim_file = "previous.kt",
+            open_buffers = listOf("previous.kt"),
+        ).toUi()
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
                 WorkspaceContextSheet(
-                    workspaceContext = wc.copy(nvimConnected = connected.value),
+                    workspaceContext = wc,
                     loading = false,
                     initialTab = "nvim",
                     onRefresh = {},
                     onDismiss = {},
                     onAttachDiffSummary = {},
-                    onInsertNvimSnippet = {},
-                    onOpenInNvim = {},
                 )
             }
         }
-        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed()
-        composeRule.runOnIdle { connected.value = false }
         composeRule.onNodeWithTag("workspace_diff_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertDoesNotExist()
         composeRule.onNodeWithTag("workspace_sheet_tab_diff").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace_sheet_tab_files").assertIsDisplayed()
         composeRule.onNodeWithTag("nvim_context_sheet").assertDoesNotExist()
+        composeRule.onNodeWithText("previous.kt", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("在 Neovim 打开当前会话").assertDoesNotExist()
     }
 

@@ -15,7 +15,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import dev.ddgrcf.sidekick.data.HandoverReceipt
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,7 +22,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
@@ -34,18 +32,13 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Shield
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -87,7 +80,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,7 +102,6 @@ import dev.ddgrcf.sidekick.vm.AgentDefaultUi
 import dev.ddgrcf.sidekick.vm.BtwSheetState
 import dev.ddgrcf.sidekick.vm.InteractiveDialogState
 import dev.ddgrcf.sidekick.vm.NativeTerminalState
-import dev.ddgrcf.sidekick.vm.NvimHandoverState
 import dev.ddgrcf.sidekick.vm.OptimisticUserMessage
 import dev.ddgrcf.sidekick.vm.PendingAttachment
 import dev.ddgrcf.sidekick.vm.PtyOutputChunk
@@ -295,29 +286,6 @@ fun SessionScreen(
     val recoveredAnswer by vm.recoveredAnswer.collectAsStateWithLifecycle()
     val answeredRuntimeRequestIds by vm.answeredRuntimeRequestIds.collectAsStateWithLifecycle()
     val isRpcSession by vm.isRpcSession.collectAsStateWithLifecycle()
-    var showNvimChoice by remember(bridgeId, sid) { mutableStateOf(false) }
-    if (showNvimChoice && isRpcSession) {
-        AlertDialog(
-            onDismissRequest = { showNvimChoice = false },
-            title = { Text("在 Neovim 打开") },
-            text = { Text("共享查看会保留手机上的任务，可在 Neovim 开启发送。移交到终端会停止手机进程，再从历史恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showNvimChoice = false
-                    vm.openInNvim(stopRemoteRpc = false, onOpenSession = onOpenSession)
-                }) { Text("共享查看") }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = sessionConfig?.isRunning != true && pendingRuntimeRequests.isEmpty(),
-                    onClick = {
-                        showNvimChoice = false
-                        vm.openInNvim(stopRemoteRpc = true, onOpenSession = onOpenSession)
-                    },
-                ) { Text("移交到终端") }
-            },
-        )
-    }
     val historyRecord = if (historyOnly && convId.isNotBlank()) {
         remember(vm, bridgeId, tool, convId) { vm.historyEntry(bridgeId, tool, convId) }
             .collectAsStateWithLifecycle(initialValue = null).value
@@ -401,8 +369,6 @@ fun SessionScreen(
         )
     }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
-    val lastResumeCommand by vm.lastResumeCommand.collectAsStateWithLifecycle()
-    val nvimHandover by vm.nvimHandover.collectAsStateWithLifecycle()
     val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
     val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
     var preview by remember(bridgeId, sid) { mutableStateOf<DesktopLayout?>(null) }
@@ -492,8 +458,6 @@ fun SessionScreen(
             },
             turnStartedMs = turnStartedMs,
             lastEventMs = 0L,
-            lastResumeCommand = lastResumeCommand,
-            nvimHandover = nvimHandover,
             decodeParts = vm::decodeParts,
             screenLines = screenLines,
             screenRevision = vm.screenRevision.value,
@@ -537,12 +501,6 @@ fun SessionScreen(
             onRespondUserInput = vm::respondUserInput,
             onInterruptTurn = vm::interruptTurn,
             onRefreshWorkspaceContext = vm::refreshWorkspaceContext,
-            onFormatContextInjection = vm::formatContextInjection,
-            onOpenInNvim = if (workspaceContext?.nvimConnected == true) {
-                { if (isRpcSession) showNvimChoice = true else vm.openInNvim(stopRemoteRpc = false, onOpenSession = onOpenSession) }
-            } else {
-                null
-            },
             fileBrowser = fileBrowser,
             fileViewer = fileViewer,
             onOpenFileBrowser = vm::openFileBrowser,
@@ -561,8 +519,7 @@ fun SessionScreen(
             downloadNotices = sessionDownloads.events,
             onLoadMoreFile = vm::loadMoreFile,
             onCloseFileViewer = vm::closeFileViewer,
-            onDismissResumeCommand = vm::clearResumeCommand,
-            onTakeOverAsRpc = if (!historyOnly && (!isRpcSession || nvimHandover.active) &&
+            onTakeOverAsRpc = if (!historyOnly && !isRpcSession &&
                 !tool.equals("shell", ignoreCase = true) && (tool == "pi" || activeConvId.isNotBlank() || convId.isNotBlank())
             ) {
                 { vm.takeOverAsRpc(onOpenSession) }
@@ -726,7 +683,6 @@ fun SessionContent(
     onSwitchToNativeTerminal: (cols: Int, rows: Int) -> Unit = { _, _ -> },
     turnStartedMs: Long? = null,
     lastEventMs: Long = 0L,
-    lastResumeCommand: String? = null,
     pendingAttachments: List<PendingAttachment> = emptyList(),
     fetchedMediaPaths: Map<String, String> = emptyMap(),
     loadingMediaIds: Set<String> = emptySet(),
@@ -766,22 +722,6 @@ fun SessionContent(
     onRespondUserInput: (requestId: String, answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit = { _, _, _ -> },
     onInterruptTurn: () -> Unit = { onSendKey(Key.KEY_CTRL_C) },
     onRefreshWorkspaceContext: (Boolean) -> Unit = {},
-    onFormatContextInjection: (String) -> String = { kind ->
-        val wc = workspaceContext
-        when (kind) {
-            "file" -> if (wc != null && wc.nvimFile.isNotBlank()) {
-                if (wc.nvimLine > 0) "@${wc.nvimFile}:${wc.nvimLine} " else "@${wc.nvimFile} "
-            } else ""
-            "diagnostics" -> if (wc != null && wc.diagnostics.isNotEmpty()) {
-                wc.diagnostics.take(8).joinToString("\n") { "- ${it.file}:${it.line}: ${it.message}" } + "\n"
-            } else ""
-            "git_diff" -> if (wc != null && wc.changedFiles.isNotEmpty()) {
-                wc.changedFiles.take(12).joinToString("\n") { "- [${it.status}] ${it.path}" } + "\n"
-            } else ""
-            else -> ""
-        }
-    },
-    onOpenInNvim: (() -> Unit)? = null,
     fileBrowser: WorkspaceFileBrowserUi = WorkspaceFileBrowserUi(),
     fileViewer: WorkspaceFileViewerUi = WorkspaceFileViewerUi(),
     onOpenFileBrowser: () -> Unit = {},
@@ -795,8 +735,6 @@ fun SessionContent(
     downloadNotices: kotlinx.coroutines.flow.Flow<DownloadNotice>? = null,
     onLoadMoreFile: () -> Unit = {},
     onCloseFileViewer: () -> Unit = {},
-    onDismissResumeCommand: () -> Unit = {},
-    nvimHandover: NvimHandoverState = NvimHandoverState(),
     onTakeOverAsRpc: (() -> Unit)? = null,
     onSearchFiles: (String) -> Unit = {},
     onRequestCommands: () -> Unit = {},
@@ -1173,7 +1111,6 @@ fun SessionContent(
                 },
                 modelPickerLabel = "切换模型",
                 onOpenHandover = { showHandoverSheet = true },
-                onOpenInNvim = onOpenInNvim,
                 onTakeOverAsRpc = if (viewMode == SessionViewMode.TERMINAL && !isShellOnly) {
                     onTakeOverAsRpc ?: { onSetViewMode(SessionViewMode.CHAT) }
                 } else {
@@ -1321,70 +1258,6 @@ fun SessionContent(
                     },
                 ),
         ) {
-            if (nvimHandover.active) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("nvim_handover_banner"),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (nvimHandover.switching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Text(
-                                text = nvimHandover.message.ifBlank { "会话已移交至本地 Neovim" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (!nvimHandover.switching) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (nvimHandover.canTakeOverBack && onTakeOverAsRpc != null) {
-                                    TextButton(
-                                        onClick = onTakeOverAsRpc,
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                    ) {
-                                        Text("切换流式")
-                                    }
-                                }
-                                TextButton(
-                                    onClick = onBack,
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                ) {
-                                    Text("返回列表")
-                                }
-                            }
-                        }
-                        HairlineDivider()
-                    }
-                }
-            }
             if (pendingTerminalSwitch && viewMode != SessionViewMode.TERMINAL) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -1675,52 +1548,6 @@ fun SessionContent(
         }
     }
 
-    if (!lastResumeCommand.isNullOrBlank()) {
-        AlertDialog(
-            onDismissRequest = onDismissResumeCommand,
-            title = { Text("在本地终端接续会话") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "未直接拉起 Neovim 面板，可复制以下命令在本地终端继续当前对话：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = lastResumeCommand,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(lastResumeCommand))
-                        notify("已复制恢复命令")
-                        onDismissResumeCommand()
-                    },
-                ) {
-                    Text("复制命令")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissResumeCommand) { Text("关闭") }
-            },
-        )
-    }
-
     lightboxMedia?.let { media ->
         val gallery = remember(sessionAttachments) {
             sessionAttachments.map { it.media }.filter { it.kind.equals("image", true) }.distinctBy { it.mediaId }
@@ -1832,7 +1659,7 @@ fun SessionContent(
                 null
             },
             refreshingUsage = sessionConfigRefreshing,
-            onTakeOverAsRpc = if (onTakeOverAsRpc != null && (!isRpcSession || nvimHandover.active) && !isShellOnly) {
+            onTakeOverAsRpc = if (onTakeOverAsRpc != null && !isRpcSession && !isShellOnly) {
                 {
                     showSettingsSheet = false
                     onTakeOverAsRpc()
@@ -1869,18 +1696,11 @@ fun SessionContent(
             initialTab = workspaceSheetInitialTab,
             onRefresh = onRefreshWorkspaceContext,
             onAttachDiffSummary = {
-                val snippet = onFormatContextInjection("git_diff")
+                val snippet = workspaceContext?.diffSummary().orEmpty()
                 if (snippet.isNotBlank()) {
                     pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to snippet
                 }
             },
-            onInsertNvimSnippet = { kind ->
-                val snippet = onFormatContextInjection(kind)
-                if (snippet.isNotBlank()) {
-                    pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to snippet
-                }
-            },
-            onOpenInNvim = onOpenInNvim,
             fileBrowser = fileBrowser,
             fileViewer = fileViewer,
             onOpenFileBrowser = onOpenFileBrowser,

@@ -28,10 +28,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -51,8 +49,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.DropdownMenu
@@ -63,9 +59,7 @@ import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -77,7 +71,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -2570,168 +2563,6 @@ private fun WorkspaceDiffContent(
     }
 }
 
-@Composable
-private fun NvimContextContent(
-    workspaceContext: WorkspaceContextUi,
-    onInsertSnippet: (kind: String) -> Unit,
-    onOpenInNvim: (() -> Unit)?,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        val hasSnippetActions = workspaceContext.nvimFile.isNotBlank() ||
-            workspaceContext.diagnostics.isNotEmpty() ||
-            workspaceContext.changedFiles.isNotEmpty()
-        val showOpenInNvim = workspaceContext.nvimConnected && onOpenInNvim != null
-        val hasActions = showOpenInNvim || hasSnippetActions
-        if (hasActions) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (showOpenInNvim) {
-                    WorkspaceActionButton(
-                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                        label = "在 Neovim 打开当前会话",
-                        emphasized = true,
-                        onClick = {
-                            onDismiss()
-                            onOpenInNvim()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (hasSnippetActions) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (workspaceContext.nvimFile.isNotBlank()) {
-                            WorkspaceActionButton(
-                                icon = Icons.Rounded.Description,
-                                label = "插入当前文件",
-                                emphasized = false,
-                                onClick = {
-                                    onInsertSnippet("file")
-                                    onDismiss()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (workspaceContext.diagnostics.isNotEmpty()) {
-                            WorkspaceActionButton(
-                                icon = Icons.Rounded.ErrorOutline,
-                                label = "诊断 (${workspaceContext.diagnostics.size})",
-                                emphasized = false,
-                                onClick = {
-                                    onInsertSnippet("diagnostics")
-                                    onDismiss()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (workspaceContext.changedFiles.isNotEmpty()) {
-                            WorkspaceActionButton(
-                                icon = Icons.Rounded.Code,
-                                label = "Git 改动",
-                                emphasized = false,
-                                onClick = {
-                                    onInsertSnippet("git_diff")
-                                    onDismiss()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
-            HairlineDivider()
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .testTag("nvim_context_sheet"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (workspaceContext.openBuffers.isNotEmpty()) {
-                item(key = "buffers-hdr") {
-                    Text(
-                        text = "已打开缓冲区 (${workspaceContext.openBuffers.size})",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                items(workspaceContext.openBuffers, key = { "buf-$it" }) { b ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Description,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = b,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            if (workspaceContext.diagnostics.isNotEmpty()) {
-                item(key = "diag-hdr") {
-                    Text(
-                        text = "LSP 诊断 (${workspaceContext.diagnostics.size})",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                itemsIndexed(
-                    workspaceContext.diagnostics,
-                    key = { idx, d -> "diag-$idx-${d.file}-${d.line}-${d.col}" },
-                ) { idx, d ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "${d.file}:${d.line}:${d.col} · ${d.severity}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = if (d.severity.equals("error", ignoreCase = true)) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        Text(
-                            text = d.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    if (idx < workspaceContext.diagnostics.lastIndex) {
-                        HairlineDivider()
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceContextSheet(
@@ -2740,8 +2571,6 @@ fun WorkspaceContextSheet(
     initialTab: String = "diff",
     onRefresh: (includeDiff: Boolean) -> Unit,
     onAttachDiffSummary: () -> Unit,
-    onInsertNvimSnippet: (kind: String) -> Unit,
-    onOpenInNvim: (() -> Unit)? = null,
     fileBrowser: WorkspaceFileBrowserUi = WorkspaceFileBrowserUi(),
     fileViewer: WorkspaceFileViewerUi = WorkspaceFileViewerUi(),
     onOpenFileBrowser: () -> Unit = {},
@@ -2762,12 +2591,9 @@ fun WorkspaceContextSheet(
 ) {
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var requestedTab by remember(initialTab) { mutableStateOf(initialTab) }
-    val selectedTab = if (requestedTab == "nvim" && !workspaceContext.nvimConnected) "diff" else requestedTab
+    var selectedTab by remember(initialTab) { mutableStateOf(if (initialTab == "files") "files" else "diff") }
+
     val changedCount = workspaceContext.changedFiles.size
-    val errCount = remember(workspaceContext.diagnostics) {
-        workspaceContext.diagnostics.count { it.severity.equals("error", ignoreCase = true) }
-    }
 
     // Restores the directory this session last stayed in when the file tab becomes visible.
     LaunchedEffect(selectedTab) {
@@ -2806,21 +2632,12 @@ fun WorkspaceContextSheet(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    val subtitle = when {
-                        selectedTab == "nvim" && workspaceContext.nvimFile.isNotBlank() ->
-                            "${workspaceContext.nvimFile}:${workspaceContext.nvimLine}"
-                        workspaceContext.cwd.isNotBlank() -> workspaceContext.cwd
-                        else -> ""
-                    }
+                    val subtitle = workspaceContext.cwd
                     if (subtitle.isNotBlank()) {
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = if (selectedTab == "nvim" && workspaceContext.nvimFile.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2860,29 +2677,16 @@ fun WorkspaceContextSheet(
             WorkspaceSheetSegmentedTabs(
                 selectedTab = selectedTab,
                 changedCount = changedCount,
-                nvimConnected = workspaceContext.nvimConnected,
-                errCount = errCount,
                 onSelectDiff = {
-                    requestedTab = "diff"
+                    selectedTab = "diff"
                     if (workspaceContext.gitDiff.isBlank()) {
                         onRefresh(true)
                     }
                 },
-                onSelectFiles = { requestedTab = "files" },
-                onSelectNvim = { requestedTab = "nvim" },
+                onSelectFiles = { selectedTab = "files" },
             )
 
-            if (selectedTab == "nvim") {
-                NvimContextContent(
-                    workspaceContext = workspaceContext,
-                    onInsertSnippet = onInsertNvimSnippet,
-                    onOpenInNvim = onOpenInNvim,
-                    onDismiss = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                )
-            } else if (selectedTab == "files") {
+            if (selectedTab == "files") {
                 WorkspaceFileBrowser(
                     state = fileBrowser,
                     changedFiles = workspaceContext.changedFiles,
@@ -2928,11 +2732,8 @@ fun WorkspaceContextSheet(
 private fun WorkspaceSheetSegmentedTabs(
     selectedTab: String,
     changedCount: Int,
-    nvimConnected: Boolean,
-    errCount: Int,
     onSelectDiff: () -> Unit,
     onSelectFiles: () -> Unit,
-    onSelectNvim: () -> Unit,
 ) {
     val extras = SidekickThemeExtras.colors
     Surface(
@@ -2949,7 +2750,6 @@ private fun WorkspaceSheetSegmentedTabs(
         ) {
             val diffSelected = selectedTab == "diff"
             val filesSelected = selectedTab == "files"
-            val nvimSelected = selectedTab == "nvim"
             WorkspaceSegmentTab(
                 label = if (changedCount > 0) "变更 Diff ($changedCount)" else "变更 Diff",
                 icon = Icons.Rounded.Code,
@@ -2968,17 +2768,6 @@ private fun WorkspaceSheetSegmentedTabs(
                     .weight(1f)
                     .testTag("workspace_sheet_tab_files"),
             )
-            if (nvimConnected) {
-                WorkspaceSegmentTab(
-                    label = if (errCount > 0) "Neovim · $errCount 错误" else "Neovim · 已连接",
-                    icon = Icons.Rounded.Description,
-                    selected = nvimSelected,
-                    onClick = onSelectNvim,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("workspace_sheet_tab_nvim"),
-                )
-            }
         }
     }
 }

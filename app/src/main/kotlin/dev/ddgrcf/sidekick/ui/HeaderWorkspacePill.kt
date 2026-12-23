@@ -41,7 +41,7 @@ internal fun HeaderWorkspacePill(
         .ifBlank { if (workspaceContext?.cwd == "/") "/" else "" }
     val branch = workspaceContext?.gitBranch.orEmpty()
     val changes = workspaceContext?.changedFiles?.size ?: 0
-    val summary = branch.ifBlank { directory }.ifBlank { if (workspaceContext?.nvimConnected == true) "Neovim" else "" }
+    val summary = branch.ifBlank { directory }
     val tone = when {
         tasks?.status == "失败" -> colors.error
         else -> colors.secondary

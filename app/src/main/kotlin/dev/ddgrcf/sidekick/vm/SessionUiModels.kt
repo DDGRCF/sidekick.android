@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import dev.ddgrcf.sidekick.data.SummaryStreamState
-import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.ContextUsage
 import dev.ddgrcf.sidekick.proto.v1.DirEntry
 import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
@@ -14,7 +13,6 @@ import dev.ddgrcf.sidekick.proto.v1.QuotaInfo
 import dev.ddgrcf.sidekick.proto.v1.RuntimeMode
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequest
 import dev.ddgrcf.sidekick.proto.v1.RuntimeRequestKind
-import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.SessionConfig
 import dev.ddgrcf.sidekick.proto.v1.WorkspaceContext
 import kotlinx.coroutines.flow.map
@@ -230,27 +228,23 @@ data class ChangedFileUi(
     val removed: Int = 0,
 )
 
-data class DiagnosticItemUi(
-    val file: String,
-    val line: Int,
-    val col: Int,
-    val severity: String,
-    val message: String,
-    val source: String = "",
-)
-
 data class WorkspaceContextUi(
     val cwd: String = "",
     val gitBranch: String = "",
     val changedFiles: List<ChangedFileUi> = emptyList(),
     val gitDiff: String = "",
-    val nvimConnected: Boolean = false,
-    val nvimServer: String = "",
-    val nvimFile: String = "",
-    val nvimLine: Int = 0,
-    val diagnostics: List<DiagnosticItemUi> = emptyList(),
-    val openBuffers: List<String> = emptyList(),
-)
+) {
+    fun diffSummary(): String {
+        if (changedFiles.isEmpty()) return ""
+        return buildString {
+            val branchLabel = gitBranch.ifBlank { "HEAD" }
+            appendLine("工作区 ($branchLabel) 改动文件：")
+            changedFiles.take(12).forEach { f ->
+                appendLine("- [${f.status}] ${f.path} (+${f.added} -${f.removed})")
+            }
+        }
+    }
+}
 
 data class RuntimeRequestUi(
     val requestId: String,
@@ -767,42 +761,7 @@ data class WorkspacePickerUiState(
     val busy: Boolean = false,
     val error: String? = null,
 )
-data class NvimHandoverState(
-    val active: Boolean = false,
-    val switching: Boolean = false,
-    val message: String = "",
-    val canTakeOverBack: Boolean = false,
-)
 
-internal fun findNvimMuxSession(
-    sessions: List<Session>,
-    previousSid: String,
-    existingSidsBeforeHandover: Set<String>,
-    tool: String,
-    cwd: String,
-    convId: String,
-): Session? {
-    val normCwd = cwd.trim().trimEnd('/')
-    val candidates = sessions.filter { s ->
-        s.live &&
-            s.id.isNotBlank() &&
-            s.id != previousSid &&
-            s.backend != Backend.BACKEND_RPC &&
-            s.tool.equals(tool, ignoreCase = true)
-    }
-    if (convId.isNotBlank()) {
-        candidates
-            .filter { it.conversation?.id == convId }
-            .maxByOrNull { it.last_activity_unix_ms }
-            ?.let { return it }
-    }
-    return candidates
-        .filter { s ->
-            s.id !in existingSidsBeforeHandover &&
-                (normCwd.isEmpty() || s.cwd.isBlank() || s.cwd.trim().trimEnd('/') == normCwd)
-        }
-        .maxByOrNull { it.last_activity_unix_ms }
-}
 internal fun reconcileDraftWithRunningConfig(
     current: StreamingMessageState,
     config: SessionConfigUi,
@@ -828,21 +787,6 @@ internal fun WorkspaceContext.toUi(): WorkspaceContextUi = WorkspaceContextUi(
         ChangedFileUi(path = f.path, status = f.status, added = f.added, removed = f.removed)
     },
     gitDiff = git_diff,
-    nvimConnected = nvim_connected,
-    nvimServer = nvim_server,
-    nvimFile = nvim_file,
-    nvimLine = nvim_line,
-    diagnostics = diagnostics.map { d ->
-        DiagnosticItemUi(
-            file = d.file_,
-            line = d.line,
-            col = d.col,
-            severity = d.severity,
-            message = d.message,
-            source = d.source,
-        )
-    },
-    openBuffers = open_buffers,
 )
 
 /**

@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,15 +35,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
@@ -181,7 +177,6 @@ internal fun SessionAdaptiveHeader(
     onOpenHandover: () -> Unit = {},
     onFork: (() -> Unit)? = null,
     onRestartAgent: (() -> Unit)? = null,
-    onOpenInNvim: (() -> Unit)? = null,
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
     onOpenBtw: (() -> Unit)? = null,
@@ -360,18 +355,6 @@ internal fun SessionAdaptiveHeader(
                                 },
                             )
                         }
-                        if (onOpenInNvim != null) {
-                            DropdownMenuItem(
-                                colors = menuColors,
-                                text = { Text("Neovim 打开") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-                                onClick = {
-                                    SidekickHaptics.click(view)
-                                    onDismissOverflow()
-                                    onOpenInNvim()
-                                },
-                            )
-                        }
                         if (canHandover) {
                             DropdownMenuItem(
                                 colors = menuColors,
@@ -384,7 +367,7 @@ internal fun SessionAdaptiveHeader(
                                 },
                             )
                         }
-                        if ((onOpenInNvim != null || onTakeOverAsRpc != null || canHandover) &&
+                        if ((onTakeOverAsRpc != null || canHandover) &&
                             (onOpenModelPicker != null || sessionId.isNotBlank() ||
                                 (structuredHistory && (onSearchConversation != null || onOpenBtw != null || onOpenAttachments != null)))
                         ) {

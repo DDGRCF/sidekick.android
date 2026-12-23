@@ -20,7 +20,6 @@ import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.proto.v1.AgentAction
-import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.ErrorCode
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
@@ -327,12 +326,6 @@ class SessionViewModel @Inject constructor(
     private val _lastEventMs = MutableStateFlow(0L)
     val lastEventMs: StateFlow<Long> = _lastEventMs.asStateFlow()
 
-    private val _lastResumeCommand = MutableStateFlow<String?>(null)
-    val lastResumeCommand: StateFlow<String?> = _lastResumeCommand.asStateFlow()
-
-    private val _nvimHandover = MutableStateFlow(NvimHandoverState())
-    val nvimHandover: StateFlow<NvimHandoverState> = _nvimHandover.asStateFlow()
-
     private val _smartTitle = MutableStateFlow("")
     val smartTitle: StateFlow<String> = _smartTitle.asStateFlow()
 
@@ -373,7 +366,6 @@ class SessionViewModel @Inject constructor(
     private var messagesJob: Job? = null
     private var resumeJob: Job? = null
     private var resumeError: String? = null
-    private var nvimHandoverJob: Job? = null
     private var fileSearchJob: Job? = null
     private val _compactingInFlight = MutableStateFlow(false)
     val isCompacting: StateFlow<Boolean> = combine(_compactingInFlight, _messages, _sessionConfig) { inFlight, msgs, cfg ->
@@ -422,34 +414,6 @@ class SessionViewModel @Inject constructor(
         resumeJob?.let { job ->
             if (job.isActive) job.join()
         }
-        // If this session was previously opened in local Neovim without mux co-control,
-        // typing and sending from the phone seamlessly re-attaches/resumes it on demand
-        // instead of blocking input behind a read-only handover lock.
-        if (_nvimHandover.value.active && !_nvimHandover.value.switching) {
-            val targetConv = convId.ifBlank { _activeConvId.value.takeUnless { it.startsWith("_pending_") }.orEmpty() }
-            val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
-            if (bridgeId.isNotBlank() && targetConv.isNotBlank() && cwd.isNotBlank()) {
-                val resumed = runCatchingNonCancel {
-                    repo.resumeSession(bridgeId, tool, cwd, targetConv) { _toast.value = "会话已恢复" }
-                }.getOrElse { err ->
-                    _toast.value = formatUserFacingError(err, "续接会话失败")
-                    return null
-                }
-                _nvimHandover.value = NvimHandoverState()
-                sid = resumed.id
-                _isRpcSession.value = repo.isRpcSession(bridgeId, resumed.id)
-                dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, resumed.id)
-                coordinator.setContentDemand(
-                    bridgeId,
-                    resumed.id,
-                    desiredStreams(structured, _livePtyStreamEnabled.value),
-                    resumed.conversation?.id?.ifBlank { targetConv } ?: targetConv,
-                )
-                return resumed.id
-            }
-            _toast.value = "当前会话尚无完整上下文，无法续接发送"
-            return null
-        }
         val cur = sid
         if (cur.startsWith("_resume_")) {
             _toast.value = resumeError ?: "会话尚未就绪，请稍候重试"
@@ -460,7 +424,7 @@ class SessionViewModel @Inject constructor(
 
     private suspend fun closeChat(target: String) {
         if (target != sid || _sessionClosed.value || _switchingMode.value != null ||
-            _nativeTerminal.value.switchingToTerminal || _nvimHandover.value.active || _stoppingSession.value
+            _nativeTerminal.value.switchingToTerminal || _stoppingSession.value
         ) return
         _sessionClosed.value = true
         clearCompaction()
@@ -902,7 +866,6 @@ class SessionViewModel @Inject constructor(
             }
             return
         }
-        nvimHandoverJob?.cancel()
         // Every attach starts fresh collectors. Without cancelling the previous ones they piled
         // up per session switch, each still writing `_messages` for its own conversation, so the
         // transcript could be overwritten by a stale observer.
@@ -922,9 +885,7 @@ class SessionViewModel @Inject constructor(
         val previousSid = this.sid
         if (previousBridgeId.isNotBlank() && previousSid.isNotBlank() && (previousBridgeId != bridgeId || previousSid != sid)) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(previousBridgeId, previousSid)
-            if (!_nvimHandover.value.active) {
-                coordinator.clearContentDemand(previousBridgeId, previousSid)
-            }
+            coordinator.clearContentDemand(previousBridgeId, previousSid)
             sendingAttachments?.cancel()
             _sentAttachmentText.value = null
             _sendingFiles.value = false
@@ -991,8 +952,6 @@ class SessionViewModel @Inject constructor(
         browser.reset()
         _turnStartedMs.value = null
         _lastEventMs.value = 0L
-        _lastResumeCommand.value = null
-        _nvimHandover.value = NvimHandoverState()
         _isRpcSession.value = repo.isRpcSession(bridgeId, sid)
         _switchingMode.value = null
         pendingTerminalSwitchJob?.cancel()
@@ -1715,17 +1674,9 @@ class SessionViewModel @Inject constructor(
 
     fun decodeParts(partsJson: String): List<UiPart> = repo.decodeParts(partsJson)
 
-    private fun guardHandedOff(): Boolean {
-        if (previewingHistory) return true
-        val ho = _nvimHandover.value
-        if (!ho.active || !ho.switching) return false
-        _toast.value = "正在同步本地 Neovim 会话，请稍候…"
-        return true
-    }
-
     fun sendInput(text: String, submit: Boolean) {
         if (bridgeId.isBlank() || sid.isBlank()) return
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         val normalized = if (submit) {
             val trimmed = text.trim()
             if (trimmed.startsWith("/") && !trimmed.any { it.isWhitespace() }) trimmed else text
@@ -1812,7 +1763,7 @@ class SessionViewModel @Inject constructor(
 
     fun sendWithAttachments(text: String) {
         val submit = true
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         val atts = _pendingAttachments.value
         if (atts.isEmpty()) {
             sendInput(text, submit)
@@ -2003,7 +1954,7 @@ class SessionViewModel @Inject constructor(
 
     fun compactSession(instructions: String = "") {
         if (bridgeId.isBlank() || sid.isBlank()) return
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         if (_compactingInFlight.value || (isCompactingTail() && _sessionConfig.value?.isRunning != false)) {
             _toast.value = "正在压缩上下文，请稍候"
             return
@@ -2237,7 +2188,7 @@ class SessionViewModel @Inject constructor(
 
     fun refreshWorkspaceContext(includeDiff: Boolean = false) {
         val currentBridgeId = bridgeId
-        val currentSid = if (_nvimHandover.value.active) "" else sid
+        val currentSid = sid
         val fallbackCwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
         if (currentBridgeId.isBlank() || (currentSid.isBlank() && fallbackCwd.isBlank())) return
         val key = currentSid to includeDiff
@@ -2273,121 +2224,18 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun openInNvim(
-        stopRemoteRpc: Boolean = true,
-        onOpenSession: ((sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit)? = null,
-    ) {
-        val currentBridgeId = bridgeId
-        val currentSid = sid
-        val currentTool = tool
-        val currentConvId = convId
-        val currentCwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
-        val currentStructured = structured
-        val wasRpc = _isRpcSession.value
-        if (currentBridgeId.isBlank() || currentSid.isBlank()) return
-        nvimHandoverJob?.cancel()
-        nvimHandoverJob = viewModelScope.launch {
-            val existingSidsBefore = if (wasRpc && stopRemoteRpc) {
-                (runCatchingNonCancel { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty().map { it.id } + currentSid).toSet()
-            } else {
-                setOf(currentSid)
-            }
-            runCatchingNonCancel {
-                repo.openInNvim(
-                    bridgeId = currentBridgeId,
-                    sid = currentSid,
-                    tool = currentTool,
-                    cwd = currentCwd,
-                    convId = currentConvId,
-                    stopRemoteRpc = stopRemoteRpc,
-                )
-            }.onSuccess { resp ->
-                if (resp == null) return@onSuccess
-                if (!resp.opened) {
-                    if (wasRpc && stopRemoteRpc && sid == currentSid && bridgeId == currentBridgeId) {
-                        recoverForeground()
-                        refreshSessionConfig(userInitiated = false)
-                    }
-                    _lastResumeCommand.value = resp.resume_command.takeIf { it.isNotBlank() }
-                    _toast.value = resp.message.ifBlank { "未检测到运行中的 Neovim" }
-                    return@onSuccess
-                }
-                _lastResumeCommand.value = null
-                if (!wasRpc || !stopRemoteRpc) {
-                    _toast.value = resp.message.ifBlank { "已在本地 Neovim 打开，可双端同时控制" }
-                    return@onSuccess
-                }
-                // Old headless RPC session was stopped by bridge; switch seamlessly to the
-                // shared mux session when available, or allow immediate send-to-resume otherwise.
-                activeJob?.cancel()
-                _streamingDraft.value = StreamingMessageState()
-                _interactiveDialog.value = null
-                requests.reset()
-                _turnStartedMs.value = null
-                _nvimHandover.value = NvimHandoverState(
-                    active = true,
-                    switching = onOpenSession != null,
-                    message = "已在本地 Neovim 打开，正在同步双端控制…",
-                    canTakeOverBack = currentConvId.isNotBlank(),
-                )
-                if (onOpenSession != null) {
-                    var matched: Session? = null
-                    for (attempt in 0 until 8) {
-                        delay(if (attempt == 0) 350L else 450L)
-                        val latest = runCatchingNonCancel { repo.refreshSessions(currentBridgeId) }.getOrNull().orEmpty()
-                        matched = findNvimMuxSession(
-                            sessions = latest,
-                            previousSid = currentSid,
-                            existingSidsBeforeHandover = existingSidsBefore,
-                            tool = currentTool,
-                            cwd = currentCwd,
-                            convId = currentConvId,
-                        )
-                        if (matched != null) break
-                    }
-                    if (matched != null) {
-                        val backendLabel = if (matched.backend == Backend.BACKEND_ZELLIJ) "zellij" else "tmux"
-                        _nvimHandover.value = NvimHandoverState()
-                        _toast.value = "已在本地 Neovim 打开，现可手机与电脑同时控制"
-                        onOpenSession(
-                            matched.id,
-                            matched.tool,
-                            matched.title.ifBlank { "${matched.tool} · $backendLabel" },
-                            matched.conversation?.id?.ifBlank { currentConvId } ?: currentConvId,
-                            currentStructured,
-                        )
-                        return@onSuccess
-                    }
-                }
-                _nvimHandover.value = NvimHandoverState(
-                    active = true,
-                    switching = false,
-                    message = "已在本地 Neovim 打开（直接发消息即可从手机继续控制；开启 cli.mux 可双端实时同步）",
-                    canTakeOverBack = currentConvId.isNotBlank(),
-                )
-                _toast.value = resp.message.ifBlank { "已在本地 Neovim 打开" }
-            }.onFailure { err ->
-                _toast.value = "在 Neovim 打开失败: ${formatUserFacingError(err, "调用失败")}"
-            }
-        }
-    }
-
-    fun clearResumeCommand() {
-        _lastResumeCommand.value = null
-    }
-
     fun takeOverAsRpc(onReady: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit) {
         if (_switchingMode.value != null) {
             return
         }
-        if (_isRpcSession.value && !_nvimHandover.value.active) {
+        if (_isRpcSession.value) {
             if (_viewMode.value == SessionViewMode.TERMINAL) {
                 setViewMode(SessionViewMode.CHAT)
             }
             return
         }
         // Pi 由 Bridge 核对真实进程和忙闲。PTY 重绘不代表正在运行。
-        val fromPiTerminal = tool == "pi" && !_nvimHandover.value.active
+        val fromPiTerminal = tool == "pi"
         if (!fromPiTerminal && isTurnInFlight()) {
             _toast.value = "会话正在运行，等本轮结束后再切换流式"
             return
@@ -2417,7 +2265,6 @@ class SessionViewModel @Inject constructor(
                     _switchingMode.value = null
                     if (sess != null) {
                         repo.markRpcSession(currentBridgeId, sess.id)
-                        _nvimHandover.value = NvimHandoverState()
                         _toast.value = "已切换为流式"
                         onReady(
                             sess.id,
@@ -2434,38 +2281,6 @@ class SessionViewModel @Inject constructor(
                     _switchingMode.value = null
                     _toast.value = formatUserFacingError(err, "切换流式失败")
                 }
-        }
-    }
-
-    fun formatContextInjection(kind: String): String {
-        val wc = _workspaceContext.value ?: return ""
-        return when (kind) {
-            "file" -> if (wc.nvimFile.isNotBlank()) {
-                if (wc.nvimLine > 0) "@${wc.nvimFile}:${wc.nvimLine} " else "@${wc.nvimFile} "
-            } else {
-                ""
-            }
-            "diagnostics" -> {
-                if (wc.diagnostics.isEmpty()) return ""
-                buildString {
-                    appendLine("当前 Neovim 诊断错误：")
-                    wc.diagnostics.take(8).forEach { d ->
-                        val src = if (d.source.isNotBlank()) " [${d.source}]" else ""
-                        appendLine("- ${d.file}:${d.line}:${d.col} (${d.severity})$src: ${d.message}")
-                    }
-                }
-            }
-            "git_diff" -> {
-                if (wc.changedFiles.isEmpty()) return ""
-                buildString {
-                    val branchLabel = wc.gitBranch.ifBlank { "HEAD" }
-                    appendLine("工作区 ($branchLabel) 改动文件：")
-                    wc.changedFiles.take(12).forEach { f ->
-                        appendLine("- [${f.status}] ${f.path} (+${f.added} -${f.removed})")
-                    }
-                }
-            }
-            else -> ""
         }
     }
 
@@ -2527,7 +2342,7 @@ class SessionViewModel @Inject constructor(
     // 模型和思考档位共享同一份原生配置。仅接受当前会话的确认，不用旧快照回滚用量或运行状态。
     private fun changeSelection(model: String = "", level: String = "") {
         val bid = bridgeId
-        if (bid.isBlank() || sid.isBlank() || (model.isBlank() && level.isBlank()) || guardHandedOff()) return
+        if (bid.isBlank() || sid.isBlank() || (model.isBlank() && level.isBlank()) || previewingHistory) return
         if (selectionJob?.isActive == true) {
             _toast.value = "正在切换，请稍后再试"
             return
@@ -2574,7 +2389,7 @@ class SessionViewModel @Inject constructor(
         val target = sid
         val current = _sessionConfig.value ?: return
         if (bid.isBlank() || target.isBlank() || current.sessionId != target ||
-            !_isRpcSession.value || _sessionClosed.value || guardHandedOff() ||
+            !_isRpcSession.value || _sessionClosed.value || previewingHistory ||
             _switchingMode.value != null || _changingAccess.value ||
             !repo.supportsNativeAccess(bid) || mode == current.runtimeMode || mode !in current.accessModes(tool)
         ) return
@@ -2731,7 +2546,7 @@ class SessionViewModel @Inject constructor(
         send: suspend (String, String) -> Unit,
     ) {
         val bridge = bridgeId
-        if (bridge.isBlank() || sid.isBlank() || target.requestId.isBlank() || guardHandedOff()) return
+        if (bridge.isBlank() || sid.isBlank() || target.requestId.isBlank() || previewingHistory) return
         val question = target.kind == RuntimeRequestKindUi.USER_INPUT
         val submission = requests.begin(target, hideQuestion = question && continuing) ?: return
         val started = android.os.SystemClock.elapsedRealtime()
@@ -2781,7 +2596,7 @@ class SessionViewModel @Inject constructor(
 
     fun interruptTurn() {
         if (bridgeId.isBlank() || (sid.isBlank() && resumeJob?.isActive != true)) return
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         _interruptingTurn.value = true
         val curDraft = _streamingDraft.value
         if (curDraft.active || _sessionConfig.value?.isRunning == true) {
@@ -2830,10 +2645,6 @@ class SessionViewModel @Inject constructor(
 
     fun stopSession(onStopped: () -> Unit) {
         if (bridgeId.isBlank() || (sid.isBlank() && resumeJob?.isActive != true)) return
-        if (_nvimHandover.value.active) {
-            onStopped()
-            return
-        }
         if (_stoppingSession.value) return
         viewModelScope.launch {
             _stoppingSession.value = true
@@ -2872,7 +2683,7 @@ class SessionViewModel @Inject constructor(
 
     fun sendKeys(keys: List<Key>) {
         if (bridgeId.isBlank() || sid.isBlank() || keys.isEmpty()) return
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         viewModelScope.launch {
             val targetSid = awaitResumeReady() ?: return@launch
             runCatching { repo.sendKeys(bridgeId, targetSid, keys) }
@@ -2881,7 +2692,7 @@ class SessionViewModel @Inject constructor(
     }
 
     fun onFocusChanged(focused: Boolean) {
-        if (bridgeId.isBlank() || sid.isBlank() || _nvimHandover.value.active) return
+        if (bridgeId.isBlank() || sid.isBlank()) return
         val now = System.currentTimeMillis()
         if (focused && now - lastPresenceSentMs < 1_000L) return
         lastPresenceSentMs = now
@@ -2907,7 +2718,7 @@ class SessionViewModel @Inject constructor(
         val currentBridgeId = bridgeId
         val currentSid = sid
         if (currentBridgeId.isBlank() || currentSid.isBlank() || _handoverBusy.value) return
-        if (guardHandedOff()) return
+        if (previewingHistory) return
         viewModelScope.launch {
             _handoverBusy.value = true
             runCatching {
@@ -2976,7 +2787,7 @@ class SessionViewModel @Inject constructor(
 
     fun searchWorkspaceFiles(query: String) {
         fileSearchJob?.cancel()
-        if (bridgeId.isBlank() || sid.isBlank() || _nvimHandover.value.active) return
+        if (bridgeId.isBlank() || sid.isBlank()) return
         fileSearchJob = viewModelScope.launch {
             delay(160)
             runCatching { repo.listFiles(bridgeId, sid, query.trim(), limit = 40) }
@@ -3145,7 +2956,6 @@ class SessionViewModel @Inject constructor(
         autoSummaryJob?.cancel()
         manualSummaryJob?.cancel()
         summaryJob?.cancel()
-        nvimHandoverJob?.cancel()
         eventsJob?.cancel()
         window = null
         messagesJob?.cancel()
@@ -3160,9 +2970,7 @@ class SessionViewModel @Inject constructor(
         val curSid = sid
         if (!previewingHistory && curSid.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(expectedBridgeId, curSid)
-            if (!_nvimHandover.value.active) {
-                coordinator.clearContentDemand(expectedBridgeId, curSid)
-            }
+            coordinator.clearContentDemand(expectedBridgeId, curSid)
         }
     }
 
@@ -3175,17 +2983,12 @@ class SessionViewModel @Inject constructor(
         configRefreshJob?.cancel()
         pendingConfigRefreshSignal?.cancel()
         interruptResetJob?.cancel()
-        nvimHandoverJob?.cancel()
         mediaController.reset()
         val bid = bridgeId
         val s = sid
         if (!previewingHistory && bid.isNotBlank() && s.isNotBlank()) {
             dev.ddgrcf.sidekick.nav.ActiveSessionTracker.leave(bid, s)
-            if (!_nvimHandover.value.active) {
-                // Dropping the content demand downgrades the subscription back to
-                // notify-only (or removes it entirely) inside the coordinator.
-                coordinator.clearContentDemand(bid, s)
-            }
+            coordinator.clearContentDemand(bid, s)
         }
         super.onCleared()
     }
