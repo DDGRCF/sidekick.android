@@ -78,6 +78,8 @@ import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
+import dev.ddgrcf.sidekick.ui.BackgroundTask
+import dev.ddgrcf.sidekick.ui.BackgroundTaskStatus
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.BtwBottomSheet
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
@@ -88,6 +90,8 @@ import dev.ddgrcf.sidekick.ui.PairContent
 import dev.ddgrcf.sidekick.ui.SessionContent
 import dev.ddgrcf.sidekick.ui.SessionSettingsBottomSheet
 import dev.ddgrcf.sidekick.ui.SettingsContent
+import dev.ddgrcf.sidekick.ui.TaskOverview
+import dev.ddgrcf.sidekick.ui.TaskSheet
 import dev.ddgrcf.sidekick.ui.WorkspaceContextSheet
 import dev.ddgrcf.sidekick.ui.clampThinkingLevel
 import dev.ddgrcf.sidekick.ui.resolveActiveThinkingLevels
@@ -4753,6 +4757,27 @@ class AppUiTest {
             assertEquals("src", toggled)
             assertEquals("notes.md", opened)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w320dp-h720dp")
+    fun taskSheetShowsSessionAndSummaryWithoutOfferingAnUnavailableRecord() {
+        val task = BackgroundTask("sync", "Check alignment", BackgroundTaskStatus.FAILED, summary = "One row wraps")
+        var closed = false
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                TaskSheet(TaskOverview(listOf(task), emptyList()), sessionTitle = "Docklet UI",
+                    dismiss = { closed = true }, open = { error("No record available") })
+            }
+        }
+        composeRule.onNodeWithText("Docklet UI").assertIsDisplayed()
+        composeRule.onNodeWithText("Current turn tasks · 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Task history", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("One row wraps").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("View subtasks").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.runOnIdle { assertTrue(closed) }
     }
 
     @Test

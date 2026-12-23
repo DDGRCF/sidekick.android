@@ -65,7 +65,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -1232,10 +1231,17 @@ internal fun BridgeContent(
     }
 
     relatedGroup?.let { group ->
-        RelatedHistorySheet(
-            group = group,
-            title = title(group.main),
+        val byRelation = remember(group.related) { group.related.groupBy { it.relation } }
+        ConversationListSheet(
+            title = tr(R.string.docklet_related_sessions),
+            sessionTitle = title(group.main),
+            closeLabel = tr(R.string.docklet_close_associated_sessions),
             onDismiss = { relatedKey = null; revealedKey = null },
+            sections = listOf(
+                "Fork" to byRelation["fork"].orEmpty(),
+                tr(R.string.docklet_subtask_read_only) to byRelation["subagent"].orEmpty(),
+            ),
+            key = { it.branchKey() },
         ) { entry -> historyRow(entry, null, group.main.convId) }
     }
 
@@ -1430,12 +1436,6 @@ private val SessionIconGap = ProjectGap
 private val SessionLineGap = 2.dp
 
 @Composable
-private fun SessionRowDivider(last: Boolean = false) {
-    val inset = SessionRowInset + ProjectIconSlot + SessionIconGap
-    HairlineDivider(if (last) Modifier else Modifier.padding(start = inset))
-}
-
-@Composable
 private fun SessionListRow(
     tool: String,
     title: String,
@@ -1548,49 +1548,6 @@ private fun SessionItemRow(
             running = running,
             onOpenRelated = onOpenRelated,
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RelatedHistorySheet(
-    group: HistoryGroup,
-    title: String,
-    onDismiss: () -> Unit,
-    row: @Composable (HistoryEntity) -> Unit,
-) {
-    val readOnly = tr(R.string.docklet_subtask_read_only)
-    val sections = remember(group.related, readOnly) {
-        listOf("fork" to "Fork", "subagent" to readOnly).mapNotNull { (kind, label) ->
-            val entries = group.related.filter { it.relation == kind }
-            if (entries.isEmpty()) null else label to entries
-        }
-    }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr(R.string.docklet_related_sessions), style = MaterialTheme.typography.titleLarge)
-                Text(title, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, tr(R.string.docklet_close_associated_sessions)) }
-        }
-        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 16.dp)) {
-            for ((label, entries) in sections) {
-                item {
-                    Text("$label · ${entries.size}", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                itemsIndexed(entries, key = { _, h -> h.branchKey() }) { i, h ->
-                    if (i > 0) SessionRowDivider()
-                    row(h)
-                }
-            }
-        }
     }
 }
 

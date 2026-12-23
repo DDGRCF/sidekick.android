@@ -4,11 +4,9 @@ import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Schedule
@@ -18,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.data.parseJsonObject
@@ -189,29 +188,25 @@ internal fun taskOverview(
     return TaskOverview(current, history)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TaskSheet(
     overview: TaskOverview,
+    sessionTitle: String,
     dismiss: () -> Unit,
     open: (HistoryEntity) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text(tr(R.string.docklet_background_task), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
-        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, tasks) in listOf(tr(R.string.docklet_current_turn_tasks) to overview.current, tr(R.string.docklet_task_history) to overview.history)) {
-                if (tasks.isEmpty()) continue
-                item {
-                    Text("$label · ${tasks.size}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelLarge,
-                        color = colors.onSurfaceVariant)
-                }
-                items(tasks, key = { it.id }) { task ->
-                    TaskRow(task) { dismiss(); open(it) }
-                }
-            }
-        }
+    ConversationListSheet(
+        title = tr(R.string.docklet_background_task),
+        sessionTitle = sessionTitle,
+        closeLabel = tr(R.string.docklet_close),
+        onDismiss = dismiss,
+        sections = listOf(
+            tr(R.string.docklet_current_turn_tasks) to overview.current,
+            tr(R.string.docklet_task_history) to overview.history,
+        ),
+        key = { it.id },
+    ) { task ->
+        TaskRow(task) { dismiss(); open(it) }
     }
 }
 
@@ -224,28 +219,37 @@ private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
         task.status == BackgroundTaskStatus.FAILED -> colors.error
         else -> colors.onSurfaceVariant
     }
-    Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
-        Row(Modifier.fillMaxWidth().then(if (history == null) Modifier else Modifier.clickable {
-            open(history)
-        }).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (task.running) CircularProgressIndicator(Modifier.size(20.dp), color = tone, strokeWidth = 2.dp)
-            else Icon(when (task.status) {
-                BackgroundTaskStatus.COMPLETED -> Icons.Rounded.CheckCircle
-                BackgroundTaskStatus.FAILED -> Icons.Rounded.ErrorOutline
-                else -> Icons.Rounded.Schedule
-            }, null, Modifier.size(20.dp), tint = tone)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(task.title.ifBlank { tr(R.string.docklet_subtask_2, task.id.take(8)) },
-                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (history == null && task.summary.isNotBlank()) {
-                    Text(task.summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-                Text(tr(task.status.labelRes) + if (history != null && task.status != BackgroundTaskStatus.READ_ONLY) tr(R.string.docklet_view_record_2) else "",
-                    color = tone, style = MaterialTheme.typography.labelMedium)
+    val action = if (history == null) Modifier else Modifier.clickable { open(history) }
+    Row(
+        Modifier.fillMaxWidth().then(action).defaultMinSize(minHeight = 68.dp)
+            .padding(horizontal = ProjectInset, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ProjectGap),
+    ) {
+        Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
+            if (task.running) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = tone, strokeWidth = 2.dp)
+            } else {
+                Icon(when (task.status) {
+                    BackgroundTaskStatus.COMPLETED -> Icons.Outlined.CheckCircle
+                    BackgroundTaskStatus.FAILED -> Icons.Rounded.ErrorOutline
+                    BackgroundTaskStatus.STOPPED -> Icons.Outlined.StopCircle
+                    else -> Icons.Rounded.Schedule
+                }, null, Modifier.size(20.dp), tint = tone)
             }
-            if (history != null) Icon(Icons.Rounded.ChevronRight, tr(R.string.docklet_view_subtasks), Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(task.title.ifBlank { tr(R.string.docklet_subtask_2, task.id.take(8)) },
+                style = MaterialTheme.typography.titleSmall, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (history == null && task.summary.isNotBlank()) {
+                Text(task.summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            val hint = if (history != null && task.status != BackgroundTaskStatus.READ_ONLY) tr(R.string.docklet_view_record_2) else ""
+            Text(tr(task.status.labelRes) + hint, color = tone, style = MaterialTheme.typography.bodySmall)
+        }
+        if (history != null) {
+            Icon(Icons.Rounded.ChevronRight, tr(R.string.docklet_view_subtasks), Modifier.size(18.dp), tint = colors.onSurfaceVariant)
         }
     }
 }

@@ -1663,7 +1663,7 @@ fun SessionContent(
     }
 
     if (showTasks) {
-        TaskSheet(tasks, dismiss = {
+        TaskSheet(tasks, sessionTitle = title, dismiss = {
             if (tasks.active == 0) reviewed = taskStates
             showTasks = false
         }, open = onOpenTask)
