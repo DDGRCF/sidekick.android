@@ -3,6 +3,7 @@
 package dev.ddgrcf.sidekick
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
@@ -174,7 +175,16 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Work").performClick()
         ui.onNodeWithText("Row 1").assertIsDisplayed()
         fun left(name: String) = ui.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
-        org.junit.Assert.assertTrue("工程内会话应向右缩进", left("Row 1") > left("Work"))
+        val indent = with(ui.density) { 12.dp.toPx() }
+        org.junit.Assert.assertEquals("工程色条不占宽度", left("Row 0"), left("Work"), 1f)
+        org.junit.Assert.assertEquals("折线不增加标题缩进", indent, left("Row 1") - left("Work"), 1f)
+        val icons = ui.onAllNodesWithContentDescription("codex", useUnmergedTree = true)
+            .fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+        org.junit.Assert.assertEquals(3, icons.size)
+        for (icon in icons.drop(1)) {
+            org.junit.Assert.assertEquals("成员图标仅缩进 12dp", indent,
+                icon.boundsInRoot.center.x - icons.first().boundsInRoot.center.x, 1f)
+        }
         ui.onAllNodesWithText("运行中").assertCountEquals(2)
         restore.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Row 1").assertIsDisplayed()

@@ -94,6 +94,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -1497,6 +1501,21 @@ private fun SessionRowDivider(last: Boolean = false) {
     HairlineDivider(if (last) Modifier else Modifier.padding(start = inset))
 }
 
+/** 在原有缩进内绘制独立的短折线，不参与测量，也不改变图标的点击位置。 */
+@Composable
+private fun Modifier.memberElbow(inside: Boolean): Modifier {
+    if (!inside) return this
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .54f)
+    return drawBehind {
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val x = if (rtl) size.width - 14.dp.toPx() else 14.dp.toPx()
+        val corner = Offset(x, center.y + 4.dp.toPx())
+        val stroke = 1.25.dp.toPx()
+        drawLine(ink, Offset(x, corner.y - 9.dp.toPx()), corner, stroke, StrokeCap.Round)
+        drawLine(ink, corner, Offset(x + (if (rtl) -8.dp else 8.dp).toPx(), corner.y), stroke, StrokeCap.Round)
+    }
+}
+
 @Composable
 private fun SessionListRow(
     tool: String,
@@ -1515,6 +1534,7 @@ private fun SessionListRow(
 ) {
     Row(
         modifier = Modifier
+            .memberElbow(inside)
             .padding(start = if (inside) MemberIndent else 0.dp)
             .projectRow(endPadding),
         verticalAlignment = Alignment.CenterVertically,
@@ -1598,7 +1618,7 @@ private fun SessionItemRow(
     ) {
         if (accentColor != null) {
             Box(Modifier.matchParentSize()) {
-                Spacer(Modifier.padding(start = if (inside) MemberIndent else 0.dp).width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
+                Spacer(Modifier.padding(start = if (inside) 6.dp else 0.dp).width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
                     .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)))
             }
         }
