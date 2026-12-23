@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
@@ -72,15 +74,15 @@ internal object TerminalFonts {
     /** Installs raw font bytes, validating that the platform can actually load the face. */
     suspend fun install(bytes: ByteArray, displayName: String, context: Context): Result<Installed> =
         withContext(Dispatchers.IO) {
-            if (bytes.isEmpty()) return@withContext Result.failure(IllegalArgumentException("文件是空的"))
+            if (bytes.isEmpty()) return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_the_file_is_empty)))
             if (bytes.size > MAX_BYTES) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("字体超过 ${MAX_BYTES / (1024 * 1024)} MB，请换成单个 .ttf/.otf"),
+                    IllegalArgumentException(tr(R.string.docklet_font_exceeds_mb_choose_a_single, MAX_BYTES / (1024 * 1024))),
                 )
             }
             if (!looksLikeFont(bytes)) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("这不是字体文件；压缩包请先解压，再选其中的 .ttf/.otf"),
+                    IllegalArgumentException(tr(R.string.docklet_this_is_not_a_font_file)),
                 )
             }
             val id = sha256(bytes).take(32)
@@ -88,7 +90,7 @@ internal object TerminalFonts {
             if (!target.exists()) {
                 if (totalBytes(context) + bytes.size > MAX_TOTAL_BYTES) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("已安装字体过多（超过 ${MAX_TOTAL_BYTES / (1024 * 1024)} MB），先删掉不用的"),
+                        IllegalArgumentException(tr(R.string.docklet_too_many_installed_fonts_over_mb, MAX_TOTAL_BYTES / (1024 * 1024))),
                     )
                 }
                 val tmp = File(dir(context), "$id.tmp")
@@ -98,11 +100,11 @@ internal object TerminalFonts {
                     // face returns the default; compare with the raw bytes staying reusable.
                     val probe = Typeface.createFromFile(tmp)
                     require(probe != Typeface.MONOSPACE || id.isNotBlank())
-                    if (!tmp.renameTo(target)) error("无法写入字体目录")
+                    if (!tmp.renameTo(target)) error(tr(R.string.docklet_cannot_write_to_the_font_directory))
                 }.onFailure { e ->
                     runCatching { tmp.delete() }
                     return@withContext Result.failure(
-                        IllegalArgumentException("字体解析失败：${e.message ?: "文件可能已损坏"}"),
+                        IllegalArgumentException(tr(R.string.docklet_font_parsing_failed, e.message ?: tr(R.string.docklet_the_file_may_be_damaged))),
                     )
                 }
             }
@@ -120,8 +122,8 @@ internal object TerminalFonts {
                     stream.readBytesUpTo(MAX_BYTES + 1)
                 }
             }.getOrNull()
-            if (bytes == null) return@withContext Result.failure(IllegalArgumentException("无法读取所选文件"))
-            val fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "自定义字体"
+            if (bytes == null) return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_cannot_read_the_selected_file)))
+            val fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: tr(R.string.docklet_custom_font)
             install(bytes, displayName.ifBlank { fallbackName }, context)
         }
 
@@ -132,27 +134,27 @@ internal object TerminalFonts {
         isCancelled: () -> Boolean = { false },
     ): Result<Installed> = withContext(Dispatchers.IO) {
         val url = runCatching { URL(urlText.trim()) }.getOrNull()
-            ?: return@withContext Result.failure(IllegalArgumentException("URL 无法解析"))
+            ?: return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_cannot_parse_url)))
         if (url.protocol.lowercase(Locale.US) != "https") {
-            return@withContext Result.failure(IllegalArgumentException("只接受 https 地址"))
+            return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_only_https_addresses_are_accepted)))
         }
         val conn = runCatching { (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = DOWNLOAD_TIMEOUT_MS
             readTimeout = DOWNLOAD_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "sidekick-android")
-        } }.getOrNull() ?: return@withContext Result.failure(IllegalArgumentException("无法连接该地址"))
+        } }.getOrNull() ?: return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_cannot_connect_to_this_address)))
         try {
             val code = runCatching { conn.responseCode }.getOrElse {
-                return@withContext Result.failure(IllegalArgumentException("连接失败：${it.message ?: "网络不可用"}"))
+                return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_connection_failed, it.message ?: tr(R.string.docklet_network_unavailable))))
             }
             if (code !in 200..299) {
-                return@withContext Result.failure(IllegalArgumentException("服务器返回 $code"))
+                return@withContext Result.failure(IllegalArgumentException(tr(R.string.docklet_server_returned, code)))
             }
             val total = conn.contentLengthLong.coerceAtLeast(-1L)
             if (total > MAX_BYTES) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("字体超过 ${MAX_BYTES / (1024 * 1024)} MB，可能不是单个字体文件"),
+                    IllegalArgumentException(tr(R.string.docklet_font_exceeds_mb_it_may_not, MAX_BYTES / (1024 * 1024))),
                 )
             }
             val out = java.io.ByteArrayOutputStream()
@@ -160,13 +162,13 @@ internal object TerminalFonts {
             var read = 0L
             conn.inputStream.use { input ->
                 while (true) {
-                    if (isCancelled()) return@withContext Result.failure(IllegalStateException("已取消"))
+                    if (isCancelled()) return@withContext Result.failure(IllegalStateException(tr(R.string.docklet_cancelled)))
                     val n = input.read(buf)
                     if (n <= 0) break
                     read += n
                     if (read > MAX_BYTES) {
                         return@withContext Result.failure(
-                            IllegalArgumentException("字体超过 ${MAX_BYTES / (1024 * 1024)} MB，已停止下载"),
+                            IllegalArgumentException(tr(R.string.docklet_font_exceeds_mb_download_stopped, MAX_BYTES / (1024 * 1024))),
                         )
                     }
                     out.write(buf, 0, n)
@@ -176,7 +178,7 @@ internal object TerminalFonts {
             val name = url.path.substringAfterLast('/').substringBeforeLast('.')
             install(out.toByteArray(), name, context)
         } catch (e: Exception) {
-            Result.failure(IllegalArgumentException("下载失败：${e.message ?: "网络异常"}"))
+            Result.failure(IllegalArgumentException(tr(R.string.docklet_download_failed_2, e.message ?: tr(R.string.docklet_network_error))))
         } finally {
             runCatching { conn.disconnect() }
         }
@@ -207,7 +209,7 @@ internal object TerminalFonts {
             val n = read(buf)
             if (n <= 0) break
             read += n
-            if (read > limit) throw IllegalStateException("文件过大")
+            if (read > limit) throw IllegalStateException(tr(R.string.docklet_file_too_large))
             out.write(buf, 0, n)
         }
         return out.toByteArray()
@@ -225,16 +227,16 @@ internal val terminalFontSources = listOf(
     TerminalFontSource(
         label = "JetBrainsMono Nerd Font",
         url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/JetBrainsMono/Ligatures/JetBrainsMonoNerdFont-Regular.ttf",
-        note = "图标齐全、体积 2.5 MB；中文用系统字体",
+        note = tr(R.string.docklet_complete_icons_2_5_mb_system),
     ),
     TerminalFontSource(
         label = "FiraCode Nerd Font",
         url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/FiraCode/FiraCodeNerdFont-Regular.ttf",
-        note = "连字明显；中文用系统字体",
+        note = tr(R.string.docklet_prominent_ligatures_system_font_used_for),
     ),
     TerminalFontSource(
         label = "Hack Nerd Font",
         url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/Hack/HackNerdFontMono-Regular.ttf",
-        note = "偏方正，字形紧凑",
+        note = tr(R.string.docklet_square_compact_glyphs),
     ),
 )

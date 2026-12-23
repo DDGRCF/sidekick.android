@@ -1,0 +1,12 @@
+<resources>
+    <string name="terminal_selection_copy">复制</string>
+    <string name="terminal_selection_more_options">更多</string>
+    <string name="terminal_selection_more_options_description">更多选区操作</string>
+    <string name="terminal_selection_paste">粘贴</string>
+    <string name="terminal_selection_select_all">全选</string>
+    <string name="terminal_selection_select_all_visible">选择当前屏幕</string>
+    <string name="terminal_selection_share">分享</string>
+    <string name="terminal_selection_mode_character">按字符选择</string>
+    <string name="terminal_selection_mode_word">按词选择</string>
+    <string name="terminal_selection_mode_line">按行选择</string>
+</resources>

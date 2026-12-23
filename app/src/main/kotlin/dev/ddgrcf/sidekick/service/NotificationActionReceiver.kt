@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -61,7 +63,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                     sid = sid,
                                     notifId = notifId,
                                     tool = agentTool,
-                                    errorText = "审批操作失败：${err.message ?: "请点击打开会话重试"}",
+                                    errorText = tr(R.string.docklet_approval_failed, err.message ?: tr(R.string.docklet_tap_to_open_the_session_and)),
                                 )
                             }
                         }
@@ -108,9 +110,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                     notifId = notifId,
                                     tool = agentTool,
                                     errorText = when (err.message) {
-                                        "request not pending", "runtime session not found" -> "问题已结束，无法再提交"
-                                        "invalid response" -> "回答不符合要求，请打开会话检查选项"
-                                        else -> "回复发送失败：${err.message ?: "请点击打开会话重试"}"
+                                        "request not pending", "runtime session not found" -> tr(R.string.docklet_this_question_has_closed_and_no)
+                                        "invalid response" -> tr(R.string.docklet_invalid_answer_open_the_session_to)
+                                        else -> tr(R.string.docklet_could_not_send_reply, err.message ?: tr(R.string.docklet_tap_to_open_the_session_and))
                                     },
                                 )
                             }

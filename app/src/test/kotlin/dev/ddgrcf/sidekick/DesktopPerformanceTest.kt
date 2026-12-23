@@ -5,6 +5,8 @@ import org.junit.Test
 import org.webrtc.RTCStats
 import org.webrtc.RTCStatsReport
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class DesktopPerformanceTest {
     @Test fun viewportRespectsZoomAndOrientation() {
         assertEquals(VideoBudget.Small, VideoBudget.viewport(DesktopMode.Floating, 600, 1f))

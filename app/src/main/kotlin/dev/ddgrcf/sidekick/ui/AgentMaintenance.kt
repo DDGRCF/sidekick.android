@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -23,37 +25,37 @@ internal fun AgentVersionButton(
     }) {
         Icon(
             Icons.Rounded.SystemUpdateAlt,
-            contentDescription = "Agent 版本与更新",
+            contentDescription = tr(R.string.docklet_agent_version_and_updates),
             tint = if (state.updateAvailable) MaterialTheme.colorScheme.primary else LocalContentColor.current,
         )
     }
     if (!open) return
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("Agent 版本") },
+        title = { Text(tr(R.string.docklet_agent_version)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.installed.isNotBlank()) Text("当前版本  ${state.installed}")
+                if (state.installed.isNotBlank()) Text(tr(R.string.docklet_current_version, state.installed))
                 when {
                     state.checking -> {
-                        Text("正在检查更新…")
+                        Text(tr(R.string.docklet_checking_for_updates))
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     state.error.isNotBlank() -> Text(state.error, color = MaterialTheme.colorScheme.error)
-                    state.updateAvailable -> Text("可用版本  ${state.latest}")
-                    state.latest.isNotBlank() -> Text("已是最新版本")
-                    else -> Text("会话建立后可检查更新")
+                    state.updateAvailable -> Text(tr(R.string.docklet_available_version, state.latest))
+                    state.latest.isNotBlank() -> Text(tr(R.string.docklet_already_up_to_date_2))
+                    else -> Text(tr(R.string.docklet_check_for_updates_after_the_session))
                 }
             }
         },
         confirmButton = {
             if (!state.checking && state.updateAvailable && state.error.isBlank()) {
-                TextButton(onClick = { open = false; onInstallVersion(state.latest) }) { Text("更新至 ${state.latest}") }
+                TextButton(onClick = { open = false; onInstallVersion(state.latest) }) { Text(tr(R.string.docklet_update_to_2, state.latest)) }
             } else if (!state.checking) {
-                TextButton(onClick = onCheckVersion) { Text("重新检查") }
+                TextButton(onClick = onCheckVersion) { Text(tr(R.string.docklet_check_again)) }
             }
         },
-        dismissButton = { TextButton(onClick = { open = false }) { Text("关闭") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text(tr(R.string.docklet_close)) } },
     )
 }
 
@@ -64,18 +66,18 @@ internal fun AgentRestartDialog(
     val update = version.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (update) "更新 $tool 至 $version？" else "重启当前会话？") },
+        title = { Text(if (update) tr(R.string.docklet_update_to_3, tool, version) else tr(R.string.docklet_restart_current_session)) },
         text = {
             Text(when {
-                running -> "请等待当前任务结束后再试。"
-                update -> "将更新此工作站的 $tool，并原地重启当前会话。其他会话下次启动时使用新版本。"
-                else -> "将重新启动 $tool 并恢复当前对话。页面和输入草稿会保留。"
+                running -> tr(R.string.docklet_wait_for_the_current_task_to)
+                update -> tr(R.string.docklet_this_will_update_on_this_workstation, tool)
+                else -> tr(R.string.docklet_this_will_restart_and_restore_the, tool)
             })
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = !running) { Text(if (update) "更新并重启" else "重启") }
+            TextButton(onClick = onConfirm, enabled = !running) { Text(if (update) tr(R.string.docklet_update_and_restart) else tr(R.string.docklet_restart)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr(R.string.docklet_cancel)) } },
     )
 }
 

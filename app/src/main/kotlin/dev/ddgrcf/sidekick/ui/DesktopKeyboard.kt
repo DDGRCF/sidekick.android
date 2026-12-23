@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.InputType
@@ -197,12 +199,12 @@ internal fun DesktopKeyboard(receiver: DesktopReceiver, clipboard: Boolean, clos
             key("↑", 0xff52)
             key("→", 0xff53)
             if (clipboard) {
-                Text("粘贴到电脑", Modifier.clickable {
+                Text(tr(R.string.docklet_paste_to_computer), Modifier.clickable {
                     val text = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                         ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
                     if (text.isNotEmpty() && text.toByteArray().size <= 4096 && '\u0000' !in text) {
                         receiver.sendPointer("p $text")
-                    } else Toast.makeText(context, "请复制 4 KB 以内的文本", Toast.LENGTH_SHORT).show()
+                    } else Toast.makeText(context, tr(R.string.docklet_copy_text_up_to_4_kb), Toast.LENGTH_SHORT).show()
                 }.padding(10.dp), style = MaterialTheme.typography.labelLarge)
             }
             key("Home", 0xff50)

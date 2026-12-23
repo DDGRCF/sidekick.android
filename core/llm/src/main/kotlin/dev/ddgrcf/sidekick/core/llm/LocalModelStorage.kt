@@ -82,20 +82,20 @@ class LocalModelStorage(
     suspend fun importDocument(
         modelId: String, uri: Uri, onProgress: (Long, Long) -> Unit,
     ): InstalledLocalModel = withContext(Dispatchers.IO) {
-        require(uri.scheme == "content") { "请从系统文件管理器选择模型" }
+        require(uri.scheme == "content") { (if (java.util.Locale.getDefault().language == "zh") "请从系统文件管理器选择模型" else "Select a model from the system file manager") }
         val resolver = context.contentResolver
         val spec = LocalModelCatalog.byId(modelId)
         val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
             null, null, null)?.use { cursor ->
-            check(cursor.moveToFirst()) { "无法读取模型信息" }
+            check(cursor.moveToFirst()) { (if (java.util.Locale.getDefault().language == "zh") "无法读取模型信息" else "Unable to read model information") }
             val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
             cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)).orEmpty() to
                 if (sizeIndex < 0 || cursor.isNull(sizeIndex)) 0L else cursor.getLong(sizeIndex)
-        } ?: error("无法读取所选文件")
+        } ?: error((if (java.util.Locale.getDefault().language == "zh") "无法读取所选文件" else "Cannot read the selected file"))
         require(LocalModelCatalog.matchFilename(name)?.id == spec.id) {
-            "请选择与 ${spec.displayName} 匹配的文件，例如 ${spec.filename}"
+            (if (java.util.Locale.getDefault().language == "zh") "请选择与 ${spec.displayName} 匹配的文件，例如 ${spec.filename}" else "Select a file matching ${spec.displayName}, such as ${spec.filename}")
         }
-        checkNotNull(resolver.openInputStream(uri)) { "无法打开模型文件" }.use { input ->
+        checkNotNull(resolver.openInputStream(uri)) { (if (java.util.Locale.getDefault().language == "zh") "无法打开模型文件" else "Unable to open model file") }.use { input ->
             importModelFile(modelsDir(), spec, input, size, onProgress)
         }
     }
@@ -107,7 +107,7 @@ class LocalModelStorage(
     ): InstalledLocalModel = withContext(Dispatchers.IO) {
         val spec = LocalModelCatalog.byId(modelId)
         val cleanUrl = url.trim().ifBlank { spec.defaultDownloadUrl }
-        require(cleanUrl.startsWith("https://", ignoreCase = true)) { "仅支持 HTTPS 下载地址（HuggingFace / 镜像）" }
+        require(cleanUrl.startsWith("https://", ignoreCase = true)) { (if (java.util.Locale.getDefault().language == "zh") "仅支持 HTTPS 下载地址（HuggingFace / 镜像）" else "Only HTTPS download URLs are supported (HuggingFace / mirrors)") }
         val dir = modelsDir()
         val target = File(dir, spec.filename)
         val part = File(dir, "${spec.filename}.part")
@@ -126,7 +126,7 @@ class LocalModelStorage(
                 val remoteTotal = contentRange.substringAfter('/', "").trim().toLongOrNull()
                 if (remoteTotal != null && remoteTotal == existing) {
                     if (target.exists()) target.delete()
-                    check(part.renameTo(target)) { "保存模型文件失败" }
+                    check(part.renameTo(target)) { (if (java.util.Locale.getDefault().language == "zh") "保存模型文件失败" else "Failed to save model file") }
                     onProgress(existing, existing)
                     return@use InstalledLocalModel(spec, target, target.length())
                 }
@@ -134,7 +134,7 @@ class LocalModelStorage(
                 return@withContext downloadFromUrl(modelId, cleanUrl, onProgress)
             }
             if (!resp.isSuccessful) {
-                error("下载失败 (HTTP ${resp.code})")
+                error((if (java.util.Locale.getDefault().language == "zh") "下载失败 (HTTP ${resp.code})" else "Download failed (HTTP ${resp.code})"))
             }
             val body = resp.body
             val contentLen = body.contentLength()
@@ -165,9 +165,9 @@ class LocalModelStorage(
                     out.fd.sync()
                 }
             }
-            check(written > 0L) { "下载到的模型文件为空" }
+            check(written > 0L) { (if (java.util.Locale.getDefault().language == "zh") "下载到的模型文件为空" else "Downloaded model file is empty") }
             if (target.exists()) target.delete()
-            check(part.renameTo(target)) { "保存模型文件失败" }
+            check(part.renameTo(target)) { (if (java.util.Locale.getDefault().language == "zh") "保存模型文件失败" else "Failed to save model file") }
             onProgress(written, written)
             InstalledLocalModel(spec, target, target.length())
         }
@@ -183,7 +183,7 @@ internal suspend fun importModelFile(
     try {
         val header = ByteArray(8)
         DataInputStream(input).readFully(header)
-        require(header.contentEquals("LITERTLM".toByteArray())) { "文件不是有效的 LiteRT-LM 模型" }
+        require(header.contentEquals("LITERTLM".toByteArray())) { (if (java.util.Locale.getDefault().language == "zh") "文件不是有效的 LiteRT-LM 模型" else "File is not a valid LiteRT-LM model") }
         var written = header.size.toLong()
         progress(0L, size)
         FileOutputStream(temp).use { out ->
@@ -200,8 +200,8 @@ internal suspend fun importModelFile(
             out.fd.sync()
         }
         coroutineContext.ensureActive()
-        check(written > header.size && (size <= 0 || size == written)) { "模型文件不完整，请重新选择" }
-        check(temp.renameTo(target)) { "保存模型文件失败" }
+        check(written > header.size && (size <= 0 || size == written)) { (if (java.util.Locale.getDefault().language == "zh") "模型文件不完整，请重新选择" else "Model file is incomplete. Select it again.") }
+        check(temp.renameTo(target)) { (if (java.util.Locale.getDefault().language == "zh") "保存模型文件失败" else "Failed to save model file") }
         File(dir, "${spec.filename}.part").delete()
         return InstalledLocalModel(spec, target, written)
     } finally {

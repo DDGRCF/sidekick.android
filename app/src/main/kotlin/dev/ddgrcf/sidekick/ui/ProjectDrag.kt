@@ -1,6 +1,8 @@
 // 2026-12-23 长按拖放整理会话，目标停留后松手提交。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.core.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
@@ -38,7 +40,7 @@ internal val ProjectEasing = CubicBezierEasing(.22f, .08f, .22f, 1f)
 
 /** 名称按先拿起的会话生成，编号也计算在输入上限内。 */
 internal fun projectTitle(title: String, projects: List<ConversationProject>): String {
-    val base = title.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "新工程"
+    val base = title.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: tr(R.string.docklet_new_project)
 
     var number = 1
     while (true) {
@@ -377,15 +379,15 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
             }
         }
         val hint = when {
-            target?.insert != null -> if (target.remove) "松手移出工程并放在此处" else "松手放在此处"
-            ready?.remove == true -> "松手移出工程"
-            ready?.folder != null -> "松手加入 · ${ready.name}"
-            ready != null -> "松手新建工程 · ${ready.name}"
-            target?.remove == true -> "移出工程"
-            target != null -> "停留片刻确认"
-            drag.source?.block != null -> "拖到目标位置调整工程顺序"
-            grouped -> "横向拖出工程，或拖到其他工程"
-            else -> "拖到其他会话或工程上"
+            target?.insert != null -> if (target.remove) tr(R.string.docklet_release_to_remove_from_project_and) else tr(R.string.docklet_release_to_place_here)
+            ready?.remove == true -> tr(R.string.docklet_release_to_remove_from_project)
+            ready?.folder != null -> tr(R.string.docklet_release_to_add_to, ready.name)
+            ready != null -> tr(R.string.docklet_release_to_create_project, ready.name)
+            target?.remove == true -> tr(R.string.docklet_remove_from_project)
+            target != null -> tr(R.string.docklet_hold_briefly_to_confirm)
+            drag.source?.block != null -> tr(R.string.docklet_drag_to_reorder_projects)
+            grouped -> tr(R.string.docklet_drag_sideways_out_of_the_project)
+            else -> tr(R.string.docklet_drag_onto_another_session_or_project)
         }
         Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp, vertical = 20.dp),
             shape = RoundedCornerShape(28.dp), color = colors.inverseSurface.copy(alpha = .94f)) {

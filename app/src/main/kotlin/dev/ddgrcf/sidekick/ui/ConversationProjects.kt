@@ -2,6 +2,9 @@
 // 2026-12-22 以持久对话标识管理会话工程，归属与工作目录无关。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectableGroup
@@ -158,22 +161,24 @@ internal fun folderBackground(tint: String?, member: Boolean = false): Color {
 }
 
 /** 保存稳定标识，显示名称和图标资源可以独立调整。 */
-internal enum class ProjectIcon(val key: String, val label: String, val image: ImageVector) {
-    Folder("folder", "文件夹", Icons.Rounded.Folder),
-    Code("code", "代码", Icons.Rounded.Code),
-    Terminal("terminal", "终端", Icons.Rounded.Terminal),
-    Database("database", "数据库", Icons.Rounded.Storage),
-    Server("server", "服务器", Icons.Rounded.Dns),
-    Phone("phone", "手机", Icons.Rounded.PhoneAndroid),
-    Desktop("desktop", "电脑", Icons.Rounded.Computer),
-    Web("web", "网页", Icons.Rounded.Language),
-    Robot("robot", "机器人", Icons.Rounded.SmartToy),
-    Cloud("cloud", "云端", Icons.Rounded.Cloud),
-    Document("document", "文档", Icons.Rounded.Description),
-    Bookmark("bookmark", "书签", Icons.Rounded.Bookmark),
-    Star("star", "星标", Icons.Rounded.Star),
-    Tools("tools", "工具", Icons.Rounded.Build),
-    Science("science", "实验室", Icons.Rounded.Science),
+internal enum class ProjectIcon(val key: String, private val labelId: Int, val image: ImageVector) {
+    Folder("folder", R.string.docklet_folder, Icons.Rounded.Folder),
+    Code("code", R.string.docklet_code, Icons.Rounded.Code),
+    Terminal("terminal", R.string.docklet_terminal, Icons.Rounded.Terminal),
+    Database("database", R.string.docklet_database, Icons.Rounded.Storage),
+    Server("server", R.string.docklet_server, Icons.Rounded.Dns),
+    Phone("phone", R.string.docklet_phone, Icons.Rounded.PhoneAndroid),
+    Desktop("desktop", R.string.docklet_computer, Icons.Rounded.Computer),
+    Web("web", R.string.docklet_web, Icons.Rounded.Language),
+    Robot("robot", R.string.docklet_robot, Icons.Rounded.SmartToy),
+    Cloud("cloud", R.string.docklet_cloud, Icons.Rounded.Cloud),
+    Document("document", R.string.docklet_document, Icons.Rounded.Description),
+    Bookmark("bookmark", R.string.docklet_bookmark, Icons.Rounded.Bookmark),
+    Star("star", R.string.docklet_star, Icons.Rounded.Star),
+    Tools("tools", R.string.docklet_tool, Icons.Rounded.Build),
+    Science("science", R.string.docklet_lab, Icons.Rounded.Science);
+
+    val label: String get() = tr(labelId)
 }
 
 internal val ConversationProject?.symbol: ProjectIcon
@@ -204,9 +209,9 @@ internal fun SessionProjectPicker(
             verticalAlignment = Alignment.CenterVertically) {
             Icon(selected.symbol.image, null, Modifier.size(20.dp), tint = projectIconColor(selected?.tint))
             Spacer(Modifier.width(10.dp))
-            Text("所属工程", style = MaterialTheme.typography.titleSmall)
+            Text(tr(R.string.docklet_project_3), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.weight(1f))
-            Text(if (creating) "新建工程" else selected?.name ?: "不加入工程", Modifier.widthIn(max = 160.dp),
+            Text(if (creating) tr(R.string.docklet_new_project_2) else selected?.name ?: tr(R.string.docklet_no_project), Modifier.widthIn(max = 160.dp),
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
@@ -215,14 +220,14 @@ internal fun SessionProjectPicker(
             modifier = Modifier.width(268.dp).heightIn(max = 320.dp), shape = RoundedCornerShape(16.dp)) {
             DropdownMenuItem(onClick = { open = false; create() },
                 leadingIcon = { Icon(Icons.Rounded.Add, null, tint = colors.secondary) },
-                text = { Text("新建工程", color = colors.secondary) })
+                text = { Text(tr(R.string.docklet_new_project_2), color = colors.secondary) })
             HorizontalDivider()
             for (folder in listOf(null) + projects) {
                 DropdownMenuItem(onClick = { open = false; select(folder?.id) },
                     leadingIcon = { Icon(if (folder == null) Icons.Rounded.Close else folder.symbol.image,
                         null, tint = projectIconColor(folder?.tint)) },
-                    text = { Text(folder?.name ?: "不加入工程", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = { if (!creating && folder == selected) Icon(Icons.Rounded.Check, "已选择", tint = colors.secondary) })
+                    text = { Text(folder?.name ?: tr(R.string.docklet_no_project), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = { if (!creating && folder == selected) Icon(Icons.Rounded.Check, tr(R.string.docklet_selected_2), tint = colors.secondary) })
             }
         }
     }
@@ -243,8 +248,8 @@ internal fun ProjectSectionHeader(grouped: Boolean, count: Int) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val ink = MaterialTheme.colorScheme.onSurfaceVariant
-        Text(if (grouped) "工程分组" else "未分组", style = MaterialTheme.typography.labelLarge, color = ink)
-        Text(if (grouped) "$count 个工程" else "$count 个会话", style = MaterialTheme.typography.bodySmall, color = ink)
+        Text(if (grouped) tr(R.string.docklet_project_groups) else tr(R.string.docklet_ungrouped), style = MaterialTheme.typography.labelLarge, color = ink)
+        Text(if (grouped) quantity(R.plurals.docklet_projects, count) else quantity(R.plurals.docklet_sessions_3, count), style = MaterialTheme.typography.bodySmall, color = ink)
         HairlineDivider(Modifier.weight(1f))
     }
 }
@@ -273,17 +278,17 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
                         .padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).background(palette.success, CircleShape))
                         Spacer(Modifier.width(5.dp))
-                        Text("$working 个运行中", style = MaterialTheme.typography.labelSmall,
+                        Text(tr(R.string.docklet_running_5, working), style = MaterialTheme.typography.labelSmall,
                             color = palette.onSuccessContainer, maxLines = 1)
                     }
                 }
             }
-            Text("${rows.size} 个当前会话 · 共 ${project.members.size} 个对话", style = MaterialTheme.typography.bodySmall,
+            Text(tr(R.string.docklet_current_sessions_conversations_total, rows.size, project.members.size), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreHoriz, "工程操作 ${project.name}", Modifier.size(19.dp)) }
+        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreHoriz, tr(R.string.docklet_project_actions, project.name), Modifier.size(19.dp)) }
         Icon(Icons.Rounded.ChevronRight,
-            if (expanded) "收起工程" else "打开工程", Modifier.padding(end = 10.dp).size(20.dp).graphicsLayer { rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f) }, tint = colors.secondary)
+            if (expanded) tr(R.string.docklet_collapse_project) else tr(R.string.docklet_open_project), Modifier.padding(end = 10.dp).size(20.dp).graphicsLayer { rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f) }, tint = colors.secondary)
     }
 }
 
@@ -302,20 +307,20 @@ internal fun MoveToProject(
 ) {
     fun apply(next: List<ConversationProject>) { save(next); dismiss() }
     AlertDialog(onDismissRequest = dismiss, modifier = Modifier.width(400.dp).padding(horizontal = 20.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false), title = { Text("移入工程") }, text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false), title = { Text(tr(R.string.docklet_move_to_project)) }, text = {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
-            item { SheetActionRow(Icons.Rounded.CreateNewFolder, "新建工程", onClick = create) }
+            item { SheetActionRow(Icons.Rounded.CreateNewFolder, tr(R.string.docklet_new_project_2), onClick = create) }
             if (projects.any { member in it.members }) item {
-                SheetActionRow(Icons.Rounded.Close, "移出工程") { apply(projects.removeMember(member)) }
+                SheetActionRow(Icons.Rounded.Close, tr(R.string.docklet_remove_from_project)) { apply(projects.removeMember(member)) }
             }
             items(projects, key = { it.id }) { p ->
                 SheetActionRow(if (member in p.members) Icons.Rounded.Check else p.symbol.image,
-                    p.name, subtitle = "${p.members.size} 个对话") {
+                    p.name, subtitle = quantity(R.plurals.docklet_conversations, p.members.size)) {
                     apply(projects.putProject(p.copy(members = p.members + member)))
                 }
             }
         }
-    }, confirmButton = { TextButton(dismiss) { Text("取消") } })
+    }, confirmButton = { TextButton(dismiss) { Text(tr(R.string.docklet_cancel)) } })
 }
 
 /** 只在新建时填写名称。保留筛选范围外的成员，点保存后才更新归属。 */
@@ -338,12 +343,12 @@ internal fun CreateProjectRow(
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(name, { name = it.take(36) }, Modifier.weight(1f).focusRequester(focus),
-            singleLine = true, label = { Text("工程名称") }, shape = RoundedCornerShape(14.dp),
-            isError = duplicate, supportingText = if (duplicate) ({ Text("已有同名工程") }) else null,
+            singleLine = true, label = { Text(tr(R.string.docklet_project_name)) }, shape = RoundedCornerShape(14.dp),
+            isError = duplicate, supportingText = if (duplicate) ({ Text(tr(R.string.docklet_a_project_with_this_name_already)) }) else null,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { create() }))
-        TextButton(onClick = dismiss) { Text("取消") }
-        TextButton(enabled = valid, onClick = ::create) { Text("创建") }
+        TextButton(onClick = dismiss) { Text(tr(R.string.docklet_cancel)) }
+        TextButton(enabled = valid, onClick = ::create) { Text(tr(R.string.docklet_create)) }
     }
 }
 
@@ -363,12 +368,12 @@ internal fun ProjectMembers(
     }
     AlertDialog(onDismissRequest = dismiss, modifier = Modifier.width(400.dp).padding(horizontal = 20.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false), title = {
-        Text("管理对话 · ${target.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr(R.string.docklet_manage_conversations, target.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }, text = {
         Column(Modifier.fillMaxWidth()) {
             OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-                placeholder = { Text("查找会话或历史") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape)
-            Text("已选 ${chosen.size} 个对话", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
+                placeholder = { Text(tr(R.string.docklet_find_sessions_or_history)) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape)
+            Text(quantity(R.plurals.docklet_conversations_selected, chosen.size), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 210.dp)) {
                 items(filtered, key = { it.key }) { (key, title) ->
                     val selected = key in chosen
@@ -380,20 +385,20 @@ internal fun ProjectMembers(
                         Column {
                             Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                             owner[key]?.takeIf { it.id != target.id }?.let {
-                                Text("来自 ${it.name}", style = MaterialTheme.typography.labelSmall, color = colors.secondary)
+                                Text(tr(R.string.docklet_from, it.name), style = MaterialTheme.typography.labelSmall, color = colors.secondary)
                             }
                         }
                     }
                 }
-                if (filtered.isEmpty()) item { Text("暂无匹配的对话", Modifier.padding(vertical = 18.dp), color = colors.onSurfaceVariant) }
+                if (filtered.isEmpty()) item { Text(tr(R.string.docklet_no_matching_conversations_2), Modifier.padding(vertical = 18.dp), color = colors.onSurfaceVariant) }
             }
         }
     }, confirmButton = {
         TextButton(onClick = {
             save(projects.putProject(target.copy(members = chosen)))
             dismiss()
-        }) { Text("保存") }
-    }, dismissButton = { TextButton(dismiss) { Text("取消") } })
+        }) { Text(tr(R.string.docklet_save)) }
+    }, dismissButton = { TextButton(dismiss) { Text(tr(R.string.docklet_cancel)) } })
 }
 
 /** 与会话共用操作行，删除需单独确认。 */
@@ -410,36 +415,36 @@ internal fun ProjectActions(project: ConversationProject, projects: List<Convers
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("重命名工程", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(tr(R.string.docklet_rename_project), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(enabled = name.isNotBlank() && !duplicate, onClick = {
                         save(projects.putProject(project.copy(name = name.trim())))
                         dismiss()
-                    }) { Text("保存") }
+                    }) { Text(tr(R.string.docklet_save)) }
                 }
-                OutlinedTextField(name, { name = it.take(36) }, Modifier.fillMaxWidth(), label = { Text("工程名称") },
+                OutlinedTextField(name, { name = it.take(36) }, Modifier.fillMaxWidth(), label = { Text(tr(R.string.docklet_project_name)) },
                     singleLine = true, shape = RoundedCornerShape(16.dp), isError = duplicate,
-                    supportingText = { if (duplicate) Text("已有同名工程") })
+                    supportingText = { if (duplicate) Text(tr(R.string.docklet_a_project_with_this_name_already)) })
             }
         }
-        "delete" -> AlertDialog(onDismissRequest = dismiss, title = { Text("删除「${project.name}」？") },
-            text = { Text("仅解除工程分组，保留所有会话和历史记录。") },
+        "delete" -> AlertDialog(onDismissRequest = dismiss, title = { Text(tr(R.string.docklet_delete_4, project.name)) },
+            text = { Text(tr(R.string.docklet_only_the_project_grouping_will_be)) },
             confirmButton = { TextButton({
                 save(projects.filterNot { it.id == project.id })
                 dismiss()
-            }) { Text("删除工程", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(dismiss) { Text("取消") } })
+            }) { Text(tr(R.string.docklet_delete_project), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(dismiss) { Text(tr(R.string.docklet_cancel)) } })
         else -> ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${project.members.size} 个对话", style = MaterialTheme.typography.bodySmall,
+                Text(quantity(R.plurals.docklet_conversations, project.members.size), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                SheetActionRow(Icons.Rounded.Edit, "重命名") { action = "rename" }
-                SheetActionRow(project.symbol.image, "图标与颜色", subtitle = "${project.symbol.label} · ${project.tint}") { action = "appearance" }
-                SheetActionRow(Icons.Rounded.Folder, "管理对话", onClick = manageMembers)
-                SheetActionRow(Icons.Rounded.DeleteOutline, "删除工程", destructive = true) { action = "delete" }
+                SheetActionRow(Icons.Rounded.Edit, tr(R.string.docklet_rename)) { action = "rename" }
+                SheetActionRow(project.symbol.image, tr(R.string.docklet_icon_and_color), subtitle = "${project.symbol.label} · ${tintLabel(project.tint)}") { action = "appearance" }
+                SheetActionRow(Icons.Rounded.Folder, tr(R.string.docklet_manage_conversations_2), onClick = manageMembers)
+                SheetActionRow(Icons.Rounded.DeleteOutline, tr(R.string.docklet_delete_project), destructive = true) { action = "delete" }
             }
         }
     }
@@ -463,7 +468,7 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
     var chosen by remember(project.id) { mutableStateOf(project.tint) }
     var symbol by remember(project.id) { mutableStateOf(project.symbol) }
     val preview = project.copy(icon = symbol.key, tint = chosen)
-    AlertDialog(onDismissRequest = dismiss, title = { Text("图标与颜色") }, text = {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(tr(R.string.docklet_icon_and_color)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth().background(folderBackground(chosen)).projectStripe(chosen).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -472,7 +477,7 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
                 Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             }
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("图标 · ${symbol.label}", style = MaterialTheme.typography.labelLarge)
+                Text(tr(R.string.docklet_icon, symbol.label), style = MaterialTheme.typography.labelLarge)
                 Column(Modifier.selectableGroup()) {
                     for (line in ProjectIcon.entries.chunked(5)) Row(Modifier.fillMaxWidth()) {
                         for (option in line) {
@@ -488,7 +493,7 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
                         }
                     }
                 }
-                Text("颜色", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
+                Text(tr(R.string.docklet_color), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
                 Column(Modifier.selectableGroup()) {
                     for (line in palette.keys.chunked(4)) Row(Modifier.fillMaxWidth()) {
                         for (name in line) {
@@ -501,16 +506,16 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
                                     .padding(4.dp).background(swatch.copy(alpha = .58f), CircleShape), contentAlignment = Alignment.Center) {
                                     if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp))
                                 }
-                                Text(name, style = MaterialTheme.typography.labelSmall)
+                                Text(tintLabel(name), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
-                TextButton(onClick = { symbol = ProjectIcon.Folder; chosen = "默认" }) { Text("恢复默认") }
+                TextButton(onClick = { symbol = ProjectIcon.Folder; chosen = "默认" }) { Text(tr(R.string.docklet_restore_default)) }
             }
         }
-    }, confirmButton = { TextButton({ save(preview) }) { Text("保存") } },
-        dismissButton = { TextButton(dismiss) { Text("取消") } })
+    }, confirmButton = { TextButton({ save(preview) }) { Text(tr(R.string.docklet_save)) } },
+        dismissButton = { TextButton(dismiss) { Text(tr(R.string.docklet_cancel)) } })
 }
 
 /** 打开和关闭可中途反转，退出前保留列表中的成员。 */
@@ -543,4 +548,16 @@ internal fun Modifier.revealMember(motion: FolderMotion?, index: Int): Modifier 
             }
         }
     }
+}
+
+private fun tintLabel(name: String): String = when (name) {
+    "默认" -> tr(R.string.docklet_default)
+    "海蓝" -> tr(R.string.docklet_ocean_blue)
+    "青绿" -> tr(R.string.docklet_teal)
+    "薄荷" -> tr(R.string.docklet_mint)
+    "琥珀" -> tr(R.string.docklet_amber)
+    "珊瑚" -> tr(R.string.docklet_coral)
+    "玫瑰" -> tr(R.string.docklet_rose)
+    "紫藤" -> tr(R.string.docklet_wisteria)
+    else -> name
 }

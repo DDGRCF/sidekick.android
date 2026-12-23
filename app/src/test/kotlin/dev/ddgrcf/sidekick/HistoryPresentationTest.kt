@@ -5,6 +5,8 @@ import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class HistoryPresentationTest {
     @Test fun localCalendarDaysAcrossYearBoundary() {
         val today = LocalDate.of(2027, 1, 1)

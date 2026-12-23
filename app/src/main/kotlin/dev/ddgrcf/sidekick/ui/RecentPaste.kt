@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.Manifest
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -69,8 +71,8 @@ internal fun PasteSuggestionSettings() {
         setShots(access)
     }
     SettingsSwitchRow(
-        title = "粘贴提醒", icon = Icons.Rounded.ContentPaste,
-        subtitle = "在聊天页提示刚复制的文字或图片，轻触后才读取内容",
+        title = tr(R.string.docklet_paste_suggestions), icon = Icons.Rounded.ContentPaste,
+        subtitle = tr(R.string.docklet_suggest_recently_copied_text_or_images),
         checked = clips,
     ) {
         clips = it
@@ -78,12 +80,12 @@ internal fun PasteSuggestionSettings() {
     }
     SettingsRowDivider(insetWithIcon = true)
     SettingsSwitchRow(
-        title = "最近截图提醒", icon = Icons.Rounded.Image,
+        title = tr(R.string.docklet_recent_screenshot_suggestions), icon = Icons.Rounded.Image,
         subtitle = when {
-            !access && (denied || shots) -> "需要照片权限，可在系统设置里开启"
+            !access && (denied || shots) -> tr(R.string.docklet_photo_permission_required_enable_it_in)
             access && Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED ->
-                "仅能识别已授权的图片，新截图可能无法显示"
-            else -> "在聊天页查找最近 90 秒的截图，轻触后加入附件"
+                tr(R.string.docklet_only_authorized_images_are_visible_new)
+            else -> tr(R.string.docklet_find_screenshots_from_the_last_90)
         },
         checked = shots && access,
     ) { enabled ->
@@ -165,10 +167,10 @@ internal fun RecentPasteHint(
         prefs.edit().putBoolean(SCREENSHOT_HINTS, access).apply()
         permissionVersion++
         val message = when {
-            !access -> "未获得照片权限，可在设置 → 聊天输入中重新开启"
+            !access -> tr(R.string.docklet_photo_permission_not_granted_enable_it)
             context.checkSelfPermission(imagePermissions().first()) != PackageManager.PERMISSION_GRANTED ->
-                "仅可看到已选照片，新截图可能无法识别"
-            else -> "已开启最近截图提醒"
+                tr(R.string.docklet_only_selected_photos_are_visible_new)
+            else -> tr(R.string.docklet_recent_screenshot_suggestions_enabled)
         }
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -226,7 +228,7 @@ internal fun RecentPasteHint(
         if (visible) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "允许访问照片，提醒添加最近截图",
+                    tr(R.string.docklet_allow_photo_access_to_suggest_recent),
                     modifier = Modifier.weight(1f, fill = false).clickable {
                         offer = false
                         if (context.canSeeImages()) enableShots() else request.launch(imagePermissions())
@@ -235,7 +237,7 @@ internal fun RecentPasteHint(
                     color = MaterialTheme.colorScheme.secondary,
                 )
                 IconButton(onClick = { offer = false }) {
-                    Icon(Icons.Rounded.Close, "忽略截图提醒设置", Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Close, tr(R.string.docklet_dismiss_screenshot_suggestion_settings), Modifier.size(16.dp))
                 }
             }
         }
@@ -274,13 +276,13 @@ internal fun RecentPasteHint(
             Icon(if (candidate.kind == PasteKind.TEXT) Icons.Rounded.ContentPaste else Icons.Rounded.Image,
                 null, Modifier.size(16.dp), tint = color)
             Text(when (candidate.kind) {
-                PasteKind.TEXT -> "刚复制了文字，轻触粘贴"
-                PasteKind.IMAGE -> "刚复制了图片，轻触添加"
-                PasteKind.SCREENSHOT -> "刚截了图，轻触添加"
+                PasteKind.TEXT -> tr(R.string.docklet_text_recently_copied_tap_to_paste)
+                PasteKind.IMAGE -> tr(R.string.docklet_image_recently_copied_tap_to_add)
+                PasteKind.SCREENSHOT -> tr(R.string.docklet_screenshot_taken_tap_to_add)
             }, style = MaterialTheme.typography.labelLarge, color = color)
         }
         IconButton(onClick = { dismiss(candidate) }) {
-            Icon(Icons.Rounded.Close, "忽略这次提醒", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.Close, tr(R.string.docklet_dismiss_this_suggestion), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

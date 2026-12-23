@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -148,7 +150,7 @@ internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
     val inspect = LocalInspectionMode.current
     var visible by remember { mutableStateOf(false) }
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(208.dp).onVisibilityChanged(minFractionVisible = 0.05f) { visible = it }.clipToBounds().clickable(onClickLabel = "全屏预览", onClick = open).testTag("document_thumbnail"),
+        Modifier.fillMaxWidth().height(208.dp).onVisibilityChanged(minFractionVisible = 0.05f) { visible = it }.clipToBounds().clickable(onClickLabel = tr(R.string.docklet_full_screen_preview), onClick = open).testTag("document_thumbnail"),
         contentAlignment = Alignment.Center,
     ) {
         val width = constraints.maxWidth.coerceIn(1, 1080)
@@ -182,12 +184,12 @@ internal fun DocumentThumbnail(lang: String, code: String, open: () -> Unit) {
                 }
             }
             val image = bitmap
-            if (image != null) Image(image, "文档预览", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-            else Text("点按查看完整预览", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (image != null) Image(image, tr(R.string.docklet_document_preview), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            else Text(tr(R.string.docklet_tap_for_full_preview), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = .92f), tonalElevation = 2.dp) {
-            Text("全屏查看 ↗", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall)
+            Text(tr(R.string.docklet_view_full_screen), Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -260,7 +262,7 @@ internal fun DocumentAttachment(
     fun copy() {
         if (text == null) return
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
-        notifyUser("已复制源码")
+        notifyUser(tr(R.string.docklet_source_copied))
     }
     Surface(Modifier.fillMaxWidth().onVisibilityChanged(minDurationMs = 160L, minFractionVisible = 0.05f) { visible = it },
         shape = RoundedCornerShape(12.dp),
@@ -270,11 +272,11 @@ internal fun DocumentAttachment(
             else Box(Modifier.fillMaxWidth().height(104.dp).clickable(onClick = open),
                 contentAlignment = Alignment.Center) {
                 Text(when {
-                    openWhenReady -> "准备好后自动打开"
-                    saving -> "下载完成后可预览"
-                    loading -> "正在准备预览…"
-                    error != null -> "加载失败，点按重试"
-                    else -> "点按查看"
+                    openWhenReady -> tr(R.string.docklet_opens_automatically_when_ready)
+                    saving -> tr(R.string.docklet_preview_available_after_download)
+                    loading -> tr(R.string.docklet_preparing_preview)
+                    error != null -> tr(R.string.docklet_failed_to_load_tap_to_retry)
+                    else -> tr(R.string.docklet_tap_to_view)
                 }, style = MaterialTheme.typography.bodyMedium)
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +284,7 @@ internal fun DocumentAttachment(
                 Spacer(Modifier.width(8.dp))
                 Text(media.caption.ifBlank { media.name }, Modifier.weight(1f), maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                if (text != null) TextButton({ copy() }) { Text("复制源码") }
+                if (text != null) TextButton({ copy() }) { Text(tr(R.string.docklet_copy_source)) }
                 DownloadAction(media)
             }
         }

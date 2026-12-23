@@ -962,7 +962,7 @@ class AppUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w420dp-h840dp")
+    @Config(qualifiers = "zh-rCN-w420dp-h840dp")
     fun standaloneQuoteKeepsItsLeadingIconInsideTheStrip() {
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
@@ -1485,7 +1485,7 @@ class AppUiTest {
         composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
     }
 
-    @Config(qualifiers = "w390dp-h844dp")
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp")
     @Test
     fun sessionContentTapBlankAreaDismissesPopupAndHeader() {
         val focusChanges = mutableListOf<Boolean>()
@@ -3138,7 +3138,7 @@ class AppUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w390dp-h844dp")
+    @Config(qualifiers = "zh-rCN-w390dp-h844dp")
     fun workspaceDiffSheetExpandsPerFileDiffAndOpensFullscreenPreview() {
         val rawDiff = """
             diff --git a/lua/one.lua b/lua/one.lua
@@ -3561,7 +3561,7 @@ class AppUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w320dp-h720dp")
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
     fun sessionComposerSupportsRunningStopAndMidTurnSteerButton() {
         var interrupted = false
         var sentSteer: Pair<String, Boolean>? = null
@@ -4835,7 +4835,7 @@ class AppUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w320dp-h720dp")
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
     fun historyAlwaysShowsTwoLinesAndKeepsRowsStableWhenPreviewsArrive() {
         val title = "检查跨设备恢复后很长的会话标题和列表排版"
         val first = HistoryEntity("b", "a", "codex", "/projects/sidekick/", title, title, 3L, null)
@@ -5353,7 +5353,7 @@ class AppUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w320dp-h720dp")
+    @Config(qualifiers = "zh-rCN-w320dp-h720dp")
     fun btwSuggestionsStayInOneRowAndSendOriginalQuestions() {
         val sent = mutableListOf<String>()
         composeRule.setContent {

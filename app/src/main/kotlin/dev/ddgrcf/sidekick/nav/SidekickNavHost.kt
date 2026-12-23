@@ -1,6 +1,8 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.nav
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.SidekickMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -158,7 +160,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
         if (top is AppRoute.SessionRoute && top.bridgeId == route.bridgeId && top.convId == route.convId) {
             backStack[backStack.lastIndex] = route
         } else if (top == AppRoute.HomeRoute) {
-            backStack.add(AppRoute.BridgeRoute(route.bridgeId, "工作站"))
+            backStack.add(AppRoute.BridgeRoute(route.bridgeId, tr(R.string.docklet_workstation)))
             backStack.add(route)
         }
     }

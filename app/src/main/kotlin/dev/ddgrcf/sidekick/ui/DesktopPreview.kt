@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.os.SystemClock
 import dev.ddgrcf.sidekick.util.ChatTrace
 import androidx.compose.ui.layout.onSizeChanged
@@ -46,7 +48,7 @@ internal fun VideoInstallDialog(dismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 EngineInstaller(NativeEngine.VIDEO)
                 TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
-                    Text("关闭")
+                    Text(tr(R.string.docklet_close))
                 }
             }
         }
@@ -106,7 +108,7 @@ internal fun DesktopPreview(
     }
     key(bridgeId, attempt) {
         var activeReceiver by remember { mutableStateOf<DesktopReceiver?>(null) }
-        var label by remember { mutableStateOf(if (restoring) "正在恢复投屏…" else "正在连接电脑…") }
+        var label by remember { mutableStateOf(if (restoring) tr(R.string.docklet_restoring_screen_share) else tr(R.string.docklet_connecting_to_computer)) }
         var failure by remember { mutableStateOf<String?>(null) }
         var live by remember { mutableStateOf(false) }
         var sources by remember { mutableStateOf(PreviewSources()) }
@@ -158,7 +160,7 @@ internal fun DesktopPreview(
                     restart = true
                 } else dismiss()
             } catch (e: LinkageError) {
-                failure = "视频引擎无法加载，请重新打开应用或更新引擎"
+                failure = tr(R.string.docklet_could_not_load_video_engine_reopen)
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (recovery.retry(SystemClock.elapsedRealtime(), e)) {
@@ -167,7 +169,7 @@ internal fun DesktopPreview(
                     restart = true
                 } else {
                     recovery.playing(false)
-                    failure = e.message?.take(140) ?: "屏幕预览中断"
+                    failure = e.message?.take(140) ?: tr(R.string.docklet_screen_preview_interrupted)
                 }
             } finally {
                 live = false
@@ -242,7 +244,7 @@ internal fun DesktopPreview(
                     )
                     if (live && layout.showStats) {
                         Text(
-                            stats.ifEmpty { "采样中…" },
+                            stats.ifEmpty { tr(R.string.docklet_sampling) },
                             modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                                 .background(Color.Black.copy(alpha = .66f), MaterialTheme.shapes.small)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -288,9 +290,9 @@ internal fun DesktopPreview(
 @Composable
 internal fun DesktopRetryActions(control: Boolean, reconnect: (Boolean) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.Center) {
-        TextButton(onClick = { reconnect(control) }) { Text("重新连接") }
+        TextButton(onClick = { reconnect(control) }) { Text(tr(R.string.docklet_reconnect)) }
         if (control) {
-            TextButton(onClick = { reconnect(false) }) { Text("仅查看") }
+            TextButton(onClick = { reconnect(false) }) { Text(tr(R.string.docklet_view_only)) }
         }
     }
 }
@@ -339,9 +341,9 @@ private suspend fun DesktopReceiver.watchDesktop(
         var response = if (restoring) {
             withTimeoutOrNull(15_000) {
                 resumeDesktop { signal(start) }
-            } ?: error("恢复投屏超时，请重新连接")
+            } ?: error(tr(R.string.docklet_screen_share_recovery_timed_out_reconnect))
         } else signal(start)
-        check(response.state != "busy") { "已有屏幕预览，请稍后重试" }
+        check(response.state != "busy") { tr(R.string.docklet_a_screen_preview_is_already_active) }
         while (true) {
             val now = SystemClock.elapsedRealtime()
             if (playing && now >= deadline) throw DesktopInterrupted()
@@ -358,8 +360,8 @@ private suspend fun DesktopReceiver.watchDesktop(
                 "offer" -> {
                     startup.offered()
                     trace("offer")
-                    status("正在建立视频直连…", false)
-                    val sdp = withTimeoutOrNull(9000) { answer(response.offer) } ?: error("视频协商超时")
+                    status(tr(R.string.docklet_establishing_direct_video_connection), false)
+                    val sdp = withTimeoutOrNull(9000) { answer(response.offer) } ?: error(tr(R.string.docklet_video_negotiation_timed_out))
                     addIce(response.ice)
                     response = signal("answer", sdp)
                     deadline = SystemClock.elapsedRealtime() + 20_000
@@ -370,7 +372,7 @@ private suspend fun DesktopReceiver.watchDesktop(
                     if (failed) throw DesktopInterrupted()
                     if (!playing) trace(if (response.state == "live") "waiting_frame" else "connecting")
                     if (response.state == "live") {
-                        check(response.source_count in 1..4) { "无效的共享来源数量" }
+                        check(response.source_count in 1..4) { tr(R.string.docklet_invalid_number_of_shared_sources) }
                         if (restoreSource) {
                             restoreSource = false
                             if (previousSource in 2..response.source_count) {
@@ -390,7 +392,7 @@ private suspend fun DesktopReceiver.watchDesktop(
                         status("", true)
                     }
                 }
-                else -> error("共享已结束")
+                else -> error(tr(R.string.docklet_sharing_ended))
             }
             if (response.state == "connecting" && gathered) {
                 response = signal(if (changes.tryReceive().isSuccess) "poll" else "wait")
@@ -414,9 +416,9 @@ private suspend fun DesktopReceiver.watchDesktop(
                 PreviewAction.Forget -> {
                     val forgotten = runCatching { signal("forget") }.getOrElse {
                         currentCoroutineContext().ensureActive()
-                        error("电脑未确认清除共享记录")
+                        error(tr(R.string.docklet_computer_did_not_confirm_clearing_the))
                     }
-                    check(forgotten.state == "stopped") { "电脑未确认清除共享记录" }
+                    check(forgotten.state == "stopped") { tr(R.string.docklet_computer_did_not_confirm_clearing_the) }
                     stopped = true
                     return action
                 }

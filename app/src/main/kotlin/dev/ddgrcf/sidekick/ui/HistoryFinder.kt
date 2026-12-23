@@ -1,6 +1,8 @@
 // 2026-12-22 历史定位、组合筛选、最近查看和日期快速滚动。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -120,20 +122,20 @@ internal fun HistoryFilters(
 ) {
     val directories = remember(rows) { rows.map { it.cwd }.filter(String::isNotBlank).distinct().sorted().map { it to it } }
     val tools = remember(rows) { rows.map { it.tool }.distinct().sorted().map { it to ToolVisuals.label(it) } }
-    val dates = listOf("" to "全部日期", "1" to "今天", "7" to "近 7 天", "30" to "近 30 天")
+    val dates = listOf("" to tr(R.string.docklet_all_dates), "1" to tr(R.string.docklet_today), "7" to tr(R.string.docklet_last_7_days), "30" to tr(R.string.docklet_last_30_days))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         FilterChip(selected = recent, onClick = { onRecent(!recent) }, shape = CircleShape,
             leadingIcon = { Icon(if (recent) Icons.Rounded.Check else Icons.Rounded.History, null, Modifier.size(16.dp)) },
-            label = { Text("最近查看") })
-        if (projects.isNotEmpty()) HistoryMenu(projects.find { it.id == group }?.name ?: "工程", Icons.Rounded.AccountTree,
-            group, listOf("" to "全部工程") + projects.map { it.id to it.name }, onGroup)
-        HistoryMenu(dates.find { it.first == days.toString() }?.second ?: "日期", Icons.Rounded.DateRange,
+            label = { Text(tr(R.string.docklet_recently_viewed)) })
+        if (projects.isNotEmpty()) HistoryMenu(projects.find { it.id == group }?.name ?: tr(R.string.docklet_project), Icons.Rounded.AccountTree,
+            group, listOf("" to tr(R.string.docklet_all_projects)) + projects.map { it.id to it.name }, onGroup)
+        HistoryMenu(dates.find { it.first == days.toString() }?.second ?: tr(R.string.docklet_date), Icons.Rounded.DateRange,
             if (days == 0) "" else days.toString(), dates) { onDays(it.toIntOrNull() ?: 0) }
-        HistoryMenu(if (project.isEmpty()) "目录" else project.trimEnd('/').substringAfterLast('/').ifBlank { "/" },
-            Icons.Rounded.Folder, project, listOf("" to "全部目录") + directories, onProject)
-        HistoryMenu(if (tool.isEmpty()) "工具" else ToolVisuals.label(tool), Icons.Rounded.Layers,
-            tool, listOf("" to "全部工具") + tools, onTool)
+        HistoryMenu(if (project.isEmpty()) tr(R.string.docklet_directory) else project.trimEnd('/').substringAfterLast('/').ifBlank { "/" },
+            Icons.Rounded.Folder, project, listOf("" to tr(R.string.docklet_all_directories)) + directories, onProject)
+        HistoryMenu(if (tool.isEmpty()) tr(R.string.docklet_tool) else ToolVisuals.label(tool), Icons.Rounded.Layers,
+            tool, listOf("" to tr(R.string.docklet_all_tools)) + tools, onTool)
     }
 }
 
@@ -160,7 +162,7 @@ internal fun BoxScope.HistoryDateHandle(state: LazyListState, groups: List<Histo
                         Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
-            Box(Modifier.size(32.dp, 48.dp).semantics { contentDescription = "拖动定位日期" }
+            Box(Modifier.size(32.dp, 48.dp).semantics { contentDescription = tr(R.string.docklet_drag_to_select_a_date) }
                 .draggable(rememberDraggableState { delta ->
                     fraction = (fraction + delta / track).coerceIn(0f, 1f)
                     state.requestScrollToItem(if (fraction == 0f) 0 else headers + (fraction * groups.lastIndex).roundToInt())

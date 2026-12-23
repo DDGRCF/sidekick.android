@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -90,12 +92,15 @@ data class ModelOptionUi(
     val current: Boolean = false,
 )
 
-enum class RuntimeModeUi(val label: String, val description: String) {
-    UNSPECIFIED("未确认", ""),
-    APPROVAL_REQUIRED("默认审批", "按 Agent 的默认规则请求授权"),
-    AUTO_ACCEPT_EDITS("自动接受编辑", "允许自动编辑文件，其他操作按本地策略处理"),
-    AUTO("自动审批", "由 Agent 判断哪些操作需要确认"),
-    FULL_ACCESS("完全访问", "跳过常规权限确认，可修改文件和执行命令"),
+enum class RuntimeModeUi(private val labelId: Int, private val descriptionId: Int) {
+    UNSPECIFIED(R.string.docklet_unconfirmed, R.string.docklet_empty),
+    APPROVAL_REQUIRED(R.string.docklet_default_approval, R.string.docklet_request_authorization_according_to_the_agent),
+    AUTO_ACCEPT_EDITS(R.string.docklet_automatically_accept_edits, R.string.docklet_allow_automatic_file_edits_handle_other),
+    AUTO(R.string.docklet_automatic_approval, R.string.docklet_let_the_agent_decide_which_operations),
+    FULL_ACCESS(R.string.docklet_full_access, R.string.docklet_skip_standard_permission_prompts_allow_file);
+
+    val label: String get() = tr(labelId)
+    val description: String get() = tr(descriptionId)
 }
 
 data class ContextUsageUi(
@@ -146,7 +151,7 @@ data class QuotaInfoUi(
     }
 
     val planLabel: String get() = when (val label = plan.trim().uppercase(java.util.Locale.ROOT)) {
-        "NONE", "UNSUBSCRIBED", "NO_SUBSCRIPTION" -> "未订阅"
+        "NONE", "UNSUBSCRIBED", "NO_SUBSCRIPTION" -> tr(R.string.docklet_not_subscribed)
         else -> label
     }
     val hasDetails: Boolean get() = plan.isNotBlank() || windows.isNotEmpty() || summary.isNotBlank()
@@ -238,7 +243,7 @@ data class WorkspaceContextUi(
         if (changedFiles.isEmpty()) return ""
         return buildString {
             val branchLabel = gitBranch.ifBlank { "HEAD" }
-            appendLine("工作区 ($branchLabel) 改动文件：")
+            appendLine(tr(R.string.docklet_changed_files_in_workspace, branchLabel))
             changedFiles.take(12).forEach { f ->
                 appendLine("- [${f.status}] ${f.path} (+${f.added} -${f.removed})")
             }
@@ -566,12 +571,14 @@ private val imagePreviewExtensions = setOf("png", "jpg", "jpeg", "webp", "gif")
 fun isImageRelPath(relPath: String): Boolean =
     relPath.substringAfterLast('.', "").lowercase() in imagePreviewExtensions
 
-enum class SlashCommandSourceUi(val tag: String) {
-    BUILTIN("内置"),
-    SKILL("Skill"),
-    PROJECT("项目"),
-    USER("全局"),
-    PLUGIN("插件"),
+enum class SlashCommandSourceUi(private val tagId: Int) {
+    BUILTIN(R.string.docklet_built_in),
+    SKILL(R.string.docklet_skill_name),
+    PROJECT(R.string.docklet_project_2),
+    USER(R.string.docklet_global),
+    PLUGIN(R.string.docklet_plugin);
+
+    val tag: String get() = tr(tagId)
 }
 
 data class SlashCommandSuggestion(
@@ -589,9 +596,9 @@ internal fun rpcSlashCommands(commands: List<SlashCommandSuggestion>): List<Slas
             it.name in setOf("compact", "btw", "diff")
     }
     return (supported + listOf(
-        SlashCommandSuggestion("context", "查看上下文用量"),
-        SlashCommandSuggestion("quota", "查看可用额度"),
-        SlashCommandSuggestion("diff", "查看工作区改动"),
+        SlashCommandSuggestion("context", tr(R.string.docklet_view_context_usage)),
+        SlashCommandSuggestion("quota", tr(R.string.docklet_view_available_quota)),
+        SlashCommandSuggestion("diff", tr(R.string.docklet_view_workspace_changes)),
     )).distinctBy { it.name.lowercase() }
 }
 
@@ -623,66 +630,66 @@ fun coreBuiltinSlashCommands(tool: String): List<SlashCommandSuggestion> {
     )
     return when (tool.lowercase().trim()) {
         "claude" -> listOf(
-            b("compact", "压缩会话上下文（可选重点说明）", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("clear", "清空当前对话上下文"),
-            b("model", "切换当前对话模型"),
-            b("context", "查看上下文窗口占用情况"),
-            b("diff", "查看当前工作区变更"),
-            b("review", "代码变更审查", "[target]"),
+            b("compact", tr(R.string.docklet_compact_session_context_optionally_specify_a), "[focus]"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("clear", tr(R.string.docklet_clear_the_current_conversation_context)),
+            b("model", tr(R.string.docklet_change_the_current_conversation_model)),
+            b("context", tr(R.string.docklet_view_context_window_usage)),
+            b("diff", tr(R.string.docklet_view_current_workspace_changes)),
+            b("review", tr(R.string.docklet_review_code_changes), "[target]"),
         )
         "codex" -> listOf(
-            b("compact", "压缩会话上下文摘要", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "切换模型或推理强度"),
-            b("diff", "查看工作区 Git diff"),
-            b("approvals", "调整审批与权限策略"),
-            b("status", "显示当前会话状态"),
-            b("review", "发起代码审查", "[target]"),
+            b("compact", tr(R.string.docklet_compact_session_context_summary), "[focus]"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("model", tr(R.string.docklet_change_model_or_reasoning_effort)),
+            b("diff", tr(R.string.docklet_view_workspace_git_diff)),
+            b("approvals", tr(R.string.docklet_adjust_approval_and_permission_policies)),
+            b("status", tr(R.string.docklet_show_current_session_status)),
+            b("review", tr(R.string.docklet_start_code_review), "[target]"),
         )
         "pi" -> listOf(
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "打开模型选择弹窗"),
-            b("thinking", "调整思考强度"),
-            b("settings", "打开 Pi 会话设置"),
-            b("compact", "压缩上下文并保留关键状态", "[focus]"),
-            b("clear", "开启新会话 / 清空上下文"),
-            b("tree", "浏览对话分支树"),
-            b("reload", "重载扩展与技能配置"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("model", tr(R.string.docklet_open_model_picker)),
+            b("thinking", tr(R.string.docklet_adjust_reasoning_effort)),
+            b("settings", tr(R.string.docklet_open_pi_session_settings)),
+            b("compact", tr(R.string.docklet_compact_context_while_retaining_key_state), "[focus]"),
+            b("clear", tr(R.string.docklet_start_a_new_session_clear_context)),
+            b("tree", tr(R.string.docklet_browse_conversation_branch_tree)),
+            b("reload", tr(R.string.docklet_reload_extensions_and_skill_configuration)),
         )
         "omp" -> listOf(
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "打开模型选择弹窗"),
-            b("thinking", "调整思考强度"),
-            b("compact", "压缩上下文并保留关键状态", "[focus]"),
-            b("clear", "开启新会话 / 清空上下文"),
-            b("tree", "浏览对话分支树"),
-            b("status", "查看会话状态"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("model", tr(R.string.docklet_open_model_picker)),
+            b("thinking", tr(R.string.docklet_adjust_reasoning_effort)),
+            b("compact", tr(R.string.docklet_compact_context_while_retaining_key_state), "[focus]"),
+            b("clear", tr(R.string.docklet_start_a_new_session_clear_context)),
+            b("tree", tr(R.string.docklet_browse_conversation_branch_tree)),
+            b("status", tr(R.string.docklet_view_session_status)),
         )
         "opencode" -> listOf(
-            b("compact", "压缩对话摘要", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("model", "切换当前对话模型"),
-            b("clear", "清空当前会话上下文"),
-            b("help", "显示内置命令帮助"),
+            b("compact", tr(R.string.docklet_compact_conversation_summary), "[focus]"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("model", tr(R.string.docklet_change_the_current_conversation_model)),
+            b("clear", tr(R.string.docklet_clear_current_session_context)),
+            b("help", tr(R.string.docklet_show_built_in_command_help)),
         )
         "grok" -> listOf(
-            b("compact", "压缩对话历史释放上下文", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("context", "查看上下文窗口与会话统计"),
-            b("model", "切换当前对话模型"),
-            b("always-approve", "切换自动审批模式", "[on|off]"),
-            b("session-info", "查看会话详情"),
-            b("goal", "设置或查看自主目标", "[objective]"),
-            b("help", "显示内置命令帮助"),
+            b("compact", tr(R.string.docklet_compact_conversation_history_to_free_context), "[focus]"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("context", tr(R.string.docklet_view_context_window_and_session_statistics)),
+            b("model", tr(R.string.docklet_change_the_current_conversation_model)),
+            b("always-approve", tr(R.string.docklet_switch_automatic_approval_mode), "[on|off]"),
+            b("session-info", tr(R.string.docklet_view_session_details)),
+            b("goal", tr(R.string.docklet_set_or_view_autonomous_goals), "[objective]"),
+            b("help", tr(R.string.docklet_show_built_in_command_help)),
         )
         else -> listOf(
-            b("model", "切换当前对话模型"),
-            b("compact", "压缩上下文摘要", "[focus]"),
-            b("btw", "旁白追问（不写入主对话上下文）", "<question>"),
-            b("clear", "清空当前会话上下文"),
-            b("status", "查看会话状态"),
-            b("help", "显示内置命令帮助"),
+            b("model", tr(R.string.docklet_change_the_current_conversation_model)),
+            b("compact", tr(R.string.docklet_compact_context_summary), "[focus]"),
+            b("btw", tr(R.string.docklet_aside_follow_up_not_added_to), "<question>"),
+            b("clear", tr(R.string.docklet_clear_current_session_context)),
+            b("status", tr(R.string.docklet_view_session_status)),
+            b("help", tr(R.string.docklet_show_built_in_command_help)),
         )
     }
 }
@@ -693,11 +700,13 @@ sealed interface AuthNavEvent {
     data class RequireTotp(val mfaTicket: String, val totpEnrolled: Boolean) : AuthNavEvent
 }
 
-enum class MediaKind(val label: String) {
-    IMAGE("图片"),
-    VIDEO("视频"),
-    AUDIO("音频"),
-    FILE("文件"),
+enum class MediaKind(private val labelId: Int) {
+    IMAGE(R.string.docklet_image),
+    VIDEO(R.string.docklet_video),
+    AUDIO(R.string.docklet_audio),
+    FILE(R.string.docklet_file);
+
+    val label: String get() = tr(labelId)
 }
 
 data class PendingAttachment(
@@ -775,7 +784,7 @@ internal fun reconcileDraftWithRunningConfig(
         active = true,
         text = "",
         thinking = "",
-        status = "思考中…",
+        status = tr(R.string.docklet_thinking_3),
         model = speakerModel,
     )
 }
@@ -823,19 +832,19 @@ internal fun formatUserFacingError(t: Throwable?, fallback: String): String {
     val lower = raw.lowercase()
     return when {
         raw.isEmpty() -> fallback
-        lower == "multiple live owners" -> "检测到多个运行实例，请从运行中的会话列表选择"
-        lower == "no live owner" -> "会话已停止，请从历史记录重新打开"
-        lower == "conversation already active or starting" -> "会话正在启动或已经运行，请稍后重新打开"
-        lower == "conversation does not belong to this workspace" -> "该会话不属于当前工作区或无法恢复"
-        lower == "conversation exceeds resume budget" -> "历史记录过大，暂时无法恢复"
+        lower == "multiple live owners" -> tr(R.string.docklet_multiple_running_instances_detected_select_one)
+        lower == "no live owner" -> tr(R.string.docklet_session_stopped_reopen_it_from_history)
+        lower == "conversation already active or starting" -> tr(R.string.docklet_session_is_starting_or_already_running)
+        lower == "conversation does not belong to this workspace" -> tr(R.string.docklet_this_session_does_not_belong_to)
+        lower == "conversation exceeds resume budget" -> tr(R.string.docklet_history_is_too_large_to_restore)
         lower.contains("job was cancelled") || lower.contains("standalonecoroutine was cancelled") ->
-            "连接正在重连，请稍候"
+            tr(R.string.docklet_connection_is_reconnecting_please_wait)
         lower.contains("relay websocket offline") || lower == "disconnected" ->
-            "连接暂时中断，正在自动重连…"
+            tr(R.string.docklet_connection_interrupted_reconnecting_automatically)
         lower.contains("peer offline") || lower.contains("bridge offline") ->
-            "工作站当前离线，请检查电脑端 sidekick-bridge"
+            tr(R.string.docklet_workstation_is_offline_check_sidekick_bridge)
         lower.contains("timed out") || lower.contains("timeout") ->
-            "请求超时，请稍后重试"
+            tr(R.string.docklet_request_timed_out_try_again_later)
         else -> raw
     }
 }

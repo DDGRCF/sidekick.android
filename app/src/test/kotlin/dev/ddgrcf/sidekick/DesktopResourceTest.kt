@@ -7,6 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class DesktopResourceTest {
     /** 验证视频标识不受第二条媒体影响，空值和歧义必须在 JNI 之前被拒绝。 */
     @Test fun videoMidIsBoundToFirstMedia() {

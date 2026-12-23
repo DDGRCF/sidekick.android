@@ -122,10 +122,10 @@ class RelayApi(
         val (status, body) = postJson(baseUrl, "/lab/login", null, payload)
         when (status) {
             200 -> Unit
-            403 -> error("连接码无效或已过期，请重新获取")
-            429 -> error("请求过于频繁，请稍后重试")
-            502, 503 -> error("登记服务不可用或连接码已使用，请获取新码")
-            else -> error("服务器登记失败（HTTP $status）")
+            403 -> error((if (java.util.Locale.getDefault().language == "zh") "连接码无效或已过期，请重新获取" else "Connection code is invalid or expired. Get a new one."))
+            429 -> error((if (java.util.Locale.getDefault().language == "zh") "请求过于频繁，请稍后重试" else "Too many requests. Try again later."))
+            502, 503 -> error((if (java.util.Locale.getDefault().language == "zh") "登记服务不可用或连接码已使用，请获取新码" else "Enrollment service unavailable or connection code already used. Get a new code."))
+            else -> error((if (java.util.Locale.getDefault().language == "zh") "服务器登记失败（HTTP $status）" else "Server enrollment failed (HTTP $status)"))
         }
         return json.decodeFromString(body)
     }

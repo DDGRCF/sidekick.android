@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineStart
@@ -29,7 +31,7 @@ internal class SessionRestores<T>(private val scope: CoroutineScope) {
     }
 
     private fun start(key: RestoreKey, operation: suspend () -> T): Deferred<T> {
-        check(tasks.size < 16) { "正在恢复的会话较多，请稍后再试" }
+        check(tasks.size < 16) { tr(R.string.docklet_several_sessions_are_resuming_try_again) }
         val result = scope.async(start = CoroutineStart.LAZY) {
             try {
                 operation()

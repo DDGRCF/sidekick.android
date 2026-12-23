@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
@@ -150,7 +152,7 @@ internal class MarkdownLinkHandler(
         if (url.isEmpty()) return
         when (val target = classifyLink(url, workspaceCwd)) {
             is LinkKind.InternalMedia -> onOpenMediaLink?.invoke(target.mediaId)
-                ?: notifyUser(context, "无法定位该文件")
+                ?: notifyUser(context, tr(R.string.docklet_unable_to_locate_this_file))
             is LinkKind.WorkspaceFile -> openWorkspaceFile(context, target.relPath)
             is LinkKind.AbsoluteFile -> openWorkspaceFile(context, target.absPath)
             LinkKind.Web -> openExternal(context, when {
@@ -158,15 +160,15 @@ internal class MarkdownLinkHandler(
                 linkScheme(url) == null -> "https://$url"
                 else -> url
             })
-            LinkKind.UnresolvableLocal -> notifyUser(context, "无法定位工作区文件")
-            LinkKind.Other -> notifyUser(context, "无法在手机打开此链接")
+            LinkKind.UnresolvableLocal -> notifyUser(context, tr(R.string.docklet_unable_to_locate_workspace_file))
+            LinkKind.Other -> notifyUser(context, tr(R.string.docklet_unable_to_open_this_link_on))
         }
     }
 
     private fun openWorkspaceFile(context: Context, path: String) {
         when {
-            path.isEmpty() || path.endsWith('/') -> notifyUser(context, "这是工作区目录，请用文件面板浏览")
-            onOpenWorkspaceFile == null -> notifyUser(context, "请在会话中打开工作区文件")
+            path.isEmpty() || path.endsWith('/') -> notifyUser(context, tr(R.string.docklet_this_is_a_workspace_directory_browse))
+            onOpenWorkspaceFile == null -> notifyUser(context, tr(R.string.docklet_open_workspace_files_in_a_session))
             else -> onOpenWorkspaceFile(path)
         }
     }
@@ -179,7 +181,7 @@ internal class MarkdownLinkHandler(
 /** 精确匹配优先。找不到处理程序时，只有用户选择后才向第三方交付内容。 */
 internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null, chooseApp: Boolean = false): String? {
     val file = uri.scheme == "content"
-    if (!file && !isExternalLinkScheme(uri.scheme?.lowercase())) return "不支持此链接"
+    if (!file && !isExternalLinkScheme(uri.scheme?.lowercase())) return tr(R.string.docklet_unsupported_link)
     val view = Intent(Intent.ACTION_VIEW, uri)
     if (file) {
         view.setDataAndType(uri, mime?.takeIf { it.isNotBlank() } ?: "*/*")
@@ -195,7 +197,7 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null, 
                 context.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return null
             } catch (_: ActivityNotFoundException) {
-                if (apk) return "未找到系统安装器"
+                if (apk) return tr(R.string.docklet_system_installer_not_found)
             }
         }
 
@@ -216,7 +218,7 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null, 
                 view
             }
         }
-        val chooser = Intent.createChooser(fallback, "打开方式").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val chooser = Intent.createChooser(fallback, tr(R.string.docklet_open_with)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (share.type != null) {
             val alternatives = if (showChooser && !generic) {
                 arrayOf(Intent(view).setDataAndType(uri, "*/*"), share)
@@ -226,11 +228,11 @@ internal fun openWithFallback(context: Context, uri: Uri, mime: String? = null, 
         context.startActivity(chooser)
         return null
     } catch (_: ActivityNotFoundException) {
-        return if (file) "没有可打开文件的应用，请在附件中另存为" else "没有可处理此链接的应用"
+        return if (file) tr(R.string.docklet_no_app_can_open_this_file) else tr(R.string.docklet_no_app_can_handle_this_link)
     } catch (_: SecurityException) {
-        return if (apk) "系统拒绝打开安装包，请在文件管理器中打开已保存的 APK" else "没有访问权限"
+        return if (apk) tr(R.string.docklet_the_system_refused_to_open_the) else tr(R.string.docklet_access_denied)
     } catch (_: RuntimeException) {
-        return if (file) "无法打开文件" else "无法打开链接"
+        return if (file) tr(R.string.docklet_unable_to_open_file) else tr(R.string.docklet_unable_to_open_link)
     }
 }
 

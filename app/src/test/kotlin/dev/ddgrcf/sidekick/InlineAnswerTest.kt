@@ -8,6 +8,8 @@ import dev.ddgrcf.sidekick.ui.groupMessagesIntoChatTurns
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class InlineAnswerTest {
     @Test fun answersFollowQuestionIdsAcrossInterleavedTurns() {
         val questions = """{"questions":[{"id":"q1","question":"颜色？"},{"id":"q2","question":"尺寸？"}]}"""

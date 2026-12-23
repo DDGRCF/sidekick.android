@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,7 +82,7 @@ internal fun ConversationSearch(
                 hits = emptyList()
                 onTarget(null)
             },
-            placeholder = "搜索已加载消息",
+            placeholder = tr(R.string.docklet_search_loaded_messages),
             onClose = onClose,
             focusRequester = focus,
             fieldTrailingContent = if (query.isNotBlank()) {
@@ -101,14 +103,14 @@ internal fun ConversationSearch(
                     onClick = { hits.getOrNull(index - 1)?.let(onTarget) },
                     modifier = Modifier.size(44.dp),
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, "上一条")
+                    Icon(Icons.Rounded.KeyboardArrowUp, tr(R.string.docklet_previous))
                 }
                 IconButton(
                     enabled = index >= 0 && index < hits.lastIndex,
                     onClick = { hits.getOrNull(index + 1)?.let(onTarget) },
                     modifier = Modifier.size(44.dp),
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "下一条")
+                    Icon(Icons.Rounded.KeyboardArrowDown, tr(R.string.docklet_next))
                 }
             },
         )

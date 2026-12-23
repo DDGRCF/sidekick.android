@@ -13,6 +13,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /** 以同一对话的临时、正式、恢复三种状态检验归属。 */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class HistoryFinderTest {
     private val row = HistoryEntity("b", "c", "codex", "/", null, null, 1L, null)
     private val active = SessionEntity("b", "s", "codex", "/", null, "c", true, 1, 1)

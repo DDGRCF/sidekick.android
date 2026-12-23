@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
 import dev.ddgrcf.sidekick.proto.v1.ErrorCode
 import kotlinx.coroutines.sync.Mutex
@@ -18,7 +20,7 @@ internal class HistoryResumer {
         onRestored: () -> Unit = {},
     ): T {
         require(bridgeId.isNotBlank() && tool.isNotBlank() && conversationId.isNotBlank() && tool != "shell") {
-            "缺少可恢复的会话信息"
+            tr(R.string.docklet_missing_session_details_for_recovery)
         }
         val key = (bridgeId.hashCode() * 31 + tool.hashCode()) * 31 + conversationId.hashCode()
         return locks[key and (locks.size - 1)].withLock {

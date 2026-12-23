@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.Person
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -91,7 +92,7 @@ internal object NotificationVisuals {
         .build()
 
     fun userPerson(): Person = Person.Builder()
-        .setName("我")
+        .setName(tr(R.string.docklet_me))
         .build()
 
     fun repoNameFromCwd(cwd: String): String {
@@ -105,16 +106,16 @@ internal object NotificationVisuals {
         val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
         if (totalSec <= 0L) return ""
         return when {
-            totalSec < 60L -> "耗时 ${totalSec}s"
+            totalSec < 60L -> tr(R.string.docklet_elapsed_s, totalSec)
             totalSec < 3600L -> {
                 val m = totalSec / 60L
                 val s = totalSec % 60L
-                if (s > 0L) "耗时 ${m}m ${s}s" else "耗时 ${m}m"
+                if (s > 0L) tr(R.string.docklet_elapsed_m_s, m, s) else tr(R.string.docklet_elapsed_m, m)
             }
             else -> {
                 val h = totalSec / 3600L
                 val m = (totalSec % 3600L) / 60L
-                if (m > 0L) "耗时 ${h}h ${m}m" else "耗时 ${h}h"
+                if (m > 0L) tr(R.string.docklet_elapsed_h_m, h, m) else tr(R.string.docklet_elapsed_h, h)
             }
         }
     }

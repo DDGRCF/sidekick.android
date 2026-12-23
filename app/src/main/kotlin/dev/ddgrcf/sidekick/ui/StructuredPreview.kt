@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.util.JsonReader
 import android.util.JsonToken
 import androidx.compose.foundation.background
@@ -154,7 +156,7 @@ internal fun StructuredPreview(lang: String, code: String) {
     when (val content = body) {
         null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         DocumentBody.Plain -> Column {
-            Text("内容较大或格式不完整，已显示原文", Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
+            Text(tr(R.string.docklet_content_is_large_or_malformed_showing), Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
             DocumentSource(code)
         }
         is DocumentBody.Json -> WorkspaceCodeContent(false, content.data, "preview.json", Modifier.fillMaxSize())

@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -163,7 +166,7 @@ import kotlinx.coroutines.delay
 
 fun shortenModelLabel(raw: String): String {
     val t = raw.trim()
-    if (t.isEmpty()) return "默认模型"
+    if (t.isEmpty()) return tr(R.string.docklet_default_model)
     return t.substringAfterLast('/').ifBlank { t }
 }
 
@@ -293,15 +296,15 @@ internal fun formatQuotaResetTime(
     zone: ZoneId = ZoneId.systemDefault(),
 ): String {
     if (resetsAtUnixSec !in 1..253402300799L) return ""
-    if (resetsAtUnixSec <= now.epochSecond) return "等待刷新"
+    if (resetsAtUnixSec <= now.epochSecond) return tr(R.string.docklet_waiting_to_refresh)
     val reset = Instant.ofEpochSecond(resetsAtUnixSec).atZone(zone)
     val today = now.atZone(zone).toLocalDate()
     val date = when (reset.toLocalDate()) {
-        today -> "今天"
-        today.plusDays(1) -> "明天"
+        today -> tr(R.string.docklet_today)
+        today.plusDays(1) -> tr(R.string.docklet_tomorrow)
         else -> reset.format(DateTimeFormatter.ofPattern("MM-dd"))
     }
-    return "$date ${reset.format(DateTimeFormatter.ofPattern("HH:mm"))} 重置"
+    return tr(R.string.docklet_resets, date, reset.format(DateTimeFormatter.ofPattern("HH:mm")))
 }
 
 @Composable
@@ -412,7 +415,7 @@ fun ComposerConfigIcon(
                 }
                 Icon(
                     imageVector = Icons.Rounded.Psychology,
-                    contentDescription = if (showRing) "模型与思考设置（上下文 $ctxPercent%）" else "模型与思考设置",
+                    contentDescription = if (showRing) tr(R.string.docklet_model_and_reasoning_settings_context, ctxPercent) else tr(R.string.docklet_model_and_reasoning_settings),
                     tint = when {
                         isThinkingActive -> thinkingAccent
                         nonDefaultMode -> MaterialTheme.colorScheme.tertiary
@@ -563,7 +566,7 @@ fun ThinkingEffortSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "思考强度",
+                text = tr(R.string.docklet_reasoning_effort),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -931,9 +934,9 @@ private fun AgentDefaultButton(
         config.model.equals(pick.model, ignoreCase = true) &&
         config.thinkingLevel.equals(pick.thinkingLevel, ignoreCase = true)
     val label = when {
-        !hasDefault -> "设为默认"
-        matches -> "已默认"
-        else -> "更新默认"
+        !hasDefault -> tr(R.string.docklet_set_as_default)
+        matches -> tr(R.string.docklet_default_2)
+        else -> tr(R.string.docklet_update_default)
     }
     IconButton(
         onClick = {
@@ -962,26 +965,26 @@ private fun AgentDefaultButton(
     if (confirmUpdate) {
         AlertDialog(
             onDismissRequest = { confirmUpdate = false },
-            title = { Text("更新默认？") },
+            title = { Text(tr(R.string.docklet_update_default_2)) },
             text = {
                 Text(
-                    "当前：${config.model} · ${config.thinkingLevel.ifBlank { "关闭" }}\n" +
-                        "默认：${pick?.model.orEmpty()} · ${pick?.thinkingLevel.orEmpty().ifBlank { "关闭" }}",
+                    tr(R.string.docklet_current_n, config.model, config.thinkingLevel.ifBlank { tr(R.string.docklet_reasoning_off) }) +
+                        tr(R.string.docklet_default_3, pick?.model.orEmpty(), pick?.thinkingLevel.orEmpty().ifBlank { tr(R.string.docklet_reasoning_off) }),
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUpdate = false
                     onSave()
-                }) { Text("更新为当前") }
+                }) { Text(tr(R.string.docklet_use_current_settings)) }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
                         confirmUpdate = false
                         onClear()
-                    }) { Text("取消默认") }
-                    TextButton(onClick = { confirmUpdate = false }) { Text("返回") }
+                    }) { Text(tr(R.string.docklet_clear_default)) }
+                    TextButton(onClick = { confirmUpdate = false }) { Text(tr(R.string.docklet_back)) }
                 }
             },
         )
@@ -989,16 +992,16 @@ private fun AgentDefaultButton(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("取消默认？") },
-            text = { Text("新会话将恢复使用 Agent 自己的模型与思考强度。当前会话不受影响。") },
+            title = { Text(tr(R.string.docklet_clear_default_2)) },
+            text = { Text(tr(R.string.docklet_new_sessions_will_use_the_agent)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
                     onClear()
-                }) { Text("取消默认") }
+                }) { Text(tr(R.string.docklet_clear_default)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("返回") }
+                TextButton(onClick = { confirmClear = false }) { Text(tr(R.string.docklet_back)) }
             },
         )
     }
@@ -1085,18 +1088,18 @@ fun SessionSettingsBottomSheet(
     if (confirmFull && canChange && RuntimeModeUi.FULL_ACCESS in runtimeModes) {
         AlertDialog(
             onDismissRequest = { confirmFull = false },
-            title = { Text("允许完全访问？") },
+            title = { Text(tr(R.string.docklet_allow_full_access)) },
             text = {
-                Text(if (codex) "从下一次输入起，Codex 可在沙箱外执行命令、读写工作区以外的文件，且无需逐次确认。"
-                    else "从下一次输入起，Claude 可跳过常规权限确认，直接执行命令和修改文件。")
+                Text(if (codex) tr(R.string.docklet_starting_with_the_next_input_codex)
+                    else tr(R.string.docklet_starting_with_the_next_input_claude))
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmFull = false
                     onSelectRuntimeMode(RuntimeModeUi.FULL_ACCESS)
-                }) { Text("允许完全访问") }
+                }) { Text(tr(R.string.docklet_allow_full_access_2)) }
             },
-            dismissButton = { TextButton(onClick = { confirmFull = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmFull = false }) { Text(tr(R.string.docklet_cancel)) } },
         )
     }
 
@@ -1119,7 +1122,7 @@ fun SessionSettingsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "模型与思考控制",
+                        text = tr(R.string.docklet_model_and_reasoning_controls),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1147,7 +1150,7 @@ fun SessionSettingsBottomSheet(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭设置")
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close_settings))
                 }
             }
 
@@ -1161,14 +1164,14 @@ fun SessionSettingsBottomSheet(
                 if (requestedUsage == "quota" && !hasQuota) {
                     item(key = "missing-quota") {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("额度余量", style = MaterialTheme.typography.labelLarge)
+                            Text(tr(R.string.docklet_remaining_quota), style = MaterialTheme.typography.labelLarge)
                             QuotaPlaceholder(loading = refreshingUsage)
                         }
                     }
                 } else if (requestedUsage == "context" && config.contextUsage == null) {
                     item(key = "missing-usage") {
                         Text(
-                            text = if (refreshingUsage) "正在刷新用量…" else "暂未获取到上下文用量",
+                            text = if (refreshingUsage) tr(R.string.docklet_refreshing_usage) else tr(R.string.docklet_context_usage_unavailable),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1201,15 +1204,15 @@ fun SessionSettingsBottomSheet(
                 item(key = "models-search") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "模型选择 (${filteredModels.size})",
+                            text = tr(R.string.docklet_choose_model, filteredModels.size),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         SidekickSearchField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = "搜索模型或提供商…",
-                            clearContentDescription = "清空搜索",
+                            placeholder = tr(R.string.docklet_search_models_or_providers),
+                            clearContentDescription = tr(R.string.docklet_clear_search),
                             fieldTestTag = "settings_sheet_model_search",
                         )
                     }
@@ -1217,7 +1220,7 @@ fun SessionSettingsBottomSheet(
                 if (filteredModels.isEmpty()) {
                     item(key = "models-empty") {
                         Text(
-                            text = "未找到匹配模型",
+                            text = tr(R.string.docklet_no_matching_models),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(8.dp),
@@ -1284,7 +1287,7 @@ fun SessionSettingsBottomSheet(
                                     if (isSelected) {
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
-                                            contentDescription = "当前模型",
+                                            contentDescription = tr(R.string.docklet_current_model),
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -1317,8 +1320,8 @@ fun SessionSettingsBottomSheet(
                                 config.model.isNotBlank() && config.thinkingLevel.isNotBlank() ->
                                     "${config.model} · ${config.thinkingLevel}"
                                 config.model.isNotBlank() -> config.model
-                                terminalMode -> "当前为终端模式"
-                                else -> "暂未获取到模型信息"
+                                terminalMode -> tr(R.string.docklet_terminal_mode_active)
+                                else -> tr(R.string.docklet_model_information_unavailable)
                             }
                             Text(
                                 text = modelTitle,
@@ -1328,7 +1331,7 @@ fun SessionSettingsBottomSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (terminalMode) Text(
-                                text = "终端模式下切换流式或执行 /model 改模型",
+                                text = tr(R.string.docklet_switch_to_streaming_mode_or_run),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1350,7 +1353,7 @@ fun SessionSettingsBottomSheet(
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("settings_sheet_switch_rpc_btn"),
                                         ) {
-                                            Text("切换流式", maxLines = 1, softWrap = false)
+                                            Text(tr(R.string.docklet_switch_to_streaming), maxLines = 1, softWrap = false)
                                         }
                                     }
                                     if (onOpenTerminalModelPicker != null) {
@@ -1366,7 +1369,7 @@ fun SessionSettingsBottomSheet(
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("settings_sheet_terminal_model_btn"),
                                         ) {
-                                            Text("终端 /model", maxLines = 1, softWrap = false)
+                                            Text(tr(R.string.docklet_terminal_model), maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -1380,12 +1383,12 @@ fun SessionSettingsBottomSheet(
                 item(key = "managed-access") {
                     val label = if (accessTool.equals("omp", true)) {
                         when (config.runtimeMode) {
-                            RuntimeModeUi.FULL_ACCESS -> "OMP 启动权限 · 完全访问"
-                            RuntimeModeUi.AUTO_ACCEPT_EDITS -> "OMP 启动权限 · 允许写入"
-                            RuntimeModeUi.APPROVAL_REQUIRED -> "OMP 启动权限 · 询问并记住决定"
-                            else -> "权限由 OMP 管理"
+                            RuntimeModeUi.FULL_ACCESS -> tr(R.string.docklet_omp_startup_permissions_full_access)
+                            RuntimeModeUi.AUTO_ACCEPT_EDITS -> tr(R.string.docklet_omp_startup_permissions_allow_writes)
+                            RuntimeModeUi.APPROVAL_REQUIRED -> tr(R.string.docklet_omp_startup_permissions_ask_and_remember)
+                            else -> tr(R.string.docklet_permissions_managed_by_omp)
                         }
-                    } else "权限由 Agent 管理"
+                    } else tr(R.string.docklet_permissions_managed_by_agent)
                     Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -1404,10 +1407,10 @@ fun SessionSettingsBottomSheet(
                     )
                     Text(
                         text = when {
-                            changingAccess -> "正在确认权限…"
-                            !canChange -> "权限 · 当前操作结束后可切换"
-                            config.runtimeMode == RuntimeModeUi.UNSPECIFIED -> "权限 · 当前策略未匹配"
-                            else -> "权限 · 下次输入生效"
+                            changingAccess -> tr(R.string.docklet_confirming_permissions)
+                            !canChange -> tr(R.string.docklet_permissions_can_change_after_the_current)
+                            config.runtimeMode == RuntimeModeUi.UNSPECIFIED -> tr(R.string.docklet_permissions_current_policy_not_matched)
+                            else -> tr(R.string.docklet_permissions_effective_on_next_input)
                         },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1455,8 +1458,8 @@ fun SessionSettingsBottomSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = when {
-                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> "只读审批"
-                                        codex && mode == RuntimeModeUi.AUTO -> "工作区写入"
+                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> tr(R.string.docklet_read_only_approval)
+                                        codex && mode == RuntimeModeUi.AUTO -> tr(R.string.docklet_workspace_write)
                                         else -> mode.label
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -1464,8 +1467,8 @@ fun SessionSettingsBottomSheet(
                                 )
                                 Text(
                                     text = when {
-                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> "默认只读，写入需申请授权"
-                                        codex && mode == RuntimeModeUi.AUTO -> "允许写入工作区，越界操作需申请授权"
+                                        codex && mode == RuntimeModeUi.APPROVAL_REQUIRED -> tr(R.string.docklet_read_only_by_default_writes_require)
+                                        codex && mode == RuntimeModeUi.AUTO -> tr(R.string.docklet_allow_workspace_writes_operations_outside_it)
                                         else -> mode.description
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -1475,7 +1478,7 @@ fun SessionSettingsBottomSheet(
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
-                                    contentDescription = "已选模式",
+                                    contentDescription = tr(R.string.docklet_selected_mode),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1502,7 +1505,7 @@ fun DockedApprovalCard(
 ) {
     val extras = SidekickThemeExtras.colors
     val view = LocalView.current
-    val title = request.title.ifBlank { "请求执行工具" }
+    val title = request.title.ifBlank { tr(R.string.docklet_tool_execution_requested) }
     var detailExpanded by rememberSaveable(request.requestId) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val actions = request.approvalOptions.associate { it.id to it.label }
@@ -1519,7 +1522,7 @@ fun DockedApprovalCard(
     if (confirmAlways && "acceptAlways" in actions) {
         AlertDialog(
             onDismissRequest = { confirmAlways = false },
-            title = { Text("确认始终允许？") },
+            title = { Text(tr(R.string.docklet_always_allow)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(title)
@@ -1528,10 +1531,10 @@ fun DockedApprovalCard(
             },
             confirmButton = {
                 Button(onClick = { confirmAlways = false; decide("acceptAlways") }) {
-                    Text(label("acceptAlways", "始终允许"))
+                    Text(label("acceptAlways", tr(R.string.docklet_always_allow_2)))
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmAlways = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmAlways = false }) { Text(tr(R.string.docklet_cancel)) } },
         )
     }
     Surface(
@@ -1551,7 +1554,7 @@ fun DockedApprovalCard(
                 Icon(Icons.Rounded.Shield, null, Modifier.size(18.dp), tint = extras.warning)
                 Text(
                     text = request.toolName.takeUnless { it.isBlank() || title.contains(it, ignoreCase = true) }
-                        ?: "权限确认",
+                        ?: tr(R.string.docklet_permission_confirmation),
                     style = MaterialTheme.typography.labelLarge,
                     color = extras.warning,
                     maxLines = 1,
@@ -1580,7 +1583,7 @@ fun DockedApprovalCard(
                     modifier = Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(11.dp))
                         .background(extras.codeBg)
-                        .clickable(onClickLabel = if (detailExpanded) "收起详情" else "展开详情") {
+                        .clickable(onClickLabel = if (detailExpanded) tr(R.string.docklet_collapse_details) else tr(R.string.docklet_expand_details)) {
                             SidekickHaptics.tick(view)
                             detailExpanded = !detailExpanded
                         }
@@ -1599,7 +1602,7 @@ fun DockedApprovalCard(
                         clipboard.setText(AnnotatedString(request.detail))
                         SidekickHaptics.tick(view)
                     }) {
-                        Icon(Icons.Rounded.ContentCopy, "复制审批详情", Modifier.size(17.dp))
+                        Icon(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_approval_details), Modifier.size(17.dp))
                     }
                 }
             }
@@ -1615,7 +1618,7 @@ fun DockedApprovalCard(
                         shape = shape,
                         modifier = Modifier.weight(0.55f).background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) { Text(label("decline", "拒绝"), color = MaterialTheme.colorScheme.error) }
+                    ) { Text(label("decline", tr(R.string.docklet_deny)), color = MaterialTheme.colorScheme.error) }
                 }
                 if ("accept" in actions) {
                     Button(
@@ -1626,7 +1629,7 @@ fun DockedApprovalCard(
                     ) {
                         Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(label("accept", "允许本次"))
+                        Text(label("accept", tr(R.string.docklet_allow_once)))
                     }
                 }
                 if (scopes.isNotEmpty()) {
@@ -1635,12 +1638,12 @@ fun DockedApprovalCard(
                             onClick = { showScopes = true },
                             modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
                         ) {
-                            Icon(Icons.Rounded.MoreHoriz, "更多授权范围")
+                            Icon(Icons.Rounded.MoreHoriz, tr(R.string.docklet_more_authorization_options))
                         }
                         DropdownMenu(expanded = showScopes, onDismissRequest = { showScopes = false }) {
                             scopes.forEach { id ->
                                 DropdownMenuItem(
-                                    text = { Text(label(id, if (id == "acceptAlways") "始终允许" else "本会话允许")) },
+                                    text = { Text(label(id, if (id == "acceptAlways") tr(R.string.docklet_always_allow_2) else tr(R.string.docklet_allow_for_this_session))) },
                                     onClick = {
                                         showScopes = false
                                         if (id == "acceptAlways") confirmAlways = true else decide(id)
@@ -1711,7 +1714,7 @@ private fun DockedCardBtwPill(
                 modifier = Modifier.size(13.dp),
             )
             Text(
-                text = "旁白",
+                text = tr(R.string.docklet_aside),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -1764,9 +1767,9 @@ internal fun QuestionDetailHoverDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val badgeText = when {
-                        preview.optionIndex != null -> "选项 ${preview.optionIndex + 1}"
+                        preview.optionIndex != null -> tr(R.string.docklet_option, preview.optionIndex + 1)
                         preview.header.isNotBlank() -> preview.header.trim()
-                        else -> "问题详情"
+                        else -> tr(R.string.docklet_question_details)
                     }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -1844,7 +1847,7 @@ internal fun QuestionDetailHoverDialog(
                             if (!preview.optionLabel.isNullOrBlank()) {
                                 HorizontalDivider(thickness = 0.5.dp, color = extras.hairline)
                                 Text(
-                                    text = "所属提问",
+                                    text = tr(R.string.docklet_related_question),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1872,7 +1875,7 @@ internal fun QuestionDetailHoverDialog(
                         onClick = onDismiss,
                         modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
-                        Text("关闭")
+                        Text(tr(R.string.docklet_close))
                     }
                     if (preview.canSelect && preview.onSelect != null) {
                         FilledTonalButton(
@@ -1882,7 +1885,7 @@ internal fun QuestionDetailHoverDialog(
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                         ) {
-                            Text(if (preview.isSelected) "已选中" else "选择此项")
+                            Text(if (preview.isSelected) tr(R.string.docklet_selected) else tr(R.string.docklet_select_this_option))
                         }
                     }
                 }
@@ -1903,7 +1906,7 @@ internal fun RequestCountdown(deadlineMs: Long?) {
     }
     val seconds = (left.coerceAtLeast(0) + 999) / 1000
     Text(
-        if (seconds == 0L) "已结束" else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+        if (seconds == 0L) tr(R.string.docklet_ended) else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
         style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
         color = if (seconds <= 10) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
     )
@@ -1930,7 +1933,7 @@ fun DockedUserInputCard(
 
     val cardTitle = request.title.takeUnless {
         it.isBlank() || it == request.questions.firstOrNull()?.question || it == "是否允许使用该工具？"
-    } ?: if (request.blocking) "请回答" else "可选提问"
+    } ?: if (request.blocking) tr(R.string.docklet_please_answer) else tr(R.string.docklet_optional_questions)
     val selectedMap = request.selections
     val customMap = request.custom
     val answeredCount = request.questions.count { q ->
@@ -1975,12 +1978,12 @@ fun DockedUserInputCard(
                     if (allQuestions) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                q.header.ifBlank { "问题 ${position + 1}" },
+                                q.header.ifBlank { tr(R.string.docklet_question, position + 1) },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (q.multiSelect) Text("多选", style = MaterialTheme.typography.labelSmall)
+                            if (q.multiSelect) Text(tr(R.string.docklet_multiple_choice), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Box(
@@ -2128,7 +2131,7 @@ fun DockedUserInputCard(
                                 }
                             },
                             leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(17.dp)) },
-                            placeholder = { Text(if (q.options.isEmpty()) "输入回答…" else "其他回答…") },
+                            placeholder = { Text(if (q.options.isEmpty()) tr(R.string.docklet_enter_an_answer) else tr(R.string.docklet_other_answer)) },
                             maxLines = 4,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -2151,10 +2154,10 @@ fun DockedUserInputCard(
                 TextButton(onClick = {
                     SidekickHaptics.tick(view)
                     onSubmit(emptyList(), true)
-                }) { Text("取消") }
+                }) { Text(tr(R.string.docklet_cancel)) }
             }
             if (!allQuestions && index > 0) {
-                TextButton(onClick = { page = index - 1 }) { Text("上一步") }
+                TextButton(onClick = { page = index - 1 }) { Text(tr(R.string.docklet_previous_2)) }
             }
             Button(
                 enabled = if (hasNext) currentAnswered else canSubmit,
@@ -2166,7 +2169,7 @@ fun DockedUserInputCard(
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(if (hasNext) "下一步" else "提交回答")
+                Text(if (hasNext) tr(R.string.docklet_next_steps) else tr(R.string.docklet_submit_answer))
             }
         }
     }
@@ -2219,7 +2222,7 @@ fun DockedUserInputCard(
                         },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "收起全屏作答")
+                        Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_collapse_full_screen_answers))
                     }
                 }
                 QuestionsListBody(
@@ -2255,14 +2258,14 @@ fun DockedUserInputCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "继续作答 · 已完成 $answeredCount / ${request.questions.size}",
+                    text = tr(R.string.docklet_continue_answering_completed, answeredCount, request.questions.size),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
                     imageVector = Icons.Rounded.ExpandLess,
-                    contentDescription = "展开提问卡片",
+                    contentDescription = tr(R.string.docklet_expand_question_card),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
@@ -2293,7 +2296,7 @@ fun DockedUserInputCard(
                 Icon(Icons.Rounded.QuestionAnswer, null, Modifier.size(18.dp), tint = extras.success)
                 Text(
                     text = (current?.header?.takeIf { it.isNotBlank() } ?: cardTitle) +
-                        if (current?.multiSelect == true) " · 多选" else "",
+                        if (current?.multiSelect == true) tr(R.string.docklet_multiple_choice_2) else "",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -2322,7 +2325,7 @@ fun DockedUserInputCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "全屏展开作答",
+                        contentDescription = tr(R.string.docklet_expand_answers_full_screen),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -2336,7 +2339,7 @@ fun DockedUserInputCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = "收起提问卡片",
+                        contentDescription = tr(R.string.docklet_collapse_question_card),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2402,7 +2405,7 @@ private fun WorkspaceDiffContent(
                 if (workspaceContext.changedFiles.isNotEmpty()) {
                     WorkspaceActionButton(
                         icon = Icons.Rounded.Edit,
-                        label = "插入改动摘要",
+                        label = tr(R.string.docklet_insert_change_summary),
                         emphasized = true,
                         onClick = {
                             onAttachSummary()
@@ -2414,13 +2417,13 @@ private fun WorkspaceDiffContent(
                 if (workspaceContext.gitDiff.isNotBlank()) {
                     WorkspaceActionButton(
                         icon = Icons.Rounded.OpenInFull,
-                        label = "全屏查看全部",
+                        label = tr(R.string.docklet_view_all_full_screen),
                         emphasized = workspaceContext.changedFiles.isEmpty(),
                         onClick = {
                             val allLines = parseSinglePatchSnippet(workspaceContext.gitDiff)
                             fullscreenPayload = Triple(
-                                "全部变更 (${workspaceContext.gitBranch.ifBlank { "HEAD" }})",
-                                "${workspaceContext.changedFiles.size} 个文件",
+                                tr(R.string.docklet_all_changes, workspaceContext.gitBranch.ifBlank { "HEAD" }),
+                                quantity(R.plurals.docklet_files, workspaceContext.changedFiles.size),
                                 allLines,
                             )
                         },
@@ -2442,10 +2445,10 @@ private fun WorkspaceDiffContent(
                 item(key = "empty") {
                     Text(
                         text = when {
-                            loading -> "正在读取工作区…"
-                            workspaceContext.cwd.isBlank() -> "暂时无法获取工作目录，请刷新"
-                            workspaceContext.gitBranch.isBlank() -> "当前目录未获取到 Git 分支"
-                            else -> "当前工作区干净，暂无未提交改动"
+                            loading -> tr(R.string.docklet_reading_workspace)
+                            workspaceContext.cwd.isBlank() -> tr(R.string.docklet_unable_to_get_working_directory_refresh)
+                            workspaceContext.gitBranch.isBlank() -> tr(R.string.docklet_no_git_branch_found_in_the)
+                            else -> tr(R.string.docklet_the_workspace_is_clean_no_uncommitted)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2497,7 +2500,7 @@ private fun WorkspaceDiffContent(
                                     DiffStatText(added = f.added, removed = f.removed)
                                     Icon(
                                         imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = if (isExpanded) "收起文件 Diff" else "展开文件 Diff",
+                                        contentDescription = if (isExpanded) tr(R.string.docklet_collapse_file_diff) else tr(R.string.docklet_expand_file_diff),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -2533,9 +2536,9 @@ private fun WorkspaceDiffContent(
                                 ) {
                                     Text(
                                         text = when {
-                                            loading -> "正在加载该文件的 Diff 预览…"
-                                            f.status == "D" -> "该文件已删除"
-                                            else -> "暂无可预览文本差异（可能是二进制文件、空文件或超过单次 Diff 上限）"
+                                            loading -> tr(R.string.docklet_loading_file_diff_preview)
+                                            f.status == "D" -> tr(R.string.docklet_this_file_was_deleted)
+                                            else -> tr(R.string.docklet_no_text_diff_available_for_preview)
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2621,7 +2624,7 @@ fun WorkspaceContextSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = buildString {
-                            append("工作区")
+                            append(tr(R.string.docklet_workspace))
                             if (workspaceContext.gitBranch.isNotBlank()) {
                                 append(" · ")
                                 append(workspaceContext.gitBranch)
@@ -2663,14 +2666,14 @@ fun WorkspaceContextSheet(
                         },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新工作区上下文")
+                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh_workspace_context))
                     }
                 }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭工作区")
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close_workspace))
                 }
             }
 
@@ -2751,7 +2754,7 @@ private fun WorkspaceSheetSegmentedTabs(
             val diffSelected = selectedTab == "diff"
             val filesSelected = selectedTab == "files"
             WorkspaceSegmentTab(
-                label = if (changedCount > 0) "变更 Diff ($changedCount)" else "变更 Diff",
+                label = if (changedCount > 0) tr(R.string.docklet_changes_diff, changedCount) else tr(R.string.docklet_changes_diff_2),
                 icon = Icons.Rounded.Code,
                 selected = diffSelected,
                 onClick = onSelectDiff,
@@ -2760,7 +2763,7 @@ private fun WorkspaceSheetSegmentedTabs(
                     .testTag("workspace_sheet_tab_diff"),
             )
             WorkspaceSegmentTab(
-                label = "文件",
+                label = tr(R.string.docklet_file),
                 icon = Icons.Rounded.FolderOpen,
                 selected = filesSelected,
                 onClick = onSelectFiles,
@@ -2954,14 +2957,14 @@ internal fun SessionUsageSection(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = "上下文",
+                                    text = tr(R.string.docklet_context),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 if (hasBreakdown) {
                                     Icon(
                                         imageVector = if (showTokenDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = if (showTokenDetails) "收起明细" else "展开明细",
+                                        contentDescription = if (showTokenDetails) tr(R.string.docklet_collapse_details_2) else tr(R.string.docklet_expand_details_2),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -3014,9 +3017,9 @@ internal fun SessionUsageSection(
                                     urgent = pct >= 85 && !isCompacting,
                                     dimWhenDisabled = true,
                                     contentDescription = when {
-                                        isCompacting -> "正在压缩上下文…"
-                                        isRunning -> "当前正在运行，暂不可压缩"
-                                        else -> "压缩上下文"
+                                        isCompacting -> tr(R.string.docklet_compacting_context)
+                                        isRunning -> tr(R.string.docklet_cannot_compact_while_running)
+                                        else -> tr(R.string.docklet_compact_context)
                                     },
                                     modifier = Modifier.testTag("settings_compact_button"),
                                 ) { contentColor ->
@@ -3042,10 +3045,10 @@ internal fun SessionUsageSection(
 
                 if (showTokenDetails && hasBreakdown) {
                     val parts = buildList {
-                        if (usage.inputTokens > 0L) add("输入 ${formatCompactTokens(usage.inputTokens)}")
-                        if (usage.cacheReadTokens > 0L) add("缓存 ${formatCompactTokens(usage.cacheReadTokens)}")
-                        if (usage.outputTokens > 0L) add("输出 ${formatCompactTokens(usage.outputTokens)}")
-                        if (usage.hasCost) add(String.format(Locale.US, "花费 $%.3f", usage.costUsd))
+                        if (usage.inputTokens > 0L) add(tr(R.string.docklet_input, formatCompactTokens(usage.inputTokens)))
+                        if (usage.cacheReadTokens > 0L) add(tr(R.string.docklet_cache, formatCompactTokens(usage.cacheReadTokens)))
+                        if (usage.outputTokens > 0L) add(tr(R.string.docklet_output, formatCompactTokens(usage.outputTokens)))
+                        if (usage.hasCost) add(String.format(Locale.US, tr(R.string.docklet_cost_3f), usage.costUsd))
                     }
                     if (parts.isNotEmpty()) {
                         Text(
@@ -3073,7 +3076,7 @@ internal fun SessionUsageSection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (activeQuota.windows.isEmpty() && activeQuota.plan.isNotBlank()) "订阅套餐" else "额度余量",
+                                text = if (activeQuota.windows.isEmpty() && activeQuota.plan.isNotBlank()) tr(R.string.docklet_subscription_plan) else tr(R.string.docklet_remaining_quota),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -3243,7 +3246,7 @@ private fun SettingsRefreshButton(
         enabled = !refreshing,
         highlighted = refreshing,
         dimWhenDisabled = false,
-        contentDescription = if (refreshing) "正在刷新额度与用量" else "刷新额度与用量",
+        contentDescription = if (refreshing) tr(R.string.docklet_refreshing_quota_and_usage) else tr(R.string.docklet_refresh_quota_and_usage),
         modifier = modifier.testTag("settings_refresh_usage_button"),
     ) { contentColor ->
         Icon(
@@ -3296,8 +3299,8 @@ private fun QuotaWindowRow(window: QuotaWindowUi, resetText: String) {
             Text(
                 modifier = Modifier.weight(1f).padding(end = 6.dp),
                 text = buildString {
-                    append(window.label.ifBlank { "窗口" })
-                    append(" · 剩余 ")
+                    append(window.label.ifBlank { tr(R.string.docklet_window) })
+                    append(tr(R.string.docklet_remaining))
                     append(window.remainingPercent)
                     append("%")
                 },

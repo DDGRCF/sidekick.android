@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,7 +63,7 @@ class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch {
             socketManager.pinMismatches.collect { bid ->
-                _error.value = "设备 $bid 密钥已变更，已拒绝连接（防 MITM）"
+                _error.value = tr(R.string.docklet_device_key_has_changed_connection_rejected, bid)
             }
         }
         refresh(userInitiated = false)
@@ -108,7 +110,7 @@ class HomeViewModel @Inject constructor(
                 db.messageDao().deleteByBridge(dev.id)
                 _bridges.value = _bridges.value.filterNot { it.id == dev.id }
             }.onFailure { e ->
-                _error.value = e.message ?: "删除工作站失败"
+                _error.value = e.message ?: tr(R.string.docklet_failed_to_delete_workstation)
             }
         }
     }
@@ -124,7 +126,7 @@ class HomeViewModel @Inject constructor(
                 db.historyDao().deleteByBridge(dev.id)
                 db.messageDao().deleteByBridge(dev.id)
             }.onFailure { e ->
-                _error.value = e.message ?: "取消配对失败"
+                _error.value = e.message ?: tr(R.string.docklet_failed_to_unpair)
             }
         }
     }

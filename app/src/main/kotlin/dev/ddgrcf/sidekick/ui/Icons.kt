@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,7 +51,7 @@ object ToolVisuals {
 
     fun label(tool: String): String = when (tool.trim().lowercase()) {
         "antigravity" -> "agy"
-        "shell" -> "终端"
+        "shell" -> tr(R.string.docklet_terminal)
         else -> tool
     }
 }

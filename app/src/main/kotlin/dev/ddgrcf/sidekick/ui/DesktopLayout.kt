@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -216,7 +218,7 @@ internal fun DesktopHost(
         if (layout?.keyboard == true && layout.mode != DesktopMode.Full) {
             // A tap outside remote input returns to chat without focusing its editor.
             Box(Modifier.matchParentSize().clickable(
-                interactionSource = null, indication = null, onClickLabel = "返回聊天",
+                interactionSource = null, indication = null, onClickLabel = tr(R.string.docklet_back_to_chat),
             ) { layout.keyboard = false })
         }
         if (layout != null) preview(layout)
@@ -312,7 +314,7 @@ internal fun DesktopPane(
                         onDragStarted = { layout.startDrag(density.density) },
                     )
                     .semantics {
-                        contentDescription = "调整分屏高度"
+                        contentDescription = tr(R.string.docklet_adjust_split_screen_height)
                         progressBarRangeInfo = ProgressBarRangeInfo(
                             (layout.splitHeight(canvas.height, density.density) / canvas.height.coerceAtLeast(1).toFloat()).coerceAtMost(.72f), 0f..0.72f,
                         )
@@ -371,7 +373,7 @@ private fun PreviewControls(
                     )
                     Box(
                         Modifier.size(buttonWidth, 48.dp).semantics {
-                            if (active != null) stateDescription = if (active) "已开启" else "已关闭"
+                            if (active != null) stateDescription = if (active) tr(R.string.docklet_on) else tr(R.string.docklet_off)
                         }.clickable(
                             interactionSource = source, indication = null, role = Role.Button, onClick = action,
                         ),
@@ -388,17 +390,17 @@ private fun PreviewControls(
                 }
                 if (live) {
                     if (sources.count > 0) {
-                        if (hasMouse) button(Icons.Rounded.Mouse, if (sources.pointer) "切换为仅查看" else "开启鼠标控制", sources.pointer) {
+                        if (hasMouse) button(Icons.Rounded.Mouse, if (sources.pointer) tr(R.string.docklet_switch_to_view_only) else tr(R.string.docklet_enable_mouse_control), sources.pointer) {
                             feedback(!sources.pointer)
                             onSource(PreviewAction.TogglePointer)
                         }
-                        if (hasKeyboard) button(Icons.Rounded.Keyboard, if (layout.keyboard) "收起电脑键盘" else "电脑键盘", layout.keyboard) {
+                        if (hasKeyboard) button(Icons.Rounded.Keyboard, if (layout.keyboard) tr(R.string.docklet_collapse_computer_keyboard) else tr(R.string.docklet_computer_keyboard), layout.keyboard) {
                             if (!layout.keyboard) focus.clearFocus(force = true)
                             layout.keyboard = !layout.keyboard
                             feedback(layout.keyboard)
                         }
                         Box {
-                            button(Icons.Rounded.DesktopWindows, "共享来源") { showMenu(true) }
+                            button(Icons.Rounded.DesktopWindows, tr(R.string.docklet_shared_source)) { showMenu(true) }
                             DropdownMenu(expanded = menu, onDismissRequest = { showMenu(false) }) {
                                 fun pick(action: PreviewAction) {
                                     showMenu(false)
@@ -407,9 +409,9 @@ private fun PreviewControls(
                                 if (sources.count > 1) {
                                     for (index in 1..sources.count) {
                                         DropdownMenuItem(
-                                            text = { Text("屏幕 $index") },
+                                            text = { Text(tr(R.string.docklet_screen, index)) },
                                             trailingIcon = {
-                                                if (sources.current == index) Icon(Icons.Rounded.Check, "当前屏幕")
+                                                if (sources.current == index) Icon(Icons.Rounded.Check, tr(R.string.docklet_current_screen))
                                             },
                                             onClick = {
                                                 if (sources.current == index) showMenu(false)
@@ -420,13 +422,13 @@ private fun PreviewControls(
                                     HorizontalDivider()
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(if (layout.showStats) "隐藏性能数据" else "显示性能数据") },
+                                    text = { Text(if (layout.showStats) tr(R.string.docklet_hide_performance_data) else tr(R.string.docklet_show_performance_data)) },
                                     onClick = { layout.showStats = !layout.showStats; showMenu(false) },
                                 )
-                                DropdownMenuItem(text = { Text("在电脑上重新选择") }, onClick = { pick(PreviewAction.Choose) })
+                                DropdownMenuItem(text = { Text(tr(R.string.docklet_select_again_on_computer)) }, onClick = { pick(PreviewAction.Choose) })
                                 if (sources.remembered) {
                                     DropdownMenuItem(
-                                        text = { Text("忘记授权并结束", color = MaterialTheme.colorScheme.error) },
+                                        text = { Text(tr(R.string.docklet_forget_authorization_and_end), color = MaterialTheme.colorScheme.error) },
                                         onClick = { pick(PreviewAction.Forget) },
                                     )
                                 }
@@ -434,16 +436,16 @@ private fun PreviewControls(
                         }
                     }
                     if (!layout.keyboard && mode == DesktopMode.Full) {
-                        button(Icons.Rounded.ScreenRotation, if (landscape) "切换竖屏" else "切换横屏", action = rotate)
+                        button(Icons.Rounded.ScreenRotation, if (landscape) tr(R.string.docklet_switch_to_portrait) else tr(R.string.docklet_switch_to_landscape), action = rotate)
                     }
-                    if (!layout.keyboard && mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, "上下分屏") { select(DesktopMode.Split) }
-                    if (!layout.keyboard && mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, "悬浮小窗") { select(DesktopMode.Floating) }
-                    if (!layout.keyboard && mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, "全屏预览") {
+                    if (!layout.keyboard && mode != DesktopMode.Split) button(Icons.Rounded.Splitscreen, tr(R.string.docklet_vertical_split)) { select(DesktopMode.Split) }
+                    if (!layout.keyboard && mode != DesktopMode.Floating) button(Icons.Rounded.PictureInPictureAlt, tr(R.string.docklet_floating_window)) { select(DesktopMode.Floating) }
+                    if (!layout.keyboard && mode != DesktopMode.Full) button(Icons.Rounded.Fullscreen, tr(R.string.docklet_full_screen_preview)) {
                         focus.clearFocus(force = true)
                         select(DesktopMode.Full)
                     }
                 }
-                button(Icons.Rounded.Close, "结束预览", action = dismiss)
+                button(Icons.Rounded.Close, tr(R.string.docklet_end_preview), action = dismiss)
             }
         }
     }

@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = android.app.Application::class)
+@Config(sdk = [36])
 class LiveNotificationTest {
     private val row = LiveSessionHeadline("b:s", "b", "s", "pi", "/repo", "优化投屏", "运行测试", SessionActivityState.WORKING, 123)
     private val single = LiveWorkSummary(workingCount = 1, sessions = listOf(row))

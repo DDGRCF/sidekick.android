@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.i18n.tr
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
@@ -155,7 +156,7 @@ internal class LiveSessionActivityRegistry {
         )
         w.running == true || w.baseState == SessionActivityState.WORKING -> SessionLiveActivity(
             state = SessionActivityState.WORKING,
-            statusText = w.statusText.ifBlank { "正在处理…" },
+            statusText = w.statusText.ifBlank { tr(R.string.docklet_working) },
             sinceMs = w.sinceMs,
         )
         w.baseState == SessionActivityState.ERROR -> SessionLiveActivity(
@@ -278,7 +279,7 @@ internal class LiveSessionActivityRegistry {
             turnCompleted = turnCompleted,
             turnDurationMs = durationMs,
             enteredError = enteredError,
-            errorDetail = if (enteredError) u.status_text.ifBlank { "会话执行异常中断" } else "",
+            errorDetail = if (enteredError) u.status_text.ifBlank { tr(R.string.docklet_session_stopped_unexpectedly) } else "",
             tool = w.tool,
             title = w.title,
             cwd = w.cwd,
@@ -302,7 +303,7 @@ internal class LiveSessionActivityRegistry {
         }
         if (nowRunning) {
             w.baseState = SessionActivityState.WORKING
-            if (w.statusText.isBlank()) w.statusText = "正在处理…"
+            if (w.statusText.isBlank()) w.statusText = tr(R.string.docklet_working)
             if (w.turnStartedMs <= 0L) w.turnStartedMs = nowMs
         } else {
             w.baseState = SessionActivityState.IDLE
@@ -347,7 +348,7 @@ internal class LiveSessionActivityRegistry {
             } else if (w.confirmedRunning) {
                 // A tool boundary can end the draft while the parent is still waiting.
                 w.running = true
-                if (w.baseState == SessionActivityState.WORKING) w.statusText = "正在处理…"
+                if (w.baseState == SessionActivityState.WORKING) w.statusText = tr(R.string.docklet_working)
             } else {
                 w.running = false
                 if (w.pendingApprovals.isEmpty() &&
@@ -379,10 +380,10 @@ internal class LiveSessionActivityRegistry {
                 val summary = when {
                     req.kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL ->
                         req.title.ifBlank {
-                            if (req.tool_name.isNotBlank()) "申请执行 ${req.tool_name}" else "等待审批"
+                            if (req.tool_name.isNotBlank()) tr(R.string.docklet_request_to_run, req.tool_name) else tr(R.string.docklet_awaiting_approval)
                         }
-                    req.questions.isNotEmpty() -> "${req.questions.size} 个问题等待你的选择"
-                    else -> req.title.ifBlank { "等待你的选择" }
+                    req.questions.isNotEmpty() -> tr(R.string.docklet_questions_awaiting_your_answer, req.questions.size)
+                    else -> req.title.ifBlank { tr(R.string.docklet_awaiting_your_choice) }
                 }
                 if (req.kind == RuntimeRequestKind.RUNTIME_REQUEST_KIND_APPROVAL) {
                     w.pendingApprovals[req.request_id] = summary
@@ -636,7 +637,7 @@ class AgentEventNotifier @Inject constructor(
         if (!hasNotifyPermission() || notifId == 0) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val notification = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
-            .setContentTitle("操作未完成")
+            .setContentTitle(tr(R.string.docklet_action_incomplete))
             .setContentText(errorText)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
@@ -807,11 +808,11 @@ class AgentEventNotifier @Inject constructor(
         } else {
             ""
         }
-        val bodyText = preview.ifBlank { "已完成本轮任务" }
+        val bodyText = preview.ifBlank { tr(R.string.docklet_this_turn_is_complete) }
         val durationText = NotificationVisuals.formatDurationCompact(outcome.turnDurationMs)
         val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
         val subText = NotificationVisuals.formatNotificationSubText(bridgeName, cwd.takeIf { prefs.notifyPreview }.orEmpty(), durationText)
-        val convTitle = eventTitle("已完成", sessionTitle, tool, prefs.notifyPreview)
+        val convTitle = eventTitle(tr(R.string.docklet_completed), sessionTitle, tool, prefs.notifyPreview)
         val notifId = turnNotifId(key)
 
         val channel = if (prefs.notifyTurnSilent) {
@@ -839,8 +840,8 @@ class AgentEventNotifier @Inject constructor(
             .addAction(
                 buildInlineReplyAction(
                     requestCodeSeed = key,
-                    label = "直接回复",
-                    hint = "继续对话…",
+                    label = tr(R.string.docklet_quick_reply),
+                    hint = tr(R.string.docklet_continue_the_conversation),
                     bridgeId = bridgeId,
                     sid = sid,
                     agentTool = tool,
@@ -877,9 +878,9 @@ class AgentEventNotifier @Inject constructor(
 
         val openSession = buildDeepLinkPendingIntent(bridgeId, sid)
         val status = when {
-            !isUserInput -> "待审批"
-            request.blocking -> "待回答"
-            else -> "可稍后回答"
+            !isUserInput -> tr(R.string.docklet_needs_approval)
+            request.blocking -> tr(R.string.docklet_needs_an_answer)
+            else -> tr(R.string.docklet_answer_later)
         }
         val title = eventTitle(status, sessionTitle, tool, prefs.notifyPreview)
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
@@ -900,9 +901,9 @@ class AgentEventNotifier @Inject constructor(
         if (isUserInput) {
             val firstQ = req.questions.firstOrNull()
             val subtitle = when {
-                !prefs.notifyPreview -> "点按查看问题"
-                firstQ != null -> firstQ.question.ifBlank { firstQ.header_ }.ifBlank { "点按查看问题" }
-                else -> req.title.ifBlank { "点按查看问题" }
+                !prefs.notifyPreview -> tr(R.string.docklet_tap_to_view_the_question)
+                firstQ != null -> firstQ.question.ifBlank { firstQ.header_ }.ifBlank { tr(R.string.docklet_tap_to_view_the_question) }
+                else -> req.title.ifBlank { tr(R.string.docklet_tap_to_view_the_question) }
             }.take(400)
             val bigText = if (prefs.notifyPreview && req.questions.size > 1) {
                 req.questions.take(3).mapIndexed { index, question ->
@@ -916,13 +917,13 @@ class AgentEventNotifier @Inject constructor(
                 .setColor(NotificationVisuals.COLOR_INPUT_INDIGO)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
 
-            builder.addAction(Notification.Action.Builder(null, "去回答", openSession).build())
+            builder.addAction(Notification.Action.Builder(null, tr(R.string.docklet_answer), openSession).build())
             if (req.questions.size == 1 && firstQ != null && firstQ.allow_custom_answer) {
                 builder.addAction(
                     buildInlineReplyAction(
                         requestCodeSeed = "$key|${req.request_id}",
-                        label = "直接回答",
-                        hint = "输入回答并提交…",
+                        label = tr(R.string.docklet_quick_answer),
+                        hint = tr(R.string.docklet_enter_your_answer_and_submit),
                         bridgeId = bridgeId,
                         sid = sid,
                         agentTool = tool,
@@ -935,10 +936,10 @@ class AgentEventNotifier @Inject constructor(
             }
         } else {
             val summaryText = when {
-                !prefs.notifyPreview -> "点按查看操作详情"
+                !prefs.notifyPreview -> tr(R.string.docklet_tap_to_view_action_details)
                 req.title.isNotBlank() -> req.title.take(160)
-                req.tool_name.isNotBlank() -> "申请执行 ${req.tool_name.take(48)}"
-                else -> "点按查看操作详情"
+                req.tool_name.isNotBlank() -> tr(R.string.docklet_request_to_run, req.tool_name.take(48))
+                else -> tr(R.string.docklet_tap_to_view_action_details)
             }
             val bigText = if (prefs.notifyPreview && request.detail.isNotBlank() && request.detail != req.title) {
                 "$summaryText\n${request.detail}".take(400)
@@ -952,13 +953,13 @@ class AgentEventNotifier @Inject constructor(
                 .setContentText(summaryText)
                 .setColor(NotificationVisuals.COLOR_APPROVAL_AMBER)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(bigText))
-                .addAction(Notification.Action.Builder(null, "查看审批", openSession).build())
+                .addAction(Notification.Action.Builder(null, tr(R.string.docklet_review_request), openSession).build())
 
             // Broader grants require reviewing the request in the conversation.
             for (option in request.approvalOptions.distinctBy { it.id }) {
                 val (action, fallback) = when (option.id) {
-                    "accept" -> NotificationActionReceiver.ACTION_APPROVE_ONCE to "允许本次"
-                    "decline" -> NotificationActionReceiver.ACTION_DECLINE to "拒绝"
+                    "accept" -> NotificationActionReceiver.ACTION_APPROVE_ONCE to tr(R.string.docklet_allow_once)
+                    "decline" -> NotificationActionReceiver.ACTION_DECLINE to tr(R.string.docklet_deny)
                     else -> continue
                 }
                 builder.addAction(
@@ -996,11 +997,11 @@ class AgentEventNotifier @Inject constructor(
         val (sessionTitle, tool, cwd) = sessionMeta(bridgeId, sid, key, outcome)
         val bridgeName = prefs.bridgeNames.notificationHost(bridgeId)
         val subText = if (prefs.notifyPreview) NotificationVisuals.formatNotificationSubText(bridgeName, cwd) else bridgeName
-        val detail = outcome.errorDetail.takeIf { prefs.notifyPreview && it.isNotBlank() } ?: "异常中断，点按查看详情"
+        val detail = outcome.errorDetail.takeIf { prefs.notifyPreview && it.isNotBlank() } ?: tr(R.string.docklet_stopped_unexpectedly_tap_for_details)
         val notifId = errorNotifId(key)
 
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_ERROR)
-            .setContentTitle(if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, "异常中断") else "异常中断")
+            .setContentTitle(if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, tr(R.string.docklet_unexpected_interruptions)) else tr(R.string.docklet_unexpected_interruptions))
             .setContentText(detail)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
@@ -1043,7 +1044,7 @@ class AgentEventNotifier @Inject constructor(
         }
 
         val inbox = Notification.InboxStyle()
-            .setBigContentTitle("${children.size} 条未读提醒")
+            .setBigContentTitle(tr(R.string.docklet_unread_alerts, children.size))
         children.take(6).forEach { sbn ->
             val extras = sbn.notification.extras
             val t = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -1062,7 +1063,7 @@ class AgentEventNotifier @Inject constructor(
         )
 
         val summary = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_TURN_SILENT)
-            .setContentTitle("${children.size} 条未读提醒")
+            .setContentTitle(tr(R.string.docklet_unread_alerts, children.size))
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setColor(NotificationVisuals.COLOR_WORKING_JADE)
             .setStyle(inbox)
@@ -1093,28 +1094,28 @@ class AgentEventNotifier @Inject constructor(
         if (target != null && eventKind != "test" && isViewing(target)) return
         val (title, body, accent) = when (eventKind) {
             "approval" -> Triple(
-                "${prefix}待审批",
-                "电脑端有操作等待你的审批，点击打开查看详情",
+                tr(R.string.docklet_approval_needed, prefix),
+                tr(R.string.docklet_an_action_on_your_computer_needs),
                 NotificationVisuals.COLOR_APPROVAL_AMBER,
             )
             "question" -> Triple(
-                "${prefix}待回答",
-                "Agent 发起了提问，点击打开回复",
+                tr(R.string.docklet_answer_needed, prefix),
+                tr(R.string.docklet_an_agent_has_a_question_tap),
                 NotificationVisuals.COLOR_INPUT_INDIGO,
             )
             "error" -> Triple(
-                "${prefix}会话异常",
-                "Agent 会话出现错误，点击打开查看",
+                tr(R.string.docklet_session_error, prefix),
+                tr(R.string.docklet_an_agent_session_encountered_an_error),
                 NotificationVisuals.COLOR_ERROR_CORAL,
             )
             "test" -> Triple(
-                "Docklet · 离线推送测试成功",
-                "后台离线推送通道已打通，锁屏时也可及时收到审批与完成提醒",
+                tr(R.string.docklet_docklet_offline_push_test_passed),
+                tr(R.string.docklet_offline_alerts_are_working_you_can),
                 NotificationVisuals.COLOR_TURN_EMERALD,
             )
             else -> Triple(
-                "${prefix}回合已完成",
-                "本轮回复已结束，点按查看结果",
+                tr(R.string.docklet_turn_complete_2, prefix),
+                tr(R.string.docklet_the_agent_finished_this_turn_tap),
                 NotificationVisuals.COLOR_TURN_EMERALD,
             )
         }

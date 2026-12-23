@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 internal const val VIDEO_PREPARE_TIMEOUT_MS = 15_000L
 
 internal data class VideoPreviewStatus(
@@ -20,19 +22,19 @@ internal fun videoPreviewStatus(
 ): VideoPreviewStatus? {
     if (hasSource) {
         if (playbackError != null) return VideoPreviewStatus(playbackError, retry = true)
-        return if (prepared) null else VideoPreviewStatus("正在准备播放…", busy = true)
+        return if (prepared) null else VideoPreviewStatus(tr(R.string.docklet_preparing_playback), busy = true)
     }
-    if (demo) return VideoPreviewStatus("演示视频预览")
+    if (demo) return VideoPreviewStatus(tr(R.string.docklet_demo_video_preview))
     if (loading) {
         val percent = progress?.let { (done, total) ->
             if (total > 0) (done.coerceIn(0L, total).toDouble() / total * 100).toInt() else null
         }
         val label = when (percent) {
-            null -> "正在下载视频…"
-            100 -> "正在校验视频…"
-            else -> "正在下载视频 $percent%"
+            null -> tr(R.string.docklet_downloading_video)
+            100 -> tr(R.string.docklet_verifying_video)
+            else -> tr(R.string.docklet_downloading_video_2, percent)
         }
         return VideoPreviewStatus(label, busy = true)
     }
-    return VideoPreviewStatus(downloadError ?: "视频尚未下载", retry = true)
+    return VideoPreviewStatus(downloadError ?: tr(R.string.docklet_video_not_downloaded_yet), retry = true)
 }

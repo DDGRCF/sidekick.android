@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pref_transfer_failed_detail">Download failed: %1$s</string>
+    <string name="pref_retry">Retry</string>
+    <string name="pref_close">Close</string>
+    <string name="pref_downloading">Downloading</string>
+    <string name="pref_cancel_download">Cancel download</string>
+    <string name="pref_cancel_download_title">Cancel download?</string>
+    <string name="pref_cancel_download_detail">Downloaded %1$s. Cancelling will require downloading again.</string>
+    <string name="pref_continue_download">Continue downloading</string>
+    <string name="pref_transfer_failed">Download failed. Try again.</string>
+    <string name="pref_transfer_too_large">File too large. Download it on your computer.</string>
+    <string name="pref_transfer_missing">File does not exist or was deleted.</string>
+    <string name="pref_transfer_offline">Cannot connect to your computer. Check your network.</string>
+    <string name="pref_transfer_timeout">Connection timed out. Try again.</string>
+    <string name="pref_transfer_interrupted">Connection interrupted</string>
+    <string name="pref_transfer_no_space">Not enough storage on your phone</string>
+    <string name="pref_transfer_network_error">Network or server error. Try again.</string>
+    <string name="pref_transfer_eta_minutes">" · About %1$s min"</string>
+    <string name="pref_transfer_eta_seconds">" · About %1$s sec"</string>
+    <string name="docklet_language">Language</string>
+</resources>

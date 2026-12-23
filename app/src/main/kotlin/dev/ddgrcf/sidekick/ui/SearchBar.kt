@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -93,7 +95,7 @@ internal fun SidekickSearchField(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(12.dp),
     focusRequester: FocusRequester? = null,
-    clearContentDescription: String = "清空搜索",
+    clearContentDescription: String = tr(R.string.docklet_clear_search),
     fieldTestTag: String? = null,
     onSearch: (() -> Unit)? = null,
     onClear: (() -> Unit)? = null,
@@ -244,7 +246,7 @@ internal fun SidekickTopSearchBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
-    closeContentDescription: String = "关闭搜索",
+    closeContentDescription: String = tr(R.string.docklet_close_search),
     barHeight: Dp = 64.dp,
     fieldTestTag: String? = null,
     onSearch: (() -> Unit)? = null,

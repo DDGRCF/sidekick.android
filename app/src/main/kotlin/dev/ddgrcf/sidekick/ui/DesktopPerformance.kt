@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
@@ -34,9 +36,9 @@ internal data class VideoSample(
 
 internal data class VideoLoad(val fps: Int, val dropPercent: Int, val decodeMs: Double) {
     fun label(sample: VideoSample): String = buildString {
-        append("${sample.resolution} · 解码 $fps FPS · 丢帧 $dropPercent%")
+        append(tr(R.string.docklet_decode_fps_dropped_frames, sample.resolution, fps, dropPercent))
         sample.rttMs?.let { append(" · RTT $it ms") }
-        append("\n${sample.decoder} · ${if (sample.texture) "纹理" else "内存帧"} · ${decodeMs.roundToInt()} ms/帧")
+        append(tr(R.string.docklet_n_ms_frame, sample.decoder, if (sample.texture) tr(R.string.docklet_texture) else tr(R.string.docklet_memory_frame), decodeMs.roundToInt()))
     }
 }
 
@@ -104,7 +106,7 @@ internal fun RTCStatsReport.videoSample(texture: Boolean): VideoSample? {
         video.number("framesDropped")?.toLong() ?: 0,
         video.number("totalDecodeTime")?.toDouble() ?: 0.0,
         pair?.number("currentRoundTripTime")?.toDouble()?.let { (it * 1000).roundToInt() },
-        (video.members["decoderImplementation"] as? String)?.take(32) ?: "解码器未知",
+        (video.members["decoderImplementation"] as? String)?.take(32) ?: tr(R.string.docklet_unknown_decoder),
         texture,
         "${video.number("frameWidth") ?: "–"}×${video.number("frameHeight") ?: "–"}",
     )

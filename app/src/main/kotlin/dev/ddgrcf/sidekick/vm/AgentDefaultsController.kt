@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.data.SessionRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,7 +48,7 @@ internal class AgentDefaultsController(
                     }
                 }
                 .onFailure {
-                    if (gen == agentDefaultGen) _toast.value = "读取默认配置失败"
+                    if (gen == agentDefaultGen) _toast.value = tr(R.string.docklet_failed_to_read_default_settings)
                 }
             if (gen == agentDefaultGen) _agentDefaultBusy.value = false
         }
@@ -66,11 +68,11 @@ internal class AgentDefaultsController(
                     if (gen == agentDefaultGen) {
                         _agentDefault.value = AgentDefaultUi(tool, d?.model.orEmpty(), d?.thinking_level.orEmpty())
                         agentDefaultLoaded = true
-                        _toast.value = "已设为新会话默认"
+                        _toast.value = tr(R.string.docklet_set_as_default_for_new_sessions)
                     }
                 }
                 .onFailure {
-                    if (gen == agentDefaultGen) _toast.value = "保存默认配置失败"
+                    if (gen == agentDefaultGen) _toast.value = tr(R.string.docklet_failed_to_save_default_settings)
                 }
             if (gen == agentDefaultGen) _agentDefaultBusy.value = false
         }
@@ -87,11 +89,11 @@ internal class AgentDefaultsController(
                     if (gen == agentDefaultGen) {
                         _agentDefault.value = AgentDefaultUi(tool, d?.model.orEmpty(), d?.thinking_level.orEmpty())
                         agentDefaultLoaded = true
-                        _toast.value = "已取消默认配置"
+                        _toast.value = tr(R.string.docklet_default_settings_cleared)
                     }
                 }
                 .onFailure {
-                    if (gen == agentDefaultGen) _toast.value = "取消默认配置失败"
+                    if (gen == agentDefaultGen) _toast.value = tr(R.string.docklet_failed_to_clear_default_settings)
                 }
             if (gen == agentDefaultGen) _agentDefaultBusy.value = false
         }

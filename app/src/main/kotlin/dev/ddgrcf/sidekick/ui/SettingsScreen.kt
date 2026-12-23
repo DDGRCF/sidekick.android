@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.util.ChatTrace
 import android.app.Notification
 import android.app.NotificationManager
@@ -131,13 +134,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class SettingsPage(val title: String) {
-    HOME("设置"),
-    NOTIFICATIONS("通知与实况提醒"),
-    OFFLINE_PUSH("后台离线推送"),
-    LOCAL_MODEL("端侧小模型"),
-    DEVICES("已注册设备"),
-    TERMINAL_FONT("终端字体"),
+private enum class SettingsPage(private val titleId: Int) {
+    HOME(R.string.docklet_settings),
+    NOTIFICATIONS(R.string.docklet_notifications_and_live_alerts),
+    OFFLINE_PUSH(R.string.docklet_background_offline_push),
+    LOCAL_MODEL(R.string.docklet_on_device_model),
+    DEVICES(R.string.docklet_registered_devices),
+    TERMINAL_FONT(R.string.docklet_terminal_font);
+
+    val title: String get() = tr(titleId)
 }
 
 @Composable
@@ -343,7 +348,7 @@ fun SettingsContent(
     fun copyWithToast(label: String, value: String) {
         if (value.isBlank()) return
         clipboard.setText(AnnotatedString(value))
-        scope.launch { snackbarHostState.showSnackbar("已复制 $label") }
+        scope.launch { snackbarHostState.showSnackbar(tr(R.string.docklet_copied_3, label)) }
     }
 
     Scaffold(
@@ -367,7 +372,7 @@ fun SettingsContent(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = if (currentPage == SettingsPage.HOME) "返回" else "返回设置",
+                                contentDescription = if (currentPage == SettingsPage.HOME) tr(R.string.docklet_back) else tr(R.string.docklet_back_to_settings),
                             )
                         }
                     },
@@ -420,7 +425,7 @@ fun SettingsContent(
                     onOpenDevices = { currentPage = SettingsPage.DEVICES },
                     onOpenChatLog = {
                         val log = ChatTrace.snapshot()
-                        if (log.isBlank()) scope.launch { snackbarHostState.showSnackbar("暂无会话诊断记录") }
+                        if (log.isBlank()) scope.launch { snackbarHostState.showSnackbar(tr(R.string.docklet_no_session_diagnostics_yet)) }
                         else chatLog = log
                     },
                     onOpenCrashLog = { showCrashLogSheet = true },
@@ -510,10 +515,10 @@ fun SettingsContent(
 
     chatLog?.let { log ->
         DiagnosticLogSheet(
-            title = "会话诊断",
+            title = tr(R.string.docklet_session_diagnostics),
             log = log,
             onDismiss = { chatLog = null },
-            onCopy = { copyWithToast("会话诊断", log) },
+            onCopy = { copyWithToast(tr(R.string.docklet_session_diagnostics), log) },
             onClear = {
                 ChatTrace.clear()
                 chatLog = null
@@ -522,11 +527,11 @@ fun SettingsContent(
     }
     if (showCrashLogSheet && crashLog.isNotBlank()) {
         DiagnosticLogSheet(
-            title = "最近一次崩溃日志",
+            title = tr(R.string.docklet_latest_crash_log),
             log = crashLog,
             crash = true,
             onDismiss = { showCrashLogSheet = false },
-            onCopy = { copyWithToast("崩溃日志", crashLog) },
+            onCopy = { copyWithToast(tr(R.string.docklet_crash_log), crashLog) },
             onClear = {
                 SidekickApp.clearLastCrashLog(context)
                 crashLog = ""
@@ -538,8 +543,8 @@ fun SettingsContent(
     deviceToRevoke?.let { target ->
         AlertDialog(
             onDismissRequest = { deviceToRevoke = null },
-            title = { Text("吊销设备？") },
-            text = { Text("确定吊销「${target.name}」吗？该设备将立即断开并无法再访问中继。") },
+            title = { Text(tr(R.string.docklet_revoke_device)) },
+            text = { Text(tr(R.string.docklet_revoke_this_device_will_disconnect_immediately, target.name)) },
             confirmButton = {
                 SettingsButton(
                     SettingsAction.Destructive,
@@ -548,11 +553,11 @@ fun SettingsContent(
                         onRevokeDevice(target.id)
                     },
                 ) {
-                    Text("确认吊销")
+                    Text(tr(R.string.docklet_confirm_revocation))
                 }
             },
             dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { deviceToRevoke = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { deviceToRevoke = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -560,8 +565,8 @@ fun SettingsContent(
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("退出登录？") },
-            text = { Text("退出后将清除本机访问令牌与设备 pin 记录（主题偏好保留）。") },
+            title = { Text(tr(R.string.docklet_sign_out)) },
+            text = { Text(tr(R.string.docklet_signing_out_clears_local_access_tokens)) },
             confirmButton = {
                 SettingsButton(
                     SettingsAction.Destructive,
@@ -570,11 +575,11 @@ fun SettingsContent(
                         onLogout()
                     },
                 ) {
-                    Text("退出登录")
+                    Text(tr(R.string.docklet_sign_out_2))
                 }
             },
             dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { confirmLogout = false }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { confirmLogout = false }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -583,10 +588,10 @@ fun SettingsContent(
         val extras = SidekickThemeExtras.colors
         AlertDialog(
             onDismissRequest = onDismissRecoveryCodes,
-            title = { Text("一次性恢复码") },
+            title = { Text(tr(R.string.docklet_one_time_recovery_codes)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("仅显示这一次，请离线妥善保存：", color = MaterialTheme.colorScheme.error)
+                    Text(tr(R.string.docklet_shown_only_once_store_them_safely), color = MaterialTheme.colorScheme.error)
                     Surface(
                         shape = SettingsTokens.ControlShape,
                         color = extras.codeBg,
@@ -619,7 +624,7 @@ fun SettingsContent(
                 }
             },
             confirmButton = {
-                SettingsButton(SettingsAction.Primary, onClick = onDismissRecoveryCodes) { Text("我已保存") }
+                SettingsButton(SettingsAction.Primary, onClick = onDismissRecoveryCodes) { Text(tr(R.string.docklet_i_have_saved_them)) }
             },
         )
     }
@@ -657,22 +662,22 @@ private fun SettingsHomePage(
     val view = LocalView.current
     val extras = SidekickThemeExtras.colors
     val terminalFontLabel by produceState(
-        initialValue = if (terminalFontId.isBlank()) "系统等宽（默认）" else "自定义字体",
+        initialValue = if (terminalFontId.isBlank()) tr(R.string.docklet_system_monospace_default) else tr(R.string.docklet_custom_font),
         key1 = terminalFontId,
     ) {
         value = if (terminalFontId.isBlank()) {
-            "系统等宽（默认）"
+            tr(R.string.docklet_system_monospace_default)
         } else {
             withContext(Dispatchers.IO) {
-                TerminalFonts.find(context, terminalFontId)?.displayName ?: "自定义字体"
+                TerminalFonts.find(context, terminalFontId)?.displayName ?: tr(R.string.docklet_custom_font)
             }
         }
     }
     val onlineCount = devices.count { it.online }
     val devicesSummary = if (devices.isEmpty()) {
-        "暂无已注册设备"
+        tr(R.string.docklet_no_registered_devices)
     } else {
-        "共 ${devices.size} 台 · $onlineCount 台在线"
+        quantity(R.plurals.docklet_devices_online, devices.size, onlineCount)
     }
 
     LazyColumn(
@@ -680,7 +685,7 @@ private fun SettingsHomePage(
         contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
     ) {
         item {
-            SettingsSectionTitle(title = "外观", isFirst = true)
+            SettingsSectionTitle(title = tr(R.string.docklet_appearance), isFirst = true)
             SettingsGroupCard {
                 Box(
                     modifier = Modifier
@@ -713,9 +718,38 @@ private fun SettingsHomePage(
                     }
                 }
                 SettingsRowDivider(insetWithIcon = true)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    val manager = context.getSystemService(android.app.LocaleManager::class.java)
+                    if (manager != null) {
+                        val selected = manager.applicationLocales.takeUnless { it.isEmpty }?.get(0)?.language
+                        val choices = listOf(null to tr(R.string.docklet_follow_system), "zh" to "简体中文", "en" to "English")
+                        Column(Modifier.padding(SettingsTokens.CardContentPadding)) {
+                            Text(tr(R.string.docklet_language), style = MaterialTheme.typography.titleSmall)
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                choices.forEachIndexed { index, (language, label) ->
+                                    SegmentedButton(
+                                        selected = selected == language,
+                                        onClick = {
+                                            manager.applicationLocales = android.os.LocaleList.forLanguageTags(
+                                                when (language) {
+                                                    "zh" -> "zh-Hans"
+                                                    "en" -> "en"
+                                                    else -> ""
+                                                },
+                                            )
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index, choices.size),
+                                        icon = {},
+                                    ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                        SettingsRowDivider(insetWithIcon = true)
+                    }
+                }
                 SettingsNavigationRow(
                     icon = Icons.Rounded.FontDownload,
-                    title = "终端字体",
+                    title = tr(R.string.docklet_terminal_font),
                     subtitle = terminalFontLabel,
                     onClick = onOpenTerminalFont,
                 )
@@ -723,25 +757,25 @@ private fun SettingsHomePage(
         }
 
         item {
-            SettingsSectionTitle(title = "聊天输入")
+            SettingsSectionTitle(title = tr(R.string.docklet_chat_input))
             SettingsGroupCard { PasteSuggestionSettings() }
         }
 
         item {
-            SettingsSectionTitle(title = "通知与推送")
+            SettingsSectionTitle(title = tr(R.string.docklet_notifications_and_push))
             SettingsGroupCard {
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Notifications,
-                    title = "通知与实况提醒",
+                    title = tr(R.string.docklet_notifications_and_live_alerts),
                     subtitle = notificationSummary,
                     onClick = onOpenNotifications,
                 )
                 SettingsRowDivider(insetWithIcon = true)
                 SettingsNavigationRow(
                     icon = Icons.Rounded.NotificationsActive,
-                    title = "后台离线推送",
+                    title = tr(R.string.docklet_background_offline_push),
                     subtitle = offlinePushSummary,
-                    trailingBadge = if (offlinePushActive) "已开启" else null,
+                    trailingBadge = if (offlinePushActive) tr(R.string.docklet_on) else null,
                     trailingBadgeColor = extras.success,
                     onClick = onOpenOfflinePush,
                 )
@@ -749,11 +783,11 @@ private fun SettingsHomePage(
         }
 
         item {
-            SettingsSectionTitle(title = "端侧 AI")
+            SettingsSectionTitle(title = tr(R.string.docklet_on_device_ai))
             SettingsGroupCard {
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Memory,
-                    title = "端侧小模型",
+                    title = tr(R.string.docklet_on_device_model),
                     subtitle = localModelSummary,
                     onClick = onOpenLocalModel,
                 )
@@ -768,12 +802,12 @@ private fun SettingsHomePage(
         }
 
         item {
-            SettingsSectionTitle(title = "账号与安全")
+            SettingsSectionTitle(title = tr(R.string.docklet_account_and_security))
             SettingsGroupCard {
                 SettingsCopyRow(
                     icon = Icons.Rounded.Language,
                     label = "Relay URL",
-                    value = relayUrl.ifBlank { "未设置" },
+                    value = relayUrl.ifBlank { tr(R.string.docklet_not_set) },
                     canCopy = relayUrl.isNotBlank(),
                     onCopy = { onCopyValue("Relay URL", relayUrl) },
                 )
@@ -781,21 +815,21 @@ private fun SettingsHomePage(
                 SettingsCopyRow(
                     icon = Icons.Rounded.PermDeviceInformation,
                     label = "Device ID",
-                    value = deviceId.ifBlank { "未注册" },
+                    value = deviceId.ifBlank { tr(R.string.docklet_not_registered) },
                     canCopy = deviceId.isNotBlank(),
                     onCopy = { onCopyValue("Device ID", deviceId) },
                 )
                 SettingsRowDivider(insetWithIcon = true)
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Shield,
-                    title = "两步验证 (TOTP)",
-                    subtitle = "绑定或重置验证器密钥与恢复码",
+                    title = tr(R.string.docklet_two_step_verification_totp),
+                    subtitle = tr(R.string.docklet_set_up_or_reset_authenticator_keys),
                     onClick = onOpenTotp,
                 )
                 SettingsRowDivider(insetWithIcon = true)
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Devices,
-                    title = "已注册设备",
+                    title = tr(R.string.docklet_registered_devices),
                     subtitle = devicesSummary,
                     trailingBadge = if (devices.isNotEmpty()) "${devices.size}" else null,
                     onClick = onOpenDevices,
@@ -804,12 +838,12 @@ private fun SettingsHomePage(
         }
 
         item {
-            SettingsSectionTitle(title = "诊断")
+            SettingsSectionTitle(title = tr(R.string.docklet_diagnostics))
             SettingsGroupCard {
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Info,
-                    title = "会话诊断",
-                    subtitle = "仅在内存保留最近 120 条收发与显示记录，不含消息正文",
+                    title = tr(R.string.docklet_session_diagnostics),
+                    subtitle = tr(R.string.docklet_keeps_the_latest_120_send_receive),
                     onClick = onOpenChatLog,
                 )
                 if (hasCrashLog) {
@@ -817,8 +851,8 @@ private fun SettingsHomePage(
                     SettingsNavigationRow(
                         icon = Icons.Rounded.BugReport,
                         iconTint = MaterialTheme.colorScheme.error,
-                        title = "最近一次崩溃日志",
-                        subtitle = "点击查看、复制或清除日志",
+                        title = tr(R.string.docklet_latest_crash_log),
+                        subtitle = tr(R.string.docklet_tap_to_view_copy_or_clear),
                         onClick = onOpenCrashLog,
                     )
                 }
@@ -845,7 +879,7 @@ private fun SettingsHomePage(
                     modifier = Modifier.size(SettingsTokens.ButtonIconSize),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("退出登录", maxLines = 1, softWrap = false)
+                Text(tr(R.string.docklet_sign_out_2), maxLines = 1, softWrap = false)
             }
         }
     }
@@ -879,32 +913,32 @@ private fun NotificationSettingsPage(
         contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
     ) {
         item {
-            SettingsSectionTitle(title = "提醒类型", isFirst = true)
+            SettingsSectionTitle(title = tr(R.string.docklet_alert_types), isFirst = true)
             SettingsGroupCard {
                 SettingsSwitchRow(
-                    title = "回合完成提醒",
-                    subtitle = "Agent 完成一轮回复后推送摘要，支持直接回复",
+                    title = tr(R.string.docklet_turn_completion_alerts),
+                    subtitle = tr(R.string.docklet_send_a_summary_when_an_agent),
                     checked = notifyTurnCompleted,
                     onCheckedChange = { onUpdateNotificationPrefs(it, null, null, null, null, null, null) },
                 )
                 SettingsRowDivider()
                 SettingsSwitchRow(
-                    title = "审批与提问强提醒",
-                    subtitle = "请求权限或选择题时弹出，支持通知栏一键审批",
+                    title = tr(R.string.docklet_high_priority_approval_and_question_alerts),
+                    subtitle = tr(R.string.docklet_show_alerts_for_permission_requests_or),
                     checked = notifyApprovals,
                     onCheckedChange = { onUpdateNotificationPrefs(null, it, null, null, null, null, null) },
                 )
                 SettingsRowDivider()
                 SettingsSwitchRow(
-                    title = "异常中断警示",
-                    subtitle = "后台会话报错或意外退出时立即通知",
+                    title = tr(R.string.docklet_error_and_interruption_alerts),
+                    subtitle = tr(R.string.docklet_notify_immediately_when_a_background_session),
                     checked = notifyErrors,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, it, null, null, null, null) },
                 )
                 SettingsRowDivider()
                 SettingsSwitchRow(
-                    title = "任务实况",
-                    subtitle = "显示当前任务，点按优先进入待审批或待回答的会话",
+                    title = tr(R.string.docklet_live_task_status),
+                    subtitle = tr(R.string.docklet_show_the_current_task_tap_to),
                     checked = notifyLiveStatus,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, it, null, null, null) },
                 )
@@ -912,18 +946,18 @@ private fun NotificationSettingsPage(
         }
 
         item {
-            SettingsSectionTitle(title = "隐私与免打扰")
+            SettingsSectionTitle(title = tr(R.string.docklet_privacy_and_quiet_mode))
             SettingsGroupCard {
                 SettingsSwitchRow(
-                    title = "通知内显示进度与回复摘要",
-                    subtitle = "关闭后隐藏会话标题、任务详情、问题和回复正文",
+                    title = tr(R.string.docklet_show_progress_and_reply_summaries_in),
+                    subtitle = tr(R.string.docklet_when_disabled_hide_session_titles_task),
                     checked = notifyPreview,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, it, null, null) },
                 )
                 SettingsRowDivider()
                 SettingsSwitchRow(
-                    title = "完成提醒静默",
-                    subtitle = "回合完成不响铃不震动，仅审批和异常保持提醒",
+                    title = tr(R.string.docklet_silent_completion_alerts),
+                    subtitle = tr(R.string.docklet_turn_completion_makes_no_sound_or),
                     checked = notifyTurnSilent,
                     onCheckedChange = { onUpdateNotificationPrefs(null, null, null, null, null, it, null) },
                 )
@@ -935,11 +969,11 @@ private fun NotificationSettingsPage(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "仅耗时达到以下时长才提醒完成",
+                        text = tr(R.string.docklet_only_notify_on_completion_after_this),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     val thresholds = remember {
-                        listOf(0 to "全部", 10 to "10s+", 30 to "30s+", 60 to "1m+")
+                        listOf(0 to tr(R.string.docklet_all), 10 to "10s+", 30 to "30s+", 60 to "1m+")
                     }
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         thresholds.forEachIndexed { idx, (sec, label) ->
@@ -961,7 +995,7 @@ private fun NotificationSettingsPage(
         }
 
         item {
-            SettingsSectionTitle(title = "系统权限")
+            SettingsSectionTitle(title = tr(R.string.docklet_system_permissions))
             SettingsGroupCard {
                 fun openSettings(action: String): Boolean = runCatching {
                     context.startActivity(Intent(action).apply {
@@ -972,7 +1006,7 @@ private fun NotificationSettingsPage(
                 if (notifyLiveStatus && Build.VERSION.SDK_INT >= 36) {
                     val scope = rememberCoroutineScope()
                     var allowed by remember { mutableStateOf<Boolean?>(null) }
-                    var hint by remember { mutableStateOf("由系统决定是否显示任务胶囊") }
+                    var hint by remember { mutableStateOf(tr(R.string.docklet_the_system_decides_whether_to_display)) }
                     LifecycleResumeEffect(context) {
                         val check = scope.launch {
                             val result = withContext(Dispatchers.IO) {
@@ -983,29 +1017,29 @@ private fun NotificationSettingsPage(
                                         it.id == RelayForegroundService.FOREGROUND_NOTIF_ID && it.tag == null
                                     }?.notification
                                     permission to when {
-                                        !manager.areNotificationsEnabled() -> "请先在系统设置中允许通知"
-                                        !permission -> "普通通知已开启，实时更新需系统单独允许"
-                                        current == null -> "当前没有连接通知"
-                                        current.flags and Notification.FLAG_PROMOTED_ONGOING != 0 -> "系统已将当前任务设为实时更新"
-                                        !current.shortCriticalText.isNullOrBlank() -> "已请求实时更新，系统仍按普通通知显示"
-                                        else -> "任务运行或等待处理时申请显示"
+                                        !manager.areNotificationsEnabled() -> tr(R.string.docklet_allow_notifications_in_system_settings_first)
+                                        !permission -> tr(R.string.docklet_standard_notifications_are_enabled_live_updates)
+                                        current == null -> tr(R.string.docklet_no_connection_notification_currently)
+                                        current.flags and Notification.FLAG_PROMOTED_ONGOING != 0 -> tr(R.string.docklet_the_system_has_set_the_current)
+                                        !current.shortCriticalText.isNullOrBlank() -> tr(R.string.docklet_live_update_requested_the_system_is)
+                                        else -> tr(R.string.docklet_request_display_when_a_task_is)
                                     }
                                 }.getOrNull()
                             }
                             allowed = result?.first
-                            hint = result?.second ?: "无法读取系统状态，点按查看设置"
+                            hint = result?.second ?: tr(R.string.docklet_unable_to_read_system_status_tap)
                         }
                         onPauseOrDispose { check.cancel() }
                     }
                     SettingsNavigationRow(
                         icon = Icons.Rounded.NotificationsActive,
-                        title = "状态栏实时更新",
+                        title = tr(R.string.docklet_status_bar_live_updates),
                         subtitle = hint,
-                        trailingBadge = allowed?.let { if (it) "已允许" else "未允许" },
+                        trailingBadge = allowed?.let { if (it) tr(R.string.docklet_allowed) else tr(R.string.docklet_not_allowed) },
                         trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                         onClick = {
                             if (!openSettings(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)) {
-                                hint = "系统未提供可打开的实时更新设置，普通通知不受影响"
+                                hint = tr(R.string.docklet_the_system_provides_no_live_update)
                             }
                         },
                     )
@@ -1013,8 +1047,8 @@ private fun NotificationSettingsPage(
                 }
                 SettingsNavigationRow(
                     icon = Icons.Rounded.Notifications,
-                    title = "系统通知设置",
-                    subtitle = "管理通知渠道、铃声和锁屏显示",
+                    title = tr(R.string.docklet_system_notification_settings),
+                    subtitle = tr(R.string.docklet_manage_notification_channels_sounds_and_lock),
                     trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = {
                         if (!openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
@@ -1088,7 +1122,7 @@ private fun LocalModelSettingsPage(
             picker.launch(arrayOf("*/*"))
         } catch (_: android.content.ActivityNotFoundException) {
             importId = null
-            android.widget.Toast.makeText(pickerContext, "请先启用系统文件管理器", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(pickerContext, tr(R.string.docklet_enable_the_system_file_manager_first), android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1103,13 +1137,13 @@ private fun LocalModelSettingsPage(
         contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
     ) {
         item {
-            SettingsSectionTitle(title = "总开关", isFirst = true)
+            SettingsSectionTitle(title = tr(R.string.docklet_master_switch), isFirst = true)
             SettingsGroupCard {
                 if (!engineReady) EngineInstaller()
                 SettingsSwitchRow(
-                    title = "启用端侧摘要与智能标题",
+                    title = tr(R.string.docklet_enable_on_device_summaries_and_smart),
                     enabled = engineReady,
-                    subtitle = "完全离线运行，不消耗工作站上下文与任何 API 额度",
+                    subtitle = tr(R.string.docklet_runs_entirely_offline_without_using_workstation),
                     checked = localLlmEnabled && engineReady,
                     onCheckedChange = { enabled ->
                         onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
@@ -1122,7 +1156,7 @@ private fun LocalModelSettingsPage(
 
         if ((localLlmEnabled && engineReady) || localModelTransfer.active) {
             item {
-                SettingsSectionTitle(title = "选择端侧模型")
+                SettingsSectionTitle(title = tr(R.string.docklet_choose_on_device_model))
                 SettingsGroupCard {
                     LocalModelCatalog.specs.forEachIndexed { idx, spec ->
                         val itemInstalled = installedById[spec.id]
@@ -1168,7 +1202,7 @@ private fun LocalModelSettingsPage(
                                     if (itemInstalled != null) {
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "已下载",
+                                            contentDescription = tr(R.string.docklet_downloaded),
                                             tint = extras.success,
                                             modifier = Modifier.size(15.dp),
                                         )
@@ -1178,9 +1212,9 @@ private fun LocalModelSettingsPage(
                                     text = buildString {
                                         append(
                                             if (itemInstalled != null) {
-                                                "已下载 · ${formatModelBytes(itemInstalled.sizeBytes)}"
+                                                tr(R.string.docklet_downloaded_2, formatModelBytes(itemInstalled.sizeBytes))
                                             } else {
-                                                "未下载 · 约 ${formatModelBytes(spec.approxSizeBytes)}"
+                                                tr(R.string.docklet_not_downloaded_about, formatModelBytes(spec.approxSizeBytes))
                                             },
                                         )
                                         if (spec.architecture.isNotBlank()) {
@@ -1196,7 +1230,7 @@ private fun LocalModelSettingsPage(
                             IconButton(onClick = { detailModelId = spec.id }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Info,
-                                    contentDescription = "查看 ${spec.displayName} 详情",
+                                    contentDescription = tr(R.string.docklet_view_details, spec.displayName),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1216,7 +1250,7 @@ private fun LocalModelSettingsPage(
                                 Text(localModelTransfer.sourceLabel, Modifier.weight(1f),
                                     style = MaterialTheme.typography.titleSmall)
                                 SettingsButton(SettingsAction.Quiet, onClick = onCancelLocalModelTransfer) {
-                                    Text("取消")
+                                    Text(tr(R.string.docklet_cancel))
                                 }
                             }
                             TransferProgressDetail(localModelTransfer.transferredBytes, localModelTransfer.totalBytes)
@@ -1246,11 +1280,11 @@ private fun LocalModelSettingsPage(
                             ) {
                                 Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("下载模型", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(tr(R.string.docklet_download_model), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             SettingsButton(SettingsAction.Secondary, onClick = { pickModel(selectedSpec.id) },
                                 enabled = !localModelTransfer.active, modifier = Modifier.weight(1f)) {
-                                Text("导入模型", maxLines = 1, softWrap = false)
+                                Text(tr(R.string.docklet_import_model), maxLines = 1, softWrap = false)
                             }
                         } else {
                             SettingsButton(
@@ -1263,7 +1297,7 @@ private fun LocalModelSettingsPage(
                                 Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (localLlmBenchmark.running) "测速中…" else "本地测速",
+                                    text = if (localLlmBenchmark.running) tr(R.string.docklet_testing_speed) else tr(R.string.docklet_local_speed_test),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
@@ -1277,7 +1311,7 @@ private fun LocalModelSettingsPage(
                             ) {
                                 Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("详情管理", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(tr(R.string.docklet_manage_details), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1293,7 +1327,7 @@ private fun LocalModelSettingsPage(
 
             if (showRuntimeCard) {
                 item {
-                    SettingsSectionTitle(title = "运行状态")
+                    SettingsSectionTitle(title = tr(R.string.docklet_runtime_status))
                     SettingsGroupCard {
                         Column(
                             modifier = Modifier
@@ -1309,14 +1343,14 @@ private fun LocalModelSettingsPage(
                                 ) {
                                         Text(
                                             text = if (localLlmEngineStatus.loading) {
-                                                "正在加载端侧模型…"
+                                                tr(R.string.docklet_loading_on_device_model_2)
                                             } else {
                                                 val ctxBadge = if (localLlmEngineStatus.activeMaxTokens > 0) {
                                                     " · ${localLlmEngineStatus.activeMaxTokens / 1024}K"
                                                 } else {
                                                     ""
                                                 }
-                                                "当前常驻：${LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName} (${localLlmEngineStatus.backendUsed.uppercase()}$ctxBadge)"
+                                                tr(R.string.docklet_currently_loaded, LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName, localLlmEngineStatus.backendUsed.uppercase(), ctxBadge)
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             modifier = Modifier.weight(1f),
@@ -1326,14 +1360,14 @@ private fun LocalModelSettingsPage(
                                             SettingsAction.Secondary,
                                             onClick = onUnloadLocalModel,
                                         ) {
-                                            Text("释放内存", maxLines = 1, softWrap = false)
+                                            Text(tr(R.string.docklet_free_memory), maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
                             }
                             if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
                                 Text(
-                                    text = "GPU 说明：${localLlmEngineStatus.lastGpuError}",
+                                    text = tr(R.string.docklet_gpu_details, localLlmEngineStatus.lastGpuError),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )
@@ -1346,16 +1380,16 @@ private fun LocalModelSettingsPage(
                                 ) {
                                     if (localLlmBenchmark.running) {
                                         CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                        Text("正在运行本地测速…", style = MaterialTheme.typography.bodySmall)
+                                        Text(tr(R.string.docklet_running_local_benchmark), style = MaterialTheme.typography.bodySmall)
                                     } else if (!localLlmBenchmark.error.isNullOrBlank()) {
                                         Text(
-                                            text = "测速失败：${localLlmBenchmark.error}",
+                                            text = tr(R.string.docklet_benchmark_failed_2, localLlmBenchmark.error),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.error,
                                         )
                                     } else {
                                         Text(
-                                            text = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
+                                            text = tr(R.string.docklet_load_ms_first_character_ms_chars, localLlmBenchmark.backendUsed.uppercase(), localLlmBenchmark.loadMs, localLlmBenchmark.ttftMs, String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)),
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -1363,7 +1397,7 @@ private fun LocalModelSettingsPage(
                                 }
                                 if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
                                     Text(
-                                        text = "自动模式已回退 CPU：${localLlmBenchmark.gpuFallbackReason}",
+                                        text = tr(R.string.docklet_automatic_mode_fell_back_to_cpu, localLlmBenchmark.gpuFallbackReason),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error,
                                     )
@@ -1378,14 +1412,14 @@ private fun LocalModelSettingsPage(
                 val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
                 val normalizedCtx = LocalModelCatalog.normalizeRequestedMaxTokens(localLlmMaxTokens)
                 val contextSummary = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
-                    .firstOrNull { it.first == normalizedCtx }?.second ?: "自动"
+                    .firstOrNull { it.first == normalizedCtx }?.second ?: tr(R.string.docklet_automatic)
                 val idleSummary = when (localLlmIdleUnloadSec) {
-                    0 -> "用完即卸"
-                    60 -> "闲置 1 分钟释放"
-                    300 -> "闲置 5 分钟释放"
-                    else -> "闲置 ${localLlmIdleUnloadSec / 60} 分钟释放"
+                    0 -> tr(R.string.docklet_unload_after_use)
+                    60 -> tr(R.string.docklet_release_after_1_minute_idle)
+                    300 -> tr(R.string.docklet_release_after_5_minutes_idle)
+                    else -> tr(R.string.docklet_release_after_minutes_idle, localLlmIdleUnloadSec / 60)
                 }
-                SettingsSectionTitle(title = "高级与功耗")
+                SettingsSectionTitle(title = tr(R.string.docklet_advanced_and_power))
                 SettingsGroupCard {
                     Row(
                         modifier = Modifier
@@ -1403,16 +1437,16 @@ private fun LocalModelSettingsPage(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text("高级与功耗设置", style = MaterialTheme.typography.bodyLarge)
+                            Text(tr(R.string.docklet_advanced_and_power_settings), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "$backendSummary · 上下文 $contextSummary · $idleSummary",
+                                text = tr(R.string.docklet_context_2, backendSummary, contextSummary, idleSummary),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Icon(
                             imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (advancedLlmExpanded) "收起高级设置" else "展开高级设置",
+                            contentDescription = if (advancedLlmExpanded) tr(R.string.docklet_hide_advanced_settings) else tr(R.string.docklet_show_advanced_settings),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1421,8 +1455,8 @@ private fun LocalModelSettingsPage(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SettingsRowDivider()
                             SettingsSwitchRow(
-                                title = "自动更新标题和概要",
-                                subtitle = "收到有效回复后一次生成标题和概要，有新进展时增量更新",
+                                title = tr(R.string.docklet_automatically_update_title_and_summary),
+                                subtitle = tr(R.string.docklet_generate_a_title_and_summary_after),
                                 checked = localLlmAutoTitle,
                                 onCheckedChange = { auto ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null, null)
@@ -1430,8 +1464,8 @@ private fun LocalModelSettingsPage(
                             )
                             SettingsRowDivider()
                             SettingsSwitchRow(
-                                title = "低电量暂停后台自动推理",
-                                subtitle = "未充电且电量低于 20% 时暂停自动更新",
+                                title = tr(R.string.docklet_pause_background_automatic_inference_on_low),
+                                subtitle = tr(R.string.docklet_pause_automatic_updates_when_unplugged_and),
                                 checked = localLlmPauseLowBattery,
                                 onCheckedChange = { pause ->
                                     onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null, null)
@@ -1444,7 +1478,7 @@ private fun LocalModelSettingsPage(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("推理后端偏好", style = MaterialTheme.typography.bodyLarge)
+                                Text(tr(R.string.docklet_inference_backend_preference), style = MaterialTheme.typography.bodyLarge)
                                 val backendOpts = LocalBackendPreference.entries
                                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                     backendOpts.forEachIndexed { idx, pref ->
@@ -1462,9 +1496,9 @@ private fun LocalModelSettingsPage(
                                     }
                                 }
                                 val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
-                                    LocalBackendPreference.AUTO -> "自动：优先 GPU，异常时回退 CPU"
-                                    LocalBackendPreference.GPU -> "GPU：仅用 GPU，失败不回退"
-                                    LocalBackendPreference.CPU -> "CPU：多线程推理，稳定性高"
+                                    LocalBackendPreference.AUTO -> tr(R.string.docklet_automatic_prefer_gpu_fall_back_to)
+                                    LocalBackendPreference.GPU -> tr(R.string.docklet_gpu_use_gpu_only_no_fallback)
+                                    LocalBackendPreference.CPU -> tr(R.string.docklet_cpu_multithreaded_inference_with_high_stability)
                                 }
                                 Text(
                                     text = backendExplain,
@@ -1479,7 +1513,7 @@ private fun LocalModelSettingsPage(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("上下文长度", style = MaterialTheme.typography.bodyLarge)
+                                Text(tr(R.string.docklet_context_length), style = MaterialTheme.typography.bodyLarge)
                                 val ctxOptions = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
                                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                     ctxOptions.forEachIndexed { idx, (tokens, label) ->
@@ -1497,10 +1531,10 @@ private fun LocalModelSettingsPage(
                                     }
                                 }
                                 val ctxExplain = when (normalizedCtx) {
-                                    2048 -> "2K：低内存占用、响应更快"
-                                    4096 -> "4K：均衡推荐，适配全部模型"
-                                    8192 -> "8K：更大摘要容量，不支持时自动回退 4K"
-                                    else -> "自动：跟随模型默认（${selectedSpec.defaultMaxTokens} tokens）"
+                                    2048 -> tr(R.string.docklet_2k_low_memory_use_faster_response)
+                                    4096 -> tr(R.string.docklet_4k_balanced_recommendation_compatible_with_all)
+                                    8192 -> tr(R.string.docklet_8k_larger_summary_capacity_falls_back)
+                                    else -> tr(R.string.docklet_automatic_use_model_default_tokens, selectedSpec.defaultMaxTokens)
                                 }
                                 Text(
                                     text = ctxExplain,
@@ -1515,9 +1549,9 @@ private fun LocalModelSettingsPage(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("模型内存自动释放（闲置卸载）", style = MaterialTheme.typography.bodyLarge)
+                                Text(tr(R.string.docklet_automatic_model_memory_release_unload_when), style = MaterialTheme.typography.bodyLarge)
                                 val idleOptions = remember {
-                                    listOf(60 to "1 分钟", 120 to "2 分钟", 300 to "5 分钟", 0 to "用完即卸")
+                                    listOf(60 to tr(R.string.docklet_1_minute), 120 to tr(R.string.docklet_2_minutes), 300 to tr(R.string.docklet_5_minutes), 0 to tr(R.string.docklet_unload_after_use))
                                 }
                                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                     idleOptions.forEachIndexed { idx, (sec, label) ->
@@ -1603,37 +1637,37 @@ private fun LocalModelSettingsPage(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (spec.architecture.isNotBlank()) {
-                                ModelDetailRow("模型架构", spec.architecture)
+                                ModelDetailRow(tr(R.string.docklet_model_architecture), spec.architecture)
                             }
-                            ModelDetailRow("量化精度", spec.quantization, mono = true)
+                            ModelDetailRow(tr(R.string.docklet_quantization_precision), spec.quantization, mono = true)
                             val effectiveCtx = LocalModelCatalog.resolveEffectiveMaxTokens(
                                 spec = spec,
                                 requestedMaxTokens = localLlmMaxTokens,
                                 modelFileName = installed?.file?.name ?: spec.filename,
                             )
                             val ctxValue = if (localLlmMaxTokens > 0 && effectiveCtx != spec.defaultMaxTokens) {
-                                "${spec.defaultMaxTokens} tokens（当前上限 $effectiveCtx）"
+                                tr(R.string.docklet_tokens_current_limit, spec.defaultMaxTokens, effectiveCtx)
                             } else {
                                 "${spec.defaultMaxTokens} tokens"
                             }
-                            ModelDetailRow("最大上下文", ctxValue, mono = true)
+                            ModelDetailRow(tr(R.string.docklet_maximum_context), ctxValue, mono = true)
                             if (spec.preferCpuInAuto) {
-                                ModelDetailRow("自动后端策略", "优先 CPU（避免 8GB 设备显存溢出）")
+                                ModelDetailRow(tr(R.string.docklet_automatic_backend_policy), tr(R.string.docklet_prefer_cpu_avoid_gpu_memory_exhaustion))
                             }
                             if (spec.repoSlug.isNotBlank()) {
                                 ModelDetailRow(
-                                    label = "来源仓库",
+                                    label = tr(R.string.docklet_source_repository),
                                     value = spec.repoSlug,
                                     mono = true,
-                                    onCopy = { onCopyValue("模型仓库", spec.repoSlug) },
+                                    onCopy = { onCopyValue(tr(R.string.docklet_model_repository), spec.repoSlug) },
                                 )
                             }
                             ModelDetailRow(
-                                label = "模型文件",
+                                label = tr(R.string.docklet_model_file),
                                 value = if (installed != null) {
                                     "${installed.file.name} (${formatModelBytes(installed.sizeBytes)})"
                                 } else {
-                                    "${spec.filename} (约 ${formatModelBytes(spec.approxSizeBytes)})"
+                                    tr(R.string.docklet_about, spec.filename, formatModelBytes(spec.approxSizeBytes))
                                 },
                                 mono = true,
                             )
@@ -1641,23 +1675,23 @@ private fun LocalModelSettingsPage(
                                 ?: modelsDirPath.takeIf { it.isNotBlank() }?.let { "$it/${spec.filename}" }.orEmpty()
                             if (storeLocation.isNotBlank()) {
                                 ModelDetailRow(
-                                    label = "本地路径",
+                                    label = tr(R.string.docklet_local_path),
                                     value = storeLocation,
                                     mono = true,
-                                    onCopy = { onCopyValue("存储路径", storeLocation) },
+                                    onCopy = { onCopyValue(tr(R.string.docklet_storage_path), storeLocation) },
                                 )
                             }
                             if (isLoaded) {
                                 ModelDetailRow(
-                                    label = "内存状态",
-                                    value = "常驻内存中 (${localLlmEngineStatus.backendUsed.uppercase()})",
+                                    label = tr(R.string.docklet_memory_status),
+                                    value = tr(R.string.docklet_resident_in_memory, localLlmEngineStatus.backendUsed.uppercase()),
                                     mono = true,
                                 )
                             }
                             if (localLlmBenchmark.modelId == spec.id && localLlmBenchmark.charsPerSec > 0f) {
                                 ModelDetailRow(
-                                    label = "最近测速",
-                                    value = "${localLlmBenchmark.backendUsed.uppercase()} · 加载 ${localLlmBenchmark.loadMs}ms · 首字 ${localLlmBenchmark.ttftMs}ms · ${String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)} 字/s",
+                                    label = tr(R.string.docklet_latest_benchmark),
+                                    value = tr(R.string.docklet_load_ms_first_character_ms_chars, localLlmBenchmark.backendUsed.uppercase(), localLlmBenchmark.loadMs, localLlmBenchmark.ttftMs, String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)),
                                     mono = true,
                                 )
                             }
@@ -1680,11 +1714,11 @@ private fun LocalModelSettingsPage(
                     ) {
                         Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("下载模型", maxLines = 1, softWrap = false)
+                        Text(tr(R.string.docklet_download_model), maxLines = 1, softWrap = false)
                     }
                     SettingsButton(SettingsAction.Secondary, onClick = { pickModel(spec.id) },
                         enabled = !localModelTransfer.active, modifier = Modifier.fillMaxWidth()) {
-                        Text("导入模型")
+                        Text(tr(R.string.docklet_import_model))
                     }
                 } else {
                     Row(
@@ -1697,7 +1731,7 @@ private fun LocalModelSettingsPage(
                                 SettingsAction.Secondary,
                                 onClick = onUnloadLocalModel,
                             ) {
-                                Text("释放内存", maxLines = 1, softWrap = false)
+                                Text(tr(R.string.docklet_free_memory), maxLines = 1, softWrap = false)
                             }
                         }
                         Spacer(Modifier.weight(1f))
@@ -1712,7 +1746,7 @@ private fun LocalModelSettingsPage(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("删除模型", maxLines = 1, softWrap = false)
+                            Text(tr(R.string.docklet_delete_model), maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -1724,8 +1758,8 @@ private fun LocalModelSettingsPage(
         val spec = LocalModelCatalog.byId(targetId)
         AlertDialog(
             onDismissRequest = { confirmDeleteModelId = null },
-            title = { Text("删除 ${spec.displayName}？") },
-            text = { Text("将删除本地 ${spec.filename} 文件以释放存储空间，后续使用需重新从 HuggingFace 下载。") },
+            title = { Text(tr(R.string.docklet_delete_2, spec.displayName)) },
+            text = { Text(tr(R.string.docklet_the_local_file_will_be_deleted, spec.filename)) },
             confirmButton = {
                 SettingsButton(
                     SettingsAction.Destructive,
@@ -1735,11 +1769,11 @@ private fun LocalModelSettingsPage(
                         onDeleteLocalModel(targetId)
                     },
                 ) {
-                    Text("确认删除")
+                    Text(tr(R.string.docklet_confirm_deletion))
                 }
             },
             dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { confirmDeleteModelId = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { confirmDeleteModelId = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -1748,7 +1782,7 @@ private fun LocalModelSettingsPage(
         val spec = LocalModelCatalog.byId(targetModelId)
         AlertDialog(
             onDismissRequest = { downloadDialogModelId = null },
-            title = { Text("从 HuggingFace 下载 ${spec.displayName}") },
+            title = { Text(tr(R.string.docklet_download_from_huggingface, spec.displayName)) },
             text = {
                 val usingMirror = downloadDialogUrl.contains("hf-mirror.com", ignoreCase = true)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1762,7 +1796,7 @@ private fun LocalModelSettingsPage(
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                             icon = {},
                         ) {
-                            Text("官方源", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(tr(R.string.docklet_official_source), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         SegmentedButton(
                             selected = usingMirror,
@@ -1779,7 +1813,7 @@ private fun LocalModelSettingsPage(
                     OutlinedTextField(
                         value = downloadDialogUrl,
                         onValueChange = { downloadDialogUrl = it },
-                        label = { Text("模型 .litertlm 下载地址") },
+                        label = { Text(tr(R.string.docklet_model_litertlm_download_url)) },
                         singleLine = false,
                         maxLines = 3,
                         shape = SettingsTokens.ControlShape,
@@ -1798,11 +1832,11 @@ private fun LocalModelSettingsPage(
                     },
                     enabled = downloadDialogUrl.isNotBlank(),
                 ) {
-                    Text("开始下载")
+                    Text(tr(R.string.docklet_start_download))
                 }
             },
             dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { downloadDialogModelId = null }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { downloadDialogModelId = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -1822,8 +1856,8 @@ private fun DevicesSettingsPage(
     if (sorted.isEmpty()) {
         EmptyStateView(
             icon = Icons.Rounded.Devices,
-            title = "暂无已注册设备",
-            subtitle = "配对工作站或登录新手机后，设备指纹会显示在这里。",
+            title = tr(R.string.docklet_no_registered_devices),
+            subtitle = tr(R.string.docklet_device_fingerprints_appear_here_after_pairing),
         )
         return
     }
@@ -1835,8 +1869,8 @@ private fun DevicesSettingsPage(
     ) {
         item {
             SettingsSectionTitle(
-                title = "设备列表",
-                trailing = "$onlineCount/${sorted.size} 在线",
+                title = tr(R.string.docklet_devices_2),
+                trailing = tr(R.string.docklet_online_2, onlineCount, sorted.size),
                 isFirst = true,
             )
             SettingsGroupCard {
@@ -1885,8 +1919,8 @@ private fun DevicesSettingsPage(
                                     Text(
                                         text = buildString {
                                             append(dev.kind)
-                                            if (isSelf) append(" · 本机")
-                                            if (!dev.online) append(" · 离线")
+                                            if (isSelf) append(tr(R.string.docklet_this_device))
+                                            if (!dev.online) append(tr(R.string.docklet_offline_2))
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (dev.online) extras.onSuccessContainer else mutedVariant,
@@ -1895,7 +1929,7 @@ private fun DevicesSettingsPage(
                                 }
                             }
                             Text(
-                                text = "指纹 ${SecretStore.fingerprintFromBase64(dev.pubkey)}",
+                                text = tr(R.string.docklet_fingerprint_2, SecretStore.fingerprintFromBase64(dev.pubkey)),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = mutedVariant,
                                 maxLines = 1,
@@ -1905,7 +1939,7 @@ private fun DevicesSettingsPage(
                         IconButton(onClick = { onRevokeRequest(dev) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
-                                contentDescription = "吊销 ${dev.name}",
+                                contentDescription = tr(R.string.docklet_revoke, dev.name),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -1954,12 +1988,12 @@ private fun TotpSetupSheet(
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
-                    text = "两步验证 (TOTP)",
+                    text = tr(R.string.docklet_two_step_verification_totp),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
             Text(
-                text = "保护账号免受未授权 OAuth 登录，重新绑定会生成新密钥与一次性恢复码。",
+                text = tr(R.string.docklet_protect_your_account_from_unauthorized_oauth),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1970,7 +2004,7 @@ private fun TotpSetupSheet(
                     modifier = Modifier
                         .fillMaxWidth(),
                 ) {
-                    Text("绑定 / 重置", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_bind_reset), maxLines = 1, softWrap = false)
                 }
             } else {
                 val bmp by produceState<Bitmap?>(initialValue = null, otpauthUri) {
@@ -1994,7 +2028,7 @@ private fun TotpSetupSheet(
                 OutlinedTextField(
                     value = totpCode,
                     onValueChange = { raw -> totpCode = raw.filter { it.isDigit() }.take(6) },
-                    label = { Text("输入验证器 6 位验证码确认") },
+                    label = { Text(tr(R.string.docklet_enter_the_6_digit_authenticator_code)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = SettingsTokens.ControlShape,
@@ -2011,7 +2045,7 @@ private fun TotpSetupSheet(
                     modifier = Modifier
                         .fillMaxWidth(),
                 ) {
-                    Text("确认激活", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_confirm_activation), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -2079,7 +2113,7 @@ internal fun DiagnosticLogSheet(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_copy), maxLines = 1, softWrap = false)
                 }
                 SettingsButton(
                     SettingsAction.Destructive,
@@ -2087,7 +2121,7 @@ internal fun DiagnosticLogSheet(
                     enabled = hasEntries,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("清除", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_clear_3), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -2102,12 +2136,12 @@ private fun buildNotificationSummary(
     notifyMinTurnSeconds: Int,
 ): String {
     val active = buildList {
-        if (notifyApprovals) add("审批强提醒")
-        if (notifyTurnCompleted) add("回合提醒")
-        if (notifyErrors) add("异常警示")
-        if (notifyLiveStatus) add("任务实况")
+        if (notifyApprovals) add(tr(R.string.docklet_high_priority_approval_alerts))
+        if (notifyTurnCompleted) add(tr(R.string.docklet_turn_alerts))
+        if (notifyErrors) add(tr(R.string.docklet_error_alerts))
+        if (notifyLiveStatus) add(tr(R.string.docklet_live_task_status))
     }
-    if (active.isEmpty()) return "已全部关闭"
+    if (active.isEmpty()) return tr(R.string.docklet_all_disabled)
     val threshold = when (notifyMinTurnSeconds) {
         10 -> "10s+"
         30 -> "30s+"
@@ -2128,17 +2162,17 @@ private fun buildLocalModelSummary(
     transfer: ModelTransferState,
 ): String {
     if (transfer.active) {
-        val action = if (transfer.mode == "import") "正在导入模型" else "正在下载模型"
+        val action = if (transfer.mode == "import") tr(R.string.docklet_importing_model) else tr(R.string.docklet_downloading_model)
         return "$action · ${transferProgressLabel(transfer.transferredBytes, transfer.totalBytes)}"
     }
-    if (!enabled) return "未启用 · 完全离线运行"
+    if (!enabled) return tr(R.string.docklet_disabled_runs_fully_offline)
     val spec = LocalModelCatalog.byId(modelId)
     val installed = installedModels.any { it.spec.id == spec.id }
     val backend = LocalBackendPreference.fromKey(backendKey).label
     return if (installed) {
         "${spec.displayName} · $backend"
     } else {
-        "${spec.displayName} · 未下载"
+        tr(R.string.docklet_not_downloaded, spec.displayName)
     }
 }
 
@@ -2177,7 +2211,7 @@ private fun ModelDetailRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "复制 $label",
+                    contentDescription = tr(R.string.docklet_copy_2, label),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp),
                 )

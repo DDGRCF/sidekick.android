@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -170,7 +172,7 @@ internal fun MediaPartCard(
     }
     when (media.kind.lowercase()) {
         "image" -> {
-            val imageLabel = media.caption.ifBlank { media.name.ifBlank { "图片" } }
+            val imageLabel = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_image) } }
             val mediaContext = LocalContext.current
             var visible by remember(media.mediaId) { mutableStateOf(false) }
             LaunchedEffect(media.mediaId, visible) {
@@ -221,7 +223,7 @@ internal fun MediaPartCard(
                         }
                     }
                 } else {
-                    shareMediaFile(context, File(path), mime, media.name.ifBlank { "分享图片" })
+                    shareMediaFile(context, File(path), mime, media.name.ifBlank { tr(R.string.docklet_share_image) })
                         ?.let { notifyUser(it) }
                 }
             }
@@ -251,7 +253,7 @@ internal fun MediaPartCard(
                             )
                             val detail = when {
                                 media.caption.isNotBlank() -> null
-                                resolvedPath == null && media.localUri == null && !media.thumbnailB64.isNullOrBlank() -> "缩略图"
+                                resolvedPath == null && media.localUri == null && !media.thumbnailB64.isNullOrBlank() -> tr(R.string.docklet_thumbnail)
                                 media.sizeBytes > 0L -> formatByteSize(media.sizeBytes)
                                 else -> null
                             }
@@ -275,7 +277,7 @@ internal fun MediaPartCard(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "更多操作",
+                                            contentDescription = tr(R.string.docklet_more_actions),
                                             tint = Color.White,
                                             modifier = Modifier.size(20.dp),
                                         )
@@ -286,7 +288,7 @@ internal fun MediaPartCard(
                                 val publicSave = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
                                 if (publicSave || (session != null && media.mediaId.isNotBlank())) {
                                     DropdownMenuItem(
-                                        text = { Text(if (publicSave) "保存到相册" else "下载到应用") },
+                                        text = { Text(if (publicSave) tr(R.string.docklet_save_to_gallery) else tr(R.string.docklet_download_to_app)) },
                                         onClick = {
                                             showImageMenu = false
                                             if (session != null && media.mediaId.isNotBlank()) {
@@ -309,13 +311,13 @@ internal fun MediaPartCard(
                                             } else {
                                                 pendingExport = "save"
                                                 onAutoFetch()
-                                                notifyUser("正在拉取原图，完成后自动保存")
+                                                notifyUser(tr(R.string.docklet_fetching_original_image_it_will_be))
                                             }
                                         },
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("分享") },
+                                    text = { Text(tr(R.string.docklet_share)) },
                                     onClick = {
                                         showImageMenu = false
                                         val path = resolvedPath
@@ -323,17 +325,17 @@ internal fun MediaPartCard(
                                             shareMediaFile(
                                                 context, File(path),
                                                 inferMediaMime(media.name, media.mimeType),
-                                                media.name.ifBlank { "分享图片" },
+                                                media.name.ifBlank { tr(R.string.docklet_share_image) },
                                             )?.let { notifyUser(it) }
                                         } else {
                                             pendingExport = "share"
                                             onAutoFetch()
-                                            notifyUser("正在拉取原图，完成后自动分享")
+                                            notifyUser(tr(R.string.docklet_fetching_original_image_it_will_be_2))
                                         }
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("查看原图") },
+                                    text = { Text(tr(R.string.docklet_view_original)) },
                                     onClick = {
                                         showImageMenu = false
                                         onOpenImage()
@@ -388,7 +390,7 @@ internal fun MediaPartCard(
         }
         "video" -> {
             val context = LocalContext.current
-            val label = media.caption.ifBlank { media.name.ifBlank { "视频" } }
+            val label = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_video) } }
             var visible by remember(media.mediaId) { mutableStateOf(false) }
             val posterKey = remember(resolvedPath, media.localUri, media.thumbnailB64) {
                 videoPosterCacheKey(resolvedPath, media.localUri, media.thumbnailB64)
@@ -431,7 +433,7 @@ internal fun MediaPartCard(
                         }
                         Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.58f), modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.PlayArrow, "视频预览", Modifier.size(26.dp), tint = Color.White)
+                                Icon(Icons.Rounded.PlayArrow, tr(R.string.docklet_video_preview), Modifier.size(26.dp), tint = Color.White)
                             }
                         }
                         PreviewCaption(Icons.Rounded.Videocam, label, detail, Modifier.align(Alignment.BottomStart))
@@ -570,7 +572,7 @@ internal fun MediaPartCard(
                                 } else {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (isPlaying) "暂停音频" else "播放音频",
+                                        contentDescription = if (isPlaying) tr(R.string.docklet_pause_audio) else tr(R.string.docklet_play_audio),
                                         tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -583,7 +585,7 @@ internal fun MediaPartCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = media.caption.ifBlank { media.name.ifBlank { "语音" } },
+                            text = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_voice) } },
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -675,19 +677,19 @@ internal fun SessionAttachmentsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (attachments.isEmpty()) "附件" else "附件 (${attachments.size})",
+                        text = if (attachments.isEmpty()) tr(R.string.docklet_attachment) else tr(R.string.docklet_attachments_2, attachments.size),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                        Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close))
                     }
                 }
 
                 if (session != null) {
                     PrimaryTabRow(selectedTabIndex = if (downloads) 1 else 0) {
-                        Tab(selected = !downloads, onClick = { downloads = false }, text = { Text("本会话") })
-                        Tab(selected = downloads, onClick = { downloads = true }, text = { Text("下载记录") })
+                        Tab(selected = !downloads, onClick = { downloads = false }, text = { Text(tr(R.string.docklet_this_session)) })
+                        Tab(selected = downloads, onClick = { downloads = true }, text = { Text(tr(R.string.docklet_downloads)) })
                     }
                 }
                 val showDownloads = session != null && downloads
@@ -700,15 +702,15 @@ internal fun SessionAttachmentsSheet(
                         SidekickSearchField(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = "搜索文件名或消息",
+                            placeholder = tr(R.string.docklet_search_filenames_or_messages),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         val filterOptions = listOf(
-                            "all" to "全部",
-                            "image" to "图片",
-                            "video" to "视频",
-                            "audio" to "音频",
-                            "file" to "文件",
+                            "all" to tr(R.string.docklet_all),
+                            "image" to tr(R.string.docklet_image),
+                            "video" to tr(R.string.docklet_video),
+                            "audio" to tr(R.string.docklet_audio),
+                            "file" to tr(R.string.docklet_file),
                         )
                         val candidates = remember(filtered, session) {
                             if (session == null) emptyList() else filtered.asSequence()
@@ -725,7 +727,7 @@ internal fun SessionAttachmentsSheet(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (session != null && missing.isNotEmpty()) item {
                                 TextButton(onClick = { missing.forEach(session.store::start) }) {
-                                    Text("下载未保存项 (${missing.size})")
+                                    Text(tr(R.string.docklet_download_unsaved_items, missing.size))
                                 }
                             }
                             items(filterOptions, key = { it.first }) { (key, label) ->
@@ -747,9 +749,9 @@ internal fun SessionAttachmentsSheet(
                         ) {
                             Text(
                                 text = when {
-                                    attachments.isEmpty() -> "当前已加载的对话中暂无附件"
-                                    query.isNotBlank() -> "未找到匹配的附件"
-                                    else -> "该分类下暂无附件"
+                                    attachments.isEmpty() -> tr(R.string.docklet_no_attachments_in_the_loaded_conversation)
+                                    query.isNotBlank() -> tr(R.string.docklet_no_matching_attachments)
+                                    else -> tr(R.string.docklet_no_attachments_in_this_category)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -839,10 +841,10 @@ internal fun SessionAttachmentsSheet(
                                             Text(
                                                 text = media.name.ifBlank {
                                                     when {
-                                                        isImage -> "图片"
-                                                        isVideo -> "视频"
-                                                        isAudio -> "语音"
-                                                        else -> "文件"
+                                                        isImage -> tr(R.string.docklet_image)
+                                                        isVideo -> tr(R.string.docklet_video)
+                                                        isAudio -> tr(R.string.docklet_voice)
+                                                        else -> tr(R.string.docklet_file)
                                                     }
                                                 },
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -881,7 +883,7 @@ internal fun SessionAttachmentsSheet(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.MyLocation,
-                                                contentDescription = "定位原消息",
+                                                contentDescription = tr(R.string.docklet_go_to_original_message),
                                                 tint = MaterialTheme.colorScheme.primary,
                                             )
                                         }
@@ -956,7 +958,7 @@ internal fun VideoPlayerDialog(
     LaunchedEffect(media.mediaId, source, attempt, activePlayer, playbackError) {
         if (source != null && activePlayer == null && playbackError == null) {
             delay(VIDEO_PREPARE_TIMEOUT_MS)
-            if (activePlayer == null) playbackError = "视频打开超时"
+            if (activePlayer == null) playbackError = tr(R.string.docklet_timed_out_opening_video)
         }
     }
 
@@ -999,15 +1001,15 @@ internal fun VideoPlayerDialog(
                                                 if (position in 1 until mp.duration - 2000) seekTo(position)
                                                 start()
                                                 activePlayer = mp
-                                            }.onFailure { playbackError = "无法开始播放" }
+                                            }.onFailure { playbackError = tr(R.string.docklet_unable_to_start_playback) }
                                         }
                                         setOnErrorListener { _, _, _ ->
                                             activePlayer = null
-                                            playbackError = "无法播放视频，请检查文件或编码格式"
+                                            playbackError = tr(R.string.docklet_unable_to_play_video_check_the)
                                             true
                                         }
                                         runCatching { setVideoURI(source) }
-                                            .onFailure { playbackError = "无法打开视频文件" }
+                                            .onFailure { playbackError = tr(R.string.docklet_unable_to_open_video_file) }
                                     }
                                 },
                                 // 由 AndroidView 释放自己创建的实例，避免重组时停止新播放器。
@@ -1073,7 +1075,7 @@ internal fun VideoPlayerDialog(
                                 if (status.retry) {
                                     Button(onClick = {
                                         if (source == null) onRetryDownload() else attempt++
-                                    }) { Text("重试") }
+                                    }) { Text(tr(R.string.docklet_retry)) }
                                 }
                             }
                         }
@@ -1091,7 +1093,7 @@ internal fun VideoPlayerDialog(
                 ) {
                     activePlayer?.let { PlaybackSpeed(it, Color.White) }
                     Text(
-                        text = media.caption.ifBlank { media.name.ifBlank { "视频播放" } },
+                        text = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_video_playback) } },
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                     )
@@ -1120,7 +1122,7 @@ internal fun VideoPlayerDialog(
                         .align(Alignment.TopEnd)
                         .padding(16.dp),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭视频", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close_video), tint = Color.White)
                 }
             }
         }
@@ -1189,7 +1191,7 @@ internal fun HandoverBottomSheet(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("移交给同机其他 Agent", style = MaterialTheme.typography.titleLarge)
+            Text(tr(R.string.docklet_hand_off_to_another_agent_on), style = MaterialTheme.typography.titleLarge)
 
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1202,7 +1204,7 @@ internal fun HandoverBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "来源会话",
+                        text = tr(R.string.docklet_source_session),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1247,7 +1249,7 @@ internal fun HandoverBottomSheet(
             if (selectableTools.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "新建同目录会话",
+                        text = tr(R.string.docklet_create_session_in_same_directory),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1274,7 +1276,7 @@ internal fun HandoverBottomSheet(
             if (otherSessions.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "注入运行中会话",
+                        text = tr(R.string.docklet_inject_into_running_session),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1294,7 +1296,7 @@ internal fun HandoverBottomSheet(
                                     }
                                 },
                                 label = {
-                                    val title = sess.title?.takeIf { it.isNotBlank() }?.take(24) ?: "未命名会话"
+                                    val title = sess.title?.takeIf { it.isNotBlank() }?.take(24) ?: tr(R.string.docklet_untitled_session)
                                     Column {
                                         Text(
                                             text = "${ToolVisuals.label(sess.tool)} · $title",
@@ -1354,7 +1356,7 @@ internal fun HandoverBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "将移交给",
+                            text = tr(R.string.docklet_hand_off_to),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1370,7 +1372,7 @@ internal fun HandoverBottomSheet(
                                             ?: targetSession.sid.take(8)
                                         "${ToolVisuals.label(selectedTool)} · $targetDesc"
                                     } else {
-                                        "${ToolVisuals.label(selectedTool)} · 新建会话"
+                                        tr(R.string.docklet_new_session, ToolVisuals.label(selectedTool))
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 2,
@@ -1383,7 +1385,7 @@ internal fun HandoverBottomSheet(
                                             targetSession.cwd.takeIf { it.isNotBlank() },
                                         ).joinToString(" · ")
                                     } else {
-                                        sourceCwd.ifBlank { "同一工作区" }
+                                        sourceCwd.ifBlank { tr(R.string.docklet_same_workspace) }
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1396,11 +1398,11 @@ internal fun HandoverBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            HandoverContextChip("来源 Agent")
+                            HandoverContextChip(tr(R.string.docklet_source_agent))
                             HandoverContextChip("SID")
-                            HandoverContextChip("工作区")
+                            HandoverContextChip(tr(R.string.docklet_workspace))
                             if (includeContext) {
-                                HandoverContextChip("+ 最近对话上下文", highlighted = true)
+                                HandoverContextChip(tr(R.string.docklet_recent_conversation_context), highlighted = true)
                             }
                         }
                     }
@@ -1419,7 +1421,7 @@ internal fun HandoverBottomSheet(
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text("插入会话简介")
+                        Text(tr(R.string.docklet_insert_session_introduction))
                     }
                 }
             }
@@ -1428,8 +1430,8 @@ internal fun HandoverBottomSheet(
                 value = note,
                 onValueChange = { note = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("移交内容与指令") },
-                placeholder = { Text("当前进展、待办或需关注的文件…") },
+                label = { Text(tr(R.string.docklet_handoff_content_and_instructions)) },
+                placeholder = { Text(tr(R.string.docklet_current_progress_next_steps_or_files)) },
                 minLines = 2,
                 maxLines = 5,
             )
@@ -1446,9 +1448,9 @@ internal fun HandoverBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("附带最近对话上下文", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr(R.string.docklet_include_recent_conversation_context), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = if (includeContext) "最多附带最近 6 条对话或 20 行终端输出" else "关闭时仅发送来源信息和填写的指令",
+                        text = if (includeContext) tr(R.string.docklet_include_up_to_6_recent_messages) else tr(R.string.docklet_when_disabled_only_source_information_and),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1471,7 +1473,7 @@ internal fun HandoverBottomSheet(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("取消")
+                    Text(tr(R.string.docklet_cancel))
                 }
                 Spacer(Modifier.width(8.dp))
                 Button(
@@ -1488,7 +1490,7 @@ internal fun HandoverBottomSheet(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
-                        if (selectedTool.isNotBlank()) "移交给 ${ToolVisuals.label(selectedTool)}" else "确认移交",
+                        if (selectedTool.isNotBlank()) tr(R.string.docklet_hand_off_to_2, ToolVisuals.label(selectedTool)) else tr(R.string.docklet_confirm_handoff),
                     )
                 }
             }
@@ -1623,7 +1625,7 @@ internal fun MediaLightboxDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = media.caption.ifBlank { media.name.ifBlank { "图片预览" } },
+                        text = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_image_preview) } },
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                     )
@@ -1633,7 +1635,7 @@ internal fun MediaLightboxDialog(
                             media.mimeType.ifBlank { null },
                             if (media.width > 0 && media.height > 0) "${media.width}×${media.height}" else null,
                             if (media.sizeBytes > 0) formatByteSize(media.sizeBytes) else null,
-                            if (resolvedPath != null) "原图已解密" else if (isLoading) "正在拉取原图…" else "双指缩放",
+                            if (resolvedPath != null) tr(R.string.docklet_original_image_decrypted) else if (isLoading) tr(R.string.docklet_fetching_original_image) else tr(R.string.docklet_pinch_to_zoom),
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1),
@@ -1664,7 +1666,7 @@ internal fun MediaLightboxDialog(
                         .align(Alignment.TopEnd)
                         .padding(16.dp),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭预览", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close_preview), tint = Color.White)
                 }
             }
         }
@@ -1682,6 +1684,6 @@ private fun PlaybackSpeed(player: MediaPlayer, color: Color) {
             player.playbackParams = player.playbackParams.setSpeed(next)
             if (!playing) player.pause()
             rate = next
-        }.onFailure { notifyUser("当前设备不支持倍速") }
+        }.onFailure { notifyUser(tr(R.string.docklet_playback_speed_is_not_supported_on)) }
     }) { Text("${rate}×", color = color) }
 }

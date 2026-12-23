@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -178,7 +181,7 @@ fun HomeContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "我的电脑",
+                                text = tr(R.string.docklet_my_computers),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -194,13 +197,13 @@ fun HomeContent(
                             SidekickHaptics.tick(view)
                             onRefresh()
                         }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                            Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh))
                         }
                         IconButton(onClick = {
                             SidekickHaptics.tick(view)
                             onOpenSettings()
                         }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                            Icon(Icons.Rounded.Settings, contentDescription = tr(R.string.docklet_settings))
                         }
                     },
                 )
@@ -222,9 +225,9 @@ fun HomeContent(
                     hoveredElevation = 2.dp,
                 ),
                 icon = {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = "添加电脑")
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = tr(R.string.docklet_add_computer))
                 },
-                text = { Text("添加电脑") },
+                text = { Text(tr(R.string.docklet_add_computer)) },
             )
         },
     ) { padding ->
@@ -252,7 +255,7 @@ fun HomeContent(
                             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 ErrorBanner(
                                     message = error,
-                                    actionLabel = "重试",
+                                    actionLabel = tr(R.string.docklet_retry),
                                     onAction = onRefresh,
                                 )
                             }
@@ -269,9 +272,9 @@ fun HomeContent(
                                 Spacer(Modifier.height(16.dp))
                                 EmptyStateView(
                                     icon = Icons.Rounded.Computer,
-                                    title = "尚未配对电脑",
-                                    subtitle = "在电脑端运行 sidekick-bridge enroll 后，点击下方按钮扫描二维码完成加密配对",
-                                    actionLabel = "扫码添加电脑",
+                                    title = tr(R.string.docklet_no_paired_computers),
+                                    subtitle = tr(R.string.docklet_run_sidekick_bridge_enroll_on_your),
+                                    actionLabel = tr(R.string.docklet_scan_to_add_a_computer),
                                     onAction = onOpenPair,
                                 )
                             }
@@ -280,8 +283,8 @@ fun HomeContent(
                             if (pairedBridges.isNotEmpty()) {
                                 item {
                                     SectionHeader(
-                                        title = "已配对工作站",
-                                        trailing = "${pairedBridges.size} 台",
+                                        title = tr(R.string.docklet_paired_workstations),
+                                        trailing = quantity(R.plurals.docklet_devices, pairedBridges.size),
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                     HairlineDivider()
@@ -299,8 +302,8 @@ fun HomeContent(
                                     }
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
-                                        actionLabel = "删除",
-                                        actionContentDescription = "删除工作站 ${dev.id}",
+                                        actionLabel = tr(R.string.docklet_delete),
+                                        actionContentDescription = tr(R.string.docklet_delete_workstation, dev.id),
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
@@ -338,15 +341,15 @@ fun HomeContent(
                                         Spacer(Modifier.height(8.dp))
                                         EmptyStateView(
                                             icon = Icons.Rounded.Computer,
-                                            title = "尚未配对电脑",
-                                            subtitle = "检测到账号下有 ${unpairedBridges.size} 台已登录工作站尚未与本机建立加密配对，点击即可扫码配对",
-                                            actionLabel = "扫码添加电脑",
+                                            title = tr(R.string.docklet_no_paired_computers),
+                                            subtitle = tr(R.string.docklet_signed_in_workstations_on_your_account, unpairedBridges.size),
+                                            actionLabel = tr(R.string.docklet_scan_to_add_a_computer),
                                             onAction = onOpenPair,
                                         )
                                     }
                                     SectionHeader(
-                                        title = "账号下待配对电脑",
-                                        trailing = "${unpairedBridges.size} 台",
+                                        title = tr(R.string.docklet_computers_awaiting_pairing),
+                                        trailing = quantity(R.plurals.docklet_devices, unpairedBridges.size),
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                     HairlineDivider()
@@ -359,8 +362,8 @@ fun HomeContent(
                                     val rowKey = "u::${dev.id}"
                                     SwipeRevealActionRow(
                                         revealed = revealedKey == rowKey,
-                                        actionLabel = "删除",
-                                        actionContentDescription = "删除工作站 ${dev.id}",
+                                        actionLabel = tr(R.string.docklet_delete),
+                                        actionContentDescription = tr(R.string.docklet_delete_workstation, dev.id),
                                         onRevealChange = { open ->
                                             revealedKey = if (open) rowKey else if (revealedKey == rowKey) null else revealedKey
                                         },
@@ -399,11 +402,11 @@ fun HomeContent(
     sheetTarget?.let { (dev, paired) ->
         val fp = SecretStore.fingerprintFromBase64(dev.pubkey)
         val statusLabel = when {
-            !paired -> "待配对"
-            dev.online -> "在线"
-            else -> "离线"
+            !paired -> tr(R.string.docklet_awaiting_pairing)
+            dev.online -> tr(R.string.docklet_online)
+            else -> tr(R.string.docklet_offline)
         }
-        val subtitleText = if (fp.isNotBlank()) "指纹 $fp · $statusLabel" else "${dev.id} · $statusLabel"
+        val subtitleText = if (fp.isNotBlank()) tr(R.string.docklet_fingerprint, fp, statusLabel) else "${dev.id} · $statusLabel"
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { sheetTarget = null },
@@ -435,7 +438,7 @@ fun HomeContent(
                 if (paired && dev.online) {
                     SheetActionRow(
                         icon = Icons.Rounded.Computer,
-                        label = "进入工作站",
+                        label = tr(R.string.docklet_open_workstation),
                         onClick = {
                             sheetTarget = null
                             onOpenBridge(dev)
@@ -444,7 +447,7 @@ fun HomeContent(
                 } else if (!paired) {
                     SheetActionRow(
                         icon = Icons.Rounded.QrCodeScanner,
-                        label = "扫码配对",
+                        label = tr(R.string.docklet_scan_to_pair),
                         onClick = {
                             sheetTarget = null
                             onOpenPair()
@@ -453,28 +456,28 @@ fun HomeContent(
                 }
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
-                    label = "复制设备 ID",
+                    label = tr(R.string.docklet_copy_device_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(dev.id))
                         sheetTarget = null
-                        scope.launch { snackbarHostState.showSnackbar("已复制设备 ID") }
+                        scope.launch { snackbarHostState.showSnackbar(tr(R.string.docklet_device_id_copied)) }
                     },
                 )
                 if (fp.isNotBlank()) {
                     SheetActionRow(
                         icon = Icons.Rounded.Fingerprint,
-                        label = "复制公钥指纹",
+                        label = tr(R.string.docklet_copy_public_key_fingerprint),
                         onClick = {
                             clipboard.setText(AnnotatedString(fp))
                             sheetTarget = null
-                            scope.launch { snackbarHostState.showSnackbar("已复制公钥指纹") }
+                            scope.launch { snackbarHostState.showSnackbar(tr(R.string.docklet_public_key_fingerprint_copied)) }
                         },
                     )
                 }
                 if (paired && onUnpairBridge != null && !isDemo) {
                     SheetActionRow(
                         icon = Icons.Rounded.LinkOff,
-                        label = "取消本机配对",
+                        label = tr(R.string.docklet_unpair_this_device),
                         onClick = {
                             sheetTarget = null
                             pendingUnpairTarget = dev
@@ -483,7 +486,7 @@ fun HomeContent(
                 }
                 SheetActionRow(
                     icon = Icons.Rounded.DeleteOutline,
-                    label = "删除工作站",
+                    label = tr(R.string.docklet_delete_workstation_2),
                     destructive = true,
                     onClick = {
                         sheetTarget = null
@@ -497,13 +500,13 @@ fun HomeContent(
     pendingDeleteTarget?.let { (target, paired) ->
         AlertDialog(
             onDismissRequest = { pendingDeleteTarget = null },
-            title = { Text("删除工作站？") },
+            title = { Text(tr(R.string.docklet_delete_workstation_3)) },
             text = {
                 Text(
                     if (paired) {
-                        "将从账号中移除并吊销「${target.name}」，同时清除本机的加密配对记录与本地会话缓存。如需再次使用需重新配对。"
+                        tr(R.string.docklet_this_will_remove_and_revoke_from, target.name)
                     } else {
-                        "将从账号中移除并吊销待配对工作站「${target.name}」。如需再次使用需重新注册配对。"
+                        tr(R.string.docklet_this_will_remove_and_revoke_the, target.name)
                     },
                 )
             },
@@ -514,11 +517,11 @@ fun HomeContent(
                         onDeleteBridge(target)
                     },
                 ) {
-                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                    Text(tr(R.string.docklet_confirm_deletion), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteTarget = null }) { Text("取消") }
+                TextButton(onClick = { pendingDeleteTarget = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -526,8 +529,8 @@ fun HomeContent(
     pendingUnpairTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingUnpairTarget = null },
-            title = { Text("取消本机配对？") },
-            text = { Text("将清除「${target.name}」在本机的加密配对记录与本地缓存，但保留账号下的设备注册。") },
+            title = { Text(tr(R.string.docklet_unpair_this_device_2)) },
+            text = { Text(tr(R.string.docklet_this_will_clear_the_encrypted_pairing, target.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -535,11 +538,11 @@ fun HomeContent(
                         onUnpairBridge?.invoke(target)
                     },
                 ) {
-                    Text("取消配对", color = MaterialTheme.colorScheme.error)
+                    Text(tr(R.string.docklet_unpair), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingUnpairTarget = null }) { Text("取消") }
+                TextButton(onClick = { pendingUnpairTarget = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -615,7 +618,7 @@ private fun BridgeDeviceRow(
                 )
                 if (fp.isNotBlank()) {
                     Text(
-                        text = if (paired) "指纹 $fp" else "指纹 $fp · 点击扫码配对",
+                        text = if (paired) tr(R.string.docklet_fingerprint_2, fp) else tr(R.string.docklet_fingerprint_tap_to_scan_and_pair, fp),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = if (enabled) mutedVariant else mutedVariant.copy(alpha = 0.72f),
                         maxLines = 1,
@@ -627,9 +630,9 @@ private fun BridgeDeviceRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = when {
-                    !paired -> "待配对"
-                    dev.online -> "在线"
-                    else -> "离线"
+                    !paired -> tr(R.string.docklet_awaiting_pairing)
+                    dev.online -> tr(R.string.docklet_online)
+                    else -> tr(R.string.docklet_offline)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = when {

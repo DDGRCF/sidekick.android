@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -82,7 +84,7 @@ class AuthViewModel @Inject constructor(
                     }
                 }
             }.onFailure { e ->
-                _error.value = e.message ?: "登录失败"
+                _error.value = e.message ?: tr(R.string.docklet_sign_in_failed)
             }
             _loading.value = false
         }
@@ -95,7 +97,7 @@ class AuthViewModel @Inject constructor(
             _error.value = null
             runCatching {
                 val base = LAB_ENDPOINT
-                require(code.matches(Regex("[0-9a-fA-F]{16}"))) { "请输入 16 位连接码" }
+                require(code.matches(Regex("[0-9a-fA-F]{16}"))) { tr(R.string.docklet_enter_the_16_digit_connection_code) }
                 switchRelayIfNeeded(base)
                 secretStore.updateRelayUrl(base)
                 val kp = secretStore.ensureNoiseKeyPair()
@@ -103,16 +105,16 @@ class AuthViewModel @Inject constructor(
                 val pin = java.util.Base64.getDecoder().decode(reply.bridge_pubkey)
                 require(pin.size == 32 && reply.tokens.device_id.isNotBlank())
                 secretStore.pinPeer(reply.bridge_id, pin)
-                secretStore.cacheBridgeNames(mapOf(reply.bridge_id to "工作站"))
+                secretStore.cacheBridgeNames(mapOf(reply.bridge_id to tr(R.string.docklet_workstation)))
                 secretStore.updateLastBridgeId(reply.bridge_id)
                 completeAuthenticatedSession(base, reply.tokens)
             }.onFailure { e ->
                 _error.value = when (e) {
                     is javax.net.ssl.SSLPeerUnverifiedException, is javax.net.ssl.SSLHandshakeException ->
-                        "服务器证书校验失败，请检查系统时间和应用版本"
-                    is java.net.SocketTimeoutException -> "连接服务器超时，请切换网络后重试"
-                    is java.io.IOException -> "服务器连接中断，请检查网络或代理后重试"
-                    else -> e.message ?: "连接工作站失败"
+                        tr(R.string.docklet_server_certificate_verification_failed_check_system)
+                    is java.net.SocketTimeoutException -> tr(R.string.docklet_server_connection_timed_out_switch_networks)
+                    is java.io.IOException -> tr(R.string.docklet_server_connection_interrupted_check_your_network)
+                    else -> e.message ?: tr(R.string.docklet_failed_to_connect_to_workstation)
                 }
             }
             _loading.value = false
@@ -128,7 +130,7 @@ class AuthViewModel @Inject constructor(
                 val tok = api.verifyTotp(base, mfaTicket, code.trim())
                 completeAuthenticatedSession(base, tok)
             }.onFailure { e ->
-                _error.value = e.message ?: "验证码错误"
+                _error.value = e.message ?: tr(R.string.docklet_incorrect_verification_code)
             }
             _loading.value = false
         }

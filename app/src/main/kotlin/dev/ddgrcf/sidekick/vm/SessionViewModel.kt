@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -389,7 +392,7 @@ class SessionViewModel @Inject constructor(
         onFailure = { key, error ->
             ChatTrace.w("vm.incoming", "write failed", error)
             if (bridgeId == key.bridge && sid == key.session && _activeConvId.value == key.conversation) {
-                _toast.value = "消息保存失败，正在重新同步"
+                _toast.value = tr(R.string.docklet_failed_to_save_message_resyncing)
                 resyncAfterGap()
             }
         },
@@ -416,7 +419,7 @@ class SessionViewModel @Inject constructor(
         }
         val cur = sid
         if (cur.startsWith("_resume_")) {
-            _toast.value = resumeError ?: "会话尚未就绪，请稍候重试"
+            _toast.value = resumeError ?: tr(R.string.docklet_session_is_not_ready_try_again)
             return null
         }
         return cur
@@ -452,11 +455,11 @@ class SessionViewModel @Inject constructor(
         if (forking || tool != "codex" || parent.isBlank() || parent != _activeConvId.value) return
         val workspace = cwd.ifBlank { fileBrowseCwd() }
         if (workspace.isBlank()) {
-            _toast.value = "工作目录尚未加载"
+            _toast.value = tr(R.string.docklet_working_directory_has_not_loaded)
             return
         }
         if (_streamingDraft.value.active || _sessionConfig.value?.isRunning == true) {
-            _toast.value = "请等本轮结束后再创建分支"
+            _toast.value = tr(R.string.docklet_wait_until_this_turn_finishes_before)
             return
         }
         val bridge = bridgeId
@@ -468,9 +471,9 @@ class SessionViewModel @Inject constructor(
                     val id = branch.conversation?.id.orEmpty()
                     check(id.isNotBlank() && id != parent)
                     if (bridge == bridgeId && parent == _activeConvId.value) {
-                        open(branch.id, "codex", branch.title.ifBlank { "Codex 分支" }, id, true)
+                        open(branch.id, "codex", branch.title.ifBlank { tr(R.string.docklet_codex_branch) }, id, true)
                     }
-                }.onFailure { _toast.value = formatUserFacingError(it, "创建分支失败，请确认 Bridge 支持 Fork") }
+                }.onFailure { _toast.value = formatUserFacingError(it, tr(R.string.docklet_failed_to_create_branch_make_sure)) }
             } finally {
                 forking = false
             }
@@ -483,7 +486,7 @@ class SessionViewModel @Inject constructor(
         val bridge = bridgeId
         if (bridge.isNotBlank()) viewModelScope.launch {
             runCatchingNonCancel { repo.refreshHistory(bridge) }
-                .onFailure { _toast.value = "子任务历史刷新失败" }
+                .onFailure { _toast.value = tr(R.string.docklet_failed_to_refresh_subtask_history) }
         }
     }
 
@@ -501,7 +504,7 @@ class SessionViewModel @Inject constructor(
             if (status != RestoreStatus.RUNNING && status != RestoreStatus.RETRYING) return
         }
         if (cid.isBlank() || cid.startsWith("_pending_") || cwd.isBlank()) {
-            _toast.value = "缺少会话信息，请从历史记录恢复"
+            _toast.value = tr(R.string.docklet_missing_session_information_restore_from_history)
             return
         }
         _switchingMode.value = "rpc"
@@ -510,13 +513,13 @@ class SessionViewModel @Inject constructor(
                 val session = if (joinOnly) {
                     repo.joinRestore(key) ?: return@launch
                 } else {
-                    repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = "会话已恢复" }
+                    repo.resumeSession(bridgeId, tool, cwd, cid) { _toast.value = tr(R.string.docklet_session_restored) }
                 }
                 if (target == sid && (previewingHistory || _sessionClosed.value)) onReady(session.id, cid)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Throwable) {
-                if (target == sid) _toast.value = formatUserFacingError(err, "恢复会话失败")
+                if (target == sid) _toast.value = formatUserFacingError(err, tr(R.string.docklet_failed_to_restore_session))
             } finally {
                 if (target == sid) _switchingMode.value = null
             }
@@ -727,7 +730,7 @@ class SessionViewModel @Inject constructor(
         pendingTerminalSwitchJob = null
         if (_pendingTerminalSwitch.value) {
             _pendingTerminalSwitch.value = false
-            _toast.value = "已取消自动切终端"
+            _toast.value = tr(R.string.docklet_automatic_switch_to_terminal_cancelled)
         }
     }
 
@@ -739,7 +742,7 @@ class SessionViewModel @Inject constructor(
         val currentBridgeId = bridgeId
         val currentSid = sid
         if (currentBridgeId.isBlank() || currentSid.isBlank() || currentSid.startsWith("_resume_")) {
-            _toast.value = "当前会话尚未就绪，暂无法切换到终端"
+            _toast.value = tr(R.string.docklet_session_is_not_ready_cannot_switch)
             return
         }
         if (!_isRpcSession.value) {
@@ -758,7 +761,7 @@ class SessionViewModel @Inject constructor(
                 return
             }
             _pendingTerminalSwitch.value = true
-            _toast.value = "已排队：本轮结束后自动切入终端"
+            _toast.value = tr(R.string.docklet_queued_switching_to_terminal_after_this)
             pendingTerminalSwitchJob?.cancel()
             pendingTerminalSwitchJob = viewModelScope.launch {
                 val idleFlow = combine(_streamingDraft, _sessionConfig, _isRpcSession) { draft, cfg, rpc ->
@@ -793,7 +796,7 @@ class SessionViewModel @Inject constructor(
                 _nativeTerminal.update { it.copy(switchingToTerminal = false) }
                 if (sess != null) {
                     repo.unmarkRpcSession(currentBridgeId, sess.id)
-                    _toast.value = "已切换为终端"
+                    _toast.value = tr(R.string.docklet_switched_to_terminal)
                     onReady(
                         sess.id,
                         sess.tool,
@@ -803,10 +806,10 @@ class SessionViewModel @Inject constructor(
                         true,
                     )
                 } else {
-                    _toast.value = "切换终端失败：未返回新会话"
+                    _toast.value = tr(R.string.docklet_failed_to_switch_to_terminal_no)
                 }
             }.onFailure { err ->
-                val msg = formatUserFacingError(err, "切换终端失败")
+                val msg = formatUserFacingError(err, tr(R.string.docklet_failed_to_switch_to_terminal))
                 _switchingMode.value = null
                 _nativeTerminal.update { it.copy(switchingToTerminal = false, error = msg) }
                 _toast.value = msg
@@ -1054,7 +1057,7 @@ class SessionViewModel @Inject constructor(
                         .onFailure { e ->
                             ChatTrace.e("vm.attach", "hello failed: ${e.message}")
                             if (!isTransientConnectionError(e)) {
-                                _toast.value = formatUserFacingError(e, "连接工作站失败")
+                                _toast.value = formatUserFacingError(e, tr(R.string.docklet_failed_to_connect_to_workstation))
                             }
                         }
                 }
@@ -1145,12 +1148,12 @@ class SessionViewModel @Inject constructor(
 
             suspend fun runPendingResume() {
                 val res = runCatchingNonCancel {
-                    repo.resumeSession(bridgeId, tool, resumeCwd, convId) { _toast.value = "会话已恢复" }
+                    repo.resumeSession(bridgeId, tool, resumeCwd, convId) { _toast.value = tr(R.string.docklet_session_restored) }
                 }
                 val sess = res.getOrNull()
                 if (sess == null) {
                     val err = res.exceptionOrNull()
-                    val msg = formatUserFacingError(err, "恢复会话失败")
+                    val msg = formatUserFacingError(err, tr(R.string.docklet_failed_to_restore_session))
                     resumeError = msg
                     _toast.value = msg
                     return
@@ -1643,10 +1646,10 @@ class SessionViewModel @Inject constructor(
                                 runCatchingNonCancel {
                                     repo.fetchMessages(bridgeId, tool, realCid, sid = activeSid, replaceTail = true)
                                 }.onSuccess {
-                                    _toast.value = "历史已刷新"
+                                    _toast.value = tr(R.string.docklet_history_refreshed)
                                 }.onFailure {
                                     ChatTrace.w("vm.event", "reset fetch failed", it)
-                                    _toast.value = "刷新失败，已保留本地消息"
+                                    _toast.value = tr(R.string.docklet_refresh_failed_local_messages_retained)
                                     resyncAfterGap(replaceTail = true)
                                 }
                             } finally {
@@ -1692,7 +1695,7 @@ class SessionViewModel @Inject constructor(
             val pendingUserInput = pendingRuntimeRequests.value.firstOrNull { it.kind == RuntimeRequestKindUi.USER_INPUT && it.blocking }
             if (pendingUserInput != null) {
                 val answers = pendingUserInput.withComposerText(normalized)
-                if (answers == null) _toast.value = "请在问题卡片中完成选择"
+                if (answers == null) _toast.value = tr(R.string.docklet_complete_your_selection_in_the_question)
                 else respondUserInput(pendingUserInput.requestId, answers)
                 return
             }
@@ -1713,7 +1716,7 @@ class SessionViewModel @Inject constructor(
                 .onFailure {
                     rollbackOptimisticTurn(optId)
                     checkMissingSession(targetSid, it)
-                    _toast.value = formatUserFacingError(it, "发送失败")
+                    _toast.value = formatUserFacingError(it, tr(R.string.docklet_failed_to_send))
                 }
         }
     }
@@ -1745,7 +1748,7 @@ class SessionViewModel @Inject constructor(
                     val added = repo.fetchOlderMessages(current.bridge, provider, cid, sid = owner)
                     if (!added && current === window) _historyExhausted.value = true
                 }.onFailure {
-                    if (current === window) _toast.value = formatUserFacingError(it, "加载更早消息失败")
+                    if (current === window) _toast.value = formatUserFacingError(it, tr(R.string.docklet_failed_to_load_earlier_messages))
                 }
             } finally {
                 _loadingOlder.value = false
@@ -1772,14 +1775,14 @@ class SessionViewModel @Inject constructor(
         val currentBridgeId = bridgeId
         val currentSid = sid
         if (currentBridgeId.isBlank() || currentSid.isBlank()) {
-            _toast.value = "当前会话未连接，无法上传附件"
+            _toast.value = tr(R.string.docklet_session_is_disconnected_cannot_upload_attachments)
             return
         }
         if (sendingAttachments?.isActive == true) return
         _sendingFiles.value = true
         val job = viewModelScope.launch {
             val resolvedSid = awaitResumeReady() ?: return@launch
-            _toast.value = "正在加密上传 ${atts.size} 个附件…"
+            _toast.value = quantity(R.plurals.docklet_encrypting_and_uploading_attachments, atts.size)
             val uploadedResults = coroutineScope {
                 atts.map { att ->
                     async {
@@ -1818,13 +1821,13 @@ class SessionViewModel @Inject constructor(
             }
             if (bridgeId != currentBridgeId || sid != resolvedSid ||
                 atts.any { original -> _pendingAttachments.value.none { it.id == original.id } }) {
-                _toast.value = "附件或会话已变化，未发送消息"
+                _toast.value = tr(R.string.docklet_attachments_or_session_changed_message_not)
                 return@launch
             }
             val firstFailure = uploadedResults.firstOrNull { it.second.isFailure }
             if (firstFailure != null) {
                 val err = firstFailure.second.exceptionOrNull()
-                _toast.value = "附件上传失败 (${firstFailure.first.name}): ${err?.message ?: "未知错误"}"
+                _toast.value = tr(R.string.docklet_upload_error, firstFailure.first.name, err?.message ?: tr(R.string.docklet_unknown_error))
                 return@launch
             }
             val uploadedPaths = uploadedResults.mapNotNull { it.second.getOrNull() }
@@ -1836,14 +1839,14 @@ class SessionViewModel @Inject constructor(
                 runCatchingNonCancel { repo.sendInput(currentBridgeId, resolvedSid, payload, submit, optId) }
                     .onFailure { err ->
                         rollbackOptimisticTurn(optId)
-                        _toast.value = "附件已上传，但发送指令失败（附件已保留，可重试）: ${formatUserFacingError(err, "发送失败")}"
+                        _toast.value = tr(R.string.docklet_send_after_upload_error, formatUserFacingError(err, tr(R.string.docklet_failed_to_send)))
                         return@launch
                     }
             }
             val uploadedIds = atts.mapTo(HashSet()) { it.id }
             _pendingAttachments.update { list -> list.filterNot { it.id in uploadedIds } }
             _sentAttachmentText.value = text
-            _toast.value = "已发送 ${uploadedPaths.size} 个附件"
+            _toast.value = quantity(R.plurals.docklet_sent_attachments, uploadedPaths.size)
         }
         sendingAttachments = job
         job.invokeOnCompletion { if (sendingAttachments === job) _sendingFiles.value = false }
@@ -1895,13 +1898,13 @@ class SessionViewModel @Inject constructor(
         _streamingDraft.value = if (curDraft.active) {
             curDraft.copy(
                 active = true,
-                status = "已插队引导…",
+                status = tr(R.string.docklet_guidance_sent_out_of_turn),
                 model = speakerModel,
             )
         } else {
             // First send: the bridge has not answered yet, so nothing has set a status. Leaving it
             // blank rendered a header with a spinner and an empty body for the whole prefill wait.
-            StreamingMessageState(active = true, text = "", status = "思考中…", model = speakerModel)
+            StreamingMessageState(active = true, text = "", status = tr(R.string.docklet_thinking_3), model = speakerModel)
         }
         return optId
     }
@@ -1956,16 +1959,16 @@ class SessionViewModel @Inject constructor(
         if (bridgeId.isBlank() || sid.isBlank()) return
         if (previewingHistory) return
         if (_compactingInFlight.value || (isCompactingTail() && _sessionConfig.value?.isRunning != false)) {
-            _toast.value = "正在压缩上下文，请稍候"
+            _toast.value = tr(R.string.docklet_compacting_context_please_wait)
             return
         }
         if (_sessionConfig.value?.isRunning == true) {
-            _toast.value = "当前会话正在执行任务，请等待完成后再压缩"
+            _toast.value = tr(R.string.docklet_session_is_running_a_task_wait)
             return
         }
         val trimmed = instructions.trim()
         if (trimmed.isEmpty() && isJustCompactedTail()) {
-            _toast.value = "上下文已完成压缩，无需重复操作"
+            _toast.value = tr(R.string.docklet_context_already_compacted_no_need_to)
             return
         }
         val isRpc = _isRpcSession.value
@@ -1985,12 +1988,12 @@ class SessionViewModel @Inject constructor(
             if (targetSid != sid || compactGuardUntilMs == 0L) return@launch
             val resp = result.getOrElse { err ->
                 clearCompaction()
-                _toast.value = err.message ?: "上下文压缩失败"
+                _toast.value = err.message ?: tr(R.string.docklet_context_compaction_failed)
                 return@launch
             }
             if (!resp.started) {
                 clearCompaction()
-                _toast.value = resp.status.ifBlank { "未能启动上下文压缩，请稍后重试" }
+                _toast.value = resp.status.ifBlank { tr(R.string.docklet_could_not_start_context_compaction_try) }
             } else if (!effectiveRpc) {
                 if (resp.status.isNotBlank()) _toast.value = resp.status
                 delay(3_000L)
@@ -2172,7 +2175,7 @@ class SessionViewModel @Inject constructor(
                     }
                     .onFailure { err ->
                         if (userInitiated) {
-                            _toast.value = err.message ?: "刷新用量与配额失败"
+                            _toast.value = err.message ?: tr(R.string.docklet_failed_to_refresh_usage_and_quota)
                         }
                     }
             } finally {
@@ -2237,7 +2240,7 @@ class SessionViewModel @Inject constructor(
         // Pi 由 Bridge 核对真实进程和忙闲。PTY 重绘不代表正在运行。
         val fromPiTerminal = tool == "pi"
         if (!fromPiTerminal && isTurnInFlight()) {
-            _toast.value = "会话正在运行，等本轮结束后再切换流式"
+            _toast.value = tr(R.string.docklet_session_is_running_wait_for_this)
             return
         }
         val currentBridgeId = bridgeId
@@ -2245,7 +2248,7 @@ class SessionViewModel @Inject constructor(
         val currentConvId = if (fromPiTerminal) "" else convId
         val cwd = sessionCwd.ifBlank { _workspaceContext.value?.cwd.orEmpty() }
         if (currentBridgeId.isBlank() || sourceSid.isBlank() || (!fromPiTerminal && currentConvId.isBlank()) || cwd.isBlank()) {
-            _toast.value = "正在获取会话信息，请稍后重试"
+            _toast.value = tr(R.string.docklet_getting_session_information_try_again_shortly)
             return
         }
         viewModelScope.launch {
@@ -2265,7 +2268,7 @@ class SessionViewModel @Inject constructor(
                     _switchingMode.value = null
                     if (sess != null) {
                         repo.markRpcSession(currentBridgeId, sess.id)
-                        _toast.value = "已切换为流式"
+                        _toast.value = tr(R.string.docklet_switched_to_streaming)
                         onReady(
                             sess.id,
                             sess.tool,
@@ -2274,12 +2277,12 @@ class SessionViewModel @Inject constructor(
                             true,
                         )
                     } else {
-                        _toast.value = "切换流式失败：未返回新会话"
+                        _toast.value = tr(R.string.docklet_failed_to_switch_to_streaming_no)
                     }
                 }
                 .onFailure { err ->
                     _switchingMode.value = null
-                    _toast.value = formatUserFacingError(err, "切换流式失败")
+                    _toast.value = formatUserFacingError(err, tr(R.string.docklet_failed_to_switch_to_streaming))
                 }
         }
     }
@@ -2344,7 +2347,7 @@ class SessionViewModel @Inject constructor(
         val bid = bridgeId
         if (bid.isBlank() || sid.isBlank() || (model.isBlank() && level.isBlank()) || previewingHistory) return
         if (selectionJob?.isActive == true) {
-            _toast.value = "正在切换，请稍后再试"
+            _toast.value = tr(R.string.docklet_switch_in_progress_try_again_shortly)
             return
         }
         val gen = ++selectionGeneration
@@ -2359,7 +2362,7 @@ class SessionViewModel @Inject constructor(
             if (!stillCurrent()) return@launch
             val confirmed = response.getOrNull()
             if (confirmed == null || !confirmed.confirmsSelection(target, model, level)) {
-                val fallback = if (model.isNotBlank()) "未确认模型切换" else "未确认思考强度切换"
+                val fallback = if (model.isNotBlank()) tr(R.string.docklet_model_switch_not_confirmed) else tr(R.string.docklet_reasoning_effort_switch_not_confirmed)
                 _toast.value = response.exceptionOrNull()?.let { formatUserFacingError(it, fallback) } ?: fallback
                 refreshSessionConfig(userInitiated = false)
                 return@launch
@@ -2396,7 +2399,7 @@ class SessionViewModel @Inject constructor(
         if (current.isRunning || _streamingDraft.value.active || isCompacting.value ||
             pendingRuntimeRequests.value.isNotEmpty() || optimisticUserMessages.value.isNotEmpty()
         ) {
-            _toast.value = "请等当前操作完成后再切换权限"
+            _toast.value = tr(R.string.docklet_wait_for_the_current_operation_to)
             return
         }
         _changingAccess.value = true
@@ -2411,8 +2414,8 @@ class SessionViewModel @Inject constructor(
                 val confirmed = result.getOrNull()
                 if (confirmed != null) applyServerConfig(confirmed)
                 if (confirmed?.runtimeMode != mode) {
-                    _toast.value = result.exceptionOrNull()?.let { formatUserFacingError(it, "权限切换失败") }
-                        ?: "Agent 未确认所选权限"
+                    _toast.value = result.exceptionOrNull()?.let { formatUserFacingError(it, tr(R.string.docklet_failed_to_change_permissions)) }
+                        ?: tr(R.string.docklet_agent_did_not_confirm_the_selected)
                     val fresh = runCatchingNonCancel { repo.getSessionConfig(bid, target) }.getOrNull()
                     if (stillCurrent() && fresh?.session_id == target) applyServerConfig(fresh.toUi())
                 }
@@ -2439,7 +2442,7 @@ class SessionViewModel @Inject constructor(
             if (sid != session || bridgeId != bid || _activeConvId.value != cid) return@launch
             _maintenance.value = result.fold(
                 onSuccess = { AgentMaintenanceUi(it.installed_version, it.latest_version, it.update_available) },
-                onFailure = { AgentMaintenanceUi(error = formatUserFacingError(it, "版本检查失败")) },
+                onFailure = { AgentMaintenanceUi(error = formatUserFacingError(it, tr(R.string.docklet_version_check_failed))) },
             )
         }
     }
@@ -2450,13 +2453,13 @@ class SessionViewModel @Inject constructor(
         val bid = bridgeId
         val cid = _activeConvId.value
         if (cid.isBlank() || cid.startsWith("_pending_")) {
-            _toast.value = "会话尚未建立"
+            _toast.value = tr(R.string.docklet_session_not_yet_established)
             return
         }
         if (_streamingDraft.value.active || _sessionConfig.value?.isRunning == true ||
             pendingRuntimeRequests.value.isNotEmpty() || optimisticUserMessages.value.isNotEmpty()
         ) {
-            _toast.value = "请先完成当前任务或回答待处理的问题"
+            _toast.value = tr(R.string.docklet_finish_the_current_task_or_answer)
             return
         }
         maintenanceJob?.cancel()
@@ -2465,26 +2468,26 @@ class SessionViewModel @Inject constructor(
             _switchingMode.value = "restart"
             try {
                 if (target.isNotBlank()) {
-                    _maintenance.value = _maintenance.value.copy(phase = "正在更新 Agent…", checking = false)
+                    _maintenance.value = _maintenance.value.copy(phase = tr(R.string.docklet_updating_agent), checking = false)
                     val installed = repo.maintainAgent(bid, session, cid, AgentAction.AGENT_ACTION_INSTALL, target)
                     if (!current()) return@launch
-                    check(installed.installed_version == target) { "安装后版本不符" }
+                    check(installed.installed_version == target) { tr(R.string.docklet_installed_version_does_not_match) }
                     _maintenance.value = AgentMaintenanceUi(target, target)
                 }
-                _maintenance.value = _maintenance.value.copy(phase = "正在重启会话…", checking = false)
+                _maintenance.value = _maintenance.value.copy(phase = tr(R.string.docklet_restarting_session), checking = false)
                 val reply = repo.maintainAgent(bid, session, cid, AgentAction.AGENT_ACTION_RESTART)
                 if (!current()) return@launch
-                check(reply.session != null) { "会话未恢复" }
+                check(reply.session != null) { tr(R.string.docklet_session_not_restored) }
                 resetEvents()
                 coordinator.clearContentDemand(bid, session)
                 coordinator.setContentDemand(bid, session, desiredStreams(structured, _livePtyStreamEnabled.value), cid)
                 resyncAfterGap(replaceTail = true)
                 refreshSessionConfig(false)
-                _toast.value = if (target.isEmpty()) "会话已重启" else "已更新至 $target，会话已重启"
+                _toast.value = if (target.isEmpty()) tr(R.string.docklet_session_restarted) else tr(R.string.docklet_updated_to_session_restarted, target)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Throwable) {
-                if (current()) _toast.value = formatUserFacingError(err, "维护未完成")
+                if (current()) _toast.value = formatUserFacingError(err, tr(R.string.docklet_maintenance_incomplete))
             } finally {
                 if (current()) {
                     _switchingMode.value = null
@@ -2502,10 +2505,10 @@ class SessionViewModel @Inject constructor(
         val target = pendingRuntimeRequests.value.firstOrNull { it.requestId == requestId } ?: return
         if (target.kind != RuntimeRequestKindUi.APPROVAL || target.approvalOptions.none { it.id == decision }) return
         val status = when (decision) {
-            "acceptForSession" -> "本会话已允许，继续执行…"
-            "accept" -> "已允许，继续执行…"
-            "decline" -> "已拒绝，等待回应…"
-            else -> "已提交审批…"
+            "acceptForSession" -> tr(R.string.docklet_allowed_for_this_session_continuing)
+            "accept" -> tr(R.string.docklet_allowed_continuing)
+            "decline" -> tr(R.string.docklet_denied_awaiting_response)
+            else -> tr(R.string.docklet_approval_submitted)
         }
         submitReply(target, status, continuing = decision != "decline") { bridge, session ->
             repo.respondRuntimeRequest(bridge, session, requestId, decision = decision, feedback = feedback)
@@ -2516,14 +2519,14 @@ class SessionViewModel @Inject constructor(
         val target = pendingRuntimeRequests.value.firstOrNull { it.requestId == requestId } ?: return
         if (target.kind != RuntimeRequestKindUi.USER_INPUT) return
         if (!cancelled && !target.validAnswers(answers)) {
-            _toast.value = "请逐题回答，并检查选项是否有效"
+            _toast.value = tr(R.string.docklet_answer_each_question_and_check_that)
             return
         }
         answers.forEach { answer ->
             target.custom[answer.questionId] = answer.customText
             target.selections[answer.questionId] = answer.selectedValues.toSet()
         }
-        val status = if (cancelled) "已取消输入…" else "已提交回答，继续执行…"
+        val status = if (cancelled) tr(R.string.docklet_input_cancelled) else tr(R.string.docklet_answer_submitted_continuing)
         submitReply(target, status, continuing = !cancelled) { bridge, session ->
             repo.respondRuntimeRequest(
                 bridge, session, requestId,
@@ -2585,10 +2588,10 @@ class SessionViewModel @Inject constructor(
                     updateTurnClockAndContext()
                 }
                 _toast.value = when {
-                    stale -> if (question) "问题已结束，无法再提交" else "审批已结束"
-                    error?.message == "invalid response" -> if (question) "回答不符合要求，请检查每道题的选项" else "审批选项无效"
-                    error?.message == "response unsupported by driver" -> "当前 Agent 不支持这种回复"
-                    else -> formatUserFacingError(error, if (question) "提交回答失败" else "提交审批失败")
+                    stale -> if (question) tr(R.string.docklet_this_question_has_closed_and_no) else tr(R.string.docklet_approval_ended)
+                    error?.message == "invalid response" -> if (question) tr(R.string.docklet_answer_does_not_meet_requirements_check) else tr(R.string.docklet_invalid_approval_option)
+                    error?.message == "response unsupported by driver" -> tr(R.string.docklet_current_agent_does_not_support_this)
+                    else -> formatUserFacingError(error, if (question) tr(R.string.docklet_failed_to_submit_answer) else tr(R.string.docklet_failed_to_submit_approval))
                 }
             }
         }
@@ -2600,7 +2603,7 @@ class SessionViewModel @Inject constructor(
         _interruptingTurn.value = true
         val curDraft = _streamingDraft.value
         if (curDraft.active || _sessionConfig.value?.isRunning == true) {
-            _streamingDraft.value = curDraft.copy(active = true, status = "正在停止…")
+            _streamingDraft.value = curDraft.copy(active = true, status = tr(R.string.docklet_stopping))
         }
         interruptResetJob?.cancel()
         interruptResetJob = viewModelScope.launch {
@@ -2615,7 +2618,7 @@ class SessionViewModel @Inject constructor(
             runCatching { repo.interruptTurn(bridgeId, targetSid) }
                 .onFailure {
                     _interruptingTurn.value = false
-                    _toast.value = it.message ?: "中断失败"
+                    _toast.value = it.message ?: tr(R.string.docklet_failed_to_interrupt)
                 }
         }
     }
@@ -2656,7 +2659,7 @@ class SessionViewModel @Inject constructor(
                         coordinator.clearContentDemand(bridgeId, targetSid)
                         onStopped()
                     }
-                    .onFailure { _toast.value = it.message ?: "停止会话失败" }
+                    .onFailure { _toast.value = it.message ?: tr(R.string.docklet_failed_to_stop_session) }
             } finally {
                 _stoppingSession.value = false
             }
@@ -2687,7 +2690,7 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             val targetSid = awaitResumeReady() ?: return@launch
             runCatching { repo.sendKeys(bridgeId, targetSid, keys) }
-                .onFailure { _toast.value = it.message ?: "按键发送失败" }
+                .onFailure { _toast.value = it.message ?: tr(R.string.docklet_failed_to_send_key) }
         }
     }
 
@@ -2743,10 +2746,10 @@ class SessionViewModel @Inject constructor(
                         targetStructured,
                     )
                 } else {
-                    _toast.value = "移交已完成，未返回目标会话"
+                    _toast.value = tr(R.string.docklet_handoff_completed_but_no_target_session)
                 }
             }.onFailure { err ->
-                _toast.value = "移交失败: ${err.message ?: err}"
+                _toast.value = tr(R.string.docklet_handoff_failed, err.message ?: err)
             }
             _handoverBusy.value = false
         }
@@ -2888,7 +2891,7 @@ class SessionViewModel @Inject constructor(
                             loadingModel = false,
                             fetchingMessages = false,
                             streaming = false,
-                            error = t.message ?: "生成对话概要失败",
+                            error = t.message ?: tr(R.string.docklet_failed_to_generate_conversation_summary),
                         ),
                     )
                 }
@@ -2916,15 +2919,15 @@ class SessionViewModel @Inject constructor(
         val cid = convId
         if (bid.isBlank() || s.isBlank() || manualSummaryJob?.isActive == true) return
         autoSummaryJob?.cancel()
-        _toast.value = "正在更新标题和概要…"
+        _toast.value = tr(R.string.docklet_updating_title_and_summary)
         manualSummaryJob = viewModelScope.launch {
             val result = runCatchingNonCancel {
                 localAi.streamConversationSummary(bid, s, tool, cid, AiRefreshMode.FULL).last()
             }
             if (bridgeId == bid && sid == s && convId == cid) {
                 _toast.value = result.fold(
-                    onSuccess = { it.error ?: if (it.smartTitle.isBlank()) "概要已更新，未提取到明确标题" else "标题和概要已更新" },
-                    onFailure = { formatUserFacingError(it, "更新标题和概要失败") },
+                    onSuccess = { it.error ?: if (it.smartTitle.isBlank()) tr(R.string.docklet_summary_updated_no_clear_title_extracted) else tr(R.string.docklet_title_and_summary_updated) },
+                    onFailure = { formatUserFacingError(it, tr(R.string.docklet_failed_to_update_title_and_summary)) },
                 )
             }
         }
@@ -2943,7 +2946,7 @@ class SessionViewModel @Inject constructor(
                 _syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true
             ) return@launch
             runCatchingNonCancel { localAi.updateSummaryIfNeeded(bid, s, tool, cid) }
-                .onFailure { android.util.Log.w("SidekickLlm", "自动更新概要失败", it) }
+                .onFailure { android.util.Log.w("SidekickLlm", tr(R.string.docklet_failed_to_update_summary_automatically), it) }
         }
     }
 

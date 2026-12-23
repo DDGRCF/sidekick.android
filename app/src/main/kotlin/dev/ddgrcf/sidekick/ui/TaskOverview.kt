@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,17 +28,30 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+internal enum class BackgroundTaskStatus(@androidx.annotation.StringRes val labelRes: Int) {
+    RUNNING(R.string.docklet_in_progress_3),
+    STARTING(R.string.docklet_starting),
+    PREVIOUSLY_RUNNING(R.string.docklet_running_last_time),
+    DISPATCHED(R.string.docklet_dispatched),
+    COMPLETED(R.string.docklet_completed),
+    FAILED(R.string.docklet_failed),
+    STOPPED(R.string.docklet_stopped),
+    READ_ONLY(R.string.docklet_read_only_record),
+    UNKNOWN(R.string.docklet_unknown_status),
+    VIEW_RECORD(R.string.docklet_view_record),
+}
+
 internal data class BackgroundTask(
     val id: String,
     val title: String,
-    val status: String,
+    val status: BackgroundTaskStatus,
     val history: HistoryEntity? = null,
     val startedMs: Long = 0,
     val current: Boolean = false,
     val nativeState: Boolean = false,
     val summary: String = "",
 ) {
-    val running get() = status == "进行中" || status == "启动中"
+    val running get() = status == BackgroundTaskStatus.RUNNING || status == BackgroundTaskStatus.STARTING
 }
 
 private fun JsonObject?.text(key: String) = (this?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -47,12 +62,12 @@ private fun JsonObject?.firstText(vararg keys: String) =
 private fun JsonObject?.taskId() = firstText("task_id", "taskId", "TaskId", "backgroundTaskId", "agentId", "agent_id",
     "sessionId", "sessionID", "session_id")
 
-private fun taskStatus(raw: String, live: Boolean): String? = when (raw.lowercase()) {
-    "running", "started", "in_progress", "inprogress", "working" -> if (live) "进行中" else "上次运行中"
-    "pending", "pendinginit", "queued", "starting" -> if (live) "启动中" else "已派发"
-    "done", "finished", "success", "succeeded", "completed" -> "已完成"
-    "failed", "errored", "error" -> "失败"
-    "cancelled", "canceled", "stopped", "shutdown", "interrupted", "notfound", "killed" -> "已停止"
+private fun taskStatus(raw: String, live: Boolean): BackgroundTaskStatus? = when (raw.lowercase()) {
+    "running", "started", "in_progress", "inprogress", "working" -> if (live) BackgroundTaskStatus.RUNNING else BackgroundTaskStatus.PREVIOUSLY_RUNNING
+    "pending", "pendinginit", "queued", "starting" -> if (live) BackgroundTaskStatus.STARTING else BackgroundTaskStatus.DISPATCHED
+    "done", "finished", "success", "succeeded", "completed" -> BackgroundTaskStatus.COMPLETED
+    "failed", "errored", "error" -> BackgroundTaskStatus.FAILED
+    "cancelled", "canceled", "stopped", "shutdown", "interrupted", "notfound", "killed" -> BackgroundTaskStatus.STOPPED
     else -> null
 }
 
@@ -65,7 +80,7 @@ internal fun backgroundTasks(
 ): List<BackgroundTask> {
     val tasks = linkedMapOf<String, BackgroundTask>()
     for (child in children) {
-        tasks[child.convId] = BackgroundTask(child.convId, child.title.orEmpty(), "只读记录", child)
+        tasks[child.convId] = BackgroundTask(child.convId, child.title.orEmpty(), BackgroundTaskStatus.READ_ONLY, child)
     }
     val childIds = children.filter { it.tool == "claude" }.associate { it.convId.substringAfterLast(":agent-") to it.convId }
     val aliases = mutableMapOf<String, String>()
@@ -91,9 +106,9 @@ internal fun backgroundTasks(
                     ?: (state as? JsonObject)?.let { it.text("status").ifBlank { it.keys.firstOrNull() } }
                     ?: output.text("status").ifBlank { input.text("kind") }
                 val status = taskStatus(raw, current && running) ?: when {
-                    a.isError -> "失败"
-                    old != null && old.status != "只读记录" -> old.status
-                    else -> "已派发"
+                    a.isError -> BackgroundTaskStatus.FAILED
+                    old != null && old.status != BackgroundTaskStatus.READ_ONLY -> old.status
+                    else -> BackgroundTaskStatus.DISPATCHED
                 }
                 val title = old?.title?.takeIf(String::isNotBlank) ?: input.text("agentPath").ifBlank {
                     input.text("prompt").ifBlank { input.text("message") }
@@ -119,16 +134,16 @@ internal fun backgroundTasks(
             val reported = taskStatus(source.firstText("taskStatus", "state", "status", "Status"),
                 live && (signal || current))
             val status = when {
-                old?.nativeState == true && (!signal || old.status in setOf("已完成", "失败", "已停止")) -> old.status
-                a.isError && operation -> old?.status ?: "状态未知"
-                a.isError -> "失败"
+                old?.nativeState == true && (!signal || old.status in setOf(BackgroundTaskStatus.COMPLETED, BackgroundTaskStatus.FAILED, BackgroundTaskStatus.STOPPED)) -> old.status
+                a.isError && operation -> old?.status ?: BackgroundTaskStatus.UNKNOWN
+                a.isError -> BackgroundTaskStatus.FAILED
                 reported != null -> reported
-                operation -> old?.status ?: "状态未知"
-                detached && a.hasResult -> "已派发"
-                a.isRunning && current && running -> "进行中"
-                a.isRunning -> "状态未知"
-                detached || name == "background_task" || name == "spawn_agent" -> "已派发"
-                else -> "已完成"
+                operation -> old?.status ?: BackgroundTaskStatus.UNKNOWN
+                detached && a.hasResult -> BackgroundTaskStatus.DISPATCHED
+                a.isRunning && current && running -> BackgroundTaskStatus.RUNNING
+                a.isRunning -> BackgroundTaskStatus.UNKNOWN
+                detached || name == "background_task" || name == "spawn_agent" -> BackgroundTaskStatus.DISPATCHED
+                else -> BackgroundTaskStatus.COMPLETED
             }
             val title = old?.title?.takeIf(String::isNotBlank) ?: prior?.title?.takeIf(String::isNotBlank)
                 ?: if (signal || operation) "" else a.target
@@ -152,11 +167,11 @@ internal data class TaskOverview(
     val active = current.count { it.running }
     val start = current.filter { it.running && it.startedMs > 0 }.minOfOrNull { it.startedMs }
     val status = when {
-        active > 0 -> "进行中"
-        current.any { it.status == "失败" } -> "失败"
-        current.any { it.status == "已停止" } -> "已停止"
-        current.isNotEmpty() && current.all { it.status == "已完成" } -> "已完成"
-        else -> "查看记录"
+        active > 0 -> BackgroundTaskStatus.RUNNING
+        current.any { it.status == BackgroundTaskStatus.FAILED } -> BackgroundTaskStatus.FAILED
+        current.any { it.status == BackgroundTaskStatus.STOPPED } -> BackgroundTaskStatus.STOPPED
+        current.isNotEmpty() && current.all { it.status == BackgroundTaskStatus.COMPLETED } -> BackgroundTaskStatus.COMPLETED
+        else -> BackgroundTaskStatus.VIEW_RECORD
     }
 }
 
@@ -183,10 +198,10 @@ internal fun TaskSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text("后台任务", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
+        Text(tr(R.string.docklet_background_task), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, tasks) in listOf("本轮任务" to overview.current, "历史任务" to overview.history)) {
+            for ((label, tasks) in listOf(tr(R.string.docklet_current_turn_tasks) to overview.current, tr(R.string.docklet_task_history) to overview.history)) {
                 if (tasks.isEmpty()) continue
                 item {
                     Text("$label · ${tasks.size}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelLarge,
@@ -206,7 +221,7 @@ private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
     val history = task.history
     val tone = when {
         task.running -> colors.secondary
-        task.status == "失败" -> colors.error
+        task.status == BackgroundTaskStatus.FAILED -> colors.error
         else -> colors.onSurfaceVariant
     }
     Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
@@ -216,21 +231,21 @@ private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
             verticalAlignment = Alignment.CenterVertically) {
             if (task.running) CircularProgressIndicator(Modifier.size(20.dp), color = tone, strokeWidth = 2.dp)
             else Icon(when (task.status) {
-                "已完成" -> Icons.Rounded.CheckCircle
-                "失败" -> Icons.Rounded.ErrorOutline
+                BackgroundTaskStatus.COMPLETED -> Icons.Rounded.CheckCircle
+                BackgroundTaskStatus.FAILED -> Icons.Rounded.ErrorOutline
                 else -> Icons.Rounded.Schedule
             }, null, Modifier.size(20.dp), tint = tone)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(task.title.ifBlank { "子任务 ${task.id.take(8)}" },
+                Text(task.title.ifBlank { tr(R.string.docklet_subtask_2, task.id.take(8)) },
                     style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (history == null && task.summary.isNotBlank()) {
                     Text(task.summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Text(task.status + if (history != null && task.status != "只读记录") " · 查看记录" else "",
+                Text(tr(task.status.labelRes) + if (history != null && task.status != BackgroundTaskStatus.READ_ONLY) tr(R.string.docklet_view_record_2) else "",
                     color = tone, style = MaterialTheme.typography.labelMedium)
             }
-            if (history != null) Icon(Icons.Rounded.ChevronRight, "查看子任务", Modifier.size(18.dp))
+            if (history != null) Icon(Icons.Rounded.ChevronRight, tr(R.string.docklet_view_subtasks), Modifier.size(18.dp))
         }
     }
 }

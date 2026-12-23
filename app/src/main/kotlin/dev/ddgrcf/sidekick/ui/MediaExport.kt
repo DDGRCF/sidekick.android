@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -84,10 +86,10 @@ internal suspend fun saveMediaToPublicStorageResult(
     displayName: String,
 ): Pair<String, String?> = withContext(Dispatchers.IO) {
     if (!src.exists() || src.length() <= 0L) {
-        return@withContext "文件尚未就绪，请重新下载" to null
+        return@withContext tr(R.string.docklet_file_not_ready_download_it_again) to null
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        return@withContext "系统版本不支持直接保存，请使用分享保存" to null
+        return@withContext tr(R.string.docklet_this_system_version_cannot_save_directly) to null
     }
     val (collection, relativePath) = when {
         mimeType.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/Sidekick"
@@ -121,7 +123,7 @@ internal suspend fun saveMediaToPublicStorageResult(
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
     val uri = runCatching { resolver.insert(collection, values) }.getOrNull()
-        ?: return@withContext "保存失败：无法创建文件" to null
+        ?: return@withContext tr(R.string.docklet_save_failed_unable_to_create_file) to null
     try {
         val copied = resolver.openOutputStream(uri)?.use { out ->
             src.inputStream().use { input ->
@@ -141,11 +143,11 @@ internal suspend fun saveMediaToPublicStorageResult(
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         check(resolver.update(uri, values, null, null) == 1)
-        "已保存到 $relativePath" to uri.toString()
+        tr(R.string.docklet_saved_to, relativePath) to uri.toString()
     } catch (t: Throwable) {
         runCatching { resolver.delete(uri, null, null) }
         if (t is kotlinx.coroutines.CancellationException) throw t
-        "保存失败：${humanizeTransferError(t.message?.takeIf { it.isNotBlank() } ?: "未知错误")}" to null
+        tr(R.string.docklet_save_failed, humanizeTransferError(t.message?.takeIf { it.isNotBlank() } ?: tr(R.string.docklet_unknown_error))) to null
     }
 }
 
@@ -155,10 +157,10 @@ internal fun shareMediaFile(
     mimeType: String,
     title: String,
 ): String? {
-    if (!src.exists() || src.length() <= 0L) return "文件尚未就绪，请重新下载"
+    if (!src.exists() || src.length() <= 0L) return tr(R.string.docklet_file_not_ready_download_it_again)
     val uri = runCatching {
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", src)
-    }.getOrElse { return "无法生成安全文件访问地址: ${it.message ?: "未知错误"}" }
+    }.getOrElse { return tr(R.string.docklet_could_not_create_a_secure_file, it.message ?: tr(R.string.docklet_unknown_error)) }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = mimeType.ifBlank { "application/octet-stream" }
         putExtra(Intent.EXTRA_STREAM, uri)
@@ -168,5 +170,5 @@ internal fun shareMediaFile(
         context.startActivity(
             Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-    }.fold({ null }, { "没有可分享的应用" })
+    }.fold({ null }, { tr(R.string.docklet_no_app_available_for_sharing) })
 }

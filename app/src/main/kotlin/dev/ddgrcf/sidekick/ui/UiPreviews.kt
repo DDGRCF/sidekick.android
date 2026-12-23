@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -143,7 +145,7 @@ internal object DemoSampleData {
                 role = "ROLE_USER",
                 partsJson = json.encodeToString(
                     listOf<UiPart>(
-                        UiPart.Text("帮我看下协议分片上限，并顺便生成一张效果预览图"),
+                        UiPart.Text(tr(R.string.docklet_check_the_protocol_chunk_size_limit)),
                     ),
                 ),
                 createdMs = now - 120_000L,
@@ -203,7 +205,7 @@ internal object DemoSampleData {
                 role = "ROLE_USER",
                 partsJson = json.encodeToString(
                     listOf<UiPart>(
-                        UiPart.Text("清晰了！再把录屏演示和语音说明也放进来我看下"),
+                        UiPart.Text(tr(R.string.docklet_that_is_clear_add_a_screen)),
                     ),
                 ),
                 createdMs = now - 30_000L,
@@ -216,7 +218,7 @@ internal object DemoSampleData {
                 role = "ROLE_ASSISTANT",
                 partsJson = json.encodeToString(
                     listOf<UiPart>(
-                        UiPart.Text("已附上操作录屏和语音说明："),
+                        UiPart.Text(tr(R.string.docklet_screen_recording_and_voice_explanation_attached)),
                         UiPart.Media(
                             mediaId = "m-vid-1",
                             kind = "video",
@@ -263,9 +265,9 @@ internal object DemoSampleData {
 
     fun sampleCommands(tool: String): List<SlashCommandSuggestion> {
         val extras = listOf(
-            SlashCommandSuggestion("unslop", "清理 AI 模板化视觉并优化交互", "[screen]", SlashCommandSourceUi.SKILL),
-            SlashCommandSuggestion("unslop-anything", "跨端 UI 诊断、重构与走查", "[treat|review]", SlashCommandSourceUi.SKILL),
-            SlashCommandSuggestion("frontend:audit", "核查移动端热区与对比度", "", SlashCommandSourceUi.PROJECT),
+            SlashCommandSuggestion("unslop", tr(R.string.docklet_clean_up_templated_ai_visuals_and), "[screen]", SlashCommandSourceUi.SKILL),
+            SlashCommandSuggestion("unslop-anything", tr(R.string.docklet_cross_platform_ui_diagnosis_refactoring_and), "[treat|review]", SlashCommandSourceUi.SKILL),
+            SlashCommandSuggestion("frontend:audit", tr(R.string.docklet_check_mobile_touch_targets_and_contrast), "", SlashCommandSourceUi.PROJECT),
         )
         return coreBuiltinSlashCommands(tool) + extras
     }

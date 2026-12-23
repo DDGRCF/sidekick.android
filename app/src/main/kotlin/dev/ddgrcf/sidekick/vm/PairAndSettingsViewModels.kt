@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.os.Build
 import dev.ddgrcf.sidekick.ui.chatReadingPositions
 import androidx.lifecycle.ViewModel
@@ -56,12 +58,12 @@ class PairViewModel @Inject constructor(
         val qr = runCatching { json.decodeFromString<QrPairingPayload>(rawJson) }.getOrNull()
         if (qr == null || qr.v != 1 || qr.eid.isBlank()) {
             _isError.value = true
-            _status.value = "无效的配对二维码"
+            _status.value = tr(R.string.docklet_invalid_pairing_qr_code)
             return
         }
         if (qr.psk.isBlank()) {
             _isError.value = true
-            _status.value = "二维码缺少 PSK，禁止降级为无 PSK 握手，请重新生成"
+            _status.value = tr(R.string.docklet_qr_code_is_missing_a_psk)
             return
         }
         approveAndHandshake(enrollId = qr.eid, userCode = null, expectedPk = qr.pk, psk = qr.psk)
@@ -70,7 +72,7 @@ class PairViewModel @Inject constructor(
     fun pairWithManualCode(userCode: String, psk: String) {
         if (psk.isBlank()) {
             _isError.value = true
-            _status.value = "缺少一次性 PSK，禁止降级为无 PSK 握手，请重新扫码或输入完整 PSK"
+            _status.value = tr(R.string.docklet_one_time_psk_is_missing_downgrading)
             return
         }
         approveAndHandshake(enrollId = null, userCode = userCode.trim(), expectedPk = null, psk = psk.trim())
@@ -80,7 +82,7 @@ class PairViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             _isError.value = false
-            _status.value = "正在配对…"
+            _status.value = tr(R.string.docklet_pairing)
             runCatching {
                 var deviceId = secretStore.current().deviceId
                 if (deviceId.isBlank()) {
@@ -104,11 +106,11 @@ class PairViewModel @Inject constructor(
                     secretStore.cacheBridgeNames(mapOf(approved.bridge_device_id to approved.bridge_name))
                 }
                 _isError.value = false
-                _status.value = "已成功配对 ${approved.bridge_name}"
+                _status.value = tr(R.string.docklet_successfully_paired, approved.bridge_name)
                 _pairedSuccess.value = true
             }.onFailure { e ->
                 _isError.value = true
-                _status.value = e.message ?: "配对失败"
+                _status.value = e.message ?: tr(R.string.docklet_pairing_failed)
             }
             _busy.value = false
         }
@@ -171,8 +173,8 @@ class SettingsViewModel @Inject constructor(
             _pushBusy.value = true
             runCatching {
                 pushManager.registerUnifiedPush(distributorPackage)
-                _message.value = "已向分发器发起注册，等待推送地址回调…"
-            }.onFailure { _message.value = it.message ?: "UnifiedPush 注册失败" }
+                _message.value = tr(R.string.docklet_registration_requested_from_distributor_waiting_for)
+            }.onFailure { _message.value = it.message ?: tr(R.string.docklet_unifiedpush_registration_failed) }
             _pushBusy.value = false
         }
     }
@@ -182,8 +184,8 @@ class SettingsViewModel @Inject constructor(
             _pushBusy.value = true
             runCatching {
                 pushManager.saveDirectNtfyEndpoint(rawUrl)
-                _message.value = "已保存 ntfy 离线推送地址"
-            }.onFailure { _message.value = it.message ?: "保存推送地址失败" }
+                _message.value = tr(R.string.docklet_ntfy_offline_push_address_saved)
+            }.onFailure { _message.value = it.message ?: tr(R.string.docklet_failed_to_save_push_address) }
             _pushBusy.value = false
         }
     }
@@ -193,8 +195,8 @@ class SettingsViewModel @Inject constructor(
             _pushBusy.value = true
             runCatching {
                 pushManager.disablePush()
-                _message.value = "已关闭后台离线推送"
-            }.onFailure { _message.value = it.message ?: "关闭推送失败" }
+                _message.value = tr(R.string.docklet_background_offline_push_disabled)
+            }.onFailure { _message.value = it.message ?: tr(R.string.docklet_failed_to_disable_push) }
             _pushBusy.value = false
         }
     }
@@ -204,8 +206,8 @@ class SettingsViewModel @Inject constructor(
             _pushBusy.value = true
             runCatching {
                 pushManager.sendTestPush()
-                _message.value = "已请求 Relay 发送测试推送，请留意系统通知"
-            }.onFailure { _message.value = it.message ?: "测试推送发送失败" }
+                _message.value = tr(R.string.docklet_requested_a_test_push_from_relay)
+            }.onFailure { _message.value = it.message ?: tr(R.string.docklet_failed_to_send_test_push) }
             _pushBusy.value = false
         }
     }
@@ -237,7 +239,7 @@ class SettingsViewModel @Inject constructor(
                 val res = tokenManager.withValidToken { url, tok -> api.confirmTotp(url, tok, code.trim()) }
                 _otpauthUri.value = null
                 _recoveryCodes.value = res.recovery_codes
-            }.onFailure { _message.value = it.message ?: "TOTP 验证失败" }
+            }.onFailure { _message.value = it.message ?: tr(R.string.docklet_totp_verification_failed) }
         }
     }
 

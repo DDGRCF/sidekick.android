@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
 import android.app.Activity
@@ -162,8 +164,8 @@ internal sealed interface ChatItem {
 }
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
-private val dateFormat = DateTimeFormatter.ofPattern("M月d日 HH:mm")
-private val yearFormat = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+private val dateFormat get() = DateTimeFormatter.ofPattern(tr(R.string.docklet_mmm_d_hh_mm))
+private val yearFormat get() = DateTimeFormatter.ofPattern(tr(R.string.docklet_mmm_d_yyyy_hh_mm))
 
 internal fun chatTimeLabel(previousMs: Long?, currentMs: Long, zone: ZoneId, today: LocalDate): String? {
     if (currentMs <= 0) return null
@@ -177,7 +179,7 @@ internal fun chatTimeLabel(previousMs: Long?, currentMs: Long, zone: ZoneId, tod
     }
     return when {
         date == today -> current.format(clockFormat)
-        date == today.minusDays(1) -> "昨天 " + current.format(clockFormat)
+        date == today.minusDays(1) -> tr(R.string.docklet_yesterday) + current.format(clockFormat)
         date.year == today.year -> current.format(dateFormat)
         else -> current.format(yearFormat)
     }
@@ -463,12 +465,12 @@ internal fun ChatView(
                         ToolIcon(tool = tool, size = 36.dp, contentDescription = null)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "正在连接 ${ToolVisuals.label(tool)} 会话…",
+                            text = tr(R.string.docklet_connecting_to_session, ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "建立加密通道后将自动同步对话内容",
+                            text = tr(R.string.docklet_conversation_will_sync_automatically_after_the),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -486,7 +488,7 @@ internal fun ChatView(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                     Text(
-                        text = "正在同步对话内容…",
+                        text = tr(R.string.docklet_syncing_conversation),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -505,15 +507,15 @@ internal fun ChatView(
                         ToolIcon(tool = tool, size = 36.dp, contentDescription = null)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "已连接到 ${ToolVisuals.label(tool)} 会话",
+                            text = tr(R.string.docklet_connected_to_session, ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (isRpcSession) {
-                                "直接发送指令即可开始原生流式对话"
+                                tr(R.string.docklet_send_a_prompt_to_start_a)
                             } else {
-                                "直接发送指令即可开始流式对话，运行中支持随时插队引导"
+                                tr(R.string.docklet_send_a_prompt_to_start_a_2)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -929,7 +931,7 @@ internal fun ChatView(
                                 )
                                 if (item.message.queued) {
                                     Text(
-                                        "排队中",
+                                        tr(R.string.docklet_queued),
                                         modifier = Modifier.align(Alignment.End).padding(top = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -976,22 +978,22 @@ internal fun ChatView(
 
     bubbleMenuText?.let { (targetText, targetThumb) ->
         val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
-            add(Triple(Icons.Rounded.ContentCopy, "复制消息") {
+            add(Triple(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_message)) {
                 bubbleMenuText = null
-                onCopyText(targetText, "消息")
+                onCopyText(targetText, tr(R.string.docklet_message))
             })
             if (!canReply) return@buildList
-            add(Triple(Icons.Rounded.FormatQuote, "引用回复") {
+            add(Triple(Icons.Rounded.FormatQuote, tr(R.string.docklet_quote_reply)) {
                 bubbleMenuText = null
-                onQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
+                onQuoteMessage(tr(R.string.docklet_you_author), summarizeExcerpt(targetText), targetThumb)
             })
-            add(Triple(Icons.Rounded.Edit, "填入输入框重编") {
+            add(Triple(Icons.Rounded.Edit, tr(R.string.docklet_edit_in_input)) {
                 bubbleMenuText = null
                 onReeditMessage(targetText)
             })
-            add(Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
+            add(Triple(Icons.Rounded.QuestionAnswer, tr(R.string.docklet_aside_follow_up)) {
                 bubbleMenuText = null
-                onBtwQuoteMessage("你", summarizeExcerpt(targetText), targetThumb)
+                onBtwQuoteMessage(tr(R.string.docklet_you_author), summarizeExcerpt(targetText), targetThumb)
             })
         }
         ChatTurnActionSheet(
@@ -1006,7 +1008,7 @@ internal fun ChatView(
             if (target.hasWorkLog) {
                 if (!target.workLogExpanded || target.chainCollapsed) {
                     add(
-                        Triple(Icons.Rounded.UnfoldMore, "展开当前调用链路") {
+                        Triple(Icons.Rounded.UnfoldMore, tr(R.string.docklet_expand_current_call_chain)) {
                             assistantMenuTarget = null
                             val turn = turns.firstOrNull { it.key == target.turnKey } as? ChatTurn.Assistant
                             val ids = turn?.activities?.mapTo(mutableSetOf()) { it.callId }.orEmpty()
@@ -1016,7 +1018,7 @@ internal fun ChatView(
                 }
                 if (target.workLogExpanded || !target.chainCollapsed) {
                     add(
-                        Triple(Icons.Rounded.UnfoldLess, "收拢当前调用链路") {
+                        Triple(Icons.Rounded.UnfoldLess, tr(R.string.docklet_collapse_current_call_chain)) {
                             assistantMenuTarget = null
                             workLogs[target.turnKey] = WorkLogDisclosure(collapsed = true)
                         },
@@ -1025,7 +1027,7 @@ internal fun ChatView(
             }
             if (anyAssistantHasWorkLog) {
                 add(
-                    Triple(Icons.Rounded.ExpandLess, "收拢全部调用链路") {
+                    Triple(Icons.Rounded.ExpandLess, tr(R.string.docklet_collapse_all_call_chains)) {
                         assistantMenuTarget = null
                         turns.filterIsInstance<ChatTurn.Assistant>().forEach { t ->
                             workLogs[t.key] = WorkLogDisclosure(collapsed = true)
@@ -1035,20 +1037,20 @@ internal fun ChatView(
             }
             if (target.plainText.isNotBlank()) {
                 add(
-                    Triple(Icons.Rounded.ContentCopy, "复制回复") {
+                    Triple(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_response)) {
                         assistantMenuTarget = null
-                        onCopyText(target.plainText, "回复")
+                        onCopyText(target.plainText, tr(R.string.docklet_response))
                     },
                 )
                 if (!canReply) return@buildList
                 add(
-                    Triple(Icons.Rounded.FormatQuote, "引用回复") {
+                    Triple(Icons.Rounded.FormatQuote, tr(R.string.docklet_quote_reply)) {
                         assistantMenuTarget = null
                         onQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
                 )
                 add(
-                    Triple(Icons.Rounded.QuestionAnswer, "旁白追问") {
+                    Triple(Icons.Rounded.QuestionAnswer, tr(R.string.docklet_aside_follow_up)) {
                         assistantMenuTarget = null
                         onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
@@ -1310,13 +1312,13 @@ private fun ModernAssistantTurn(
                 BtwAsideCard(
                     question = btwAside.first,
                     answer = btwAside.second,
-                    onCopyCode = { code -> onCopyText(code, "代码") },
+                    onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                 )
             } else {
                 MarkdownContent(
                     md = mergedMd,
                     textColor = MaterialTheme.colorScheme.onBackground,
-                    onCopyCode = { code -> onCopyText(code, "代码") },
+                    onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                     workspaceCwd = workspaceCwd,
                     onLinkClick = onLinkClick,
                 )
@@ -1328,7 +1330,7 @@ private fun ModernAssistantTurn(
             MarkdownContent(
                 md = renderedMd,
                 textColor = MaterialTheme.colorScheme.onBackground,
-                onCopyCode = { code -> onCopyText(code, "代码") },
+                onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                 workspaceCwd = workspaceCwd,
                 onLinkClick = onLinkClick,
             )
@@ -1365,9 +1367,9 @@ private fun ModernAssistantTurn(
         if (liveDraft == null && plainText.isNotBlank()) {
             MessageActionRow(
                 shareText = plainText,
-                copyContentDescription = "复制回复",
-                quoteContentDescription = "引用回复",
-                onCopy = { onCopyText(plainText, "回复") },
+                copyContentDescription = tr(R.string.docklet_copy_response),
+                quoteContentDescription = tr(R.string.docklet_quote_reply),
+                onCopy = { onCopyText(plainText, tr(R.string.docklet_response)) },
                 onQuote = onQuote?.let { quote ->
                     { quote(authorLabel, summarizeExcerpt(plainText), turn.mediaParts.firstOrNull { !it.thumbnailB64.isNullOrBlank() }?.thumbnailB64) }
                 },
@@ -1451,7 +1453,7 @@ private fun InteractiveQuestionCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = prompt.header.ifBlank { "请回答" },
+                    text = prompt.header.ifBlank { tr(R.string.docklet_please_answer) },
                     style = MaterialTheme.typography.titleSmall,
                     color = extras.success,
                     maxLines = 1,
@@ -1460,7 +1462,7 @@ private fun InteractiveQuestionCard(
                 )
                 if (locked || canConfirm) {
                     Text(
-                        if (locked) "已回答" else "待确认",
+                        if (locked) tr(R.string.docklet_answered) else tr(R.string.docklet_awaiting_confirmation),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1572,7 +1574,7 @@ private fun InteractiveQuestionCard(
             }
             if (hasLongContent) {
                 Text(
-                    text = "长按选项或提问可查看完整内容",
+                    text = tr(R.string.docklet_long_press_an_option_or_question),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
@@ -1603,7 +1605,7 @@ private fun InteractiveQuestionCard(
                     ) {
                         Icon(Icons.Rounded.Edit, null, Modifier.size(17.dp), tint = extras.success)
                         Text(
-                            text = "其他（自行输入）",
+                            text = tr(R.string.docklet_other_enter_your_own),
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1615,7 +1617,7 @@ private fun InteractiveQuestionCard(
                         onValueChange = { customText = it },
                         placeholder = {
                             Text(
-                                text = "输入你的回答…",
+                                text = tr(R.string.docklet_enter_your_answer),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1652,7 +1654,7 @@ private fun InteractiveQuestionCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "提交回答",
+                            text = tr(R.string.docklet_submit_answer),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = if (canConfirm) {
                                 MaterialTheme.colorScheme.onPrimary
@@ -1709,9 +1711,9 @@ private fun AwaitingModelLine(startedMs: Long, status: String = "") {
     ) {
         Text(
             text = when {
-                stalled -> "模型响应较慢，仍在等待"
+                stalled -> tr(R.string.docklet_the_model_is_responding_slowly_still)
                 status.isNotBlank() -> status
-                else -> "正在连接模型"
+                else -> tr(R.string.docklet_connecting_to_model)
             },
             style = MaterialTheme.typography.labelMedium,
             color = if (stalled) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1784,7 +1786,7 @@ private fun StreamingAssistantTurn(
             MarkdownContent(
                 md = renderedMd,
                 textColor = MaterialTheme.colorScheme.onBackground,
-                onCopyCode = { code -> onCopyText(code, "代码") },
+                onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
             )
         }
     }
@@ -1843,7 +1845,7 @@ internal fun InteractiveDialogOverlay(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = dialog.title.ifBlank { "交互选择" },
+                        text = dialog.title.ifBlank { tr(R.string.docklet_interactive_selection) },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1865,7 +1867,7 @@ internal fun InteractiveDialogOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭弹窗",
+                        contentDescription = tr(R.string.docklet_close_dialog),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1879,8 +1881,8 @@ internal fun InteractiveDialogOverlay(
                         localQuery = it
                         onSearchChanged(it)
                     },
-                    placeholder = "搜索过滤选项…",
-                    clearContentDescription = "清除搜索",
+                    placeholder = tr(R.string.docklet_search_options),
+                    clearContentDescription = tr(R.string.docklet_clear_search_2),
                     fieldTestTag = "interactive_dialog_search",
                 )
             }
@@ -1895,7 +1897,7 @@ internal fun InteractiveDialogOverlay(
             ) {
                 if (dialog.options.isEmpty()) {
                     Text(
-                        text = "没有匹配的选项，试试修改或清除搜索关键词。",
+                        text = tr(R.string.docklet_no_matching_options_try_changing_or),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
@@ -1950,7 +1952,7 @@ internal fun InteractiveDialogOverlay(
                                             color = extras.success.copy(alpha = 0.16f),
                                         ) {
                                             Text(
-                                                text = "当前",
+                                                text = tr(R.string.docklet_current),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = extras.success,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
@@ -1988,13 +1990,13 @@ internal fun InteractiveDialogOverlay(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("取消 (Esc)")
+                    Text(tr(R.string.docklet_cancel_esc))
                 }
                 OutlinedButton(
                     onClick = onConfirmEnter,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("回车确认")
+                    Text(tr(R.string.docklet_press_enter_to_confirm))
                 }
             }
         }
@@ -2030,7 +2032,7 @@ private fun UploadedFileRow(path: String) {
         border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.userBubbleBorder),
     ) {
         Row(
-            Modifier.clickable(onClickLabel = "打开附件") {
+            Modifier.clickable(onClickLabel = tr(R.string.docklet_open_attachment)) {
                 handler.open(context, android.net.Uri.encode(path, "/"))
             }.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2040,7 +2042,7 @@ private fun UploadedFileRow(path: String) {
                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (image) "图片" else "附件", style = MaterialTheme.typography.labelSmall,
+                Text(if (image) tr(R.string.docklet_image) else tr(R.string.docklet_attachment), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2191,7 +2193,7 @@ private fun MessageActionRow(
     ) {
         MessageActionItem(
             icon = if (copiedRecently) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-            label = if (copiedRecently) "已复制" else "复制",
+            label = if (copiedRecently) tr(R.string.docklet_copied) else tr(R.string.docklet_copy),
             contentDescription = copyContentDescription,
             highlighted = copiedRecently,
             onClick = {
@@ -2201,7 +2203,7 @@ private fun MessageActionRow(
         )
         if (onQuote != null) MessageActionItem(
             icon = Icons.Rounded.FormatQuote,
-            label = "引用",
+            label = tr(R.string.docklet_quote_3),
             contentDescription = quoteContentDescription,
             highlighted = false,
             onClick = onQuote,
@@ -2209,14 +2211,14 @@ private fun MessageActionRow(
         val context = androidx.compose.ui.platform.LocalContext.current
         val notifyUser = rememberSessionNotice()
         MessageActionItem(
-            icon = Icons.Rounded.Share, label = "分享", contentDescription = "分享回复", highlighted = false,
+            icon = Icons.Rounded.Share, label = tr(R.string.docklet_share), contentDescription = tr(R.string.docklet_share_response), highlighted = false,
             onClick = {
                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(android.content.Intent.EXTRA_TEXT, shareText)
                 }
-                runCatching { context.startActivity(android.content.Intent.createChooser(intent, "分享回复")) }
-                    .onFailure { notifyUser("无法分享，请复制后发送") }
+                runCatching { context.startActivity(android.content.Intent.createChooser(intent, tr(R.string.docklet_share_response))) }
+                    .onFailure { notifyUser(tr(R.string.docklet_could_not_share_copy_and_send)) }
             },
         )
     }
@@ -2307,7 +2309,7 @@ private fun QuotedReplyCard(
     Row(
         modifier = modifier.fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClickLabel = "查看引用原文") {
+            .clickable(onClickLabel = tr(R.string.docklet_view_quoted_message)) {
                 if (onJumpToSource?.invoke() != true) preview = true
             }
             .height(IntrinsicSize.Min)
@@ -2403,7 +2405,7 @@ private val EXCERPT_WHITESPACE_REGEX = Regex("""\s+""")
 
 internal fun summarizeExcerpt(raw: String, maxChars: Int = 160): String {
     val clean = raw
-        .replace(EXCERPT_CODE_BLOCK_REGEX, " [代码块] ")
+        .replace(EXCERPT_CODE_BLOCK_REGEX, tr(R.string.docklet_code_block))
         // Image embeds are dropped from excerpts entirely; the quote banner shows the
         // real thumbnail (carried on QuotedMessage) instead of placeholder text.
         .replace(EXCERPT_IMAGE_REGEX, " ")
@@ -2466,7 +2468,7 @@ private fun LiveThinkingBlock(
                 )
             }
             Text(
-                text = if (isStreaming) "正在思考" else "思考过程",
+                text = if (isStreaming) tr(R.string.docklet_thinking) else tr(R.string.docklet_thinking_process),
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = if (isStreaming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2505,7 +2507,7 @@ private fun LiveThinkingBlock(
 internal fun parseBtwAsideMessage(raw: String): Pair<String, String>? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
-    val quotePrefix = "> **[旁白 /btw]**"
+    val quotePrefix = tr(R.string.docklet_aside_btw)
     if (trimmed.startsWith(quotePrefix)) {
         val rest = trimmed.removePrefix(quotePrefix)
         val firstNewline = rest.indexOf('\n')
@@ -2517,11 +2519,11 @@ internal fun parseBtwAsideMessage(raw: String): Pair<String, String>? {
             rest.trim() to ""
         }
     }
-    val boldPrefix = "**[旁白 /btw]**"
+    val boldPrefix = tr(R.string.docklet_aside_btw_2)
     if (trimmed.startsWith(boldPrefix)) {
         return "" to trimmed.removePrefix(boldPrefix).trim()
     }
-    val plainPrefix = "[旁白 /btw]"
+    val plainPrefix = tr(R.string.docklet_aside_btw_3)
     if (trimmed.startsWith(plainPrefix)) {
         return "" to trimmed.removePrefix(plainPrefix).trim()
     }
@@ -2559,7 +2561,7 @@ private fun BtwAsideCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "旁白 /btw · 未计入主上下文",
+                    text = tr(R.string.docklet_aside_btw_excluded_from_main_context),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -2595,7 +2597,7 @@ private fun turnMediaIds(turn: ChatTurn): List<String> = when (turn) {
 private fun SystemEventDividerRow(turn: ChatTurn.SystemEvent, showCompactionProgress: Boolean) {
     if (turn.kind == "compact_started" && !showCompactionProgress) {
         Text(
-            text = "压缩结果未确认",
+            text = tr(R.string.docklet_compaction_result_not_confirmed),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),

@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.vm.FileDownloadUi
 
 /**
@@ -111,16 +113,16 @@ internal fun TransferProgressRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "下载失败：$error",
+                    text = tr(R.string.pref_transfer_failed_detail, error),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
                 if (onRetry != null && !isWorkspaceDenial(error)) {
-                    TextButton(onClick = onRetry) { Text("重试") }
+                    TextButton(onClick = onRetry) { Text(tr(R.string.pref_retry)) }
                 }
                 if (onDismiss != null) {
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    TextButton(onClick = onDismiss) { Text(tr(R.string.pref_close)) }
                 }
             }
         } else {
@@ -133,7 +135,7 @@ internal fun TransferProgressRow(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (total > 0L) "${transferPercent(bytes, total)}%" else "下载中",
+                        text = if (total > 0L) "${transferPercent(bytes, total)}%" else tr(R.string.pref_downloading),
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -149,7 +151,7 @@ internal fun TransferProgressRow(
                                 onCancel()
                             }
                         },
-                    ) { Icon(Icons.Rounded.Close, contentDescription = "取消下载") }
+                    ) { Icon(Icons.Rounded.Close, contentDescription = tr(R.string.pref_cancel_download)) }
                     if (showCancelConfirm) {
                         ConfirmCancelTransferDialog(
                             bytes = bytes,
@@ -166,11 +168,11 @@ internal fun TransferProgressRow(
     }
 }
 
-internal const val OUTSIDE_WORKSPACE = "文件不在授权工作区内"
+internal val OUTSIDE_WORKSPACE get() = tr(R.string.docklet_file_is_outside_the_authorized_workspace)
 
 internal fun isWorkspaceDenial(raw: String): Boolean =
     raw.contains("path is outside configured workspaces", ignoreCase = true) ||
-        raw.contains("path escapes workspace", ignoreCase = true) || raw == OUTSIDE_WORKSPACE
+        raw.contains("path escapes workspace", ignoreCase = true) || raw == "文件不在授权工作区内" || raw == OUTSIDE_WORKSPACE
 
 /**
  * Turns a raw transport/runtime error into a one-line user-facing reason. Messages that are
@@ -180,18 +182,18 @@ internal fun isWorkspaceDenial(raw: String): Boolean =
 internal fun humanizeTransferError(raw: String): String {
     val msg = raw.trim()
     if (isWorkspaceDenial(msg)) return OUTSIDE_WORKSPACE
-    if (msg.isEmpty()) return "下载失败，请重试"
+    if (msg.isEmpty()) return tr(R.string.pref_transfer_failed)
     if (msg.any { it.code in 0x4E00..0x9FFF }) return msg
     val lower = msg.lowercase()
     return when {
-        lower.contains("48 mib") || lower.contains("too large") -> "文件过大，请在电脑上下载"
-        lower.contains("no such file") || lower.contains("not found") || lower.contains("404") -> "文件不存在或已被删除"
-        lower.contains("unable to resolve host") || lower.contains("unknownhost") -> "无法连接电脑端，请检查网络"
-        lower.contains("timeout") || lower.contains("deadline") || lower.contains("timed out") -> "连接超时，请重试"
-        lower.contains("eof") || lower.contains("connection reset") || lower.contains("broken pipe") -> "连接中断"
-        lower.contains("no space") || lower.contains("space left") -> "手机存储空间不足"
+        lower.contains("48 mib") || lower.contains("too large") -> tr(R.string.pref_transfer_too_large)
+        lower.contains("no such file") || lower.contains("not found") || lower.contains("404") -> tr(R.string.pref_transfer_missing)
+        lower.contains("unable to resolve host") || lower.contains("unknownhost") -> tr(R.string.pref_transfer_offline)
+        lower.contains("timeout") || lower.contains("deadline") || lower.contains("timed out") -> tr(R.string.pref_transfer_timeout)
+        lower.contains("eof") || lower.contains("connection reset") || lower.contains("broken pipe") -> tr(R.string.pref_transfer_interrupted)
+        lower.contains("no space") || lower.contains("space left") -> tr(R.string.pref_transfer_no_space)
         msg.length <= 40 -> msg
-        else -> "网络或服务端错误，请重试"
+        else -> tr(R.string.pref_transfer_network_error)
     }
 }
 
@@ -206,13 +208,13 @@ internal fun ConfirmCancelTransferDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("取消下载？") },
-        text = { Text("已下载 ${formatByteSize(bytes)}，取消后需要重新下载。") },
+        title = { Text(tr(R.string.pref_cancel_download_title)) },
+        text = { Text(tr(R.string.pref_cancel_download_detail, formatByteSize(bytes))) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("取消下载") }
+            TextButton(onClick = onConfirm) { Text(tr(R.string.pref_cancel_download)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("继续下载") }
+            TextButton(onClick = onDismiss) { Text(tr(R.string.pref_continue_download)) }
         },
     )
 }
@@ -230,7 +232,7 @@ internal fun transferProgressLabel(bytes: Long, total: Long, speedPerSec: Long =
     if (speedPerSec <= 0L) return base
     val etaText = if (total > bytes) {
         val etaSeconds = ((total - bytes) / speedPerSec).coerceAtLeast(1L)
-        if (etaSeconds >= 60L) " · 约 ${etaSeconds / 60}分" else " · 约 ${etaSeconds}秒"
+        if (etaSeconds >= 60L) tr(R.string.pref_transfer_eta_minutes, etaSeconds / 60) else tr(R.string.pref_transfer_eta_seconds, etaSeconds)
     } else {
         ""
     }

@@ -1,6 +1,8 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
@@ -278,18 +280,18 @@ class SessionRepository @Inject constructor(
         if (request.action in setOf("start", "interact", "resume", "resume_interact") && bridgeCapsCache[bridgeId]?.contains("desktop_preview_v5") != true) {
             hello(bridgeId)
             check(bridgeCapsCache[bridgeId]?.contains("desktop_preview_v5") == true) {
-                "请更新电脑端 Bridge 并启用 Linux 屏幕预览"
+                tr(R.string.docklet_update_bridge_on_your_computer_and)
             }
         }
         return socketManager.request(bridgeId, timeoutMs = 6000L) { id ->
             Frame(id = id, desktop_preview = request)
-        }.desktop_preview_resp ?: error("电脑未返回预览状态")
+        }.desktop_preview_resp ?: error(tr(R.string.docklet_the_computer_returned_no_preview_status))
     }
 
     suspend fun hello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>> {
         val resp = socketManager.hello(bridgeId)
         val h = resp.hello
-            ?: throw IllegalStateException("桥未返回 Hello，无法确认协议能力")
+            ?: throw IllegalStateException(tr(R.string.docklet_bridge_did_not_send_hello_protocol))
         // No fallback: without chat identity (conversation id, turn id, draft
         // revision, event seq) a transcript silently mixes conversations, so an
         // older bridge is refused here instead of being served half-correctly.
@@ -299,7 +301,7 @@ class SessionRepository @Inject constructor(
                 "bridge=${bridgeId.take(8)} does not announce $CHAT_IDENTITY_CAP " +
                     "(agent='${h.agent}' caps=${h.capabilities})",
             )
-            throw IllegalStateException("桥版本过旧：不支持 $CHAT_IDENTITY_CAP，请升级 sidekick-bridge")
+            throw IllegalStateException(tr(R.string.docklet_this_bridge_version_does_not_support, CHAT_IDENTITY_CAP))
         }
         val result = (h.tools ?: emptyList()) to (h.workspaces ?: emptyList())
         helloCache[bridgeId] = result
@@ -423,9 +425,9 @@ class SessionRepository @Inject constructor(
             Frame(id = id, agent_maintenance = dev.ddgrcf.sidekick.proto.v1.AgentMaintenanceRequest(
                 session_id = sid, conversation_id = conv, action = action, target_version = target,
             ))
-        }.agent_maintenance_resp ?: error("工作站没有返回维护结果")
+        }.agent_maintenance_resp ?: error(tr(R.string.docklet_the_workstation_returned_no_maintenance_result))
         response.session?.let {
-            check(it.id == sid && it.conversation?.id == conv) { "返回的会话与原会话不一致" }
+            check(it.id == sid && it.conversation?.id == conv) { tr(R.string.docklet_the_returned_session_does_not_match) }
             updateSession(bridgeId, it)
         }
         return response
@@ -603,17 +605,17 @@ class SessionRepository @Inject constructor(
         bridgeId: String, tool: String, cwd: String, conversationId: String,
         onRestored: () -> Unit = {},
     ): Session {
-        require(cwd.isNotBlank()) { "缺少会话工作目录" }
+        require(cwd.isNotBlank()) { tr(R.string.docklet_session_working_directory_missing) }
         val (session, restored) = restores.await(RestoreKey(bridgeId, tool, conversationId, cwd)) {
             historyResumer.resume(
                 bridgeId, tool, conversationId,
                 attach = {
                     val live = startSession(bridgeId, tool, cwd, conversationId, attachExisting = true)
-                    (live ?: error("工作站未返回会话")) to false
+                    (live ?: error(tr(R.string.docklet_the_workstation_returned_no_session))) to false
                 },
                 restore = {
                     val resumed = startSession(bridgeId, tool, cwd, conversationId)
-                    (resumed ?: error("工作站未返回恢复后的会话")) to true
+                    (resumed ?: error(tr(R.string.docklet_the_workstation_did_not_return_the))) to true
                 },
             )
         }
@@ -638,7 +640,7 @@ class SessionRepository @Inject constructor(
             require(tool == "pi" && !attachExisting && !preferMux && resumeConvId.isEmpty())
             if (bridgeCapsCache[bridgeId] == null) hello(bridgeId)
             check(bridgeCapsCache[bridgeId]?.contains("pi_terminal_return_v1") == true) {
-                "请先更新 Rust Bridge，当前终端已保留"
+                tr(R.string.docklet_update_rust_bridge_first_your_current)
             }
         }
         val resp = socketManager.request(bridgeId, timeoutMs = if (resumeConvId.isBlank()) 60_000L else 120_000L) { id ->
@@ -868,7 +870,7 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        return resp.browse_host_dirs_resp ?: error("工作站未返回目录列表")
+        return resp.browse_host_dirs_resp ?: error(tr(R.string.docklet_the_workstation_returned_no_directory_list))
     }
 
     /**
@@ -893,7 +895,7 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        val added = resp.add_workspace_resp ?: error("工作站未返回工作区结果")
+        val added = resp.add_workspace_resp ?: error(tr(R.string.docklet_the_workstation_returned_no_workspace_results))
         if (registerWorkspace && added.workspaces.isNotEmpty()) {
             val prev = helloCache[bridgeId]
             helloCache[bridgeId] = (prev?.first ?: emptyList()) to added.workspaces

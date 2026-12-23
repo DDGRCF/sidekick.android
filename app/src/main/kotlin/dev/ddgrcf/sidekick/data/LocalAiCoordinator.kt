@@ -1,6 +1,8 @@
 // 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
@@ -245,12 +247,12 @@ class LocalAiCoordinator @Inject constructor(
     private fun transferModel(modelId: String, customUrl: String, uri: android.net.Uri?) {
         if (transferJob?.isCompleted == false) return
         val spec = LocalModelCatalog.byId(modelId)
-        val action = if (uri == null) "下载" else "导入"
+        val action = if (uri == null) tr(R.string.docklet_download) else tr(R.string.docklet_import)
         transferJob = scope.launch {
             _transferState.value = ModelTransferState(
                 activeModelId = spec.id,
                 mode = if (uri == null) "download" else "import",
-                sourceLabel = "正在$action ${spec.displayName}",
+                sourceLabel = tr(R.string.docklet_in_progress, action, spec.displayName),
             )
             val progress = { written: Long, total: Long ->
                 _transferState.value = _transferState.value.copy(transferredBytes = written, totalBytes = total)
@@ -268,7 +270,7 @@ class LocalAiCoordinator @Inject constructor(
                 _transferState.value = ModelTransferState()
             }.onFailure { err ->
                 if (err !is CancellationException) {
-                    _transferState.value = ModelTransferState(error = err.message?.takeIf { it.isNotBlank() } ?: "${action}失败，请检查模型文件和可用空间")
+                    _transferState.value = ModelTransferState(error = err.message?.takeIf { it.isNotBlank() } ?: tr(R.string.docklet_failed_check_the_model_file_and, action))
                 } else {
                     _transferState.value = ModelTransferState()
                 }
@@ -303,7 +305,7 @@ class LocalAiCoordinator @Inject constructor(
                 _benchmarkState.value = LlmBenchmarkUiState(
                     running = false,
                     modelId = modelId,
-                    error = err.message ?: "测速失败",
+                    error = err.message ?: tr(R.string.docklet_benchmark_failed),
                 )
             }
         }
@@ -400,7 +402,7 @@ class LocalAiCoordinator @Inject constructor(
             val coldBytes = if (engine.status.value.loadedModelId == installed.spec.id) 0L else installed.sizeBytes
             if (!automaticSummaryFits(memory.availMem, memory.threshold, memory.lowMemory, coldBytes)) {
                 engine.unloadIfIdleAsync()
-                android.util.Log.i("SidekickLlm", "可用内存不足，跳过本轮自动概要")
+                android.util.Log.i("SidekickLlm", tr(R.string.docklet_automatic_summary_skipped_due_to_low))
                 return@withContext
             }
             val compact = toCompactMessages(loadRows(bridgeId, convId, sid))
@@ -518,14 +520,14 @@ class LocalAiCoordinator @Inject constructor(
                 }
             }
             val prefs = secretStore.current()
-            check(prefs.summaryModel == model) { "模型已切换，请重新生成" }
+            check(prefs.summaryModel == model) { tr(R.string.docklet_model_changed_generate_again) }
             val installed = storage.resolveInstalled(model)
             val engineReady = hasLocalEngine(context)
             if (!engineReady || installed == null) {
                 trace.event("unavailable engine=$engineReady installed=${installed != null}")
                 return fallback.copy(
                     missingModel = true,
-                    error = if (installed == null) "请先在设置中下载端侧模型" else "请先在设置中安装本地推理引擎",
+                    error = if (installed == null) tr(R.string.docklet_download_an_on_device_model_in) else tr(R.string.docklet_install_the_on_device_inference_engine),
                 )
             }
 
@@ -540,7 +542,7 @@ class LocalAiCoordinator @Inject constructor(
                 withTitleContext(key.bridge, tool, convId, sid, toCompactMessages(rows), trace)
             }
             if (compact.isEmpty()) trace.event("empty messages=0")
-            check(compact.isNotEmpty()) { "该会话暂无结构化消息可供总结" }
+            check(compact.isNotEmpty()) { tr(R.string.docklet_this_session_has_no_structured_messages) }
             val budget = resolveBudgetForPrefs(prefs, installed)
             val prior = existing?.takeUnless { mode == AiRefreshMode.FULL }
             val compacted = TranscriptCompactor.compactForSummary(
@@ -588,11 +590,11 @@ class LocalAiCoordinator @Inject constructor(
                 knownFiles = touched,
                 onDecision = trace::decision,
             )
-            check(res.modelId == model && secretStore.current().summaryModel == model) { "模型已切换，请重新生成" }
+            check(res.modelId == model && secretStore.current().summaryModel == model) { tr(R.string.docklet_model_changed_generate_again) }
             val summary = generated.forPublication(existing, mode)
             if (summary == null) {
                 trace.event("skip reason=no_full_title")
-                return fallback.copy(error = "未提取到明确标题，已保留上次标题和概要")
+                return fallback.copy(error = tr(R.string.docklet_no_clear_title_found_kept_the))
             }
             val retained = generated.title.isBlank() && summary.title.isNotBlank()
             val item = SessionAiMetaEntity(
@@ -607,7 +609,7 @@ class LocalAiCoordinator @Inject constructor(
                 modelId = res.modelId,
                 updatedMs = System.currentTimeMillis(),
             )
-            check(item.isLinked()) { "标题与概要不一致，未保存本次结果" }
+            check(item.isLinked()) { tr(R.string.docklet_the_title_and_summary_did_not) }
             val dao = db.sessionAiMetaDao()
             val saved = if (priority == LlmTaskPriority.BACKGROUND) {
                 dao.saveAutomaticSummary(item, byConversation = convId.isNotBlank() && convId == key.session)
@@ -615,12 +617,12 @@ class LocalAiCoordinator @Inject constructor(
             if (saved == null) {
                 trace.event("skip reason=new_request covered=${item.coveredMsgSeq}")
                 return existing?.let { cachedSummary(it, convId, sid) }
-                    ?: fallback.copy(error = "会话已有新消息，等待本轮结束后更新")
+                    ?: fallback.copy(error = tr(R.string.docklet_new_messages_arrived_the_summary_will))
             }
             trace.event("save covered=${saved.coveredMsgSeq} newer=${saved.coveredMsgSeq != compacted.coveredToSeq} " +
                 "retained=$retained titleLen=${saved.smartTitle.length} updated=${saved.updatedMs}")
             if (saved.coveredMsgSeq != compacted.coveredToSeq) {
-                check(saved.matchesModel(model)) { "会话记录已更新，请重新生成" }
+                check(saved.matchesModel(model)) { tr(R.string.docklet_session_history_changed_generate_again) }
                 return cachedSummary(saved, convId, sid)
             }
             return saved.snapshot().copy(
@@ -633,11 +635,11 @@ class LocalAiCoordinator @Inject constructor(
         } catch (cancel: CancellationException) {
             trace.event("cancelled")
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            return fallback.copy(error = "生成已中断，请重试", cachedUsed = false)
+            return fallback.copy(error = tr(R.string.docklet_generation_interrupted_try_again), cachedUsed = false)
         } catch (e: Exception) {
             trace.event("failed type=${e.javaClass.simpleName} fallbackLen=${fallback.smartTitle.length}")
-            android.util.Log.w("SidekickLlm", "生成会话标题和概要失败", e)
-            return fallback.copy(error = e.message ?: "生成概要失败", cachedUsed = false)
+            android.util.Log.w("SidekickLlm", tr(R.string.docklet_could_not_generate_a_session_title), e)
+            return fallback.copy(error = e.message ?: tr(R.string.docklet_could_not_generate_a_summary), cachedUsed = false)
         }
     }
 

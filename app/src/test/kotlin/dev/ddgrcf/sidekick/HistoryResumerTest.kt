@@ -16,6 +16,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class HistoryResumerTest {
     @Test fun leavingChatKeepsRestoreRunningAndReopenJoinsIt() = runBlocking {
         val app = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
@@ -377,7 +379,7 @@ private fun collectInlineNode(node: ASTNode, text: CharSequence, style: MdStyle,
                 val url = if (local.startsWith("/")) "file://$local" else local
                 out += MdSpan(alt.ifBlank { pathBasename(normalizeMediaKey(url)) }, linkUrl = url)
             } else {
-                add(out, "[${alt.ifBlank { "图片" }}]", style.copy(italic = true, linkUrl = destination))
+                add(out, "[${alt.ifBlank { tr(R.string.docklet_image) }}]", style.copy(italic = true, linkUrl = destination))
             }
         }
         type == MarkdownElementTypes.AUTOLINK || type == GFMTokenTypes.GFM_AUTOLINK -> {

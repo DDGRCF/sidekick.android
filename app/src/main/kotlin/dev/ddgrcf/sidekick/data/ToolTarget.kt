@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -143,7 +145,7 @@ internal fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Js
         }
         ToolActivityKind.WEB -> extractStringArg(obj, "query", "url", "Url")
         ToolActivityKind.AGENT -> when (normName) {
-            "manage_task" -> extractStringArg(obj, "Action", "action") ?: "查看状态"
+            "manage_task" -> extractStringArg(obj, "Action", "action") ?: tr(R.string.docklet_view_status)
             "background_task_state" -> extractStringArg(obj, "taskId")?.take(12)
             else -> extractStringArg(obj, "Role", "role", "description", "agentPath", "prompt", "Prompt", "message", "task", "agent")
         }
@@ -161,10 +163,10 @@ internal fun extractToolTarget(kind: ToolActivityKind, normName: String, obj: Js
                 val lastDone = stepArr?.lastOrNull()?.let { el ->
                     extractStringArg(el as? JsonObject, "title")
                 }
-                inProg ?: lastDone ?: "更新进度"
+                inProg ?: lastDone ?: tr(R.string.docklet_update_progress)
             }
-            "exit_plan_mode" -> "开始执行"
-            "enter_plan_mode" -> "分析与设计"
+            "exit_plan_mode" -> tr(R.string.docklet_start_task)
+            "enter_plan_mode" -> tr(R.string.docklet_analyze_and_design)
             else -> extractStringArg(obj, "toolSummary", "path", "query", "command", "name")
         }
     }

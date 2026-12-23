@@ -55,7 +55,7 @@ data class PeerFrameEvent(
     val frame: Frame,
 )
 
-class PinMismatchException(val bridgeId: String) : SecurityException("设备密钥已变更 (bridge=$bridgeId)")
+class PinMismatchException(val bridgeId: String) : SecurityException((if (java.util.Locale.getDefault().language == "zh") "设备密钥已变更 (bridge=$bridgeId)" else "Device key has changed (bridge=$bridgeId)"))
 
 /**
  * Raised when an in-flight Noise handshake or RPC is interrupted by a transient
@@ -63,7 +63,7 @@ class PinMismatchException(val bridgeId: String) : SecurityException("设备密�
  * [kotlinx.coroutines.CancellationException] so callers never surface raw
  * "Job was cancelled" messages and can retry once the tunnel reconnects.
  */
-class RelayTransientDisconnectException(message: String = "连接已断开，正在重连") : IllegalStateException(message)
+class RelayTransientDisconnectException(message: String = (if (java.util.Locale.getDefault().language == "zh") "连接已断开，正在重连" else "Connection lost; reconnecting")) : IllegalStateException(message)
 
 class RelaySocketManager(
     private val client: OkHttpClient,
@@ -238,7 +238,7 @@ class RelaySocketManager(
         pongWaiter.getAndSet(null)?.cancel()
         noiseSessions.values.forEach { it.close() }
         noiseSessions.clear()
-        val disconnectErr = RelayTransientDisconnectException("连接已断开，正在重连")
+        val disconnectErr = RelayTransientDisconnectException((if (java.util.Locale.getDefault().language == "zh") "连接已断开，正在重连" else "Connection lost; reconnecting"))
         pendingHandshakes.values.forEach { it.completeExceptionally(disconnectErr) }
         pendingHandshakes.clear()
         rpcs.values.forEach { it.failAll(disconnectErr) }
@@ -469,14 +469,14 @@ class RelaySocketManager(
      */
     suspend fun pairWithBridge(bridgeId: String, pskB64: String, expectedBridgePubB64: String?) {
         val psk = runCatching { Base64.getDecoder().decode(pskB64.trim()) }.getOrNull()
-            ?: throw IllegalArgumentException("无效的 PSK，拒绝建立连接")
-        require(psk.size == 32) { "PSK 必须为 32 字节，禁止无 PSK 降级" }
+            ?: throw IllegalArgumentException((if (java.util.Locale.getDefault().language == "zh") "无效的 PSK，拒绝建立连接" else "Invalid PSK; connection refused"))
+        require(psk.size == 32) { (if (java.util.Locale.getDefault().language == "zh") "PSK 必须为 32 字节，禁止无 PSK 降级" else "PSK must be 32 bytes; downgrade to a connection without a PSK is prohibited") }
 
         val kp = secretStore.ensureNoiseKeyPair()
         val lock = handshakeLocks.computeIfAbsent(bridgeId) { Mutex() }
         val (sess, ready) = lock.withLock {
             pendingHandshakes.remove(bridgeId)?.completeExceptionally(
-                RelayTransientDisconnectException("重新配对，已重置旧握手"),
+                RelayTransientDisconnectException((if (java.util.Locale.getDefault().language == "zh") "重新配对，已重置旧握手" else "Re-pairing; old handshake reset")),
             )
             noiseSessions.remove(bridgeId)?.close()
             if (!expectedBridgePubB64.isNullOrBlank()) {
@@ -486,7 +486,7 @@ class RelaySocketManager(
             }
             val newSess = NoiseSession.xxPsk3(initiator = true, staticKey = kp, psk = psk)
             val newReady = CompletableDeferred<Unit>()
-            rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException("连接已更新"))
+            rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException((if (java.util.Locale.getDefault().language == "zh") "连接已更新" else "Connection updated")))
             noiseSessions[bridgeId] = newSess
             pendingHandshakes[bridgeId] = newReady
             newSess to newReady
@@ -523,7 +523,7 @@ class RelaySocketManager(
         while (true) {
             if (activeSocket == null && loopJob?.isActive == true) {
                 if (!awaitConnectedIfLoopActive()) {
-                    throw RelayTransientDisconnectException("连接正在恢复，请稍候重试")
+                    throw RelayTransientDisconnectException((if (java.util.Locale.getDefault().language == "zh") "连接正在恢复，请稍候重试" else "Connection is recovering. Try again shortly."))
                 }
             }
 
@@ -545,7 +545,7 @@ class RelaySocketManager(
                 val kp = secretStore.ensureNoiseKeyPair()
                 val sess = NoiseSession.kk(initiator = true, staticKey = kp, peerStatic = pinned)
                 val createdReady = CompletableDeferred<Unit>()
-                rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException("连接已更新"))
+                rpcs.remove(bridgeId)?.failAll(RelayTransientDisconnectException((if (java.util.Locale.getDefault().language == "zh") "连接已更新" else "Connection updated")))
             noiseSessions[bridgeId] = sess
                 pendingHandshakes[bridgeId] = createdReady
                 try {
@@ -587,11 +587,11 @@ class RelaySocketManager(
 
     private suspend fun readyRpc(bridgeId: String): RpcClient {
         ensureSession(bridgeId)
-        val session = noiseSessions[bridgeId] ?: error("Bridge 已断开")
+        val session = noiseSessions[bridgeId] ?: error((if (java.util.Locale.getDefault().language == "zh") "Bridge 已断开" else "Bridge disconnected"))
         val rpc = rpcs.computeIfAbsent(bridgeId) {
             RpcClient(60_000L) { frame ->
                 sendOrder.withInOrder(bridgeId) {
-                    check(noiseSessions[bridgeId] === session) { "Bridge 连接已替换" }
+                    check(noiseSessions[bridgeId] === session) { (if (java.util.Locale.getDefault().language == "zh") "Bridge 连接已替换" else "Bridge connection replaced") }
                     writeFrame(bridgeId, frame)
                 }
             }

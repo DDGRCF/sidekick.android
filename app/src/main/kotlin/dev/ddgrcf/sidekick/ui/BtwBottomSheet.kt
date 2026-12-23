@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -149,12 +152,12 @@ fun BtwBottomSheet(
                 ToolIcon(tool = tool, size = 28.dp, contentDescription = toolLabel)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "旁白追问",
+                        tr(R.string.docklet_aside_follow_up),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        "不写入主对话",
+                        tr(R.string.docklet_not_added_to_the_main_conversation),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -169,7 +172,7 @@ fun BtwBottomSheet(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "清空",
+                            text = tr(R.string.docklet_clear),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (state.isBusy) {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
@@ -185,7 +188,7 @@ fun BtwBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭旁白",
+                        contentDescription = tr(R.string.docklet_close_aside),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
@@ -208,13 +211,13 @@ fun BtwBottomSheet(
                     item(key = "btw-empty") {
                         val suggestions = remember(state.pendingQuote != null) {
                             if (state.pendingQuote != null) listOf(
-                                Triple("解释", Icons.Rounded.Lightbulb, "解释这段内容"),
-                                Triple("查风险", Icons.Rounded.ErrorOutline, "这里有什么潜在风险？"),
-                                Triple("提要点", Icons.Rounded.ShortText, "总结关键结论"),
+                                Triple(tr(R.string.docklet_explain), Icons.Rounded.Lightbulb, tr(R.string.docklet_explain_this_content)),
+                                Triple(tr(R.string.docklet_find_risks), Icons.Rounded.ErrorOutline, tr(R.string.docklet_what_are_the_potential_risks_here)),
+                                Triple(tr(R.string.docklet_key_points), Icons.Rounded.ShortText, tr(R.string.docklet_summarize_the_key_conclusions)),
                             ) else listOf(
-                                Triple("看进展", Icons.Rounded.Checklist, "总结目前进展"),
-                                Triple("查改动", Icons.Rounded.Difference, "刚才改了哪些文件？"),
-                                Triple("下一步", Icons.Rounded.Flag, "下一步需要注意什么？"),
+                                Triple(tr(R.string.docklet_check_progress), Icons.Rounded.Checklist, tr(R.string.docklet_summarize_progress_so_far)),
+                                Triple(tr(R.string.docklet_review_changes), Icons.Rounded.Difference, tr(R.string.docklet_which_files_were_just_changed)),
+                                Triple(tr(R.string.docklet_next_steps), Icons.Rounded.Flag, tr(R.string.docklet_what_should_i_consider_next)),
                             )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,7 +396,7 @@ private fun BtwTurnCard(
                                 modifier = Modifier.size(14.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("重试", style = MaterialTheme.typography.labelMedium)
+                            Text(tr(R.string.docklet_retry), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -420,7 +423,7 @@ private fun BtwTurnCard(
                         MarkdownContent(
                             md = turn.answer,
                             textColor = MaterialTheme.colorScheme.onSurface,
-                            onCopyCode = { code -> onCopyText(code, "代码") },
+                            onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -440,7 +443,7 @@ private fun BtwTurnCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Surface(
-                                    onClick = { onCopyText(turn.answer, "旁白回答") },
+                                    onClick = { onCopyText(turn.answer, tr(R.string.docklet_aside_response)) },
                                     shape = RoundedCornerShape(999.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     border = BorderStroke(0.5.dp, extras.hairline),
@@ -457,7 +460,7 @@ private fun BtwTurnCard(
                                             modifier = Modifier.size(12.dp),
                                         )
                                         Text(
-                                            text = "复制",
+                                            text = tr(R.string.docklet_copy),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -483,7 +486,7 @@ private fun BtwTurnCard(
                                                 modifier = Modifier.size(13.dp),
                                             )
                                             Text(
-                                                text = "填入主框",
+                                                text = tr(R.string.docklet_insert_into_main_input),
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Medium,
                                                 ),
@@ -517,9 +520,9 @@ private fun BtwThinkingRow(turnId: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.secondary)
-        Text("正在思考…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr(R.string.docklet_thinking_2), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (seconds > 0) Text(
-            "${seconds} 秒",
+            quantity(R.plurals.docklet_seconds, seconds),
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -646,7 +649,7 @@ private fun BtwComposerRow(
                                         modifier = Modifier.size(13.dp),
                                     )
                                     Text(
-                                        text = "引用 · ${quote.author.ifBlank { "对话" }}",
+                                        text = tr(R.string.docklet_quote, quote.author.ifBlank { tr(R.string.docklet_conversation) }),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
@@ -656,7 +659,7 @@ private fun BtwComposerRow(
                                     if (canToggleQuote) {
                                         Icon(
                                             imageVector = if (quoteExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = if (quoteExpanded) "收起引用预览" else "展开引用预览",
+                                            contentDescription = if (quoteExpanded) tr(R.string.docklet_collapse_quote_preview) else tr(R.string.docklet_expand_quote_preview),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -686,7 +689,7 @@ private fun BtwComposerRow(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清除旁白引用",
+                                    contentDescription = tr(R.string.docklet_clear_aside_quote),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -707,7 +710,7 @@ private fun BtwComposerRow(
                     onValueChange = { draft = it },
                     placeholder = {
                         Text(
-                            text = if (isBusy) "正在回答…" else if (pendingQuote != null) "针对引用提问…" else "输入追问…",
+                            text = if (isBusy) tr(R.string.docklet_responding) else if (pendingQuote != null) tr(R.string.docklet_ask_about_the_quote) else tr(R.string.docklet_enter_a_follow_up),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -757,7 +760,7 @@ private fun BtwComposerRow(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Stop,
-                                contentDescription = "停止生成",
+                                contentDescription = tr(R.string.docklet_stop_generating),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -786,7 +789,7 @@ private fun BtwComposerRow(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowUpward,
-                                contentDescription = "发送旁白",
+                                contentDescription = tr(R.string.docklet_send_aside),
                                 tint = if (canSend) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {

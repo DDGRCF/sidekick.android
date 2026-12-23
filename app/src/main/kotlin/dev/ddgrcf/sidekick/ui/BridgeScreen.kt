@@ -2,6 +2,9 @@
 // 2026-12-22 历史返回定位、正文结果和文件夹式会话工程。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -436,7 +439,7 @@ internal fun BridgeContent(
             throw cancel
         } catch (e: Exception) {
             failed = true
-            android.util.Log.w("HistoryFinder", "历史正文查询失败 ${e.javaClass.simpleName}")
+            android.util.Log.w("HistoryFinder", tr(R.string.docklet_failed_to_search_session_content, e.javaClass.simpleName))
         } finally {
             pending = false
         }
@@ -662,8 +665,8 @@ internal fun BridgeContent(
         })
         SwipeRevealActionRow(
             revealed = revealedKey == rowKey,
-            actionLabel = "移除",
-            actionContentDescription = "移除历史 ${h.convId}",
+            actionLabel = tr(R.string.docklet_remove),
+            actionContentDescription = tr(R.string.docklet_remove_history, h.convId),
             actionIcon = Icons.Rounded.VisibilityOff,
             actionContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             actionContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -719,7 +722,7 @@ internal fun BridgeContent(
                     SidekickTopSearchBar(
                         query = query,
                         onQueryChange = { query = it },
-                        placeholder = if (tabIdx == 1) "搜索标题、工程和已同步正文" else "搜索会话、工程或路径",
+                        placeholder = if (tabIdx == 1) tr(R.string.docklet_search_titles_projects_and_synced_content) else tr(R.string.docklet_search_sessions_projects_or_paths),
                         onClose = { closeSearch() },
                         focusRequester = searchFocus,
                     )
@@ -745,13 +748,13 @@ internal fun BridgeContent(
                                     else -> onBack()
                                 }
                             }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr(R.string.docklet_back))
                             }
                         },
                         actions = {
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
-                                    Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
+                                    Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))
                                 }
                             }
                             IconButton({
@@ -759,12 +762,12 @@ internal fun BridgeContent(
                                 if (projectDialog is ProjectDialog.Create) projectDialog = null
                                 focusOnOpen = true
                                 searching = true
-                            }) { Icon(Icons.Rounded.Search, contentDescription = "搜索会话") }
+                            }) { Icon(Icons.Rounded.Search, contentDescription = tr(R.string.docklet_search_sessions)) }
                             IconButton(onClick = {
                                 SidekickHaptics.tick(view)
                                 onRefresh()
                             }) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                                Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh))
                             }
                         },
                     )
@@ -788,7 +791,7 @@ internal fun BridgeContent(
                         hoveredElevation = 2.dp,
                     ),
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建会话")
+                    Icon(Icons.Rounded.Add, contentDescription = tr(R.string.docklet_new_session_2))
                 }
             }
         },
@@ -814,7 +817,7 @@ internal fun BridgeContent(
                         if (tabIdx != 0) SidekickHaptics.tick(view)
                         tabIdx = 0
                     },
-                    text = { Text("会话 (${matches.first.size})") },
+                    text = { Text(tr(R.string.docklet_sessions, matches.first.size)) },
                 )
                 Tab(
                     selectedContentColor = MaterialTheme.colorScheme.secondary,
@@ -826,7 +829,7 @@ internal fun BridgeContent(
                     },
                     text = {
                         Text(
-                            text = if (showArchived) "已归档 (${groups.size})" else "全部历史 (${groups.size})",
+                            text = if (showArchived) tr(R.string.docklet_archived_2, groups.size) else tr(R.string.docklet_all_history, groups.size),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -845,9 +848,9 @@ internal fun BridgeContent(
                     { recent = it }, { days = it }, { project = it }, { tool = it })
                 if (lookup.isNotBlank()) {
                     Text(when {
-                        pending -> "正在查找已同步正文…"
-                        failed -> "正文查询失败，当前仅显示标题等匹配"
-                        else -> "${groups.size} 条对话  ·  ${groups.count { it.main.convId in hits }} 条命中本机正文"
+                        pending -> tr(R.string.docklet_searching_synced_content)
+                        failed -> tr(R.string.docklet_content_search_failed_showing_title_and)
+                        else -> tr(R.string.docklet_local_matches, groups.size, groups.count { it.main.convId in hits })
                     }, Modifier.padding(start = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -859,16 +862,16 @@ internal fun BridgeContent(
                 val onHistoryEmpty = tabIdx == 1 && matches.second.isEmpty() && (history.isNotEmpty() || (!loading && !syncingHistory))
                 if (!pending && !failed && query.isNotBlank() && error.isNullOrBlank() && (onSessionsEmpty || onHistoryEmpty)) {
                     val otherCount = if (tabIdx == 0) groups.size else matches.first.size
-                    val otherLabel = if (tabIdx == 1) "会话" else if (showArchived) "已归档" else "全部历史"
+                    val otherLabel = if (tabIdx == 1) tr(R.string.docklet_sessions_2) else if (showArchived) tr(R.string.docklet_archived) else tr(R.string.docklet_all_history_2)
                     EmptyStateView(
                         icon = Icons.Rounded.Search,
-                        title = "没有匹配的会话",
+                        title = tr(R.string.docklet_no_matching_sessions),
                         subtitle = if (otherCount > 0) {
-                            "当前标签无结果，但在「$otherLabel」中找到 $otherCount 条匹配"
+                            tr(R.string.docklet_no_results_in_this_tab_but, otherLabel, otherCount)
                         } else {
-                            "尝试更换关键词，或清空搜索条件"
+                            tr(R.string.docklet_try_different_keywords_or_clear_the)
                         },
-                        actionLabel = if (otherCount > 0) "查看$otherLabel ($otherCount)" else "清空搜索",
+                        actionLabel = if (otherCount > 0) tr(R.string.docklet_view_2, otherLabel, otherCount) else tr(R.string.docklet_clear_search),
                         onAction = if (otherCount > 0) {
                             {
                                 SidekickHaptics.tick(view)
@@ -881,14 +884,14 @@ internal fun BridgeContent(
                 }
             }
             if (tabIdx == 1 && filtered && matches.second.isEmpty() && query.isBlank() && !loading) {
-                EmptyStateView(icon = Icons.Rounded.History, title = if (recent) "暂无最近查看的对话" else "没有符合条件的对话",
-                    subtitle = "试试其他日期、工程或工具", actionLabel = "清除筛选", onAction = { resetFilters() })
+                EmptyStateView(icon = Icons.Rounded.History, title = if (recent) tr(R.string.docklet_no_recently_viewed_conversations) else tr(R.string.docklet_no_matching_conversations),
+                    subtitle = tr(R.string.docklet_try_another_date_project_or_tool), actionLabel = tr(R.string.docklet_clear_filter), onAction = { resetFilters() })
             } else if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
                 EmptyStateView(
                     icon = if (showArchived) Icons.Rounded.Archive else Icons.Rounded.History,
-                    title = if (showArchived) "暂无归档" else "历史已归档",
-                    subtitle = if (showArchived) "长按任意历史记录即可归档" else "已归档的历史可在归档视图中查看",
-                    actionLabel = if (showArchived) "返回历史" else "查看归档",
+                    title = if (showArchived) tr(R.string.docklet_no_archived_sessions) else tr(R.string.docklet_history_archived),
+                    subtitle = if (showArchived) tr(R.string.docklet_long_press_any_history_item_to) else tr(R.string.docklet_archived_history_is_available_in_the),
+                    actionLabel = if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive),
                     onAction = { showArchived = !showArchived },
                 )
             }
@@ -905,7 +908,7 @@ internal fun BridgeContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "正在启动会话…",
+                            text = tr(R.string.docklet_starting_session),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -928,7 +931,7 @@ internal fun BridgeContent(
                         if (!error.isNullOrBlank()) {
                             item {
                                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                    ErrorBanner(error, actionLabel = "重试", onAction = onRefresh)
+                                    ErrorBanner(error, actionLabel = tr(R.string.docklet_retry), onAction = onRefresh)
                                 }
                             }
                         }
@@ -937,13 +940,13 @@ internal fun BridgeContent(
                                 item {
                                     EmptyStateView(
                                         icon = TerminalIcon,
-                                        title = "暂无运行中会话",
+                                        title = tr(R.string.docklet_no_running_sessions),
                                         subtitle = if (tools.isNotEmpty()) {
-                                            "新建会话，或从历史记录继续之前的对话"
+                                            tr(R.string.docklet_create_a_session_or_continue_a)
                                         } else {
-                                            "当前未检测到运行中的会话"
+                                            tr(R.string.docklet_no_running_sessions_detected)
                                         },
-                                        actionLabel = if (tools.isNotEmpty()) "新建会话" else null,
+                                        actionLabel = if (tools.isNotEmpty()) tr(R.string.docklet_new_session_2) else null,
                                         onAction = if (tools.isNotEmpty()) {
                                             { showStartSheet = true }
                                         } else null,
@@ -970,8 +973,8 @@ internal fun BridgeContent(
                                                 revealed = revealedKey == rowKey,
                                                 backgroundColor = if (inside) folderBackground(folder?.tint, member = true)
                                                     else MaterialTheme.colorScheme.background,
-                                                actionLabel = if (s.live) null else "移除",
-                                                actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
+                                                actionLabel = if (s.live) null else tr(R.string.docklet_remove),
+                                                actionContentDescription = if (s.live) tr(R.string.docklet_stop_session, s.sid) else tr(R.string.docklet_remove_session, s.sid),
                                                 actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
                                                 actionContainerColor = if (s.live) SessionStopStyle.background else MaterialTheme.colorScheme.error,
                                                 actionContentColor = if (s.live) SessionStopStyle.foreground else MaterialTheme.colorScheme.onError,
@@ -1071,7 +1074,7 @@ internal fun BridgeContent(
                         if (!error.isNullOrBlank()) {
                             item {
                                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                    ErrorBanner(error, actionLabel = "重试", onAction = onRefresh)
+                                    ErrorBanner(error, actionLabel = tr(R.string.docklet_retry), onAction = onRefresh)
                                 }
                             }
                         }
@@ -1088,7 +1091,7 @@ internal fun BridgeContent(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "已隐藏 $hiddenHistoryCount 条历史",
+                                            text = quantity(R.plurals.docklet_history_items_hidden, hiddenHistoryCount),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f),
@@ -1100,7 +1103,7 @@ internal fun BridgeContent(
                                             },
                                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                         ) {
-                                            Text("恢复全部")
+                                            Text(tr(R.string.docklet_restore_all))
                                         }
                                     }
                                 }
@@ -1117,8 +1120,8 @@ internal fun BridgeContent(
                                 item {
                                     EmptyStateView(
                                         icon = Icons.Rounded.History,
-                                        title = "暂无历史记录",
-                                        subtitle = "该电脑上尚未发现结构化 AI 会话历史",
+                                        title = tr(R.string.docklet_no_history),
+                                        subtitle = tr(R.string.docklet_no_structured_ai_session_history_found),
                                     )
                                 }
                             }
@@ -1164,8 +1167,8 @@ internal fun BridgeContent(
     pendingStopSession?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingStopSession = null },
-            title = { Text("停止并移除会话？") },
-            text = { Text("将终止本地运行的「${target.title ?: target.sid}」进程并从列表中移除（历史记录仍会保留）。") },
+            title = { Text(tr(R.string.docklet_stop_and_remove_session)) },
+            text = { Text(tr(R.string.docklet_this_will_stop_the_locally_running, target.title ?: target.sid)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1174,11 +1177,11 @@ internal fun BridgeContent(
                         onDeleteSession(target)
                     },
                 ) {
-                    Text("停止并移除", color = MaterialTheme.colorScheme.error)
+                    Text(tr(R.string.docklet_stop_and_remove), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingStopSession = null }) { Text("取消") }
+                TextButton(onClick = { pendingStopSession = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
     }
@@ -1214,31 +1217,31 @@ internal fun BridgeContent(
                 if (s.live) SessionActivityBadge(sessionActivities[s.sid] ?: s.toFallbackActivity(), details = true)
                 Spacer(Modifier.height(8.dp))
                 SheetActionRow(icon = owners[s.memberKey()].symbol.image,
-                    label = owners[s.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
+                    label = owners[s.memberKey()]?.let { tr(R.string.docklet_change_project, it.name) } ?: tr(R.string.docklet_move_to_project),
                     onClick = { sheetSession = null; projectDialog = ProjectDialog.Move(s.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
-                    label = if (s.pinKey() in pinned) "取消置顶" else "置顶会话",
+                    label = if (s.pinKey() in pinned) tr(R.string.docklet_unpin) else tr(R.string.docklet_pin_session),
                     onClick = {
                         val wasPinned = s.pinKey() in pinned
                         togglePin(s.pinKey())
                         sheetSession = null
-                        showNotice(if (wasPinned) "已取消置顶" else "已置顶会话")
+                        showNotice(if (wasPinned) tr(R.string.docklet_unpinned) else tr(R.string.docklet_session_pinned))
                     },
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
-                    label = "复制会话 ID",
+                    label = tr(R.string.docklet_copy_session_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(s.sid))
                         sheetSession = null
-                        showNotice("已复制会话 ID")
+                        showNotice(tr(R.string.docklet_session_id_copied))
                     },
                 )
                 if (s.live && (tools.isNotEmpty() || sessions.any { it.live && it.sid != s.sid })) {
                     SheetActionRow(
                         icon = Icons.Rounded.SwapHoriz,
-                        label = "移交给其他 Agent",
+                        label = tr(R.string.docklet_hand_off_to_another_agent),
                         onClick = {
                             sheetSession = null
                             handoverSource = s
@@ -1247,7 +1250,7 @@ internal fun BridgeContent(
                 }
                 SheetActionRow(
                     icon = Icons.Rounded.DeleteOutline,
-                    label = if (s.live) "停止并移除会话" else "从列表移除",
+                    label = if (s.live) tr(R.string.docklet_stop_and_remove_session_2) else tr(R.string.docklet_remove_from_list),
                     destructive = true,
                     onClick = {
                         sheetSession = null
@@ -1335,7 +1338,7 @@ internal fun BridgeContent(
                     TextButton(onClick = { sheetHistory = null; projectDialog = ProjectDialog.Move(h.memberKey()) }) {
                         Icon(owners[h.memberKey()].symbol.image, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (h.memberKey() in owners) "更改工程" else "移入工程")
+                        Text(if (h.memberKey() in owners) tr(R.string.docklet_change_project_2) else tr(R.string.docklet_move_to_project))
                     }
                 }
                 SessionActivityBadge(
@@ -1345,28 +1348,28 @@ internal fun BridgeContent(
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
-                    label = if (h.pinKey() in pinned) "取消置顶" else "置顶会话",
+                    label = if (h.pinKey() in pinned) tr(R.string.docklet_unpin) else tr(R.string.docklet_pin_session),
                     onClick = {
                         val wasPinned = h.pinKey() in pinned
                         togglePin(h.pinKey())
                         sheetHistory = null
-                        showNotice(if (wasPinned) "已取消置顶" else "已置顶会话")
+                        showNotice(if (wasPinned) tr(R.string.docklet_unpinned) else tr(R.string.docklet_session_pinned))
                     },
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.Archive,
-                    label = if (showArchived) "移出归档" else "归档历史",
+                    label = if (showArchived) tr(R.string.docklet_remove_from_archive) else tr(R.string.docklet_archive_history),
                     onClick = {
                         val unarchive = showArchived
                         archived = if (unarchive) archived - h.pinKey() else archived + h.pinKey()
                         prefs.edit().putStringSet("archived", archived).apply()
                         sheetHistory = null
-                        showNotice(if (unarchive) "已移出归档" else "已归档历史")
+                        showNotice(if (unarchive) tr(R.string.docklet_removed_from_archive) else tr(R.string.docklet_history_archived_2))
                     },
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.History,
-                    label = if (h.resumable && h.relation != "subagent") "继续对话" else "查看历史",
+                    label = if (h.resumable && h.relation != "subagent") tr(R.string.docklet_continue_conversation) else tr(R.string.docklet_view_history),
                     onClick = {
                         sheetHistory = null
                         openEntry(h)
@@ -1375,7 +1378,7 @@ internal fun BridgeContent(
                 if (onOpenHistorySummary != null) {
                     SheetActionRow(
                         icon = Icons.Rounded.Description,
-                        label = "查看对话概要",
+                        label = tr(R.string.docklet_view_conversation_summary),
                         onClick = {
                             sheetHistory = null
                             onOpenHistorySummary(h)
@@ -1384,17 +1387,17 @@ internal fun BridgeContent(
                 }
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
-                    label = "复制对话 ID",
+                    label = tr(R.string.docklet_copy_conversation_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(h.convId))
                         sheetHistory = null
-                        showNotice("已复制对话 ID")
+                        showNotice(tr(R.string.docklet_conversation_id_copied))
                     },
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.VisibilityOff,
-                    label = "从列表移除",
-                    subtitle = "保留电脑原文件",
+                    label = tr(R.string.docklet_remove_from_list),
+                    subtitle = tr(R.string.docklet_keep_original_files_on_computer),
                     destructive = true,
                     onClick = {
                         sheetHistory = null
@@ -1563,7 +1566,7 @@ private fun SessionListRow(
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
-                        contentDescription = if (fork) "Fork" else "子任务",
+                        contentDescription = if (fork) "Fork" else tr(R.string.docklet_subtask_3),
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.secondary,
                     )
@@ -1630,7 +1633,7 @@ private fun SessionItemRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Description,
-                        contentDescription = "查看对话概要",
+                        contentDescription = tr(R.string.docklet_view_conversation_summary),
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1649,7 +1652,7 @@ private fun RelatedHistorySheet(
     row: @Composable (HistoryEntity) -> Unit,
 ) {
     val sections = remember(group.related) {
-        listOf("fork" to "Fork", "subagent" to "子任务 · 只读").mapNotNull { (kind, label) ->
+        listOf("fork" to "Fork", "subagent" to tr(R.string.docklet_subtask_read_only)).mapNotNull { (kind, label) ->
             val entries = group.related.filter { it.relation == kind }
             if (entries.isEmpty()) null else label to entries
         }
@@ -1661,11 +1664,11 @@ private fun RelatedHistorySheet(
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("关联会话", style = MaterialTheme.typography.titleLarge)
+                Text(tr(R.string.docklet_related_sessions), style = MaterialTheme.typography.titleLarge)
                 Text(title, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭关联会话") }
+            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, tr(R.string.docklet_close_associated_sessions)) }
         }
         LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 16.dp)) {
             for ((label, entries) in sections) {
@@ -1701,13 +1704,13 @@ private fun HistoryRowContent(
     val preview = remember(entry.preview, displayTitle) {
         historyPreview(entry.preview.orEmpty()).takeIf { it.isNotEmpty() && it != displayTitle.trim() }
     }
-    val source = sourceName?.let { (if (entry.relation == "fork") "派生自 " else "上级 ") + it }
+    val source = sourceName?.let { (if (entry.relation == "fork") tr(R.string.docklet_derived_from_2) else tr(R.string.docklet_parent_2)) + it }
     val folder = if (source == null && preview == null && entry.cwd.isNotBlank()) {
-        entry.cwd.trim().trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { "根目录" }
+        entry.cwd.trim().trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { tr(R.string.docklet_root_directory) }
     } else null
     val detail = when {
         source != null && preview != null -> "$source · $preview"
-        else -> source ?: preview ?: folder ?: "暂无消息预览"
+        else -> source ?: preview ?: folder ?: tr(R.string.docklet_no_message_preview)
     }
     SessionListRow(
         tool = entry.tool,
@@ -1739,7 +1742,7 @@ private fun HistoryRowContent(
             if (count > 0) {
                 val tint = MaterialTheme.colorScheme.secondary
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Layers, "查看 $count 条关联会话", Modifier.size(minOf(16.dp, detailHeight)), tint = tint)
+                    Icon(Icons.Rounded.Layers, tr(R.string.docklet_view_related_sessions, count), Modifier.size(minOf(16.dp, detailHeight)), tint = tint)
                     Text(count.toString(), color = tint, style = metaStyle, maxLines = 1)
                 }
             } else {
@@ -1754,10 +1757,10 @@ internal val quotaTools = setOf("codex", "agy", "antigravity", "claude", "openco
 internal val sessionQuotaTools = quotaTools + "pi"
 
 internal fun pickerQuotaText(installed: Boolean, quota: QuotaInfoUi?): String? {
-    if (!installed) return "未安装"
+    if (!installed) return tr(R.string.docklet_not_installed)
     if (quota != null && quota.hasDetails) {
         val windows = quota.windows.sortedByDescending { it.usedPercent }.map {
-            "${it.label.ifBlank { "额度" }} 剩 ${it.remainingPercent}%"
+            tr(R.string.docklet_remaining_4, it.label.ifBlank { tr(R.string.docklet_quota) }, it.remainingPercent)
         }
         return (windows + quota.summary.trim()).filter { it.isNotBlank() }.distinct().joinToString(" · ")
     }
@@ -1822,9 +1825,9 @@ private fun StartSessionSheet(
             ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("新建会话", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(tr(R.string.docklet_new_session_2), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     if (onRefresh != null) IconButton(onClick = onRefresh, enabled = !checking) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新 Agent 额度")
+                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh_agent_quota))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -1836,11 +1839,11 @@ private fun StartSessionSheet(
                     LaunchedEffect(focus) { focus.requestFocus() }
                     OutlinedTextField(draftName.orEmpty(), { draftName = it.take(36) },
                         Modifier.fillMaxWidth().padding(top = 6.dp).focusRequester(focus),
-                        singleLine = true, label = { Text("工程名称") }, shape = RoundedCornerShape(14.dp),
-                        isError = duplicate, supportingText = if (duplicate) ({ Text("已有同名工程") }) else null)
+                        singleLine = true, label = { Text(tr(R.string.docklet_project_name)) }, shape = RoundedCornerShape(14.dp),
+                        isError = duplicate, supportingText = if (duplicate) ({ Text(tr(R.string.docklet_a_project_with_this_name_already)) }) else null)
                 }
                 Spacer(Modifier.height(14.dp))
-                SectionHeader("选择 Agent", modifier = Modifier.padding(bottom = 6.dp))
+                SectionHeader(tr(R.string.docklet_select_agent), modifier = Modifier.padding(bottom = 6.dp))
                 HairlineDivider()
             }
             itemsIndexed(tools, key = { _, t -> t.name }) { idx, t ->
@@ -1890,7 +1893,7 @@ private fun StartSessionSheet(
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "已选中",
+                                contentDescription = tr(R.string.docklet_selected),
                                 tint = MaterialTheme.colorScheme.secondary,
                             )
                         }
@@ -1911,7 +1914,7 @@ private fun StartSessionSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    SectionHeader("选择工作区")
+                    SectionHeader(tr(R.string.docklet_select_workspace))
                     if (onOpenWorkspacePicker != null) {
                         TextButton(
                             onClick = onOpenWorkspacePicker,
@@ -1924,7 +1927,7 @@ private fun StartSessionSheet(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("浏览目录")
+                            Text(tr(R.string.docklet_browse_directories))
                         }
                     }
                 }
@@ -1967,7 +1970,7 @@ private fun StartSessionSheet(
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "已选中",
+                                contentDescription = tr(R.string.docklet_selected),
                                 tint = MaterialTheme.colorScheme.secondary,
                             )
                         }
@@ -2014,12 +2017,12 @@ private fun StartSessionSheet(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (workspaces.isEmpty()) "选择或新建工作区" else "浏览目录或新建工作区",
+                                    text = if (workspaces.isEmpty()) tr(R.string.docklet_select_or_create_workspace) else tr(R.string.docklet_browse_folders_or_create_a_workspace),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
-                                    text = "在电脑目录中选择文件夹或新建项目目录",
+                                    text = tr(R.string.docklet_select_a_folder_on_the_computer),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2056,7 +2059,7 @@ private fun StartSessionSheet(
                 ) {
                     Icon(TerminalIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("终端", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_terminal), maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -2070,7 +2073,7 @@ private fun StartSessionSheet(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("启动会话", maxLines = 1, softWrap = false)
+                    Text(tr(R.string.docklet_start_session), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -2085,7 +2088,7 @@ internal fun historyTime(ms: Long, today: LocalDate, zone: ZoneId = ZoneId.syste
     val time = Instant.ofEpochMilli(ms).atZone(zone)
     return when (time.toLocalDate()) {
         today -> time.format(historyClock)
-        today.minusDays(1) -> "昨天"
+        today.minusDays(1) -> tr(R.string.docklet_yesterday_2)
         else -> time.format(historyDate)
     }
 }

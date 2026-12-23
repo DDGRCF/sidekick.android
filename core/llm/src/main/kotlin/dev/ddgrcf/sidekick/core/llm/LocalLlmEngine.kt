@@ -209,7 +209,7 @@ class LocalLlmEngine(
         val raw = t?.cause?.message?.takeIf { it.isNotBlank() }
             ?: t?.message?.takeIf { it.isNotBlank() }
             ?: t?.javaClass?.simpleName
-            ?: "未知 GPU 错误"
+            ?: (if (java.util.Locale.getDefault().language == "zh") "未知 GPU 错误" else "Unknown GPU error")
         return raw.replace(Regex("\\s+"), " ").trim().take(200)
     }
 
@@ -229,9 +229,9 @@ class LocalLlmEngine(
                 if (f.name !in keep) runCatching { f.deleteRecursively() }
             }
             val reason = if (forceCpu) {
-                "连续 $streak 次生成被中断，本次已清理 LiteRT 缓存并改用 CPU"
+                (if (java.util.Locale.getDefault().language == "zh") "连续 $streak 次生成被中断，本次已清理 LiteRT 缓存并改用 CPU" else "Generation was interrupted $streak times in a row. LiteRT cache was cleared and CPU selected for this run.")
             } else {
-                "上次生成被中断，本次已清理 LiteRT 缓存"
+                (if (java.util.Locale.getDefault().language == "zh") "上次生成被中断，本次已清理 LiteRT 缓存" else "Previous generation was interrupted. LiteRT cache was cleared for this run.")
             }
             if (forceCpu) lastGpuErrorMessage = reason
             android.util.Log.w("SidekickLlm", reason)
@@ -311,7 +311,7 @@ class LocalLlmEngine(
 
                 LocalBackendPreference.GPU -> {
                     if (gpuProbeFile.exists()) {
-                        val reason = "上次 GPU 初始化触发原生异常中断，已中止加载（请切回「自动」或「CPU」，或在设置中重新选择「GPU」重试）"
+                        val reason = (if (java.util.Locale.getDefault().language == "zh") "上次 GPU 初始化触发原生异常中断，已中止加载（请切回「自动」或「CPU」，或在设置中重新选择「GPU」重试）" else "Previous GPU initialization caused a native crash. Loading stopped (switch to Auto or CPU, or select GPU again in settings to retry).")
                         lastGpuErrorMessage = reason
                         throw IllegalStateException(reason)
                     }
@@ -326,7 +326,7 @@ class LocalLlmEngine(
                         val reason = formatGpuError(t)
                         lastGpuErrorMessage = reason
                         throw IllegalStateException(
-                            "GPU 初始化失败：$reason（当前为强制 GPU 模式，未回退 CPU；如需自动兜底请切换为「自动」）",
+                            (if (java.util.Locale.getDefault().language == "zh") "GPU 初始化失败：$reason（当前为强制 GPU 模式，未回退 CPU；如需自动兜底请切换为「自动」）" else "GPU initialization failed: $reason (forced GPU mode; CPU fallback disabled. Switch to Auto for automatic fallback.)"),
                             t,
                         )
                     }
@@ -340,7 +340,7 @@ class LocalLlmEngine(
                         // this device forever, with no way back short of clearing
                         // app data.
                         runCatching { gpuProbeFile.delete() }
-                        val reason = "上次 GPU 初始化异常中断，本次已自动回退 CPU；下次加载会重新尝试 GPU"
+                        val reason = (if (java.util.Locale.getDefault().language == "zh") "上次 GPU 初始化异常中断，本次已自动回退 CPU；下次加载会重新尝试 GPU" else "Previous GPU initialization crashed. Automatically falling back to CPU; GPU will be retried on the next load.")
                         lastGpuErrorMessage = reason
                         android.util.Log.w("SidekickLlm", reason)
                         tryInit(Backend.CPU(threadCount = optimalCpuThreads()), "cpu")
@@ -364,7 +364,7 @@ class LocalLlmEngine(
         } catch (t: Throwable) {
             _status.value = _status.value.copy(
                 loading = false,
-                lastError = t.message ?: "模型加载失败",
+                lastError = t.message ?: (if (java.util.Locale.getDefault().language == "zh") "模型加载失败" else "Model loading failed"),
                 lastGpuError = lastGpuErrorMessage,
             )
             throw t
@@ -540,9 +540,9 @@ class LocalLlmEngine(
         requestedMaxTokens: Int = 0,
         onDelta: suspend (accumulatedText: String) -> Unit = {},
     ): LlmGenerationResult = withContext(Dispatchers.IO) {
-        check(hasLocalEngine(context)) { "请先在设置中安装本地推理引擎" }
+        check(hasLocalEngine(context)) { (if (java.util.Locale.getDefault().language == "zh") "请先在设置中安装本地推理引擎" else "Install the on-device inference engine in Settings first") }
         val installed = storage.resolveInstalled(modelId)
-            ?: error("尚未安装端侧模型 ${LocalModelCatalog.byId(modelId).displayName}")
+            ?: error((if (java.util.Locale.getDefault().language == "zh") "尚未安装端侧模型 ${LocalModelCatalog.byId(modelId).displayName}" else "On-device model ${LocalModelCatalog.byId(modelId).displayName} is not installed"))
 
         if (priority == LlmTaskPriority.FOREGROUND) {
             activeBgJob?.cancel()
@@ -580,7 +580,7 @@ class LocalLlmEngine(
                     throw c
                 } catch (t: Throwable) {
                     if (backendPref == LocalBackendPreference.AUTO && loadedBackend == "gpu") {
-                        val reason = "GPU 推理异常（${formatGpuError(t)}），已自动回退 CPU"
+                        val reason = (if (java.util.Locale.getDefault().language == "zh") "GPU 推理异常（${formatGpuError(t)}），已自动回退 CPU" else "GPU inference error (${formatGpuError(t)}); automatically fell back to CPU")
                         android.util.Log.w("SidekickLlm", reason, t)
                         lastGpuErrorMessage = reason
                         unloadLocked()
@@ -613,7 +613,7 @@ class LocalLlmEngine(
                         val reason = formatGpuError(t)
                         lastGpuErrorMessage = reason
                         unloadLocked()
-                        val explicit = IllegalStateException("GPU 推理失败：$reason（强制 GPU 模式未回退 CPU）", t)
+                        val explicit = IllegalStateException((if (java.util.Locale.getDefault().language == "zh") "GPU 推理失败：$reason（强制 GPU 模式未回退 CPU）" else "GPU inference failed: $reason (CPU fallback disabled in forced GPU mode)"), t)
                         _status.value = _status.value.copy(
                             loading = false,
                             lastError = explicit.message,

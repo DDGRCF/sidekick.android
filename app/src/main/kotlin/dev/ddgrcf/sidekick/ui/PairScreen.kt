@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -199,13 +201,13 @@ fun PairContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("添加电脑")
+                        Text(tr(R.string.docklet_add_computer))
                         if (isDemo) DemoTag()
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr(R.string.docklet_back))
                     }
                 },
             )
@@ -231,7 +233,7 @@ fun PairContent(
                         shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         icon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null) },
                     ) {
-                        Text("扫码配对")
+                        Text(tr(R.string.docklet_scan_to_pair))
                     }
                     SegmentedButton(
                         selected = manualMode,
@@ -239,7 +241,7 @@ fun PairContent(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         icon = { Icon(Icons.Rounded.Keyboard, contentDescription = null) },
                     ) {
-                        Text("手动输入")
+                        Text(tr(R.string.docklet_enter_manually))
                     }
                 }
             }
@@ -270,7 +272,7 @@ fun PairContent(
                             .padding(bottom = 14.dp),
                     ) {
                         Text(
-                            text = "对准终端中的配对二维码（支持深色/亮色终端）",
+                            text = tr(R.string.docklet_point_at_the_pairing_qr_code),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -288,9 +290,9 @@ fun PairContent(
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("如何在电脑生成二维码？", style = MaterialTheme.typography.titleSmall)
+                    Text(tr(R.string.docklet_how_do_i_generate_a_qr), style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "在工作站终端执行 sidekick-bridge enroll，扫描输出的二维码并核对公钥指纹（Noise XXpsk3）。",
+                        tr(R.string.docklet_run_sidekick_bridge_enroll_in_the),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -300,11 +302,11 @@ fun PairContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("手动配对（6 位配对码 + 一次性 PSK）", style = MaterialTheme.typography.titleSmall)
+                    Text(tr(R.string.docklet_manual_pairing_6_digit_pairing_code), style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(
                         value = userCode,
                         onValueChange = { userCode = it },
-                        label = { Text("6 位配对码 (user_code)") },
+                        label = { Text(tr(R.string.docklet_6_digit_pairing_code_user_code)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -312,7 +314,7 @@ fun PairContent(
                     OutlinedTextField(
                         value = pskText,
                         onValueChange = { pskText = it },
-                        label = { Text("一次性 PSK (base64)") },
+                        label = { Text(tr(R.string.docklet_one_time_psk_base64)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -340,7 +342,7 @@ fun PairContent(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                         } else {
-                            Text("确认配对")
+                            Text(tr(R.string.docklet_confirm_pairing))
                         }
                     }
                     if (hasCameraPerm) {
@@ -351,7 +353,7 @@ fun PairContent(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text("切回相机扫码")
+                            Text(tr(R.string.docklet_switch_back_to_camera))
                         }
                     } else {
                         OutlinedButton(
@@ -361,7 +363,7 @@ fun PairContent(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text("授予相机权限扫码")
+                            Text(tr(R.string.docklet_grant_camera_permission_to_scan))
                         }
                         OutlinedButton(
                             onClick = {
@@ -382,7 +384,7 @@ fun PairContent(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.size(6.dp))
-                            Text("去系统设置开启相机权限")
+                            Text(tr(R.string.docklet_enable_camera_permission_in_system_settings))
                         }
                     }
                 }
@@ -586,7 +588,7 @@ private fun QrScannerView(
                     }
                     currentOnCameraError(null)
                 }.onFailure { e ->
-                    currentOnCameraError("相机初始化失败: ${e.message ?: "请检查相机权限或设备支持"}")
+                    currentOnCameraError(tr(R.string.docklet_camera_initialization_failed, e.message ?: tr(R.string.docklet_check_camera_permission_or_device_support)))
                 }
             }, ContextCompat.getMainExecutor(ctx))
             previewView

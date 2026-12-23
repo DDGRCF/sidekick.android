@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.UiPart
@@ -137,7 +139,7 @@ internal class MediaController(
                 // with the raw bridge text (e.g. "path is outside workspace").
                 _mediaDownloadError.update {
                     it + (media.mediaId to dev.ddgrcf.sidekick.ui.humanizeTransferError(
-                        t.message?.takeIf { msg -> msg.isNotBlank() } ?: "加载文件失败",
+                        t.message?.takeIf { msg -> msg.isNotBlank() } ?: tr(R.string.docklet_failed_to_load_file),
                     ))
                 }
             } finally {
@@ -201,7 +203,7 @@ internal class MediaController(
     fun onMediaSavedToPublic(message: String, contentUri: String, mimeType: String) {
         _snackbarAction.value = SnackbarActionUi(
             message = message,
-            actionLabel = "查看",
+            actionLabel = tr(R.string.docklet_view),
             localPath = "",
             mimeType = mimeType,
             fileName = "",
@@ -212,7 +214,7 @@ internal class MediaController(
     fun openDownloadedFile(localPath: String) {
         val file = java.io.File(localPath)
         if (!file.exists() || file.length() <= 0L) {
-            _toast.value = "文件尚未就绪，请重新下载"
+            _toast.value = tr(R.string.docklet_file_not_ready_download_it_again)
             return
         }
         dev.ddgrcf.sidekick.ui.openOrInstallMediaFile(

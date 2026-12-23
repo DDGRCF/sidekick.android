@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.i18n.tr
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -59,8 +60,8 @@ internal fun notifyTransferProgress(
         nm.getNotificationChannel(TRANSFER_CHANNEL_ID) == null
     ) {
         nm.createNotificationChannel(
-            NotificationChannel(TRANSFER_CHANNEL_ID, "传输下载", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "文件下载进度"
+            NotificationChannel(TRANSFER_CHANNEL_ID, tr(R.string.docklet_transfer_downloads), NotificationManager.IMPORTANCE_LOW).apply {
+                description = tr(R.string.docklet_file_download_progress)
             },
         )
     }
@@ -79,8 +80,8 @@ internal fun notifyTransferProgress(
     val builder = Notification.Builder(context, TRANSFER_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_sidekick)
         .setVisibility(Notification.VISIBILITY_PRIVATE)
-        .setSubText("正在下载")
-        .setContentTitle(title.ifBlank { "附件" })
+        .setSubText(tr(R.string.docklet_downloading_3))
+        .setContentTitle(title.ifBlank { tr(R.string.docklet_attachment) })
         .setContentText(transferProgressLabel(bytes, total, speedPerSec))
         .setOngoing(true)
         .setOnlyAlertOnce(true)

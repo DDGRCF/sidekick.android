@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui.theme
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,11 +23,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class ThemeMode(val key: String, val label: String) {
-    SYSTEM("system", "跟随系统"),
-    DARK("dark", "深色"),
-    LIGHT("light", "浅色"),
-    ;
+enum class ThemeMode(val key: String, private val labelId: Int) {
+    SYSTEM("system", R.string.docklet_follow_system),
+    DARK("dark", R.string.docklet_dark),
+    LIGHT("light", R.string.docklet_light);
+
+    val label: String get() = tr(labelId)
+
 
     companion object {
         fun fromKey(key: String): ThemeMode = entries.firstOrNull { it.key == key } ?: SYSTEM

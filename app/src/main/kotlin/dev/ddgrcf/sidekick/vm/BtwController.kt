@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.data.SessionRepository
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -35,7 +37,7 @@ internal class BtwController(
         }
         if (autoQ.isNotEmpty()) {
             if (_btwState.value.isBusy) {
-                _toast.value = "上一条旁白仍在生成中，请稍候"
+                _toast.value = tr(R.string.docklet_the_previous_aside_is_still_being)
                 return
             }
             sendBtwQuestionInternal(autoQ, explicitQuote = quote, clearPendingQuote = false)
@@ -62,7 +64,7 @@ internal class BtwController(
         _btwState.update { cur ->
             cur.copy(
                 turns = cur.turns.map { t ->
-                    if (t.isLoading) t.copy(isLoading = false, error = "已取消") else t
+                    if (t.isLoading) t.copy(isLoading = false, error = tr(R.string.docklet_cancelled)) else t
                 },
             )
         }
@@ -79,7 +81,7 @@ internal class BtwController(
             cur.copy(turns = cur.turns.filterNot { it.id == turnId })
         }
         val quote = if (target.quoteExcerpt.isNotBlank()) {
-            QuotedMessage(target.quoteAuthor.ifBlank { "对话" }, target.quoteExcerpt)
+            QuotedMessage(target.quoteAuthor.ifBlank { tr(R.string.docklet_conversation) }, target.quoteExcerpt)
         } else {
             null
         }
@@ -95,7 +97,7 @@ internal class BtwController(
         if (question.isEmpty() || _btwState.value.isBusy) return
         val bid = bridgeId
         if (bid.isBlank()) {
-            _toast.value = "当前未连接到桥接主机"
+            _toast.value = tr(R.string.docklet_not_connected_to_the_bridge_host)
             return
         }
         val quote = explicitQuote ?: if (clearPendingQuote) _btwState.value.pendingQuote else null
@@ -162,7 +164,7 @@ internal class BtwController(
                     cur.copy(
                         turns = cur.turns.map { t ->
                             if (t.id == turnId) {
-                                t.copy(isLoading = false, error = err.message ?: "旁白查询失败")
+                                t.copy(isLoading = false, error = err.message ?: tr(R.string.docklet_aside_query_failed))
                             } else {
                                 t
                             }

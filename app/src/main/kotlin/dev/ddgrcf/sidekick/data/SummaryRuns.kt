@@ -1,6 +1,8 @@
 // 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.core.llm.CompactMessage
 import dev.ddgrcf.sidekick.core.llm.TranscriptCompactor
 import dev.ddgrcf.sidekick.core.store.SessionAiMetaEntity
@@ -65,7 +67,7 @@ internal fun TranscriptCompactor.SessionSummary.forPublication(
 ): TranscriptCompactor.SessionSummary? {
     if (title.isNotBlank() || previous == null || previous.smartTitle.isBlank()) return this
     if (mode == AiRefreshMode.FULL) return null
-    return copy(title = previous.smartTitle, markdown = "### 主题\n${previous.smartTitle}\n\n$markdown")
+    return copy(title = previous.smartTitle, markdown = tr(R.string.docklet_topic_n_n_n, previous.smartTitle, markdown))
 }
 
 // 自动任务为推理工作区和聊天界面预留空间，已加载的权重无需重复计算。
@@ -124,9 +126,9 @@ internal class SummaryRuns(private val scope: CoroutineScope) {
                 }
                 generate { stream.value = Frame(it, false) }
             } catch (_: CancellationException) {
-                SummaryStreamState(error = "生成已中断，请重试")
+                SummaryStreamState(error = tr(R.string.docklet_generation_interrupted_try_again))
             } catch (e: Exception) {
-                SummaryStreamState(error = e.message ?: "生成概要失败")
+                SummaryStreamState(error = e.message ?: tr(R.string.docklet_could_not_generate_a_summary))
             }
             synchronized(runs) { runs.remove(key, run) }
             stream.value = Frame(result, true)

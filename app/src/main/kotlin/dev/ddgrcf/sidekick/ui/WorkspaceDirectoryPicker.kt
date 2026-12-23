@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -159,17 +161,17 @@ fun WorkspaceDirectoryPickerDialog(
                         enabled = !state.busy,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭目录选择器")
+                        Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close_directory_picker))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "选择工作区目录",
+                            text = tr(R.string.docklet_choose_workspace_directory),
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "浏览电脑目录或新建项目文件夹",
+                            text = tr(R.string.docklet_browse_computer_directories_or_create_a),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -184,7 +186,7 @@ fun WorkspaceDirectoryPickerDialog(
                             enabled = !state.busy,
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
-                            Icon(Icons.Rounded.Home, contentDescription = "回到主目录")
+                            Icon(Icons.Rounded.Home, contentDescription = tr(R.string.docklet_return_to_home_directory))
                         }
                     }
                     IconButton(
@@ -195,7 +197,7 @@ fun WorkspaceDirectoryPickerDialog(
                     ) {
                         Icon(
                             imageVector = if (state.includeHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = if (state.includeHidden) "隐藏隐藏目录" else "显示隐藏目录",
+                            contentDescription = if (state.includeHidden) tr(R.string.docklet_hide_hidden_directories) else tr(R.string.docklet_show_hidden_directories),
                         )
                     }
                     IconButton(
@@ -204,7 +206,7 @@ fun WorkspaceDirectoryPickerDialog(
                         enabled = !state.busy && state.currentPath.isNotBlank(),
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "新建文件夹")
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = tr(R.string.docklet_new_folder))
                     }
                 }
 
@@ -244,12 +246,12 @@ fun WorkspaceDirectoryPickerDialog(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowUpward,
-                                        contentDescription = "上级目录",
+                                        contentDescription = tr(R.string.docklet_parent_directory),
                                         modifier = Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.secondary,
                                     )
                                     Text(
-                                        text = "上级",
+                                        text = tr(R.string.docklet_parent),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -305,8 +307,8 @@ fun WorkspaceDirectoryPickerDialog(
                     SidekickSearchField(
                         value = filterQuery,
                         onValueChange = { filterQuery = it },
-                        placeholder = "筛选当前目录",
-                        clearContentDescription = "清除筛选",
+                        placeholder = tr(R.string.docklet_filter_current_directory),
+                        clearContentDescription = tr(R.string.docklet_clear_filter),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -336,7 +338,7 @@ fun WorkspaceDirectoryPickerDialog(
                                 onClick = { onBrowseDir(state.currentPath) },
                                 enabled = !state.busy,
                             ) {
-                                Text("重试")
+                                Text(tr(R.string.docklet_retry))
                             }
                         }
                     }
@@ -352,7 +354,7 @@ fun WorkspaceDirectoryPickerDialog(
                             ) {
                                 CircularProgressIndicator()
                                 Text(
-                                    text = "正在读取电脑目录…",
+                                    text = tr(R.string.docklet_reading_computer_directory),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -374,14 +376,14 @@ fun WorkspaceDirectoryPickerDialog(
                                     modifier = Modifier.size(36.dp),
                                 )
                                 Text(
-                                    text = if (filterQuery.isNotBlank()) "没有匹配的目录" else "此目录下暂无子文件夹",
+                                    text = if (filterQuery.isNotBlank()) tr(R.string.docklet_no_matching_directories) else tr(R.string.docklet_no_subfolders_in_this_directory),
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
                                     text = if (filterQuery.isNotBlank()) {
-                                        "可清空关键词，或点击下方按钮新建文件夹"
+                                        tr(R.string.docklet_clear_the_search_term_or_use)
                                     } else {
-                                        "可直接选择当前目录作为工作区，或在这里新建文件夹"
+                                        tr(R.string.docklet_select_the_current_directory_as_the)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -394,7 +396,7 @@ fun WorkspaceDirectoryPickerDialog(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text("在此新建文件夹")
+                                        Text(tr(R.string.docklet_create_folder_here))
                                     }
                                 }
                             }
@@ -429,7 +431,7 @@ fun WorkspaceDirectoryPickerDialog(
                 ) {
                     if (state.currentPath.isNotBlank()) {
                         Text(
-                            text = "当前目录：${state.currentPath}",
+                            text = tr(R.string.docklet_current_directory, state.currentPath),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -453,7 +455,7 @@ fun WorkspaceDirectoryPickerDialog(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("新建文件夹")
+                            Text(tr(R.string.docklet_new_folder))
                         }
                         Button(
                             onClick = onSelectCurrentDir,
@@ -464,7 +466,7 @@ fun WorkspaceDirectoryPickerDialog(
                                 .defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text(
-                                text = if (currentAlreadyWorkspace) "使用当前工作区" else "选择当前目录",
+                                text = if (currentAlreadyWorkspace) tr(R.string.docklet_use_current_workspace) else tr(R.string.docklet_select_current_directory),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -496,7 +498,7 @@ private fun HostDirRow(
     WorkspaceEntryRow(entry.name, Icons.Rounded.Folder, onClick, enabled, entry.is_workspace) {
         if (entry.is_workspace) {
             HostDirBadge(
-                label = "已添加",
+                label = tr(R.string.docklet_added),
                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 contentColor = MaterialTheme.colorScheme.primary,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
@@ -510,7 +512,7 @@ private fun HostDirRow(
                 borderColor = MaterialTheme.colorScheme.outlineVariant,
             )
         }
-        DirectoryArrow("进入目录")
+        DirectoryArrow(tr(R.string.docklet_enter_directory))
     }
 }
 
@@ -582,20 +584,20 @@ private fun NewWorkspaceFolderDialog(
     val trimmed = folderName.trim()
     val validationError = when {
         trimmed.isEmpty() -> null
-        trimmed == "." || trimmed == ".." -> "文件夹名称不能为 . 或 .."
-        trimmed.any { it == '/' || it == '\\' || it == '\u0000' } -> "名称不能包含斜杠或空字符"
+        trimmed == "." || trimmed == ".." -> tr(R.string.docklet_folder_name_cannot_be_or)
+        trimmed.any { it == '/' || it == '\\' || it == '\u0000' } -> tr(R.string.docklet_name_cannot_contain_slashes_or_null)
         else -> null
     }
     val validName = trimmed.isNotEmpty() && validationError == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建文件夹") },
+        title = { Text(tr(R.string.docklet_new_folder)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (parentPath.isNotBlank()) {
                     Text(
-                        text = "创建位置：$parentPath",
+                        text = tr(R.string.docklet_create_in, parentPath),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -606,8 +608,8 @@ private fun NewWorkspaceFolderDialog(
                     value = folderName,
                     onValueChange = { folderName = it },
                     singleLine = true,
-                    label = { Text("文件夹名称") },
-                    placeholder = { Text("例如 my-project") },
+                    label = { Text(tr(R.string.docklet_folder_name)) },
+                    placeholder = { Text(tr(R.string.docklet_for_example_my_project)) },
                     isError = validationError != null,
                     supportingText = validationError?.let { msg -> { Text(msg) } },
                     modifier = Modifier.fillMaxWidth(),
@@ -621,7 +623,7 @@ private fun NewWorkspaceFolderDialog(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 46.dp),
                 ) {
-                    Text("创建并选为工作区")
+                    Text(tr(R.string.docklet_create_and_select_as_workspace))
                 }
                 OutlinedButton(
                     onClick = { onSubmit(trimmed, false) },
@@ -631,14 +633,14 @@ private fun NewWorkspaceFolderDialog(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 46.dp),
                 ) {
-                    Text("仅创建并进入")
+                    Text(tr(R.string.docklet_create_and_enter_only))
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(tr(R.string.docklet_cancel))
             }
         },
     )

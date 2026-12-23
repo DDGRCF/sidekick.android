@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.data.UiPart
 
 /** One index per collection. Completed turns retain identity until history is rewritten. */
@@ -45,7 +47,7 @@ fun collectSessionAttachments(
                     out += SessionAttachmentEntry(
                         turnIndex = turnIndex,
                         turnKey = turn.key,
-                        senderLabel = "我",
+                        senderLabel = tr(R.string.docklet_me),
                         isUser = true,
                         media = media,
                         contextExcerpt = excerpt,

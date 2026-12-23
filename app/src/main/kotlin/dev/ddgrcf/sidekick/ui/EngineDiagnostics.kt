@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -37,8 +39,8 @@ internal fun EngineDiagnostics(onCopy: (String, String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
     SettingsNavigationRow(
         icon = Icons.Rounded.Info,
-        title = "引擎诊断日志",
-        subtitle = "仅在本机保留最近 80 条导入与安装记录",
+        title = tr(R.string.docklet_engine_diagnostic_log),
+        subtitle = tr(R.string.docklet_only_the_latest_80_import_and),
         onClick = { visible = true },
     )
     if (!visible) return
@@ -53,10 +55,10 @@ internal fun EngineDiagnostics(onCopy: (String, String) -> Unit) {
     }
     val version = "Docklet ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android API ${Build.VERSION.SDK_INT}"
     DiagnosticLogSheet(
-        title = "引擎诊断日志",
-        log = "$version\n\n" + entries.ifEmpty { "暂无记录" },
+        title = tr(R.string.docklet_engine_diagnostic_log),
+        log = "$version\n\n" + entries.ifEmpty { tr(R.string.docklet_no_records) },
         hasEntries = entries.isNotEmpty(),
-        onCopy = { onCopy("引擎诊断日志", "$version\n$entries") },
+        onCopy = { onCopy(tr(R.string.docklet_engine_diagnostic_log), "$version\n$entries") },
         onClear = { log.clear() },
         onDismiss = { visible = false },
     )

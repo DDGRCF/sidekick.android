@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 
 /** 只访问隔离的测试数据。 */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30], qualifiers = "w411dp-h880dp")
+@Config(sdk = [30], qualifiers = "zh-rCN-w411dp-h880dp")
 class ConversationProjectUiTest {
     @get:Rule val ui = createComposeRule()
 

@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
@@ -321,7 +324,7 @@ internal fun SessionComposer(
     var pickerHint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(busyPicker, resolving) {
         pickerHint = null
-        val hint = if (resolving) "正在读取附件…" else busyPicker?.let { "正在打开${it.label}选择器…" }
+        val hint = if (resolving) tr(R.string.docklet_reading_attachments) else busyPicker?.let { tr(R.string.docklet_opening_picker, it.label) }
         if (hint != null) {
             kotlinx.coroutines.delay(250L)
             pickerHint = hint
@@ -375,7 +378,7 @@ internal fun SessionComposer(
             } else {
                 picker = null
                 visualIntents.remove(kind)
-                notifyUser("无法打开选择器，请检查系统文件应用")
+                notifyUser(tr(R.string.docklet_could_not_open_picker_check_your))
             }
         }
     }
@@ -457,11 +460,11 @@ internal fun SessionComposer(
             payload.isNotEmpty() && pendingUserInput != null -> {
                 val answers = pendingUserInput.withComposerText(payload)
                 if (answers == null || !pendingUserInput.validAnswers(answers)) {
-                    notifyUser("请先在卡片中完成选择，只剩一道文字题时可直接回复")
+                    notifyUser(tr(R.string.docklet_complete_your_selection_in_the_card))
                     return
                 }
                 if (pendingUserInput.deadlineMs?.let { it <= System.currentTimeMillis() } == true) {
-                    notifyUser("问题已结束，文字保留在输入框中")
+                    notifyUser(tr(R.string.docklet_question_ended_text_remains_in_the))
                     return
                 }
                 onRespondUserInput(pendingUserInput.requestId, answers, false)
@@ -499,12 +502,12 @@ internal fun SessionComposer(
         }
         if (recoveredAnswer.isNotBlank() && pendingRuntimeRequests.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("有未发送的回答", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                TextButton(onClick = onConsumeRecoveredAnswer) { Text("丢弃") }
+                Text(tr(R.string.docklet_unsent_answer), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = onConsumeRecoveredAnswer) { Text(tr(R.string.docklet_discard)) }
                 TextButton(onClick = {
                     updateText(listOf(fieldState.text, recoveredAnswer).filter { it.isNotBlank() }.joinToString("\n"))
                     onConsumeRecoveredAnswer()
-                }) { Text("取回草稿") }
+                }) { Text(tr(R.string.docklet_restore_draft)) }
             }
         }
         if (topApproval != null) {
@@ -518,7 +521,7 @@ internal fun SessionComposer(
                         .filter { it.isNotBlank() }
                         .joinToString("\n")
                         .take(240)
-                    val author = "待审批 · ${topApproval.toolName.ifBlank { "工具" }}"
+                    val author = tr(R.string.docklet_awaiting_approval_3, topApproval.toolName.ifBlank { tr(R.string.docklet_tool) })
                     onOpenBtw(QuotedMessage(author, excerpt), null)
                 },
             )
@@ -534,7 +537,7 @@ internal fun SessionComposer(
                     val excerpt = topUserInput.questions
                         .joinToString("\n") { it.question }
                         .take(240)
-                    onOpenBtw(QuotedMessage("Agent 提问", excerpt), null)
+                    onOpenBtw(QuotedMessage(tr(R.string.docklet_agent_question), excerpt), null)
                 },
             )
         }
@@ -630,7 +633,7 @@ internal fun SessionComposer(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "上下文已用 $highCtxPercent%，建议压缩释放空间",
+                        text = tr(R.string.docklet_of_context_used_compact_to_free, highCtxPercent),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -645,7 +648,7 @@ internal fun SessionComposer(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text("压缩", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text(tr(R.string.docklet_compact), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
                     IconButton(
                         onClick = { highContextNudgeDismissed = true },
@@ -653,7 +656,7 @@ internal fun SessionComposer(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "忽略提示",
+                            contentDescription = tr(R.string.docklet_dismiss),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -689,13 +692,13 @@ internal fun SessionComposer(
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
-                                notifyUser("图片已失效或无权读取，请从相册选择")
+                                notifyUser(tr(R.string.docklet_image_expired_or_access_denied_select))
                             } finally {
                                 resolving = false
                             }
                         }
                     },
-                    onUnavailable = { notifyUser("剪贴板内容已变更或不可用") },
+                    onUnavailable = { notifyUser(tr(R.string.docklet_clipboard_content_changed_or_is_unavailable)) },
                 )
             }
         }
@@ -720,7 +723,7 @@ internal fun SessionComposer(
                 }
                 if (pendingAttachments.size > 1) item(key = "summary") {
                     Column(Modifier.padding(6.dp)) {
-                        Text("${pendingAttachments.size} 个附件", style = MaterialTheme.typography.labelMedium)
+                        Text(quantity(R.plurals.docklet_attachments, pendingAttachments.size), style = MaterialTheme.typography.labelMedium)
                         Text(formatByteSize(pendingAttachments.sumOf { it.sizeBytes.coerceAtLeast(0L) }),
                             style = MaterialTheme.typography.labelSmall)
                     }
@@ -754,7 +757,7 @@ internal fun SessionComposer(
                     )
                 } else Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "添加附件",
+                    contentDescription = tr(R.string.docklet_add_attachment),
                     tint = if (busyPicker == null && !resolving) MaterialTheme.colorScheme.secondary
                         else androidx.compose.material3.LocalContentColor.current,
                 )
@@ -796,11 +799,11 @@ internal fun SessionComposer(
                             val pendingInputNow = topUserInput?.blocking == true
                             Text(
                                 text = when {
-                                    pendingApprovalNow -> "输入反馈以拒绝并引导 Agent…"
-                                    pendingInputNow && topUserInput.composerQuestion() == null -> "请在卡片中完成作答…"
-                                    pendingInputNow -> "输入文字直接回复当前提问…"
-                                    isRunning -> "继续补充要求…"
-                                    else -> "输入指令…"
+                                    pendingApprovalNow -> tr(R.string.docklet_enter_feedback_to_reject_and_guide)
+                                    pendingInputNow && topUserInput.composerQuestion() == null -> tr(R.string.docklet_answer_in_the_card)
+                                    pendingInputNow -> tr(R.string.docklet_type_a_direct_answer_to_the)
+                                    isRunning -> tr(R.string.docklet_add_more_instructions)
+                                    else -> tr(R.string.docklet_enter_a_prompt)
                                 },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
                                 maxLines = if (composerExpanded) 2 else 1,
@@ -868,7 +871,7 @@ internal fun SessionComposer(
                         if (sendingFiles) {
                             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp).semantics { contentDescription = "正在发送附件" },
+                                    modifier = Modifier.size(22.dp).semantics { contentDescription = tr(R.string.docklet_sending_attachments) },
                                     strokeWidth = 2.dp,
                                 )
                             }
@@ -904,7 +907,7 @@ internal fun SessionComposer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(pickerHint ?: "添加到 ${ToolVisuals.label(tool)}",
+                    Text(pickerHint ?: tr(R.string.docklet_add_to, ToolVisuals.label(tool)),
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleLarge)
                     Surface(
@@ -924,7 +927,7 @@ internal fun SessionComposer(
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                text = "端到端加密 · ≤16 MiB",
+                                text = tr(R.string.docklet_end_to_end_encrypted_16_mib),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -937,10 +940,10 @@ internal fun SessionComposer(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     listOf(
-                        Triple(Icons.Rounded.Image, "图片") { openPicker(MediaKind.IMAGE) },
-                        Triple(Icons.Rounded.Videocam, "视频") { openPicker(MediaKind.VIDEO) },
-                        Triple(Icons.Rounded.AudioFile, "音频") { openPicker(MediaKind.AUDIO) },
-                        Triple(Icons.Rounded.ContentPaste, "剪贴板") {
+                        Triple(Icons.Rounded.Image, tr(R.string.docklet_image)) { openPicker(MediaKind.IMAGE) },
+                        Triple(Icons.Rounded.Videocam, tr(R.string.docklet_video)) { openPicker(MediaKind.VIDEO) },
+                        Triple(Icons.Rounded.AudioFile, tr(R.string.docklet_audio)) { openPicker(MediaKind.AUDIO) },
+                        Triple(Icons.Rounded.ContentPaste, tr(R.string.docklet_clipboard)) {
                             showMediaSheet = false
                             val clip = clipboard.getText()?.text
                             if (!clip.isNullOrEmpty()) {
@@ -989,8 +992,8 @@ internal fun SessionComposer(
                 HairlineDivider()
                 MediaPickerTile(
                     icon = Icons.Rounded.FolderOpen,
-                    title = "聊天软件文件",
-                    subtitle = "微信 · QQ · 飞书",
+                    title = tr(R.string.docklet_chat_app_files),
+                    subtitle = tr(R.string.docklet_wechat_qq_feishu),
                     onClick = {
                         SidekickHaptics.tick(view)
                         showMediaSheet = false
@@ -1000,8 +1003,8 @@ internal fun SessionComposer(
                 HairlineDivider(Modifier.padding(start = 34.dp))
                 MediaPickerTile(
                     icon = Icons.Rounded.Description,
-                    title = "本地文件",
-                    subtitle = "PDF · 文档 · 代码 · 压缩包",
+                    title = tr(R.string.docklet_local_files),
+                    subtitle = tr(R.string.docklet_pdf_documents_code_archives),
                     onClick = {
                         SidekickHaptics.tick(view)
                         openPicker(MediaKind.FILE)
@@ -1044,7 +1047,7 @@ private fun ComposerTrailingControls(
                 )
             }
             ComposerAction(
-                tag = "composer_stop", description = "停止生成", faceSize = faceSize,
+                tag = "composer_stop", description = tr(R.string.docklet_stop_generating), faceSize = faceSize,
                 background = SessionStopStyle.background, heavy = true, onClick = onInterrupt,
             ) {
                 Icon(SessionStopStyle.icon, null, Modifier.size(20.dp), tint = SessionStopStyle.foreground)
@@ -1056,7 +1059,7 @@ private fun ComposerTrailingControls(
             exit = shrinkHorizontally(tween(120)) + fadeOut(tween(100)),
         ) {
             ComposerAction(
-                tag = "composer_steer", description = "插队发送", faceSize = faceSize,
+                tag = "composer_steer", description = tr(R.string.docklet_send_out_of_turn), faceSize = faceSize,
                 enabled = hasPayload, background = colors.secondary, onClick = onSend,
             ) {
                 Row(
@@ -1065,7 +1068,7 @@ private fun ComposerTrailingControls(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "插队", maxLines = 1, softWrap = false,
+                        text = tr(R.string.docklet_send_now), maxLines = 1, softWrap = false,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSecondary,
                     )
@@ -1075,7 +1078,7 @@ private fun ComposerTrailingControls(
         }
     } else {
         ComposerAction(
-            tag = "composer_send", description = "发送", faceSize = faceSize,
+            tag = "composer_send", description = tr(R.string.docklet_send), faceSize = faceSize,
             enabled = hasPayload, onClick = onSend,
             background = if (hasPayload) colors.primary else colors.surfaceContainerHigh,
         ) {
@@ -1195,9 +1198,9 @@ private fun PendingAttachmentChip(
                     text = buildString {
                         if (att.sizeBytes > 0) append(formatByteSize(att.sizeBytes)).append(" · ")
                         append(when {
-                            att.uploadFailed -> "失败 · 重新发送可重试"
-                            att.uploadedRelPath != null -> "已上传"
-                            att.uploadPercent != null -> "上传 ${att.uploadPercent}%"
+                            att.uploadFailed -> tr(R.string.docklet_failed_send_again_to_retry)
+                            att.uploadedRelPath != null -> tr(R.string.docklet_uploaded)
+                            att.uploadPercent != null -> tr(R.string.docklet_uploading, att.uploadPercent)
                             else -> att.kind.label
                         })
                     },
@@ -1206,7 +1209,7 @@ private fun PendingAttachmentChip(
                 )
             }
             IconButton(onClick = onRemove, enabled = att.uploadPercent == null) {
-                Icon(Icons.Rounded.Close, contentDescription = "移除附件", modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_remove_attachment), modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -1323,7 +1326,7 @@ internal fun extractLeadingSlashQuery(text: String): String? {
 }
 
 private fun QuotedMessage.displayExcerpt(): String =
-    excerpt.ifBlank { if (mediaThumbnailB64.isNullOrBlank()) "引用消息" else "[图片]" }
+    excerpt.ifBlank { if (mediaThumbnailB64.isNullOrBlank()) tr(R.string.docklet_quote_message) else tr(R.string.docklet_image_2) }
 
 internal fun formatMessageWithQuote(quote: QuotedMessage?, text: String): String {
     val body = text.trim()
@@ -1356,19 +1359,19 @@ private fun PendingQuoteChip(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier.weight(1f)
-                    .clickable(onClickLabel = "查看引用") { preview = true }
+                    .clickable(onClickLabel = tr(R.string.docklet_view_quote)) { preview = true }
                     .heightIn(min = 48.dp).padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (bitmap != null) {
-                    Image(bitmap, "引用中的图片", Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
+                    Image(bitmap, tr(R.string.docklet_image_in_quote), Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
                         contentScale = ContentScale.Crop)
                 } else {
                     Icon(Icons.Rounded.FormatQuote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("引用 ${quote.author}", style = MaterialTheme.typography.labelSmall,
+                    Text(tr(R.string.docklet_quote_2, quote.author), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(excerpt, style = MaterialTheme.typography.bodySmall,
@@ -1376,7 +1379,7 @@ private fun PendingQuoteChip(
                 }
             }
             IconButton(onClick = onClear) {
-                Icon(Icons.Rounded.Close, "取消引用", Modifier.size(16.dp))
+                Icon(Icons.Rounded.Close, tr(R.string.docklet_remove_quote), Modifier.size(16.dp))
             }
         }
     }
@@ -1392,15 +1395,15 @@ internal fun QuotePreviewDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("引用 $author", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text(tr(R.string.docklet_quote_2, author), maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bitmap != null) Image(bitmap, "引用中的图片", Modifier.heightIn(max = 160.dp))
+                if (bitmap != null) Image(bitmap, tr(R.string.docklet_image_in_quote), Modifier.heightIn(max = 160.dp))
                 Text(excerpt)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr(R.string.docklet_close)) } },
     )
 }
 
@@ -1441,8 +1444,8 @@ private fun SlashCommandAutocompleteSheet(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = if (livePtyMode) "终端实时菜单 · ${ToolVisuals.label(tool)}"
-                        else "命令 · ${ToolVisuals.label(tool)}",
+                        text = if (livePtyMode) tr(R.string.docklet_live_terminal_menu, ToolVisuals.label(tool))
+                        else tr(R.string.docklet_command, ToolVisuals.label(tool)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1452,7 +1455,7 @@ private fun SlashCommandAutocompleteSheet(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        text = if (livePtyMode) "返回列表" else "终端实时 >_",
+                        text = if (livePtyMode) tr(R.string.docklet_back_to_list) else tr(R.string.docklet_live_terminal),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
@@ -1470,7 +1473,7 @@ private fun SlashCommandAutocompleteSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (tailLines.isEmpty()) "已向终端输入 /，等待 PTY 补全菜单输出…"
+                        text = if (tailLines.isEmpty()) tr(R.string.docklet_sent_to_terminal_waiting_for_pty)
                         else tailLines.joinToString("\n"),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
@@ -1507,7 +1510,7 @@ private fun SlashCommandAutocompleteSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "无匹配命令",
+                        text = tr(R.string.docklet_no_matching_commands),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1517,7 +1520,7 @@ private fun SlashCommandAutocompleteSheet(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                     ) {
                         Text(
-                            text = "切换到终端 >_",
+                            text = tr(R.string.docklet_switch_to_terminal),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1604,7 +1607,7 @@ private fun FileMentionAutocompleteSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "引用工作区文件",
+                text = tr(R.string.docklet_quote_workspace_file),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

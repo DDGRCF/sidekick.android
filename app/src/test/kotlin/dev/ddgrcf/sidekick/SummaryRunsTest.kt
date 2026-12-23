@@ -15,6 +15,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class SummaryRunsTest {
     /** 复现历史重置后的四十条非用户消息，补页后只取已覆盖的主题。 */
     @Test fun resetTailRecoversTitleWithoutAnotherInference() = runBlocking {

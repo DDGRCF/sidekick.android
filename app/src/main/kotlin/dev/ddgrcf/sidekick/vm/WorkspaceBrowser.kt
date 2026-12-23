@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.proto.v1.ReadFileResponse
 import kotlinx.coroutines.CancellationException
@@ -73,7 +75,7 @@ internal class WorkspaceBrowser(
                 throw c
             } catch (t: Throwable) {
                 _fileBrowser.update {
-                    it.copy(loading = false, error = t.message ?: "读取目录失败", loaded = true)
+                    it.copy(loading = false, error = t.message ?: tr(R.string.docklet_failed_to_read_directory), loaded = true)
                 }
             }
         }
@@ -170,7 +172,7 @@ internal class WorkspaceBrowser(
                 throw c
             } catch (t: Throwable) {
                 updateNode(relPath) {
-                    it.copy(loading = false, loaded = false, error = t.message ?: "读取目录失败")
+                    it.copy(loading = false, loaded = false, error = t.message ?: tr(R.string.docklet_failed_to_read_directory))
                 }
             }
         }
@@ -232,7 +234,7 @@ internal class WorkspaceBrowser(
                 throw c
             } catch (t: Throwable) {
                 _fileViewer.update {
-                    it.copy(loading = false, loadingMore = false, error = t.message ?: "读取文件失败")
+                    it.copy(loading = false, loadingMore = false, error = t.message ?: tr(R.string.docklet_failed_to_read_file))
                 }
             }
         }
@@ -263,7 +265,7 @@ internal class WorkspaceBrowser(
                 throw c
             } catch (t: Throwable) {
                 _fileViewer.update {
-                    it.copy(loadingMore = false, error = t.message ?: "读取文件失败")
+                    it.copy(loadingMore = false, error = t.message ?: tr(R.string.docklet_failed_to_read_file))
                 }
             }
         }

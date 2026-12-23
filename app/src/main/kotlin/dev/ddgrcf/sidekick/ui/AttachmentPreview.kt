@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -79,9 +81,9 @@ internal data class AttachmentSource(val uri: Uri, val name: String, val mime: S
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "分享文件"))
+        context.startActivity(Intent.createChooser(intent, tr(R.string.docklet_share_file)))
         null
-    }.getOrElse { "无法分享，请检查文件或重新下载" }
+    }.getOrElse { tr(R.string.docklet_could_not_share_check_the_file) }
 }
 
 internal fun localAttachment(context: Context, file: File, name: String, mime: String): AttachmentSource? =
@@ -119,18 +121,18 @@ internal fun AttachmentMenu(source: AttachmentSource) {
                     }
                 }.getOrDefault(false)
             }
-            notify(if (success) "已保存" else "保存失败，请检查文件和剩余空间")
+            notify(if (success) tr(R.string.docklet_saved) else tr(R.string.docklet_could_not_save_check_the_file))
         }
     }
     Box {
-        IconButton({ show = true }) { Icon(Icons.Rounded.MoreVert, "更多文件操作") }
+        IconButton({ show = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.docklet_more_file_actions)) }
         DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
-            DropdownMenuItem(text = { Text("另存为") }, onClick = {
+            DropdownMenuItem(text = { Text(tr(R.string.docklet_save_as)) }, onClick = {
                 show = false
-                runCatching { create.launch(safeDisplayName(source.name)) }.onFailure { notify("无法选择保存位置") }
+                runCatching { create.launch(safeDisplayName(source.name)) }.onFailure { notify(tr(R.string.docklet_could_not_select_a_save_location)) }
             })
-            DropdownMenuItem(text = { Text("分享") }, onClick = { show = false; source.share(context)?.let(notify) })
-            DropdownMenuItem(text = { Text("打开方式") }, onClick = { show = false; source.external(context)?.let(notify) })
+            DropdownMenuItem(text = { Text(tr(R.string.docklet_share)) }, onClick = { show = false; source.share(context)?.let(notify) })
+            DropdownMenuItem(text = { Text(tr(R.string.docklet_open_with)) }, onClick = { show = false; source.external(context)?.let(notify) })
         }
     }
 }
@@ -153,7 +155,7 @@ internal fun AttachmentPreview(source: AttachmentSource, dismiss: () -> Unit) = 
             onDismiss = dismiss, fileActions = actions)
         PreviewKind.VIDEO -> VideoPlayerDialog(media, null, false, false, null, null, {}, dismiss, fileActions = actions)
         PreviewKind.AUDIO -> AlertDialog(
-            onDismissRequest = dismiss, confirmButton = { TextButton(dismiss) { Text("关闭") } },
+            onDismissRequest = dismiss, confirmButton = { TextButton(dismiss) { Text(tr(R.string.docklet_close)) } },
             dismissButton = actions,
             text = { MediaPartCard(media, null, onAutoFetch = {}, onOpenImage = {}, onOpenVideo = {}) },
         )
@@ -166,7 +168,7 @@ internal fun AttachmentPreview(source: AttachmentSource, dismiss: () -> Unit) = 
                     runCatching { context.contentResolver.openInputStream(source.uri)?.use { readPreviewBytes(it) } }.getOrNull()
                 }
                 if (data == null) {
-                    notify("空文件、二进制或超过 2 MiB，请用其他应用打开")
+                    notify(tr(R.string.docklet_empty_binary_or_larger_than_2))
                     source.external(context)?.let(notify)
                     dismiss()
                 } else if (source.kind == PreviewKind.DOCUMENT) {
@@ -178,7 +180,7 @@ internal fun AttachmentPreview(source: AttachmentSource, dismiss: () -> Unit) = 
             when {
                 code != null && source.language != null -> HtmlPreviewDialog(
                     lang = source.language, code = code,
-                    onCopy = { clipboard.setText(AnnotatedString(code)); notify("已复制源码") },
+                    onCopy = { clipboard.setText(AnnotatedString(code)); notify(tr(R.string.docklet_source_copied)) },
                     onDismiss = dismiss, downloadAction = actions,
                 )
                 data != null -> WorkspaceFileViewerDialog(

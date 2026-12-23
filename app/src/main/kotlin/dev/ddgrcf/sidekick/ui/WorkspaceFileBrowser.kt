@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
@@ -398,21 +401,21 @@ fun WorkspaceFileBrowser(
         SidekickSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "筛选已加载的文件和目录",
-            clearContentDescription = "清除筛选",
+            placeholder = tr(R.string.docklet_filter_loaded_files_and_directories),
+            clearContentDescription = tr(R.string.docklet_clear_filter),
             fieldTestTag = "workspace_files_filter",
         )
 
         when {
             state.root == null && state.error == null -> WorkspaceBrowserStatus(
-                title = "正在读取目录…",
+                title = tr(R.string.docklet_reading_directory),
                 showProgress = true,
             )
 
             state.root == null -> WorkspaceBrowserStatus(
                 title = state.error.orEmpty(),
-                subtitle = "请重试",
-                actionLabel = "重试",
+                subtitle = tr(R.string.docklet_try_again),
+                actionLabel = tr(R.string.docklet_retry),
                 onAction = onReloadRoot,
             )
 
@@ -430,13 +433,13 @@ fun WorkspaceFileBrowser(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = if (filtering) "无匹配文件" else "此目录为空",
+                                text = if (filtering) tr(R.string.docklet_no_matching_files) else tr(R.string.docklet_this_directory_is_empty),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (filtering) {
                                 Text(
-                                    text = "仅搜索已展开目录",
+                                    text = tr(R.string.docklet_search_expanded_directories_only),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 )
@@ -448,7 +451,7 @@ fun WorkspaceFileBrowser(
                     val node = row.node
                     if (node == null) {
                         WorkspaceTreeNoticeRow(
-                            text = if (row.kind == WorkspaceTreeRowKind.EMPTY) "此目录为空" else "仅显示前 1000 项",
+                            text = if (row.kind == WorkspaceTreeRowKind.EMPTY) tr(R.string.docklet_this_directory_is_empty) else tr(R.string.docklet_showing_only_the_first_1000_items),
                             depth = row.depth,
                         )
                     } else {
@@ -483,7 +486,7 @@ internal fun gitTreeStatus(files: List<ChangedFileUi>): Map<String, String> {
             slash = path.indexOf('/', slash + 1)
         }
     }
-    counts.forEach { (path, count) -> result.putIfAbsent(path, "$count 项") }
+    counts.forEach { (path, count) -> result.putIfAbsent(path, quantity(R.plurals.docklet_items, count)) }
     return result
 }
 
@@ -542,10 +545,10 @@ private fun WorkspaceTreeNodeRow(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 32.dp),
                 ) {
-                    Text("重试")
+                    Text(tr(R.string.docklet_retry))
                 }
             }
-            node.isDir -> DirectoryArrow(if (expanded) "收起" else "展开", expanded)
+            node.isDir -> DirectoryArrow(if (expanded) tr(R.string.docklet_collapse) else tr(R.string.docklet_expand), expanded)
             else -> Text(
                 text = formatWorkspaceFileSize(node.sizeBytes),
                 style = MaterialTheme.typography.labelSmall,
@@ -633,9 +636,9 @@ private fun FileTransferButton(state: FileDownloadUi, download: () -> Unit, open
             state.active -> androidx.compose.material3.CircularProgressIndicator(
                 modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
             )
-            saved -> Icon(Icons.Rounded.Check, "打开已下载文件")
-            state.error != null -> Icon(Icons.Rounded.Refresh, "重试下载")
-            else -> Icon(Icons.Rounded.Download, "下载到手机")
+            saved -> Icon(Icons.Rounded.Check, tr(R.string.docklet_open_downloaded_file))
+            state.error != null -> Icon(Icons.Rounded.Refresh, tr(R.string.docklet_retry_download))
+            else -> Icon(Icons.Rounded.Download, tr(R.string.docklet_download_to_phone))
         }
     }
 }
@@ -681,7 +684,7 @@ fun WorkspaceFileViewerDialog(
             code = htmlSource,
             onCopy = {
                 clipboard.setText(AnnotatedString(htmlSource))
-                notifyUser("已复制源码")
+                notifyUser(tr(R.string.docklet_source_copied))
             },
             onDismiss = onClose,
         )
@@ -713,7 +716,7 @@ fun WorkspaceFileViewerDialog(
                             onClick = onClose,
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "关闭文件")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr(R.string.docklet_close_file))
                         }
                         Text(
                             text = state.relPath.substringAfterLast('/').ifBlank { state.relPath },
@@ -724,7 +727,7 @@ fun WorkspaceFileViewerDialog(
                             modifier = Modifier.weight(1f),
                         )
                         if (showText && state.data.isNotEmpty()) {
-                            IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) "关闭查找" else "查找代码") }
+                            IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) tr(R.string.docklet_close_search_2) else tr(R.string.docklet_find_code)) }
                         }
                         if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
                             if (!downloadState.active && downloadState.error == null) {
@@ -742,9 +745,9 @@ fun WorkspaceFileViewerDialog(
                                 Icon(
                                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                     contentDescription = when {
-                                        copied -> "已复制"
-                                        state.truncated || !state.eof -> "复制已加载内容"
-                                        else -> "复制全部内容"
+                                        copied -> tr(R.string.docklet_copied)
+                                        state.truncated || !state.eof -> tr(R.string.docklet_copy_loaded_content)
+                                        else -> tr(R.string.docklet_copy_all_content)
                                     },
                                 )
                             }
@@ -760,15 +763,15 @@ fun WorkspaceFileViewerDialog(
                     Box(modifier = Modifier.weight(1f)) {
                         when {
                             state.loading -> WorkspaceBrowserStatus(
-                                title = "正在读取文件…",
+                                title = tr(R.string.docklet_reading_file),
                                 showProgress = true,
                                 modifier = Modifier.align(Alignment.Center),
                             )
 
                             state.error != null && state.data.isEmpty() -> WorkspaceBrowserStatus(
                                 title = state.error.orEmpty(),
-                                subtitle = "请重试",
-                                actionLabel = "重试",
+                                subtitle = tr(R.string.docklet_try_again),
+                                actionLabel = tr(R.string.docklet_retry),
                                 onAction = onRetry,
                                 modifier = Modifier.align(Alignment.Center),
                             )
@@ -810,7 +813,7 @@ fun WorkspaceFileViewerDialog(
                     }
                     if (state.truncated) {
                         Text(
-                            text = "文件超过 2 MiB，预览只显示前 2 MiB；可点右上角下载完整文件",
+                            text = tr(R.string.docklet_file_exceeds_2_mib_the_preview),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -828,9 +831,9 @@ fun WorkspaceFileViewerDialog(
                             if (state.loadingMore) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("正在加载…")
+                                Text(tr(R.string.docklet_loading))
                             } else {
-                                Text("加载更多")
+                                Text(tr(R.string.docklet_load_more))
                             }
                         }
                     }
@@ -889,7 +892,7 @@ internal fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: Strin
                 SidekickSearchField(
                     value = term,
                     onValueChange = { term = it },
-                    placeholder = "搜索或 #行号",
+                    placeholder = tr(R.string.docklet_search_or_line_number),
                     onSearch = ::nextHit,
                     focusRequester = focus,
                     modifier = Modifier.weight(1f),
@@ -907,9 +910,9 @@ internal fun WorkspaceCodeContent(find: Boolean, data: ByteArray, relPath: Strin
                     },
                 )
                 TextButton(::nextHit, enabled = hits.isNotEmpty()) {
-                    Text("下一个")
+                    Text(tr(R.string.docklet_next_2))
                 }
-                TextButton({ wrap = !wrap }) { Text(if (wrap) "不换行" else "换行") }
+                TextButton({ wrap = !wrap }) { Text(if (wrap) tr(R.string.docklet_no_wrap) else tr(R.string.docklet_wrap)) }
             }
         }
         Surface(Modifier.weight(1f), color = extras.codeBg, border = BorderStroke(0.5.dp, extras.codeBorder)) {
@@ -943,14 +946,14 @@ private fun WorkspaceImageContent(data: ByteArray, modifier: Modifier = Modifier
         when {
             preview == null -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             bitmap == null -> Text(
-                text = "无法解码该图片",
+                text = tr(R.string.docklet_cannot_decode_this_image),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             else -> Image(
                 bitmap = bitmap,
-                contentDescription = "图片预览",
+                contentDescription = tr(R.string.docklet_image_preview),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -987,12 +990,12 @@ private fun WorkspaceBinaryNotice(
     ) {
         FileTypeIcon(fileName, iconForFilename(fileName), size = 32.dp)
         Text(
-            text = if (fileName.endsWith(".apk", ignoreCase = true)) "Android 安装包" else "无法预览二进制文件",
+            text = if (fileName.endsWith(".apk", ignoreCase = true)) tr(R.string.docklet_android_installation_package) else tr(R.string.docklet_cannot_preview_binary_file),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "文件大小：${formatWorkspaceFileSize(totalSize)}",
+            text = tr(R.string.docklet_file_size, formatWorkspaceFileSize(totalSize)),
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1015,15 +1018,15 @@ private fun WorkspaceBinaryNotice(
             )
         } else if (completed) {
             Text(
-                text = "已下载",
+                text = tr(R.string.docklet_downloaded),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onOpenDownloaded(downloadState.localPath) }) {
-                    Text("打开")
+                    Text(tr(R.string.docklet_open))
                 }
-                TextButton(onClick = onDownloadFull) { Text("重新下载") }
+                TextButton(onClick = onDownloadFull) { Text(tr(R.string.docklet_download_again)) }
                 val exportContext = LocalContext.current
                 val notifyUser = rememberSessionNotice()
                 TextButton(
@@ -1032,14 +1035,14 @@ private fun WorkspaceBinaryNotice(
                             exportContext, File(downloadState.localPath), inferMediaMime(fileName, ""), fileName,
                         )?.let { notifyUser(it) }
                     },
-                ) { Text("分享") }
+                ) { Text(tr(R.string.docklet_share)) }
             }
         } else {
             Button(
                 onClick = onDownloadFull,
                 modifier = Modifier.defaultMinSize(minHeight = 44.dp),
             ) {
-                Text("下载到手机")
+                Text(tr(R.string.docklet_download_to_phone))
             }
         }
     }

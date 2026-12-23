@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.withStyle
@@ -173,7 +175,7 @@ internal fun SessionAdaptiveHeader(
     onOpenAttachments: (() -> Unit)? = null,
     onSearchConversation: (() -> Unit)? = null,
     onOpenModelPicker: (() -> Unit)? = null,
-    modelPickerLabel: String = "切换模型 (/model)",
+    modelPickerLabel: String = tr(R.string.docklet_change_model_model),
     onOpenHandover: () -> Unit = {},
     onFork: (() -> Unit)? = null,
     onRestartAgent: (() -> Unit)? = null,
@@ -212,7 +214,7 @@ internal fun SessionAdaptiveHeader(
                 }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = tr(R.string.docklet_back),
                         tint = headerFg,
                     )
                 }
@@ -223,14 +225,14 @@ internal fun SessionAdaptiveHeader(
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
-                            onClickLabel = if (expanded) "收起会话信息" else "展开会话信息",
+                            onClickLabel = if (expanded) tr(R.string.docklet_collapse_session_information) else tr(R.string.docklet_expand_session_information),
                             onClick = {
                                 SidekickHaptics.tick(view)
                                 onToggleExpanded()
                             },
                         )
                         .semantics(mergeDescendants = true) {
-                            stateDescription = if (expanded) "已展开会话信息" else "已收起会话信息"
+                            stateDescription = if (expanded) tr(R.string.docklet_session_information_expanded) else tr(R.string.docklet_session_information_collapsed)
                         }
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -275,7 +277,7 @@ internal fun SessionAdaptiveHeader(
                     }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "更多操作",
+                            contentDescription = tr(R.string.docklet_more_actions),
                             tint = headerFg,
                         )
                     }
@@ -288,7 +290,7 @@ internal fun SessionAdaptiveHeader(
                         if (!inTerminal && onOpenTasks != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("后台任务") },
+                                text = { Text(tr(R.string.docklet_background_task)) },
                                 leadingIcon = { Icon(Icons.Rounded.AccountTree, null) },
                                 onClick = { onDismissOverflow(); onOpenTasks() },
                             )
@@ -296,7 +298,7 @@ internal fun SessionAdaptiveHeader(
                         if (!inTerminal && taskPill != null && onOpenWorkspaceSheet != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("工作区文件") },
+                                text = { Text(tr(R.string.docklet_workspace_files)) },
                                 leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
                                 onClick = { onDismissOverflow(); onOpenWorkspaceSheet() },
                             )
@@ -306,7 +308,7 @@ internal fun SessionAdaptiveHeader(
                             if (switchToRpc != null) {
                                 DropdownMenuItem(
                                     colors = menuColors,
-                                    text = { Text("切换流式") },
+                                    text = { Text(tr(R.string.docklet_switch_to_streaming)) },
                                     leadingIcon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
                                     modifier = Modifier.testTag("session_take_over_rpc"),
                                     onClick = {
@@ -319,7 +321,7 @@ internal fun SessionAdaptiveHeader(
                         } else if (onToggleViewMode != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("切换终端") },
+                                text = { Text(tr(R.string.docklet_switch_terminal)) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = TerminalIcon,
@@ -337,7 +339,7 @@ internal fun SessionAdaptiveHeader(
                         if (onFork != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("创建分支") },
+                                text = { Text(tr(R.string.docklet_create_branch)) },
                                 leadingIcon = { Icon(Icons.Rounded.CallSplit, null) },
                                 enabled = switchingMode == null,
                                 onClick = { onDismissOverflow(); onFork() },
@@ -346,7 +348,7 @@ internal fun SessionAdaptiveHeader(
                         if (onRestartAgent != null) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("重启会话") },
+                                text = { Text(tr(R.string.docklet_restart_session)) },
                                 leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                 enabled = switchingMode == null,
                                 onClick = {
@@ -358,7 +360,7 @@ internal fun SessionAdaptiveHeader(
                         if (canHandover) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("移交会话") },
+                                text = { Text(tr(R.string.docklet_hand_off_session)) },
                                 leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
                                 onClick = {
                                     SidekickHaptics.tick(view)
@@ -389,7 +391,7 @@ internal fun SessionAdaptiveHeader(
                             if (onSearchConversation != null) {
                                 DropdownMenuItem(
                                     colors = menuColors,
-                                    text = { Text("搜索对话") },
+                                    text = { Text(tr(R.string.docklet_search_conversation)) },
                                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
@@ -401,7 +403,7 @@ internal fun SessionAdaptiveHeader(
                             if (onOpenBtw != null) {
                                 DropdownMenuItem(
                                     colors = menuColors,
-                                    text = { Text("旁白追问") },
+                                    text = { Text(tr(R.string.docklet_aside_follow_up)) },
                                     leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
@@ -415,7 +417,7 @@ internal fun SessionAdaptiveHeader(
                                     colors = menuColors,
                                     text = {
                                         Text(
-                                            if (attachmentCount > 0) "附件 ($attachmentCount)" else "附件",
+                                            if (attachmentCount > 0) tr(R.string.docklet_attachments_2, attachmentCount) else tr(R.string.docklet_attachment),
                                         )
                                     },
                                     leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
@@ -430,7 +432,7 @@ internal fun SessionAdaptiveHeader(
                         if (sessionId.isNotBlank()) {
                             DropdownMenuItem(
                                 colors = menuColors,
-                                text = { Text("复制 ID") },
+                                text = { Text(tr(R.string.docklet_copy_id)) },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                                 onClick = {
                                     SidekickHaptics.tick(view)
@@ -502,7 +504,7 @@ internal fun SessionTitleDetailsOverlay(
                             .weight(1f)
                             .then(if (onOpenUsage != null && sessionConfig != null)
                                 Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClickLabel = "查看用量与额度", onClick = onOpenUsage)
+                                    .clickable(onClickLabel = tr(R.string.docklet_view_usage_and_quota), onClick = onOpenUsage)
                             else Modifier)
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -552,7 +554,7 @@ internal fun SessionTitleDetailsOverlay(
                                     sorted.forEachIndexed { i, window ->
                                         if (i > 0) append(" · ")
                                         val duration = if (window.windowMinutes == 300L) "5h" else "7d"
-                                        withStyle(SpanStyle(color = tints[i])) { append("$duration 剩${window.remainingPercent}%") }
+                                        withStyle(SpanStyle(color = tints[i])) { append(tr(R.string.docklet_remaining_2, duration, window.remainingPercent)) }
                                     }
                                 },
                                 modifier = Modifier.weight(1f, fill = false),
@@ -563,7 +565,7 @@ internal fun SessionTitleDetailsOverlay(
                         } else if (primaryQuota != null) {
                             val qColor = usageSeverityColor(primaryQuota.usedPercent)
                             Text(
-                                text = listOf("剩${primaryQuota.remainingPercent}%", primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
+                                text = listOf(tr(R.string.docklet_remaining_3, primaryQuota.remainingPercent), primaryQuota.label, plan).filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,
@@ -601,7 +603,7 @@ internal fun SessionTitleDetailsOverlay(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DesktopWindows,
-                                        contentDescription = "屏幕预览",
+                                        contentDescription = tr(R.string.docklet_screen_preview),
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -617,7 +619,7 @@ internal fun SessionTitleDetailsOverlay(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "重新生成标题和概要",
+                                        contentDescription = tr(R.string.docklet_regenerate_title_and_summary),
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -701,7 +703,7 @@ internal fun ScrollToBottomButton(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClickLabel = "回到底部",
+                onClickLabel = tr(R.string.docklet_back_to_bottom),
                 onClick = {
                     if (!hapticFiredOnPress) {
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -733,7 +735,7 @@ internal fun ScrollToBottomButton(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = "回到底部",
+                    contentDescription = tr(R.string.docklet_back_to_bottom),
                     modifier = Modifier
                         .size(20.dp)
                         .offset(y = arrowOffsetY),

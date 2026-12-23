@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
@@ -148,10 +150,10 @@ internal class TranscriptRepository(
                         ?.let { MessageAnchor(seq = it.seq, message_id = it.messageId) },
                     limit = if (tailPage || replacing) FIRST_PAGE_LIMIT else FULL_PAGE_LIMIT,
                 ))
-            }.messages ?: error("缺少消息历史响应")
+            }.messages ?: error(tr(R.string.docklet_missing_message_history_response))
             if (body.reset_reason != ResetReason.RESET_REASON_NONE) {
                 ChatTrace.w("history.reset", "conv=$convId reason=server cached=$cachedMax cursor=$cursor")
-                check(!replacing) { "主机历史正在重建" }
+                check(!replacing) { tr(R.string.docklet_the_host_is_rebuilding_history) }
                 replacing = true
                 cursor = 0
                 continue
@@ -174,7 +176,7 @@ internal class TranscriptRepository(
             }
             val high = rows.maxOfOrNull { it.seq }
             if (replacing && body.latest_seq > 0L) {
-                check(high == body.latest_seq) { "历史尾页不完整，已保留本地消息" }
+                check(high == body.latest_seq) { tr(R.string.docklet_history_is_incomplete_local_messages_were) }
             }
             val prune = when {
                 replacing || tailPage || body.has_more -> null
@@ -186,11 +188,11 @@ internal class TranscriptRepository(
             if (replacing || !applied || rows.any { it.seq > base }) {
                 ChatTrace.i("history.merge", "conv=$convId cursor=$cursor first=${rows.firstOrNull()?.seq} last=$high reset=$replacing applied=$applied")
             }
-            check(applied || (!replacing && prune == null)) { "历史尚未同步，已保留本地消息" }
+            check(applied || (!replacing && prune == null)) { tr(R.string.docklet_history_has_not_synced_yet_local) }
             ChatTrace.d("repo.fetch", "conv=$convId after=$cursor rows=${rows.size} reset=$replacing more=${body.has_more} applied=$applied")
             // after_seq=0 返回最新一页，has_more 指向更早历史。正向增量则必须追完后续页。
             if (cursor == 0L || !body.has_more || replacing) return applied && (replacing || prune != null)
-            check(high != null && high > cursor) { "消息分页游标没有前进" }
+            check(high != null && high > cursor) { tr(R.string.docklet_the_message_cursor_did_not_advance) }
             cursor = high
             if (high >= base) expectedTail = rows.last { it.seq == high }
             base = maxOf(base, high)

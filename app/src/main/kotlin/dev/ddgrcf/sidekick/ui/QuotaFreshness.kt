@@ -17,6 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import kotlinx.coroutines.delay
 
@@ -45,7 +47,7 @@ internal fun visibleQuota(snapshot: QuotaInfoUi?): QuotaInfoUi? {
 internal fun QuotaPlaceholder(loading: Boolean) {
     Box(
         modifier = Modifier.width(40.dp).height(16.dp).clearAndSetSemantics {
-            contentDescription = if (loading) "正在查询额度" else "暂无额度数据"
+            contentDescription = if (loading) tr(R.string.chat_quota_loading) else tr(R.string.chat_quota_unavailable)
         },
         contentAlignment = Alignment.CenterStart,
     ) {

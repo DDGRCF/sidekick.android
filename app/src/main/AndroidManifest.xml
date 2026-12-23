@@ -24,6 +24,7 @@
     </queries>
 
     <application
+        android:localeConfig="@xml/locales_config"
         android:name=".SidekickApp"
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/lab_network"

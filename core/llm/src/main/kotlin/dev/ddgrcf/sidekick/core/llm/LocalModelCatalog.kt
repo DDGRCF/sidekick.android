@@ -1,10 +1,12 @@
 package dev.ddgrcf.sidekick.core.llm
 
-enum class LocalBackendPreference(val key: String, val label: String) {
+enum class LocalBackendPreference(val key: String, private val chineseLabel: String) {
     AUTO("auto", "自动"),
     GPU("gpu", "GPU"),
     CPU("cpu", "CPU"),
     ;
+
+    val label: String get() = if (this == AUTO && java.util.Locale.getDefault().language != "zh") "Auto" else chineseLabel
 
     companion object {
         fun fromKey(key: String?): LocalBackendPreference =
@@ -38,8 +40,8 @@ object LocalModelCatalog {
     const val ID_LFM3_1_7B = "lfm3-1.7b"
     const val ID_QWEN3_1_7B = "qwen3-1.7b"
 
-    val CONTEXT_LENGTH_OPTIONS: List<Pair<Int, String>> = listOf(
-        0 to "自动",
+    val CONTEXT_LENGTH_OPTIONS: List<Pair<Int, String>> get() = listOf(
+        0 to (if (java.util.Locale.getDefault().language == "zh") "自动" else "Auto"),
         2048 to "2K",
         4096 to "4K",
         8192 to "8K",
@@ -64,18 +66,18 @@ object LocalModelCatalog {
         return if (ekvCap != null && ekvCap > 0) minOf(base, ekvCap) else base
     }
 
-    val specs: List<LocalModelSpec> = listOf(
+    val specs: List<LocalModelSpec> get() = listOf(
         LocalModelSpec(
             id = ID_MINICPM5_2B,
             displayName = "MiniCPM5-2B (int4)",
             filename = "MiniCPM5-2B_int4.litertlm",
             approxSizeBytes = 1_553_670_064L,
             defaultDownloadUrl = "https://huggingface.co/litert-community/MiniCPM5-2B/resolve/main/MiniCPM5-2B_int4.litertlm?download=true",
-            summary = "面壁 2B 端侧主力，中文理解与代码总结精度高（约 1.55 GB）",
+            summary = (if (java.util.Locale.getDefault().language == "zh") "面壁 2B 端侧主力，中文理解与代码总结精度高（约 1.55 GB）" else "MiniCPM 2B flagship on-device model with strong Chinese comprehension and code summarization (about 1.55 GB)"),
             defaultMaxTokens = 4096,
             aliases = listOf("minicpm5-2b", "minicpm5", "MiniCPM5-2B_int4.litertlm"),
             quantization = "int4",
-            architecture = "面壁 2B 端侧语言模型",
+            architecture = (if (java.util.Locale.getDefault().language == "zh") "面壁 2B 端侧语言模型" else "MiniCPM 2B on-device language model"),
             repoSlug = "litert-community/MiniCPM5-2B",
         ),
         LocalModelSpec(
@@ -84,7 +86,7 @@ object LocalModelCatalog {
             filename = "Qwen3.5-2B_int8.litertlm",
             approxSizeBytes = 2_119_843_840L,
             defaultDownloadUrl = "https://huggingface.co/litert-community/Qwen3.5-2B/resolve/main/Qwen3.5-2B_int8.litertlm?download=true",
-            summary = "阿里 Qwen3.5 2.3B 混合线性注意力，int8 精度更高，中文归纳与多步理解更强（约 1.97 GB，自动模式优先 CPU）",
+            summary = (if (java.util.Locale.getDefault().language == "zh") "阿里 Qwen3.5 2.3B 混合线性注意力，int8 精度更高，中文归纳与多步理解更强（约 1.97 GB，自动模式优先 CPU）" else "Alibaba Qwen3.5 2.3B hybrid linear attention, with higher int8 precision and stronger Chinese summarization and multi-step understanding (about 1.97 GB; Auto mode prefers CPU)"),
             defaultMaxTokens = 4096,
             maxSupportedTokens = 4096,
             preferCpuInAuto = true,
@@ -97,7 +99,7 @@ object LocalModelCatalog {
                 "Qwen3.5-2B_int8.litertlm",
             ),
             quantization = "int8 dynamic (GatedDeltaNet gates fp32)",
-            architecture = "Qwen3.5 2.3B 混合线性注意力",
+            architecture = (if (java.util.Locale.getDefault().language == "zh") "Qwen3.5 2.3B 混合线性注意力" else "Qwen3.5 2.3B hybrid linear attention"),
             repoSlug = "litert-community/Qwen3.5-2B",
         ),
         LocalModelSpec(
@@ -106,7 +108,7 @@ object LocalModelCatalog {
             filename = "LFM3-1.7B_mixed_int4_ekv4096.litertlm",
             approxSizeBytes = 1_440_000_000L,
             defaultDownloadUrl = "https://huggingface.co/litert-community/LFM3-1.7B-LiteRT/resolve/main/LFM3-1.7B_mixed_int4_ekv4096.litertlm?download=true",
-            summary = "Liquid AI 1.7B 三混合架构，KV 内存更省、预填充快，适合自动标题与快速汇总（约 1.44 GB）",
+            summary = (if (java.util.Locale.getDefault().language == "zh") "Liquid AI 1.7B 三混合架构，KV 内存更省、预填充快，适合自动标题与快速汇总（约 1.44 GB）" else "Liquid AI 1.7B triple-hybrid architecture with lower KV memory use and fast prefill, suited to automatic titles and quick summaries (about 1.44 GB)"),
             defaultMaxTokens = 4096,
             aliases = listOf(
                 "lfm3-1.7b",
@@ -117,7 +119,7 @@ object LocalModelCatalog {
                 "LFM3-1.7B_int4.litertlm",
             ),
             quantization = "mixed int4 / int8",
-            architecture = "Liquid AI 1.7B 三混合架构",
+            architecture = (if (java.util.Locale.getDefault().language == "zh") "Liquid AI 1.7B 三混合架构" else "Liquid AI 1.7B triple-hybrid architecture"),
             repoSlug = "litert-community/LFM3-1.7B-LiteRT",
         ),
         LocalModelSpec(
@@ -126,7 +128,7 @@ object LocalModelCatalog {
             filename = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
             approxSizeBytes = 977_184_032L,
             defaultDownloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm?download=true",
-            summary = "阿里 Qwen3 1.7B 动态 int4，中文理解与工具调用均衡，体积最小（约 0.93 GB）",
+            summary = (if (java.util.Locale.getDefault().language == "zh") "阿里 Qwen3 1.7B 动态 int4，中文理解与工具调用均衡，体积最小（约 0.93 GB）" else "Alibaba Qwen3 1.7B dynamic int4, balancing Chinese comprehension and tool use in the smallest package (about 0.93 GB)"),
             defaultMaxTokens = 4096,
             aliases = listOf(
                 "qwen3-1.7b",
@@ -135,7 +137,7 @@ object LocalModelCatalog {
                 "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
             ),
             quantization = "dynamic int4 (block-32)",
-            architecture = "Qwen3 1.7B 稠密 Transformer",
+            architecture = (if (java.util.Locale.getDefault().language == "zh") "Qwen3 1.7B 稠密 Transformer" else "Qwen3 1.7B dense Transformer"),
             repoSlug = "litert-community/Qwen3-1.7B",
         ),
     )

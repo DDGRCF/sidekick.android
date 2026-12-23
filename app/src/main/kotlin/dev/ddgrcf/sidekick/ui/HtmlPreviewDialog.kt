@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.TextButton
@@ -165,7 +167,7 @@ internal fun HtmlPreviewDialog(
                         IconButton(onClick = onDismiss) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "关闭预览",
+                                contentDescription = tr(R.string.docklet_close_preview),
                             )
                         }
                         Text(
@@ -175,12 +177,12 @@ internal fun HtmlPreviewDialog(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { source = !source }) {
-                            Text(if (source) "预览" else "源码")
+                            Text(if (source) tr(R.string.docklet_preview) else tr(R.string.docklet_source))
                         }
                         IconButton(onClick = onCopy) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "复制源码",
+                                contentDescription = tr(R.string.docklet_copy_source),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -189,7 +191,7 @@ internal fun HtmlPreviewDialog(
                         } else if (!source && !structured) IconButton(onClick = { reloadGen++ }) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新预览",
+                                contentDescription = tr(R.string.docklet_refresh_preview),
                                 modifier = Modifier.size(20.dp),
                             )
                         }

@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,12 +46,12 @@ internal fun HeaderWorkspacePill(
     val changes = workspaceContext?.changedFiles?.size ?: 0
     val summary = branch.ifBlank { directory }
     val tone = when {
-        tasks?.status == "失败" -> colors.error
+        tasks?.status == BackgroundTaskStatus.FAILED -> colors.error
         else -> colors.secondary
     }
-    val label = if (tasks == null) "打开工作区" else "查看后台任务"
+    val label = if (tasks == null) tr(R.string.docklet_open_workspace) else tr(R.string.docklet_view_background_tasks)
     val background by animateColorAsState(
-        if (tasks?.status == "失败") colors.errorContainer else colors.secondaryContainer,
+        if (tasks?.status == BackgroundTaskStatus.FAILED) colors.errorContainer else colors.secondaryContainer,
         tween(SidekickMotion.Swap), label = "workspaceBackground",
     )
     // Clickable Surface keeps the minimum touch target and clips its ripple to the pill.
@@ -81,24 +84,24 @@ internal fun HeaderWorkspacePill(
                         val count = overview.current.size
                         if (running) Icon(Icons.Rounded.AccountTree, null, Modifier.size(16.dp), tint = tone)
                         else Icon(when (overview.status) {
-                            "已完成" -> Icons.Rounded.CheckCircle
-                            "失败" -> Icons.Rounded.ErrorOutline
-                            "已停止" -> Icons.Rounded.StopCircle
+                            BackgroundTaskStatus.COMPLETED -> Icons.Rounded.CheckCircle
+                            BackgroundTaskStatus.FAILED -> Icons.Rounded.ErrorOutline
+                            BackgroundTaskStatus.STOPPED -> Icons.Rounded.StopCircle
                             else -> Icons.Rounded.Schedule
                         }, null, Modifier.size(16.dp), tint = tone)
-                        val text = if (running) "${overview.active}/$count" else "$count ${overview.status}"
+                        val text = if (running) "${overview.active}/$count" else "$count ${tr(overview.status.labelRes)}"
                         Text(text, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1,
                             modifier = Modifier.semantics {
-                                contentDescription = "后台任务 $count 项，" + if (running) "${overview.active} 项进行中" else overview.status
+                                contentDescription = tr(R.string.docklet_background_tasks, count) + if (running) tr(R.string.docklet_in_progress_2, overview.active) else tr(overview.status.labelRes)
                             })
                         if (running) (overview.start ?: turnStartedMs)?.takeIf { it > 0 }?.let { WorkspaceTimer(it) }
                     } else {
                         Icon(if (branch.isNotBlank() || changes > 0) Icons.Rounded.AccountTree else Icons.Rounded.FolderOpen,
-                            if (summary.isBlank()) "工作区" else null, Modifier.size(15.dp), tint = tone)
+                            if (summary.isBlank()) tr(R.string.docklet_workspace) else null, Modifier.size(15.dp), tint = tone)
                         if (summary.isNotBlank()) Text(summary, Modifier.weight(1f, fill = false),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                         if (changes > 0) Text(if (changes > 99) "99+" else changes.toString(),
-                            Modifier.semantics { contentDescription = "$changes 个文件有改动" },
+                            Modifier.semantics { contentDescription = quantity(R.plurals.docklet_files_changed, changes) },
                             color = tone, style = MaterialTheme.typography.labelMedium)
                         else if (loading && summary.isBlank()) CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp)
                     }

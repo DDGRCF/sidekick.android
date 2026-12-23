@@ -606,7 +606,8 @@ object TranscriptCompactor {
         val visible = summaryBody(raw)
         val body = filterUnverifiedFiles(summaryContent(visible), knownFiles)
         check(body.lineSequence().any { it.isNotBlank() && !it.trimStart().startsWith("#") }) {
-            "模型没有返回有效概要，请重试"
+            if (java.util.Locale.getDefault().language == "zh") "模型没有返回有效概要，请重试"
+            else "The model did not return a valid summary. Try again."
         }
         val evidence = titleEvidence(messages)
         val sameTopic = coveredSeq > 0 && messages.none { it.seq > coveredSeq && topicRequest(it).isNotBlank() }

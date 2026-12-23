@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -143,7 +145,7 @@ internal fun AssistantTimeline(
                 is TurnWorkStep.Prose -> MarkdownContent(
                     md = step.text,
                     textColor = MaterialTheme.colorScheme.onBackground,
-                    onCopyCode = { code -> onCopyText(code, "代码") },
+                    onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                 )
                 is TurnWorkStep.Note -> Text(
                     text = step.text,
@@ -207,7 +209,7 @@ internal fun AssistantTimeline(
         val hasRunningStep = steps.any { it is TurnWorkStep.Activity && it.activity.isRunning }
         val liveStatusLabel = liveDraft?.status?.trim().orEmpty()
         if (liveDraft?.active == true && liveThinking.isEmpty() && (liveStatusLabel.isNotBlank() || !hasRunningStep || chainCollapsed)) {
-            LiveTurnStatusRow(label = liveStatusLabel.ifEmpty { "正在处理…" })
+            LiveTurnStatusRow(label = liveStatusLabel.ifEmpty { tr(R.string.docklet_working) })
         }
     }
 }
@@ -397,7 +399,7 @@ private fun ToolActivityRow(
             if (canDisclose) {
                 Icon(
                     imageVector = if (rowExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (rowExpanded) "收起命令输出" else "展开命令输出",
+                    contentDescription = if (rowExpanded) tr(R.string.docklet_collapse_command_output) else tr(R.string.docklet_expand_command_output),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(16.dp),
                 )
@@ -528,7 +530,7 @@ private fun GutteredOutput(
             if (collapsible) {
                 val view = LocalView.current
                 Text(
-                    text = if (expanded) "收起输出" else "… 还有 $hiddenCount 行",
+                    text = if (expanded) tr(R.string.docklet_collapse_output) else tr(R.string.docklet_more_lines, hiddenCount),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontStyle = FontStyle.Italic,
                         fontSize = 11.5.sp,
@@ -557,7 +559,7 @@ private fun DiffDisclosure(
     val view = LocalView.current
     Column(modifier = modifier) {
         Text(
-            text = if (expanded) "收起 diff" else "查看 diff",
+            text = if (expanded) tr(R.string.docklet_collapse_diff) else tr(R.string.docklet_view_diff),
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
@@ -629,7 +631,7 @@ private fun ThinkingRow(
                 )
             }
             Text(
-                text = if (isStreaming) "正在思考" else "思考过程",
+                text = if (isStreaming) tr(R.string.docklet_thinking) else tr(R.string.docklet_thinking_process),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isStreaming) {
                     MaterialTheme.colorScheme.primary
@@ -723,9 +725,9 @@ private fun QuestionRecordRow(
                 Text(
                     text = buildString {
                         append(when {
-                            !prompt.answered -> "历史提问 · 只读"
-                            prompt.cancelled -> "已取消"
-                            else -> "已回答"
+                            !prompt.answered -> tr(R.string.docklet_previous_question_read_only)
+                            prompt.cancelled -> tr(R.string.docklet_cancelled)
+                            else -> tr(R.string.docklet_answered)
                         })
                         if (topic.isNotBlank()) append(" · ").append(topic)
                         if (!prompt.cancelled && compactSummary.isNotBlank()) append(" → ").append(compactSummary)
@@ -738,7 +740,7 @@ private fun QuestionRecordRow(
                 )
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expanded) "收起问题详情" else "展开问题详情",
+                    contentDescription = if (expanded) tr(R.string.docklet_collapse_question_details) else tr(R.string.docklet_expand_question_details),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
@@ -755,7 +757,7 @@ private fun QuestionRecordRow(
                         MarkdownContent(
                             md = prompt.question,
                             textColor = MaterialTheme.colorScheme.onSurface,
-                            onCopyCode = { code -> onCopyText(code, "代码") },
+                            onCopyCode = { code -> onCopyText(code, tr(R.string.docklet_code)) },
                         )
                     }
                     prompt.options.forEach { opt ->
@@ -804,7 +806,7 @@ private fun QuestionRecordRow(
                         prompt.options.none { picked(it.label) }
                     ) {
                         Text(
-                            text = "回答：${prompt.answerSummary}",
+                            text = tr(R.string.docklet_answer_2, prompt.answerSummary),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

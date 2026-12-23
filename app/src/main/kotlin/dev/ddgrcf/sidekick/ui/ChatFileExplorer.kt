@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -78,12 +80,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class ChatFileSource(val label: String) {
-    ALL("全部"),
-    WECHAT("微信"),
-    QQ("QQ"),
-    FEISHU("飞书"),
-    DOWNLOADS("下载"),
+enum class ChatFileSource(private val labelId: Int) {
+    ALL(R.string.docklet_all),
+    WECHAT(R.string.docklet_wechat),
+    QQ(R.string.docklet_qq_name),
+    FEISHU(R.string.docklet_feishu),
+    DOWNLOADS(R.string.docklet_download);
+
+    val label: String get() = tr(labelId)
 }
 
 data class DiscoveredChatFile(
@@ -457,20 +461,20 @@ fun ChatAppFileExplorerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "聊天与本地文件",
+                    text = tr(R.string.docklet_chat_and_local_files),
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
                 if (selected.isNotEmpty()) {
                     Button(onClick = { onSelectFiles(selected.values.map { it.toPendingAttachment() }) }) {
-                        Text("添加 (${selected.size})")
+                        Text(tr(R.string.docklet_add, selected.size))
                     }
                 } else if (loading && scanResult.files.isNotEmpty()) {
                     CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                 } else IconButton(onClick = { refreshNonce++ }, enabled = !loading) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新文件列表",
+                        contentDescription = tr(R.string.docklet_refresh_file_list),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -500,8 +504,8 @@ fun ChatAppFileExplorerSheet(
             SidekickSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "搜索微信 / QQ / 飞书文件名…",
-                clearContentDescription = "清空搜索",
+                placeholder = tr(R.string.docklet_search_wechat_qq_feishu_filenames),
+                clearContentDescription = tr(R.string.docklet_clear_search),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -515,7 +519,7 @@ fun ChatAppFileExplorerSheet(
                     modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                 ) {
                     Text(
-                        text = "按目录授权更多位置",
+                        text = tr(R.string.docklet_grant_access_to_more_folders),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -545,12 +549,12 @@ fun ChatAppFileExplorerSheet(
                         modifier = Modifier.size(32.dp),
                     )
                     Text(
-                        text = "未找到符合条件的文件",
+                        text = tr(R.string.docklet_no_matching_files_found),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "支持 ≤ 16 MiB 的文档与媒体，可按目录授权",
+                        text = tr(R.string.docklet_supports_documents_and_media_up_to),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     )
@@ -559,14 +563,14 @@ fun ChatAppFileExplorerSheet(
                             onClick = { launchTreeGrant() },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text("按目录授权")
+                            Text(tr(R.string.docklet_grant_folder_access))
                         }
                         OutlinedButton(
                             onClick = onOpenSystemPicker,
                             enabled = selected.isEmpty(),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text("系统文件选择器")
+                            Text(tr(R.string.docklet_system_file_picker))
                         }
                     }
                 }
@@ -656,7 +660,7 @@ fun ChatAppFileExplorerSheet(
                         onClick = onOpenSystemPicker,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text("浏览其他目录…")
+                        Text(tr(R.string.docklet_browse_other_folders))
                     }
                 }
             }

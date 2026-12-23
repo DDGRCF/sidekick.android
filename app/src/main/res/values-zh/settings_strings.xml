@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pref_transfer_failed_detail">下载失败：%1$s</string>
+    <string name="pref_retry">重试</string>
+    <string name="pref_close">关闭</string>
+    <string name="pref_downloading">下载中</string>
+    <string name="pref_cancel_download">取消下载</string>
+    <string name="pref_cancel_download_title">取消下载？</string>
+    <string name="pref_cancel_download_detail">已下载 %1$s，取消后需要重新下载。</string>
+    <string name="pref_continue_download">继续下载</string>
+    <string name="pref_transfer_failed">下载失败，请重试</string>
+    <string name="pref_transfer_too_large">文件过大，请在电脑上下载</string>
+    <string name="pref_transfer_missing">文件不存在或已被删除</string>
+    <string name="pref_transfer_offline">无法连接电脑端，请检查网络</string>
+    <string name="pref_transfer_timeout">连接超时，请重试</string>
+    <string name="pref_transfer_interrupted">连接中断</string>
+    <string name="pref_transfer_no_space">手机存储空间不足</string>
+    <string name="pref_transfer_network_error">网络或服务端错误，请重试</string>
+    <string name="pref_transfer_eta_minutes">" · 约 %1$s分"</string>
+    <string name="pref_transfer_eta_seconds">" · 约 %1$s秒"</string>
+    <string name="docklet_language">语言</string>
+</resources>

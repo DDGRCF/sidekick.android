@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.core.Animatable
@@ -131,7 +133,7 @@ fun LoginContent(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = if (official) "登录后连接你的工作站" else "输入一次性连接码，连接你的工作站",
+                text = if (official) tr(R.string.docklet_sign_in_to_connect_to_your) else tr(R.string.docklet_enter_a_one_time_connection_code),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -161,7 +163,7 @@ fun LoginContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "中继服务器",
+                            text = tr(R.string.docklet_relay_server),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -182,7 +184,7 @@ fun LoginContent(
                     value = code,
                     onValueChange = { code = it.trim().take(32) },
                     singleLine = true,
-                    label = { Text("一次性连接码") },
+                    label = { Text(tr(R.string.docklet_one_time_connection_code)) },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
@@ -201,7 +203,7 @@ fun LoginContent(
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text(if (loading) "正在连接…" else if (official) "使用 GitHub 登录" else "连接工作站")
+                Text(if (loading) tr(R.string.docklet_connecting_2) else if (official) tr(R.string.docklet_sign_in_with_github) else tr(R.string.docklet_connect_to_workstation))
             }
             if (onDemoPreviewClick != null) {
                 Spacer(Modifier.height(10.dp))
@@ -212,7 +214,7 @@ fun LoginContent(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("离线预览界面")
+                    Text(tr(R.string.docklet_offline_preview))
                 }
             }
             if (!error.isNullOrBlank()) {
@@ -294,13 +296,13 @@ fun TotpContent(
                 modifier = Modifier.size(34.dp),
             )
             Spacer(Modifier.height(12.dp))
-            Text("两步验证", style = MaterialTheme.typography.headlineSmall)
+            Text(tr(R.string.docklet_two_step_verification), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(6.dp))
             Text(
                 text = when {
-                    !totpEnrolled -> "请先在网页端绑定 TOTP 或输入 6 位验证码"
-                    useRecovery -> "输入 10 位一次性恢复码"
-                    else -> "输入验证器 App 中的 6 位验证码"
+                    !totpEnrolled -> tr(R.string.docklet_first_set_up_totp_on_the)
+                    useRecovery -> tr(R.string.docklet_enter_a_10_digit_one_time)
+                    else -> tr(R.string.docklet_enter_the_6_digit_code_from)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -334,7 +336,7 @@ fun TotpContent(
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it },
-                        label = { Text("恢复码") },
+                        label = { Text(tr(R.string.docklet_recovery_code)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(
@@ -365,7 +367,7 @@ fun TotpContent(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text("验证")
+                        Text(tr(R.string.docklet_verify))
                     }
                 }
 
@@ -376,7 +378,7 @@ fun TotpContent(
                     },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text(if (useRecovery) "改用 6 位 TOTP 验证码" else "使用恢复码")
+                    Text(if (useRecovery) tr(R.string.docklet_use_a_6_digit_totp_code) else tr(R.string.docklet_use_a_recovery_code))
                 }
 
                 if (!error.isNullOrBlank()) {

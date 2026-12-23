@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.net.Uri
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
@@ -108,8 +110,8 @@ internal class MediaRepository(
             val totalSize = firstResp.total_size.takeIf { it > 0L } ?: firstBytes.size.toLong()
             val expectedSha = firstResp.sha256_plain.toByteArray().takeIf { it.isNotEmpty() }
 
-            check(totalSize > 0 && (expectedSizeBytes <= 0 || expectedSizeBytes == totalSize)) { "附件大小不符" }
-            check(firstBytes.size.toLong() == minOf(totalSize, chunkLimit.toLong())) { "附件首片不完整" }
+            check(totalSize > 0 && (expectedSizeBytes <= 0 || expectedSizeBytes == totalSize)) { tr(R.string.docklet_attachment_size_mismatch) }
+            check(firstBytes.size.toLong() == minOf(totalSize, chunkLimit.toLong())) { tr(R.string.docklet_first_attachment_chunk_is_incomplete) }
             val signature = expectedSha?.joinToString("") { "%02x".format(it) }
             val version = "$signature:$totalSize:$chunkLimit"
             val saved = if (signature != null && tmp.length() == totalSize && checkpoint.isFile) {
@@ -158,7 +160,7 @@ internal class MediaRepository(
                                             )
                                         }.media ?: error("empty media chunk at $chunkOff")
                                         val bytes = resp.data_.toByteArray()
-                                        check(bytes.size.toLong() == expected) { "附件分片不完整" }
+                                        check(bytes.size.toLong() == expected) { tr(R.string.docklet_incomplete_attachment_chunk) }
                                         if (bytes.isNotEmpty()) {
                                             fileMutex.withLock {
                                                 raf.seek(chunkOff)
@@ -173,7 +175,7 @@ internal class MediaRepository(
                         }
                     }
                 }
-                check(progress.complete) { "附件未传输完整" }
+                check(progress.complete) { tr(R.string.docklet_incomplete_attachment_transfer) }
                 raf.fd.sync()
             }
 
@@ -193,7 +195,7 @@ internal class MediaRepository(
                     error("media sha256 mismatch")
                 }
             }
-            check(tmp.renameTo(target)) { "缓存写入失败" }
+            check(tmp.renameTo(target)) { tr(R.string.docklet_could_not_write_to_the_cache) }
             checkpoint.delete()
             target
         } catch (t: Throwable) {
@@ -222,11 +224,11 @@ internal class MediaRepository(
                 val n = input.read(buf)
                 if (n <= 0) break
                 totalSize += n
-                require(totalSize <= MAX_UPLOAD_MEDIA_BYTES) { "单个附件不能超过 16 MiB" }
+                require(totalSize <= MAX_UPLOAD_MEDIA_BYTES) { tr(R.string.docklet_attachments_must_be_16_mib_or) }
                 digest.update(buf, 0, n)
             }
         }
-        require(totalSize > 0L) { "附件为空或无法读取" }
+        require(totalSize > 0L) { tr(R.string.docklet_the_attachment_is_empty_or_unreadable) }
 
         val shaBytes = digest.digest().toByteString()
         val uploadId = UUID.randomUUID().toString()
@@ -265,7 +267,7 @@ internal class MediaRepository(
                 }.upload_media_resp ?: error("empty upload response")
                 if (eof) {
                     require(resp.committed) { "media upload not committed" }
-                    require(resp.rel_path.startsWith(".docklet/attachments/")) { "请更新 Bridge 后重新上传附件" }
+                    require(resp.rel_path.startsWith(".docklet/attachments/")) { tr(R.string.docklet_update_bridge_before_uploading_attachments_again) }
                     committedPath = resp.rel_path
                 }
                 offset = nextOffset
@@ -284,7 +286,7 @@ internal class MediaRepository(
             return File(uriString).inputStream()
         }
         return context.contentResolver.openInputStream(Uri.parse(uriString))
-            ?: error("无法打开附件: $uriString")
+            ?: error(tr(R.string.docklet_could_not_open_attachment, uriString))
     }
 
     private fun resolveMediaExtension(mimeType: String, filename: String): String {

@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
@@ -95,25 +97,25 @@ internal fun TerminalFontSettingsPage(
 
     fun installFromUri(uri: android.net.Uri) {
         scope.launch {
-            busyLabel = "正在安装…"
+            busyLabel = tr(R.string.docklet_installing)
             val result = TerminalFonts.installFromUri(context, uri, "")
             busyLabel = null
             result.onSuccess {
                 refresh()
                 onSelectFont(it.id)
-                onNotify("已安装并启用：${it.displayName}")
-            }.onFailure { onNotify(it.message ?: "安装失败") }
+                onNotify(tr(R.string.docklet_installed_and_enabled, it.displayName))
+            }.onFailure { onNotify(it.message ?: tr(R.string.docklet_installation_failed)) }
         }
     }
 
     fun startDownload(target: String) {
         if (target.isBlank()) {
-            onNotify("先填入字体 URL")
+            onNotify(tr(R.string.docklet_enter_a_font_url_first))
             return
         }
         downloadJob?.cancel()
         downloadJob = scope.launch {
-            busyLabel = "正在下载…"
+            busyLabel = tr(R.string.docklet_downloading_2)
             progress = null
             val result = TerminalFonts.download(
                 context = context,
@@ -127,8 +129,8 @@ internal fun TerminalFontSettingsPage(
                 refresh()
                 onSelectFont(it.id)
                 url = ""
-                onNotify("已安装并启用：${it.displayName}")
-            }.onFailure { onNotify(it.message ?: "下载失败") }
+                onNotify(tr(R.string.docklet_installed_and_enabled, it.displayName))
+            }.onFailure { onNotify(it.message ?: tr(R.string.docklet_download_failed)) }
         }
     }
 
@@ -145,14 +147,14 @@ internal fun TerminalFontSettingsPage(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 36.dp),
     ) {
         item {
-            SettingsSectionTitle(title = "预览", isFirst = true)
+            SettingsSectionTitle(title = tr(R.string.docklet_preview), isFirst = true)
             SettingsGroupCard {
-                TerminalFontPreview(typeface = typeface, fontSize = fontSize, label = "预览")
+                TerminalFontPreview(typeface = typeface, fontSize = fontSize, label = tr(R.string.docklet_preview))
             }
         }
 
         item {
-            SettingsSectionTitle(title = "字号")
+            SettingsSectionTitle(title = tr(R.string.docklet_font_size))
             SettingsGroupCard {
                 Row(
                     modifier = Modifier
@@ -174,11 +176,11 @@ internal fun TerminalFontSettingsPage(
         }
 
         item {
-            SettingsSectionTitle(title = "字体")
+            SettingsSectionTitle(title = tr(R.string.docklet_font))
             SettingsGroupCard {
                 FontRow(
-                    title = "系统等宽（默认）",
-                    subtitle = "无需下载，任何设备都能用",
+                    title = tr(R.string.docklet_system_monospace_default),
+                    subtitle = tr(R.string.docklet_no_download_required_works_on_any),
                     selected = selectedFontId.isBlank(),
                     onSelect = { onSelectFont("") },
                 )
@@ -195,11 +197,11 @@ internal fun TerminalFontSettingsPage(
                                 if (selectedFontId == font.id) onSelectFont("")
                                 TerminalFonts.discard(context, font.id)
                                 scope.launch { refresh() }
-                                onNotify("已删除：${font.displayName}")
+                                onNotify(tr(R.string.docklet_deleted, font.displayName))
                             }) {
                                 Icon(
                                     Icons.Rounded.Delete,
-                                    contentDescription = "删除 ${font.displayName}",
+                                    contentDescription = tr(R.string.docklet_delete_3, font.displayName),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -210,7 +212,7 @@ internal fun TerminalFontSettingsPage(
                 if (installed.isNotEmpty()) {
                     SettingsRowDivider()
                     Text(
-                        text = "已安装占用 ${formatByteSize(totalBytes)}",
+                        text = tr(R.string.docklet_installed_size, formatByteSize(totalBytes)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(
@@ -223,11 +225,11 @@ internal fun TerminalFontSettingsPage(
         }
 
         item {
-            SettingsSectionTitle(title = "添加字体")
+            SettingsSectionTitle(title = tr(R.string.docklet_add_font))
             SettingsGroupCard {
                 Column(Modifier.padding(horizontal = SettingsTokens.RowHorizontalPadding, vertical = 12.dp)) {
                     Text(
-                        text = "从手机文件选择 .ttf/.otf，或粘贴直链下载。含中文的字体（Sarasa Term SC Nerd 等）官方只发压缩包，先解压再用「从文件选择」。",
+                        text = tr(R.string.docklet_choose_a_ttf_otf_file_from),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -240,14 +242,14 @@ internal fun TerminalFontSettingsPage(
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("从文件选择")
+                            Text(tr(R.string.docklet_choose_from_files))
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text("字体直链（https）") },
+                        label = { Text(tr(R.string.docklet_direct_font_url_https)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
@@ -255,7 +257,7 @@ internal fun TerminalFontSettingsPage(
                             IconButton(onClick = {
                                 clipboard.getText()?.text?.let { url = it.trim() }
                             }) {
-                                Icon(Icons.Rounded.ContentPaste, contentDescription = "粘贴")
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = tr(R.string.docklet_paste))
                             }
                         },
                     )
@@ -265,11 +267,11 @@ internal fun TerminalFontSettingsPage(
                             SettingsAction.Primary,
                             onClick = { startDownload(url) },
                             enabled = busyLabel == null && url.isNotBlank(),
-                        ) { Text("下载并启用") }
+                        ) { Text(tr(R.string.docklet_download_and_enable)) }
                         if (busyLabel != null) {
                             Text(busyLabel!!, style = MaterialTheme.typography.labelSmall)
                             IconButton(onClick = { downloadJob?.cancel() }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "取消下载", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_cancel_download), modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -282,7 +284,7 @@ internal fun TerminalFontSettingsPage(
         }
 
         item {
-            SettingsSectionTitle(title = "推荐来源")
+            SettingsSectionTitle(title = tr(R.string.docklet_recommended_sources))
             SettingsGroupCard {
                 terminalFontSources.forEachIndexed { idx, src ->
                     if (idx > 0) SettingsRowDivider()
@@ -309,7 +311,7 @@ internal fun TerminalFontSettingsPage(
 
         item {
             Text(
-                text = "字体保存在应用私有目录，不会出现在相册或下载区；下载会先校验文件是否为字体，失败自动回退系统等宽。",
+                text = tr(R.string.docklet_fonts_are_stored_in_the_app),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -350,7 +352,7 @@ private fun FontRow(
         if (selected) {
             Icon(
                 Icons.Rounded.CheckCircle,
-                contentDescription = "已启用",
+                contentDescription = tr(R.string.docklet_enabled),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
             )
@@ -393,7 +395,7 @@ private fun TerminalFontPreview(typeface: Typeface, fontSize: Float, label: Stri
             ),
         )
         androidx.compose.foundation.text.BasicText(
-            text = "│ ● 用户  ⠸ 正在回复  ~/Scripts",
+            text = tr(R.string.docklet_user_replying_scripts),
             style = androidx.compose.ui.text.TextStyle(
                 color = Color(0xFFA5D6FF),
                 fontSize = fontSize.sp,

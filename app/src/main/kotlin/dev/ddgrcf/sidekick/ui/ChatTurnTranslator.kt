@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.data.UiPart
@@ -40,6 +43,7 @@ data class TranslatedToolActivity(
     val orphanResult: Boolean = false,
     val detached: Boolean = false,
     val hasResult: Boolean = false,
+    val actionName: String = rawToolName,
 )
 
 data class ChatQuestionOption(
@@ -608,12 +612,12 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
 fun currentActionLabel(activities: List<TranslatedToolActivity>): String? {
     val running = activities.lastOrNull { it.isRunning } ?: return null
     val conciseVerb = when (running.kind) {
-        ToolActivityKind.COMMAND -> "运行"
-        ToolActivityKind.READ -> "读取"
-        ToolActivityKind.EDIT -> if (running.verb.contains("写入")) "写入" else "修改"
-        ToolActivityKind.SEARCH -> if (running.verb.contains("目录")) "查看" else "搜索"
-        ToolActivityKind.WEB -> "检索"
-        ToolActivityKind.AGENT -> "委派"
+        ToolActivityKind.COMMAND -> tr(R.string.docklet_run)
+        ToolActivityKind.READ -> tr(R.string.docklet_read)
+        ToolActivityKind.EDIT -> if (running.actionName.contains("write") || running.actionName.contains("create")) tr(R.string.docklet_write) else tr(R.string.docklet_edit)
+        ToolActivityKind.SEARCH -> if (running.actionName.contains("list") || running.actionName.contains("dir")) tr(R.string.docklet_view) else tr(R.string.docklet_search)
+        ToolActivityKind.WEB -> tr(R.string.docklet_browse)
+        ToolActivityKind.AGENT -> tr(R.string.docklet_delegate)
         ToolActivityKind.OTHER -> running.verb
     }
     return if (running.target.isNotBlank()) "$conciseVerb ${running.target}" else conciseVerb
@@ -629,21 +633,21 @@ fun summarizeTurnWorkLog(thinkingCount: Int, activities: List<TranslatedToolActi
     val agents = activities.count { it.kind == ToolActivityKind.AGENT }
     val others = activities.count { it.kind == ToolActivityKind.OTHER }
 
-    if (reads > 0) parts += "读取 $reads 个文件"
-    if (edits > 0) parts += "修改 $edits 个文件"
-    if (cmds > 0) parts += "运行 $cmds 条命令"
-    if (searches > 0) parts += "搜索 $searches 次"
-    if (webs > 0) parts += "检索网页 $webs 次"
-    if (agents > 0) parts += "委派 $agents 个子任务"
-    if (others > 0) parts += "$others 项工具操作"
+    if (reads > 0) parts += quantity(R.plurals.docklet_read_files, reads)
+    if (edits > 0) parts += quantity(R.plurals.docklet_edited_files, edits)
+    if (cmds > 0) parts += quantity(R.plurals.docklet_ran_commands, cmds)
+    if (searches > 0) parts += quantity(R.plurals.docklet_searched_times, searches)
+    if (webs > 0) parts += quantity(R.plurals.docklet_browsed_the_web_times, webs)
+    if (agents > 0) parts += quantity(R.plurals.docklet_delegated_subtasks, agents)
+    if (others > 0) parts += quantity(R.plurals.docklet_tool_actions, others)
 
     return when {
         activities.isNotEmpty() && parts.isNotEmpty() -> {
-            val prefix = if (activities.any { it.isRunning }) "正在执行" else "已执行 ${activities.size} 步"
+            val prefix = if (activities.any { it.isRunning }) tr(R.string.docklet_running_3) else quantity(R.plurals.docklet_completed_steps, activities.size)
             "$prefix · ${parts.take(3).joinToString("、")}"
         }
-        thinkingCount > 0 -> "已思考（点击展开摘要）"
-        else -> "执行过程"
+        thinkingCount > 0 -> tr(R.string.docklet_thought_tap_to_expand_summary)
+        else -> tr(R.string.docklet_execution)
     }
 }
 
@@ -663,37 +667,37 @@ private fun translateToolActivity(
     val isRunning = !superseded && !executionEnded && (statusRaw.contains("RUNNING") || statusRaw.contains("PENDING"))
     val isError = (!isRunning && result?.isError == true) || statusRaw.contains("ERROR") || statusRaw.contains("FAILED")
     val statusLabel = when {
-        isError -> "失败"
-        isRunning -> "执行中"
-        else -> "完成"
+        isError -> tr(R.string.docklet_failed)
+        isRunning -> tr(R.string.docklet_running_4)
+        else -> tr(R.string.docklet_complete)
     }
 
     val verb = when {
         normName == "background_task_state" -> when (extractStringArg(obj, "state")) {
-            "completed" -> "后台任务完成"
-            "failed" -> "后台任务失败"
-            "stopped" -> "后台任务停止"
-            else -> "后台任务启动"
+            "completed" -> tr(R.string.docklet_background_task_completed)
+            "failed" -> tr(R.string.docklet_background_task_failed)
+            "stopped" -> tr(R.string.docklet_background_task_stopped)
+            else -> tr(R.string.docklet_background_task_started)
         }
-        normName == "update_steps" -> "推进步骤"
-        normName == "exit_plan_mode" -> "提交计划"
-        normName == "enter_plan_mode" -> "进入规划"
-        normName == "manage_task" -> "后台任务"
+        normName == "update_steps" -> tr(R.string.docklet_advance_step)
+        normName == "exit_plan_mode" -> tr(R.string.docklet_submit_plan)
+        normName == "enter_plan_mode" -> tr(R.string.docklet_enter_planning)
+        normName == "manage_task" -> tr(R.string.docklet_background_task)
         normName == "subagent_activity" -> when (extractStringArg(obj, "kind")) {
-            "completed" -> "子任务结束"
-            "interrupted" -> "子任务已停止"
-            "started" -> "启动子任务"
-            else -> "联系子任务"
+            "completed" -> tr(R.string.docklet_subtask_ended)
+            "interrupted" -> tr(R.string.docklet_subtask_stopped)
+            "started" -> tr(R.string.docklet_start_subtask)
+            else -> tr(R.string.docklet_contact_subtask)
         }
-        normName == "subagent_call" && extractStringArg(obj, "tool") == "wait" -> "等待子任务"
+        normName == "subagent_call" && extractStringArg(obj, "tool") == "wait" -> tr(R.string.docklet_wait_for_subtask)
         else -> when (kind) {
-            ToolActivityKind.COMMAND -> "运行命令"
-            ToolActivityKind.READ -> "读取文件"
-            ToolActivityKind.EDIT -> if (normName.contains("write") || normName.contains("create")) "写入文件" else "修改文件"
-            ToolActivityKind.SEARCH -> if (normName.contains("list") || normName.contains("dir")) "查看目录" else "搜索代码"
-            ToolActivityKind.WEB -> "检索网页"
-            ToolActivityKind.AGENT -> "委派子任务"
-            ToolActivityKind.OTHER -> normName.ifBlank { "工具调用" }
+            ToolActivityKind.COMMAND -> tr(R.string.docklet_run_command)
+            ToolActivityKind.READ -> tr(R.string.docklet_read_file)
+            ToolActivityKind.EDIT -> if (normName.contains("write") || normName.contains("create")) tr(R.string.docklet_write_file) else tr(R.string.docklet_edit_file)
+            ToolActivityKind.SEARCH -> if (normName.contains("list") || normName.contains("dir")) tr(R.string.docklet_view_directory) else tr(R.string.docklet_search_code)
+            ToolActivityKind.WEB -> tr(R.string.docklet_browse_web)
+            ToolActivityKind.AGENT -> tr(R.string.docklet_delegate_subtask)
+            ToolActivityKind.OTHER -> normName.ifBlank { tr(R.string.docklet_tool_call) }
         }
     }
 
@@ -724,6 +728,7 @@ private fun translateToolActivity(
         detailDiff = diffText,
         detailOutput = result?.output?.trim().orEmpty(),
         rawToolName = call.name,
+        actionName = normName,
         hasResult = result != null,
         detached = listOf("run_in_background", "runInBackground", "background", "async").any {
             (obj?.get(it) as? JsonPrimitive)?.content == "true"
@@ -749,9 +754,9 @@ private fun translateOrphanToolResult(res: UiPart.ToolResult): TranslatedToolAct
         callId = res.callId,
         kind = ToolActivityKind.OTHER,
         orphanResult = true,
-        verb = if (res.isError) "执行出错" else "工具输出",
+        verb = if (res.isError) tr(R.string.docklet_execution_failed) else tr(R.string.docklet_tool_output),
         target = firstLine.take(64),
-        statusLabel = if (res.isError) "失败" else "完成",
+        statusLabel = if (res.isError) tr(R.string.docklet_failed) else tr(R.string.docklet_complete),
         isRunning = false,
         isError = res.isError,
         detailOutput = res.output.trim(),
@@ -845,7 +850,7 @@ private fun extractDiffInfo(obj: JsonObject?, rawInput: String): Triple<String, 
         if (previewLines.isNotEmpty() || added > 0 || removed > 0) {
             val text = buildString {
                 previewLines.forEach { appendLine(it) }
-                if (truncatedPreview) appendLine("… (更多变更已折叠)")
+                if (truncatedPreview) appendLine(tr(R.string.docklet_more_changes_collapsed))
             }.trim()
             return Triple(text, added, removed)
         }

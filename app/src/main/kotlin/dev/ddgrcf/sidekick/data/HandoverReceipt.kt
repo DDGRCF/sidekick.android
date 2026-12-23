@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.data
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 /** Only the Bridge response can confirm what was sent. Never reconstruct a prompt from the form. */
 internal class HandoverReceipt(
     val prompt: String,
@@ -19,13 +21,13 @@ internal class HandoverReceipt(
     }
 
     val message = when {
-        prompt.isBlank() -> "已切换会话，Bridge 未返回移交内容"
-        !hasSource && requestedContext && !hasContext -> "仅发送了指令，未附带来源和近期上下文"
-        !hasSource && hasContext -> "已发送近期上下文，未附带来源信息"
-        !hasSource -> "已发送移交指令，未附带来源信息"
-        requestedContext && !hasContext -> "已发送来源和指令，未获取到近期上下文"
-        hasContext -> "已移交，附带来源和近期上下文"
-        else -> "已移交，附带来源和指令"
+        prompt.isBlank() -> tr(R.string.docklet_session_switched_bridge_returned_no_handoff)
+        !hasSource && requestedContext && !hasContext -> tr(R.string.docklet_sent_instructions_only_without_the_source)
+        !hasSource && hasContext -> tr(R.string.docklet_sent_recent_context_without_the_source)
+        !hasSource -> tr(R.string.docklet_sent_handoff_instructions_without_the_source)
+        requestedContext && !hasContext -> tr(R.string.docklet_sent_the_source_and_instructions_recent)
+        hasContext -> tr(R.string.docklet_handed_off_with_the_source_and)
+        else -> tr(R.string.docklet_handed_off_with_the_source_and_2)
     }
 }
 

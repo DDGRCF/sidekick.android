@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.core.protocol.RpcRemoteException
 import dev.ddgrcf.sidekick.core.protocol.RpcTimeoutException
 import dev.ddgrcf.sidekick.proto.v1.DesktopPreviewResponse
@@ -20,9 +22,9 @@ internal class DesktopStartup {
     fun checkDeadline(now: Long, fallback: Long) {
         val deadline = prepareUntil
         if (deadline != null) {
-            check(now < deadline) { "电脑已授权，但画面启动超时，请重新连接" }
+            check(now < deadline) { tr(R.string.docklet_computer_authorized_but_video_startup_timed) }
         } else {
-            check(now < fallback) { "预览超时，请检查电脑授权和网络" }
+            check(now < fallback) { tr(R.string.docklet_preview_timed_out_check_computer_authorization) }
         }
     }
 
@@ -31,18 +33,18 @@ internal class DesktopStartup {
     }
 
     fun waiting(count: Int, now: Long, restoring: Boolean, pointer: Boolean): String {
-        check(count in 0..4) { "无效的共享来源数量" }
+        check(count in 0..4) { tr(R.string.docklet_invalid_number_of_shared_sources) }
         if (count > 0 && prepareUntil == null) prepareUntil = now + 30_000
-        if (preparing) return "电脑已授权，正在准备画面…"
+        if (preparing) return tr(R.string.docklet_computer_authorized_preparing_video)
         return when {
-            restoring -> "正在恢复共享，请留意电脑授权提示"
-            pointer -> "请在电脑上允许共享画面和键鼠"
-            else -> "请在电脑上选择屏幕或窗口，可多选"
+            restoring -> tr(R.string.docklet_restoring_sharing_check_the_authorization_prompt)
+            pointer -> tr(R.string.docklet_allow_screen_and_keyboard_mouse_sharing)
+            else -> tr(R.string.docklet_select_screens_or_windows_on_your)
         }
     }
 }
 
-internal class DesktopInterrupted : IllegalStateException("视频连接已断开")
+internal class DesktopInterrupted : IllegalStateException(tr(R.string.docklet_video_connection_disconnected))
 
 /** Only the current preview can resume. No credential or lifecycle state is persisted. */
 internal class DesktopRecovery {

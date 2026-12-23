@@ -1,6 +1,8 @@
 // 2026-12-22 从视频媒体段读取 MID，禁止向 WebRTC JNI 传空标识。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.os.SystemClock
 import dev.ddgrcf.sidekick.SidekickApp
@@ -28,7 +30,7 @@ internal fun desktopVideoMid(offer: String): String {
     val mid = offer.lineSequence().map { it.trim() }
         .dropWhile { !it.startsWith("m=") }.drop(1).takeWhile { !it.startsWith("m=") }
         .filter { it.startsWith("a=mid:") }.singleOrNull()?.removePrefix("a=mid:")
-    check(!mid.isNullOrEmpty() && mid.all { it in '!'..'~' }) { "视频通道标识无效" }
+    check(!mid.isNullOrEmpty() && mid.all { it in '!'..'~' }) { tr(R.string.docklet_invalid_video_channel_id) }
     return mid
 }
 
@@ -50,8 +52,8 @@ private class DescriptionCallback : SdpObserver {
     val done = CompletableDeferred<SessionDescription?>()
     override fun onCreateSuccess(description: SessionDescription) { done.complete(description) }
     override fun onSetSuccess() { done.complete(null) }
-    override fun onCreateFailure(message: String) { done.completeExceptionally(IllegalStateException("无法生成视频应答")) }
-    override fun onSetFailure(message: String) { done.completeExceptionally(IllegalStateException("视频格式协商失败")) }
+    override fun onCreateFailure(message: String) { done.completeExceptionally(IllegalStateException(tr(R.string.docklet_could_not_create_video_answer))) }
+    override fun onSetFailure(message: String) { done.completeExceptionally(IllegalStateException(tr(R.string.docklet_video_format_negotiation_failed))) }
 }
 
 /** One receiver per foreground preview. No camera, microphone, outgoing track or ICE server. */
@@ -71,10 +73,10 @@ internal class DesktopReceiver(
 
     /** 仅在远端描述和本地应答均设置成功后接收候选。 */
     fun addIce(values: List<String>) {
-        check(values.size <= 32) { "网络候选过多" }
+        check(values.size <= 32) { tr(R.string.docklet_too_many_network_candidates) }
         for (candidate in values) {
             check(validCandidate(candidate) && peer?.addIceCandidate(IceCandidate(videoMid, 0, candidate)) == true) {
-                "无效的网络候选"
+                tr(R.string.docklet_invalid_network_candidate)
             }
         }
     }
@@ -108,7 +110,7 @@ internal class DesktopReceiver(
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
-        peer = checkNotNull(rtc.createPeerConnection(configuration, this)) { "无法创建视频连接" }
+        peer = checkNotNull(rtc.createPeerConnection(configuration, this)) { tr(R.string.docklet_could_not_create_video_connection) }
         return rtc.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs.any {
             it.name.equals("H264", true) && it.parameters["packetization-mode"] == "1" &&
                 it.parameters["profile-level-id"]?.matches(Regex("42[ec]0(1f|[2-9a-f][0-9a-f])", RegexOption.IGNORE_CASE)) == true
@@ -117,7 +119,7 @@ internal class DesktopReceiver(
 
     /** 在进入原生协商之前验证视频通道标识。 */
     suspend fun answer(offer: String): String {
-        check(videoOnlyOffer(offer, pointer)) { "电脑提供的投屏通道与当前模式不符" }
+        check(videoOnlyOffer(offer, pointer)) { tr(R.string.docklet_the_computer_s_screen_sharing_channel) }
         videoMid = desktopVideoMid(offer)
         val rtc = checkNotNull(peer)
         val remote = DescriptionCallback()

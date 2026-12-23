@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -36,11 +39,11 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
     val size by produceState<Long?>(null, revision) {
         value = withContext(Dispatchers.IO) { oldMediaCache(context, protectedPaths()).sumOf { it.length() } }
     }
-    SettingsSectionTitle(title = "数据与存储")
+    SettingsSectionTitle(title = tr(R.string.docklet_data_and_storage))
     SettingsGroupCard {
         SettingsSwitchRow(
-            title = "自动加载原图",
-            subtitle = "关闭后优先显示缩略图，点按查看原图",
+            title = tr(R.string.docklet_automatically_load_original_images),
+            subtitle = tr(R.string.docklet_when_off_show_thumbnails_first_tap),
             checked = original,
             icon = Icons.Rounded.Image,
         ) {
@@ -49,8 +52,8 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
         }
         SettingsRowDivider(insetWithIcon = true)
         SettingsSwitchRow(
-            title = "下载进度通知",
-            subtitle = "在系统通知栏显示主动下载的进度",
+            title = tr(R.string.docklet_download_progress_notifications),
+            subtitle = tr(R.string.docklet_show_active_download_progress_in_system),
             checked = notify,
             icon = Icons.Rounded.CloudDownload,
         ) {
@@ -58,21 +61,21 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
             prefs.edit().putBoolean("notify", it).apply()
         }
         SettingsRowDivider(insetWithIcon = true)
-        SettingsNavigationRow(icon = Icons.Rounded.CleaningServices, title = "清理附件缓存",
+        SettingsNavigationRow(icon = Icons.Rounded.CleaningServices, title = tr(R.string.docklet_clear_attachment_cache),
             subtitle = when {
-                cleaning -> "正在清理…"
-                size == null -> "正在计算…"
-                size == 0L -> "暂无可清理的缓存"
-                else -> "可清理 ${formatByteSize(size ?: 0L)} · 保留最近 24 小时"
+                cleaning -> tr(R.string.docklet_clearing)
+                size == null -> tr(R.string.docklet_calculating)
+                size == 0L -> tr(R.string.docklet_no_cache_to_clear)
+                else -> tr(R.string.docklet_can_be_cleared_last_24_hours, formatByteSize(size ?: 0L))
             },
             onClick = {
                 if (!cleaning && (size ?: 0L) > 0) confirm = true
-                else if (size == 0L) onNotify("暂无可清理的缓存")
+                else if (size == 0L) onNotify(tr(R.string.docklet_no_cache_to_clear))
             })
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("清理附件缓存？") },
-        text = { Text("只清理超过 24 小时的应用缓存。保留已保存的文件、待另存的下载和未完成的分片。") },
+        title = { Text(tr(R.string.docklet_clear_attachment_cache_2)) },
+        text = { Text(tr(R.string.docklet_only_app_cache_older_than_24)) },
         confirmButton = { SettingsButton(SettingsAction.Destructive, {
             confirm = false
             cleaning = true
@@ -81,8 +84,8 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
                 RenderCaches.clearImages()
                 cleaning = false
                 revision++
-                onNotify("已清理 $removed 个缓存文件")
+                onNotify(quantity(R.plurals.docklet_cleared_cached_files, removed))
             }
-        }) { Text("清理") } },
-        dismissButton = { SettingsButton(SettingsAction.Quiet, { confirm = false }) { Text("取消") } })
+        }) { Text(tr(R.string.docklet_clear_2)) } },
+        dismissButton = { SettingsButton(SettingsAction.Quiet, { confirm = false }) { Text(tr(R.string.docklet_cancel)) } })
 }

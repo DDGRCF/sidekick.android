@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -150,8 +152,8 @@ class RelayForegroundService : Service() {
     private fun buildStaticTunnelNotification(subText: String = "", starting: Boolean = false): Notification {
         return connectionNotification(
             this, openMainPendingIntent(),
-            if (starting) "连接中" else "已连接",
-            if (starting) "正在检查连接…" else "加密通道运行中",
+            if (starting) tr(R.string.docklet_connecting) else tr(R.string.docklet_connected),
+            if (starting) tr(R.string.docklet_checking_connection) else tr(R.string.docklet_encrypted_connection_active),
             subText,
         )
     }
@@ -177,7 +179,7 @@ class RelayForegroundService : Service() {
                         runCatching {
                             getSystemService(NotificationManager::class.java)?.notify(FOREGROUND_NOTIF_ID, notif)
                         }.onSuccess { lastForegroundSig = sig }
-                            .onFailure { Log.w(TAG, "常驻通知更新失败", it) }
+                            .onFailure { Log.w(TAG, tr(R.string.docklet_could_not_update_the_persistent_notification), it) }
                     }
                     delay(400L)
                 }
@@ -190,18 +192,18 @@ class RelayForegroundService : Service() {
         summary: LiveWorkSummary,
         allowed: Boolean,
     ): Pair<String, Notification> {
-        val hostLabel = if (prefs.bridgeNames.size > 1) "${prefs.bridgeNames.size} 台电脑" else ""
+        val hostLabel = if (prefs.bridgeNames.size > 1) tr(R.string.docklet_computers, prefs.bridgeNames.size) else ""
 
         if (connState != ConnectionState.CONNECTED) {
             val statusLabel = when (connState) {
-                ConnectionState.CONNECTING -> "正在重连中继服务器…"
-                ConnectionState.OFFLINE -> "中继未连接 · 等待网络恢复"
-                else -> "加密通道等待中"
+                ConnectionState.CONNECTING -> tr(R.string.docklet_reconnecting_to_relay)
+                ConnectionState.OFFLINE -> tr(R.string.docklet_relay_disconnected_waiting_for_network)
+                else -> tr(R.string.docklet_waiting_for_encrypted_connection)
             }
             val sig = "conn:${connState.name}:$hostLabel"
             val notif = connectionNotification(
                 this, openMainPendingIntent(),
-                if (connState == ConnectionState.OFFLINE) "离线" else "连接中",
+                if (connState == ConnectionState.OFFLINE) tr(R.string.docklet_offline) else tr(R.string.docklet_connecting),
                 statusLabel, hostLabel, connecting = connState == ConnectionState.CONNECTING,
             )
             return sig to notif
@@ -215,9 +217,9 @@ class RelayForegroundService : Service() {
         val primary = summary.primarySession
         if (primary == null) {
             val idleCount = summary.idleCount
-            val body = if (idleCount > 0) "$idleCount 个在线会话空闲" else "加密通道已就绪"
+            val body = if (idleCount > 0) tr(R.string.docklet_idle_online_sessions, idleCount) else tr(R.string.docklet_encrypted_connection_ready)
             val sig = "idle:$hostLabel:$idleCount"
-            val notif = connectionNotification(this, openMainPendingIntent(), "已连接", body, hostLabel)
+            val notif = connectionNotification(this, openMainPendingIntent(), tr(R.string.docklet_connected), body, hostLabel)
             return sig to notif
         }
 

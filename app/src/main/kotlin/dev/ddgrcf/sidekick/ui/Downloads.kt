@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -42,7 +44,14 @@ data class DownloadRecord(
     val key get() = request.key
 }
 
-data class DownloadRow(val record: DownloadRecord, val progress: FileDownloadUi, val status: String) {
+enum class DownloadPhase { OTHER, DOWNLOADING, SAVING }
+
+data class DownloadRow(
+    val record: DownloadRecord,
+    val progress: FileDownloadUi,
+    val status: String,
+    val phase: DownloadPhase = DownloadPhase.OTHER,
+) {
     val request get() = record.request
     val key get() = record.key
 }
@@ -120,7 +129,7 @@ class Downloads @Inject constructor(
                     DownloadRow(r, FileDownloadUi(name = r.request.name, relPath = r.request.path,
                         error = if (r.outsideWorkspace) OUTSIDE_WORKSPACE else null,
                         localPath = r.cache.takeIf { File(it).isFile }.orEmpty()),
-                        if (r.outsideWorkspace) OUTSIDE_WORKSPACE else if (r.uri.isEmpty()) "已暂停" else r.message)
+                        if (r.outsideWorkspace) OUTSIDE_WORKSPACE else if (r.uri.isEmpty()) tr(R.string.docklet_paused) else r.message)
                 }
             }
             if (!cleared) state.update { current -> (current + history).distinctBy { it.key } }
@@ -163,16 +172,16 @@ class Downloads @Inject constructor(
                 }
                 if (row.record.uri.isEmpty()) {
                     runCatching { context.contentResolver.takePersistableUriPermission(destination, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                    replace(row.key) { it.copy(record = it.record.copy(uri = destination.toString(), message = "已保存"), status = "已保存") }
+                    replace(row.key) { it.copy(record = it.record.copy(uri = destination.toString(), message = tr(R.string.docklet_saved)), status = tr(R.string.docklet_saved), phase = DownloadPhase.OTHER) }
                     persist()
                 }
-                onResult("已保存")
+                onResult(tr(R.string.docklet_saved))
             } catch (e: IOException) {
-                onResult("保存失败，请检查文件和剩余空间")
+                onResult(tr(R.string.docklet_could_not_save_check_the_file))
             } catch (e: SecurityException) {
-                onResult("没有文件访问权限")
+                onResult(tr(R.string.docklet_no_file_access_permission))
             } catch (e: IllegalStateException) {
-                onResult("文件不可用")
+                onResult(tr(R.string.docklet_file_unavailable))
             }
         }
     }
@@ -192,7 +201,7 @@ class Downloads @Inject constructor(
     fun pause(row: DownloadRow) {
         jobs.remove(row.key)?.cancel() ?: return
         cancelTransferNotification(context, row.key)
-        replace(row.key) { it.copy(status = "已暂停", progress = it.progress.copy(active = false)) }
+        replace(row.key) { it.copy(status = tr(R.string.docklet_paused), phase = DownloadPhase.OTHER, progress = it.progress.copy(active = false)) }
     }
 
     // 只给聊天链接复用已下载的副本。显式下载、重试仍走 start。
@@ -252,7 +261,7 @@ class Downloads @Inject constructor(
         if (jobs.containsKey(key) || req.bridge.isBlank()) return
         val initial = FileDownloadUi(active = true, name = req.name, total = req.size, relPath = req.path)
         val record = DownloadRecord(req)
-        state.update { list -> listOf(DownloadRow(record, initial, "排队中")) + list.filterNot { it.key == key } }
+        state.update { list -> listOf(DownloadRow(record, initial, tr(R.string.docklet_queued))) + list.filterNot { it.key == key } }
         persist()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val owner = currentCoroutineContext().job
@@ -268,7 +277,7 @@ class Downloads @Inject constructor(
                                 val rate = if (last == 0L) 0 else (done - previous).coerceAtLeast(0) * 1000 / (now - last).coerceAtLeast(1)
                                 previous = done
                                 last = now
-                                replace(key) { it.copy(status = "下载中", progress = initial.copy(bytes = done, total = total, bytesPerSec = rate)) }
+                                replace(key) { it.copy(status = tr(R.string.docklet_downloading), phase = DownloadPhase.DOWNLOADING, progress = initial.copy(bytes = done, total = total, bytesPerSec = rate)) }
                                 notifyTransferProgress(context, key, req.name, done, total, rate, req.bridge, req.session)
                             }
                         }
@@ -278,7 +287,7 @@ class Downloads @Inject constructor(
                         while (true) {
                             previous = 0
                             last = 0
-                            replace(key) { it.copy(status = "连接中") }
+                            replace(key) { it.copy(status = tr(R.string.docklet_connecting), phase = DownloadPhase.OTHER) }
                             try {
                                 return withContext(Dispatchers.IO) {
                                     if (req.path.isEmpty()) repo.fetchMedia(req.bridge, req.mediaId, req.mime, req.name, req.size, progress)
@@ -288,15 +297,15 @@ class Downloads @Inject constructor(
                                 if (isWorkspaceDenial(e.message.orEmpty())) throw e
                                 if (e !is IOException && e !is dev.ddgrcf.sidekick.core.relay.RelayTransientDisconnectException) throw e
                                 if (++retries > 3) throw e
-                                replace(key) { it.copy(status = "等待重试 $retries/3") }
+                                replace(key) { it.copy(status = tr(R.string.docklet_waiting_to_retry_3, retries), phase = DownloadPhase.OTHER) }
                                 delay(1000L shl retries)
                             }
                         }
                     }
                     val file = fetch()
-                    replace(key) { it.copy(status = "正在保存") }
+                    replace(key) { it.copy(status = tr(R.string.docklet_saving), phase = DownloadPhase.SAVING) }
                     val savedBytes = withContext(Dispatchers.IO) {
-                        check(req.size <= 0 || file.length() == req.size) { "文件大小不符" }
+                        check(req.size <= 0 || file.length() == req.size) { tr(R.string.docklet_file_size_mismatch) }
                         if (req.hash.isNotBlank()) {
                             val digest = MessageDigest.getInstance("SHA-256")
                             file.inputStream().use { input ->
@@ -310,14 +319,14 @@ class Downloads @Inject constructor(
                             }
                             if (!digest.digest().joinToString("") { "%02x".format(it) }.equals(req.hash, true)) {
                                 file.delete()
-                                error("文件校验失败")
+                                error(tr(R.string.docklet_file_verification_failed))
                             }
                         }
                         file.length()
                     }
                     if (android.os.Build.VERSION.SDK_INT < 29) {
-                        val msg = "已缓存，请在「附件」的「下载记录」中选择保存位置"
-                        replace(key) { it.copy(record = record.copy(cache = file.path, savedBytes = savedBytes), status = msg,
+                        val msg = tr(R.string.docklet_cached_choose_a_save_location_in)
+                        replace(key) { it.copy(record = record.copy(cache = file.path, savedBytes = savedBytes), status = msg, phase = DownloadPhase.OTHER,
                             progress = it.progress.copy(active = false, localPath = file.path)) }
                         persist()
                         notifyDownload(key, msg)
@@ -326,17 +335,17 @@ class Downloads @Inject constructor(
                     val (msg, uri) = saveMediaToPublicStorageResult(context, file, inferMediaMime(req.name, req.mime), req.name)
                     checkNotNull(uri) { msg }
                     replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path, savedBytes = savedBytes),
-                        status = msg, progress = it.progress.copy(active = false, localPath = file.path)) }
+                        status = msg, phase = DownloadPhase.OTHER, progress = it.progress.copy(active = false, localPath = file.path)) }
                     persist()
                     notifyDownload(key)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                val error = humanizeTransferError(e.message ?: "下载失败")
+                val error = humanizeTransferError(e.message ?: tr(R.string.docklet_download_failed))
                 val blocked = isWorkspaceDenial(error)
                 replace(key) { it.copy(record = it.record.copy(outsideWorkspace = blocked),
-                    status = error, progress = it.progress.copy(active = false, error = error)) }
+                    status = error, phase = DownloadPhase.OTHER, progress = it.progress.copy(active = false, error = error)) }
                 if (blocked) persist()
                 notifyDownload(key)
             } finally {
@@ -362,25 +371,25 @@ class Downloads @Inject constructor(
                     currentCoroutineContext().ensureActive()
                     val part = repo.readFile(req.bridge, req.remoteSid.ifBlank { req.session }, req.path, offset, DOWNLOAD_FILE_LIMIT, req.cwd)
                     val bytes = part.data_.toByteArray()
-                    check(part.total_size <= MAX_DOWNLOAD_BYTES && offset + bytes.size <= MAX_DOWNLOAD_BYTES) { "文件超过 512 MiB" }
-                    check(!part.truncated) { "主机不支持此大小，请更新 Bridge" }
+                    check(part.total_size <= MAX_DOWNLOAD_BYTES && offset + bytes.size <= MAX_DOWNLOAD_BYTES) { tr(R.string.docklet_file_exceeds_512_mib) }
+                    check(!part.truncated) { tr(R.string.docklet_host_does_not_support_this_size) }
                     if (size == null) {
                         size = part.total_size
-                        check(dir.usableSpace > part.total_size * 2) { "存储空间不足" }
+                        check(dir.usableSpace > part.total_size * 2) { tr(R.string.docklet_not_enough_storage) }
                     }
-                    check(size == part.total_size) { "文件已变化，请重新下载" }
-                    check(bytes.isNotEmpty()) { "文件为空或传输中断" }
+                    check(size == part.total_size) { tr(R.string.docklet_file_changed_download_it_again) }
+                    check(bytes.isNotEmpty()) { tr(R.string.docklet_file_is_empty_or_transfer_was) }
                     output.write(bytes)
                     offset += bytes.size
                     progress(offset, part.total_size)
                     if (part.eof) {
-                        check(part.total_size <= 0 || offset == part.total_size) { "文件不完整" }
+                        check(part.total_size <= 0 || offset == part.total_size) { tr(R.string.docklet_incomplete_file) }
                         break
                     }
-                    check(part.next_offset == offset && !part.truncated) { "文件分片不完整" }
+                    check(part.next_offset == offset && !part.truncated) { tr(R.string.docklet_incomplete_file_chunks) }
                 } while (true)
             }
-            check(tmp.renameTo(target)) { "无法写入缓存" }
+            check(tmp.renameTo(target)) { tr(R.string.docklet_could_not_write_to_cache) }
             return target
         } finally {
             tmp.delete()

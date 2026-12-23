@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -46,33 +47,33 @@ internal fun connectionNotification(
     .build()
 
 private fun SessionActivityState.notificationState() = when (this) {
-    SessionActivityState.APPROVAL -> "待审批" to NotificationVisuals.COLOR_APPROVAL_AMBER
-    SessionActivityState.INPUT -> "待回答" to NotificationVisuals.COLOR_INPUT_INDIGO
-    SessionActivityState.ERROR -> "异常中断" to NotificationVisuals.COLOR_ERROR_CORAL
-    SessionActivityState.WORKING -> "运行中" to NotificationVisuals.COLOR_WORKING_JADE
-    SessionActivityState.IDLE -> "已连接" to NotificationVisuals.COLOR_NEUTRAL_SLATE
+    SessionActivityState.APPROVAL -> tr(R.string.docklet_needs_approval) to NotificationVisuals.COLOR_APPROVAL_AMBER
+    SessionActivityState.INPUT -> tr(R.string.docklet_needs_an_answer) to NotificationVisuals.COLOR_INPUT_INDIGO
+    SessionActivityState.ERROR -> tr(R.string.docklet_unexpected_interruptions) to NotificationVisuals.COLOR_ERROR_CORAL
+    SessionActivityState.WORKING -> tr(R.string.docklet_running) to NotificationVisuals.COLOR_WORKING_JADE
+    SessionActivityState.IDLE -> tr(R.string.docklet_connected) to NotificationVisuals.COLOR_NEUTRAL_SLATE
 }
 
 internal fun LiveWorkSummary.notificationCopy(preview: Boolean): Pair<String, String> {
-    val row = primarySession ?: return "已连接" to "加密通道已就绪"
+    val row = primarySession ?: return tr(R.string.docklet_connected) to tr(R.string.docklet_encrypted_connection_ready)
     val state = row.state.notificationState().first
     val multiple = totalTasks > 1
-    val fallback = if (multiple) "${totalTasks} 个任务" else state
-    if (!preview) return fallback to if (multiple) countLabel() else "点按查看会话"
+    val fallback = if (multiple) tr(R.string.docklet_tasks, totalTasks) else state
+    if (!preview) return fallback to if (multiple) countLabel() else tr(R.string.docklet_tap_to_view_session)
     val name = row.title.notificationTitle(row.tool, NotificationVisuals.repoNameFromCwd(row.cwd).ifBlank { state })
     val action = row.statusText.trim().lineSequence().first().take(160)
     val detail = state.takeUnless { row.state == SessionActivityState.WORKING }.orEmpty()
     val title = if (multiple) fallback else name
     val body = listOf(name, detail, action).filter { it.isNotBlank() && it != title }
         .distinct().joinToString(" · ").take(240)
-    return title to body.ifBlank { if (title != state) state else "点按查看会话" }
+    return title to body.ifBlank { if (title != state) state else tr(R.string.docklet_tap_to_view_session) }
 }
 
 internal fun LiveWorkSummary.countLabel(): String = buildList {
-    if (approvalCount > 0) add("$approvalCount 待审批")
-    if (inputCount > 0) add("$inputCount 待回答")
-    if (errorCount > 0) add("$errorCount 异常")
-    if (workingCount > 0) add("$workingCount 运行中")
+    if (approvalCount > 0) add(tr(R.string.docklet_awaiting_approval_2, approvalCount))
+    if (inputCount > 0) add(tr(R.string.docklet_awaiting_answers, inputCount))
+    if (errorCount > 0) add(tr(R.string.docklet_errors, errorCount))
+    if (workingCount > 0) add(tr(R.string.docklet_running_2, workingCount))
 }.joinToString(" · ")
 
 // The registry retains at most four headlines. Counts cover the entire workspace.

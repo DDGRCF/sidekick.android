@@ -4,6 +4,7 @@ import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.ui.ChatTurn
+import dev.ddgrcf.sidekick.ui.BackgroundTaskStatus
 import dev.ddgrcf.sidekick.ui.ChatQuestionPrompt
 import dev.ddgrcf.sidekick.ui.ChatQuestionOption
 import dev.ddgrcf.sidekick.ui.withoutPiQuestionEchoes
@@ -21,6 +22,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class ChatTurnTranslatorTest {
     @Test fun piSelectEchoOnlyHidesMatchingPrecedingUnansweredQuestion() {
         val q = ChatQuestionPrompt("tool", "选项", "怎么做？", listOf(ChatQuestionOption("跳过")))
@@ -139,13 +142,13 @@ class ChatTurnTranslatorTest {
             "pi" to listOf(UiPart.ToolCall("p", "subagent", """{"task":"check"}""", "RUNNING")),
             "end" to listOf(UiPart.ToolResult("p", """{"sidekickExecutionEnded":true}""", isError = true, truncated = false)),
         )
-        fun tasks(call: String, result: String): String {
+        fun tasks(call: String, result: String): BackgroundTaskStatus {
             val rows = listOf(row(1, "ROLE_ASSISTANT", call), row(2, "ROLE_TOOL", result))
             val turns = groupMessagesIntoChatTurns(rows) { parts[it].orEmpty() }
             return dev.ddgrcf.sidekick.ui.taskOverview(turns, emptyList(), true).current.single().status
         }
-        assertEquals("已派发", tasks("bash", "dispatch"))
-        assertEquals("失败", tasks("pi", "end"))
+        assertEquals(BackgroundTaskStatus.DISPATCHED, tasks("bash", "dispatch"))
+        assertEquals(BackgroundTaskStatus.FAILED, tasks("pi", "end"))
     }
 
     @Test
@@ -496,6 +499,8 @@ class ChatTurnTranslatorTest {
     }
 }
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class PulseAndCurrentActionTest {
     @Test
     fun activityTimestampsComeFromContainingMessages() {

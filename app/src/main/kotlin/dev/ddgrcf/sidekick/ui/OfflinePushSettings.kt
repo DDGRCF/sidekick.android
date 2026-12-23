@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,10 +61,10 @@ internal fun offlinePushStatusLabel(
     pushEndpoint: String,
 ): String = when {
     pushEnabled && pushEndpoint.isNotBlank() -> {
-        if (pushMode == UnifiedPushManager.MODE_NTFY) "已启用 · ntfy 直连" else "已启用 · UnifiedPush"
+        if (pushMode == UnifiedPushManager.MODE_NTFY) tr(R.string.docklet_enabled_direct_ntfy) else tr(R.string.docklet_enabled_unifiedpush)
     }
-    pushEnabled -> "等待分发器下发地址"
-    else -> "未启用"
+    pushEnabled -> tr(R.string.docklet_waiting_for_the_distributor_to_provide)
+    else -> tr(R.string.docklet_disabled)
 }
 
 /**
@@ -142,7 +144,7 @@ internal fun OfflinePushSettingsPage(
                             modifier = Modifier.size(12.dp),
                         )
                         Text(
-                            text = "正文端到端加密 · 仅推脱敏事件",
+                            text = tr(R.string.docklet_end_to_end_encrypted_content_only),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -155,7 +157,7 @@ internal fun OfflinePushSettingsPage(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Info,
-                        contentDescription = "推送隐私说明",
+                        contentDescription = tr(R.string.docklet_push_privacy_information),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -165,7 +167,7 @@ internal fun OfflinePushSettingsPage(
 
         item {
             SettingsSectionTitle(
-                title = "推送通道",
+                title = tr(R.string.docklet_push_channel),
                 trailing = statusText,
                 isFirst = true,
             )
@@ -178,7 +180,7 @@ internal fun OfflinePushSettingsPage(
                 ) {
                     val modeOptions = listOf(
                         UnifiedPushManager.MODE_UNIFIED_PUSH to "UnifiedPush",
-                        UnifiedPushManager.MODE_NTFY to "ntfy 直连",
+                        UnifiedPushManager.MODE_NTFY to tr(R.string.docklet_direct_ntfy),
                     )
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         modeOptions.forEachIndexed { index, (modeKey, label) ->
@@ -203,7 +205,7 @@ internal fun OfflinePushSettingsPage(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "本机分发器",
+                                text = tr(R.string.docklet_local_distributor),
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.weight(1f),
                             )
@@ -221,7 +223,7 @@ internal fun OfflinePushSettingsPage(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("刷新", maxLines = 1, softWrap = false)
+                                Text(tr(R.string.docklet_refresh), maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -232,7 +234,7 @@ internal fun OfflinePushSettingsPage(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "未检测到 UnifiedPush 分发器",
+                                    text = tr(R.string.docklet_no_unifiedpush_distributor_detected),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
@@ -245,7 +247,7 @@ internal fun OfflinePushSettingsPage(
                                     },
                                     enabled = !pushBusy,
                                 ) {
-                                    Text("切到 ntfy 直连", maxLines = 1, softWrap = false)
+                                    Text(tr(R.string.docklet_switch_to_direct_ntfy), maxLines = 1, softWrap = false)
                                 }
                             }
                         } else {
@@ -295,7 +297,7 @@ internal fun OfflinePushSettingsPage(
                                         if (isSelected) {
                                             Icon(
                                                 imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = "已启用",
+                                                contentDescription = tr(R.string.docklet_enabled),
                                                 tint = extras.success,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -311,10 +313,10 @@ internal fun OfflinePushSettingsPage(
                         OutlinedTextField(
                             value = ntfyUrlInput,
                             onValueChange = { ntfyUrlInput = it },
-                            label = { Text("ntfy HTTPS 主题地址") },
-                            placeholder = { Text("https://ntfy.sh/你的私密随机主题名") },
+                            label = { Text(tr(R.string.docklet_ntfy_https_topic_url)) },
+                            placeholder = { Text(tr(R.string.docklet_https_ntfy_sh_your_private_random)) },
                             supportingText = {
-                                Text("本应用自己订阅该主题并渲染通知，请勿在 ntfy 客户端里重复订阅，否则会收到两条。主题名即密码，务必用高熵随机串。")
+                                Text(tr(R.string.docklet_this_app_subscribes_to_the_topic))
                             },
                             singleLine = true,
                             enabled = !pushBusy,
@@ -346,7 +348,7 @@ internal fun OfflinePushSettingsPage(
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text("保存启用", maxLines = 1, softWrap = false)
+                            Text(tr(R.string.docklet_save_and_enable), maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -355,15 +357,15 @@ internal fun OfflinePushSettingsPage(
 
         if (pushEndpoint.isNotBlank() || pushEnabled) {
             item {
-                SettingsSectionTitle(title = "当前状态与调试")
+                SettingsSectionTitle(title = tr(R.string.docklet_current_status_and_debugging))
                 SettingsGroupCard {
                     if (pushEndpoint.isNotBlank()) {
                         SettingsCopyRow(
                             icon = Icons.Rounded.Link,
-                            label = "当前推送地址",
+                            label = tr(R.string.docklet_current_push_address),
                             value = pushEndpoint,
                             canCopy = true,
-                            onCopy = { onCopyValue("推送地址", pushEndpoint) },
+                            onCopy = { onCopyValue(tr(R.string.docklet_push_address), pushEndpoint) },
                         )
                         SettingsRowDivider(insetWithIcon = true)
                         Row(
@@ -389,7 +391,7 @@ internal fun OfflinePushSettingsPage(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("测试推送", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(tr(R.string.docklet_test_push), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
 
                             SettingsButton(
@@ -406,7 +408,7 @@ internal fun OfflinePushSettingsPage(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("关闭推送", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(tr(R.string.docklet_disable_push), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     } else {
@@ -418,7 +420,7 @@ internal fun OfflinePushSettingsPage(
                             horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
                         ) {
                             Text(
-                                text = "正在等待分发器下发推送地址…",
+                                text = tr(R.string.docklet_waiting_for_the_distributor_to_provide_2),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -437,7 +439,7 @@ internal fun OfflinePushSettingsPage(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("取消注册", maxLines = 1, softWrap = false)
+                                Text(tr(R.string.docklet_unregister), maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -449,15 +451,15 @@ internal fun OfflinePushSettingsPage(
     if (showSecurityInfo) {
         AlertDialog(
             onDismissRequest = { showSecurityInfo = false },
-            title = { Text("离线推送隐私保护") },
+            title = { Text(tr(R.string.docklet_offline_push_privacy)) },
             text = {
                 Text(
-                    "锁屏或后台断连后，Relay 仅通过推送通道发送脱敏事件类型（审批 / 提问 / 完成 / 异常），提示词与聊天正文仍保持端到端加密，不经由推送通道传输。",
+                    tr(R.string.docklet_after_the_screen_locks_or_the),
                 )
             },
             confirmButton = {
                 SettingsButton(SettingsAction.Quiet, onClick = { showSecurityInfo = false }) {
-                    Text("知道了")
+                    Text(tr(R.string.docklet_got_it))
                 }
             },
         )

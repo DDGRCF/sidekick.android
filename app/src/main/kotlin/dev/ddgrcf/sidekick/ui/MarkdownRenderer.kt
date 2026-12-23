@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -571,7 +573,7 @@ private fun CodeBlockCard(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = if (copiedRecently) "已复制" else if (canPreviewHtml) "复制源码" else "复制代码",
+                        text = if (copiedRecently) tr(R.string.docklet_copied) else if (canPreviewHtml) tr(R.string.docklet_copy_source) else tr(R.string.docklet_copy_code),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (copiedRecently) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

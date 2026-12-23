@@ -16,7 +16,7 @@ class BackgroundTaskTest {
             detailInput = """{"kind":"completed","agentThreadId":"kid"}""", detailOutput = "")
         val task = backgroundTasks(sequenceOf(spawn, done), listOf(child), true).single()
         assertEquals(child, task.history)
-        assertEquals("已完成", task.status)
+        assertEquals(BackgroundTaskStatus.COMPLETED, task.status)
     }
 
     @Test fun replayWithoutRunningParentDoesNotShowLiveSpinner() {
@@ -37,7 +37,7 @@ class BackgroundTaskTest {
         assertEquals(1, tasks.active)
         assertEquals(1234L, tasks.start)
         assertEquals(child, tasks.current.single().history)
-        assertEquals("上次运行中", tasks.history.single().status)
+        assertEquals(BackgroundTaskStatus.PREVIOUSLY_RUNNING, tasks.history.single().status)
     }
 
     @Test fun claudeLifecycleOutlivesParentAndPreservesHistoryAndStart() {
@@ -52,7 +52,7 @@ class BackgroundTaskTest {
         assertEquals(100L, task.startedMs)
         assertEquals(child, task.history)
         assertEquals(false, backgroundTasks(events.asSequence(), listOf(child), false).single().running)
-        for ((state, expected) in mapOf("completed" to "已完成", "failed" to "失败", "stopped" to "已停止")) {
+        for ((state, expected) in mapOf("completed" to BackgroundTaskStatus.COMPLETED, "failed" to BackgroundTaskStatus.FAILED, "stopped" to BackgroundTaskStatus.STOPPED)) {
             val finished = events + signal(state) + signal("running")
             assertEquals(expected, backgroundTasks(finished.asSequence(), listOf(child), true).single().status)
         }
@@ -66,8 +66,8 @@ class BackgroundTaskTest {
             detailOutput = """{"Status":"in_progress"}""")
         val done = poll.copy(callId = "second", detailOutput = """{"Status":"completed"}""")
         assertEquals(true, backgroundTasks(sequenceOf(poll), emptyList(), true).single().running)
-        assertEquals("已完成", backgroundTasks(sequenceOf(poll, done), emptyList(), true).single().status)
+        assertEquals(BackgroundTaskStatus.COMPLETED, backgroundTasks(sequenceOf(poll, done), emptyList(), true).single().status)
         val unknown = call.copy(rawToolName = "delegate_task", detached = true, detailOutput = "")
-        assertEquals("已派发", backgroundTasks(sequenceOf(unknown), emptyList(), true).single().status)
+        assertEquals(BackgroundTaskStatus.DISPATCHED, backgroundTasks(sequenceOf(unknown), emptyList(), true).single().status)
     }
 }

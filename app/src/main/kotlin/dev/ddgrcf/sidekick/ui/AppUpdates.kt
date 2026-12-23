@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -56,10 +58,10 @@ internal object AppUpdates {
             try {
                 available = checkGitHub(app)
                 nextCheck = now + 6 * 3600_000L
-                if (available == null) message = "当前已是最新版本"
+                if (available == null) message = tr(R.string.docklet_already_up_to_date)
             } catch (e: Exception) {
                 nextCheck = now + 5 * 60_000L
-                message = if (e is IllegalStateException) e.message.orEmpty() else "无法检查更新，请检查网络后重试"
+                message = if (e is IllegalStateException) e.message.orEmpty() else tr(R.string.docklet_could_not_check_for_updates_check)
             } finally {
                 checking = false
             }
@@ -81,10 +83,10 @@ internal object AppUpdates {
             try {
                 installRelease(app, release) { bytes = it }
             } catch (e: CancellationException) {
-                if (session == null) message = "下载已取消"
+                if (session == null) message = tr(R.string.docklet_download_cancelled)
                 throw e
             } catch (e: Exception) {
-                finish(if (e is IllegalStateException) e.message.orEmpty() else "更新失败，请检查网络、存储空间和安装权限")
+                finish(if (e is IllegalStateException) e.message.orEmpty() else tr(R.string.docklet_update_failed_check_your_connection_storage))
             } finally {
                 downloading = false
             }
@@ -93,10 +95,10 @@ internal object AppUpdates {
 
     fun awaitInstallation(id: Int) {
         session = id
-        message = "已校验，等待系统确认…"
+        message = tr(R.string.docklet_verified_waiting_for_system_confirmation)
         scope.launch {
             delay(30_000)
-            if (session == id && confirmation == null) message = "系统尚未响应，请取消后重试"
+            if (session == id && confirmation == null) message = tr(R.string.docklet_system_has_not_responded_cancel_and)
         }
     }
 
@@ -104,16 +106,16 @@ internal object AppUpdates {
         if (session != id) return
         when (code) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                if (intent == null) return finish("缺少系统确认窗口，请重试")
+                if (intent == null) return finish(tr(R.string.docklet_system_confirmation_window_missing_try_again))
                 confirmation = intent
-                message = "请在系统弹窗中确认更新"
+                message = tr(R.string.docklet_confirm_the_update_in_the_system)
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 available = null
-                finish("更新完成，请重新打开应用")
+                finish(tr(R.string.docklet_update_complete_reopen_the_app))
             }
-            PackageInstaller.STATUS_FAILURE_ABORTED -> finish("已取消安装")
-            else -> finish("系统安装失败（错误 $code），请重试")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> finish(tr(R.string.docklet_installation_cancelled))
+            else -> finish(tr(R.string.docklet_system_installation_failed_error_try_again, code))
         }
     }
 
@@ -128,7 +130,7 @@ internal object AppUpdates {
         if (id == null) download?.cancel()
         else {
             runCatching { context.packageManager.packageInstaller.abandonSession(id) }
-            finish("已取消安装")
+            finish(tr(R.string.docklet_installation_cancelled))
         }
     }
 }
@@ -147,8 +149,8 @@ internal fun AppUpdateHomeBanner(release: AppRelease, onOpen: () -> Unit) {
         color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.SystemUpdate, null)
-            Text("发现新版本 ${release.tag}", Modifier.weight(1f))
-            Text("更新", color = MaterialTheme.colorScheme.primary)
+            Text(tr(R.string.docklet_new_version_available, release.tag), Modifier.weight(1f))
+            Text(tr(R.string.docklet_update), color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -156,11 +158,11 @@ internal fun AppUpdateHomeBanner(release: AppRelease, onOpen: () -> Unit) {
 @Composable
 internal fun AppUpdateSettings() {
     val context = LocalContext.current
-    SettingsSectionTitle(title = "应用更新")
+    SettingsSectionTitle(title = tr(R.string.docklet_app_update))
     SettingsGroupCard {
         SettingsNavigationRow(
-            icon = Icons.Rounded.SystemUpdate, title = "检查更新",
-            subtitle = "当前 ${BuildConfig.VERSION_NAME} · GitHub Releases",
+            icon = Icons.Rounded.SystemUpdate, title = tr(R.string.docklet_check_for_updates),
+            subtitle = tr(R.string.docklet_current_github_releases, BuildConfig.VERSION_NAME),
             trailingBadge = AppUpdates.available?.tag,
             onClick = { AppUpdates.visible = true; AppUpdates.check(context, manual = true) },
         )
@@ -175,18 +177,18 @@ internal fun AppUpdateDialog() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (activity.packageManager.canRequestPackageInstalls()) updates.start(activity)
-        else updates.message = "需要允许 Docklet 安装应用后才能更新"
+        else updates.message = tr(R.string.docklet_allow_docklet_to_install_apps_to)
     }
     fun install() {
         if (activity.packageManager.canRequestPackageInstalls()) updates.start(activity)
         else runCatching {
             permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-        }.onFailure { updates.message = "请在系统设置中允许 Docklet 安装未知应用" }
+        }.onFailure { updates.message = tr(R.string.docklet_allow_docklet_to_install_unknown_apps) }
     }
     val pending = updates.confirmation
     fun confirm() {
         if (pending != null && updates.confirmation === pending) {
-            runCatching { activity.startActivity(pending) }.onFailure { updates.message = "无法打开安装确认，请重试" }
+            runCatching { activity.startActivity(pending) }.onFailure { updates.message = tr(R.string.docklet_could_not_open_installation_confirmation_try) }
         }
     }
     LaunchedEffect(pending) {
@@ -196,31 +198,31 @@ internal fun AppUpdateDialog() {
     val busy = updates.downloading || updates.session != null
     AlertDialog(
         onDismissRequest = { if (!busy) updates.visible = false },
-        title = { Text(if (release == null) "应用更新" else "更新到 ${release.tag}") },
+        title = { Text(if (release == null) tr(R.string.docklet_app_update) else tr(R.string.docklet_update_to, release.tag)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("当前版本 ${BuildConfig.VERSION_NAME} · GitHub")
+                Text(tr(R.string.docklet_current_version_github, BuildConfig.VERSION_NAME))
                 if (release != null) {
-                    Text(if (release.splits.isEmpty()) "仅更新主程序 · ${humanSize(release.bytes)}"
-                        else "同步更新主程序和${release.splits.keys.joinToString("、") { it.title }} · ${humanSize(release.bytes)}")
+                    Text(if (release.splits.isEmpty()) tr(R.string.docklet_update_app_only, humanSize(release.bytes))
+                        else tr(R.string.docklet_update_app_and, release.splits.keys.joinToString("、") { it.title }, humanSize(release.bytes)))
                     if (updates.downloading) {
                         TransferProgressDetail(updates.bytes, release.bytes)
                     }
                 }
-                if (updates.checking) Text("正在检查更新…")
+                if (updates.checking) Text(tr(R.string.docklet_checking_for_updates))
                 else if (updates.message.isNotBlank()) Text(updates.message)
             }
         },
         confirmButton = {
             when {
-                pending != null -> SettingsButton(SettingsAction.Primary, onClick = ::confirm) { Text("打开安装确认") }
-                !busy && !updates.checking && release != null -> SettingsButton(SettingsAction.Primary, onClick = ::install) { Text("下载并更新") }
-                !busy && !updates.checking -> SettingsButton(SettingsAction.Secondary, onClick = { updates.check(activity, true) }) { Text("重新检查") }
+                pending != null -> SettingsButton(SettingsAction.Primary, onClick = ::confirm) { Text(tr(R.string.docklet_open_installation_confirmation)) }
+                !busy && !updates.checking && release != null -> SettingsButton(SettingsAction.Primary, onClick = ::install) { Text(tr(R.string.docklet_download_and_update)) }
+                !busy && !updates.checking -> SettingsButton(SettingsAction.Secondary, onClick = { updates.check(activity, true) }) { Text(tr(R.string.docklet_check_again)) }
             }
         },
         dismissButton = {
             SettingsButton(SettingsAction.Quiet, onClick = { if (busy) updates.cancel(activity) else updates.visible = false }) {
-                Text(if (busy) "取消" else "关闭")
+                Text(if (busy) tr(R.string.docklet_cancel) else tr(R.string.docklet_close))
             }
         },
     )

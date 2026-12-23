@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -107,17 +110,17 @@ fun ConnectionStatusPill(
         ConnectionState.CONNECTED -> {
             icon = Icons.Rounded.CloudDone
             tint = extras.success
-            label = "已连接"
+            label = tr(R.string.docklet_connected)
         }
         ConnectionState.CONNECTING -> {
             icon = Icons.Rounded.Sync
             tint = extras.warning
-            label = "连接中"
+            label = tr(R.string.docklet_connecting)
         }
         ConnectionState.OFFLINE -> {
             icon = Icons.Rounded.CloudOff
             tint = MaterialTheme.colorScheme.error
-            label = "离线"
+            label = tr(R.string.docklet_offline)
         }
     }
 
@@ -168,15 +171,15 @@ internal fun SessionActivityBadge(
     val colors = MaterialTheme.colorScheme
     val warning = SidekickThemeExtras.colors.warning
     val (label, icon, tone) = when (activity?.state) {
-        SessionActivityState.WORKING -> Triple("工作中", null, colors.secondary)
-        SessionActivityState.IDLE -> Triple("空闲", Icons.Rounded.RadioButtonUnchecked, colors.onSurfaceVariant)
-        SessionActivityState.INPUT -> Triple("等你回答", Icons.Rounded.HelpOutline, warning)
-        SessionActivityState.APPROVAL -> Triple("等待审批", Icons.Rounded.GppMaybe, warning)
-        SessionActivityState.ERROR -> Triple("异常中断", Icons.Rounded.ErrorOutline, colors.error)
+        SessionActivityState.WORKING -> Triple(tr(R.string.docklet_working_2), null, colors.secondary)
+        SessionActivityState.IDLE -> Triple(tr(R.string.docklet_idle), Icons.Rounded.RadioButtonUnchecked, colors.onSurfaceVariant)
+        SessionActivityState.INPUT -> Triple(tr(R.string.docklet_waiting_for_your_answer), Icons.Rounded.HelpOutline, warning)
+        SessionActivityState.APPROVAL -> Triple(tr(R.string.docklet_awaiting_approval), Icons.Rounded.GppMaybe, warning)
+        SessionActivityState.ERROR -> Triple(tr(R.string.docklet_unexpected_interruptions), Icons.Rounded.ErrorOutline, colors.error)
         null -> when (restore) {
-            RestoreStatus.RUNNING -> Triple("正在恢复", Icons.Rounded.Restore, colors.secondary)
-            RestoreStatus.RETRYING -> Triple("正在重试", Icons.Rounded.Sync, warning)
-            RestoreStatus.FAILED -> Triple("恢复失败", Icons.Rounded.ErrorOutline, colors.error)
+            RestoreStatus.RUNNING -> Triple(tr(R.string.docklet_resuming), Icons.Rounded.Restore, colors.secondary)
+            RestoreStatus.RETRYING -> Triple(tr(R.string.docklet_retrying), Icons.Rounded.Sync, warning)
+            RestoreStatus.FAILED -> Triple(tr(R.string.docklet_recovery_failed), Icons.Rounded.ErrorOutline, colors.error)
             null -> return
         }
     }
@@ -204,9 +207,9 @@ internal fun SessionActivityBadge(
                 }
                 val seconds = (now - activity.sinceMs).coerceAtLeast(0L) / 1000L
                 when {
-                    seconds < 60 -> "$seconds 秒"
-                    seconds < 3600 -> "${seconds / 60} 分钟"
-                    else -> "${seconds / 3600} 小时"
+                    seconds < 60 -> quantity(R.plurals.docklet_seconds, seconds)
+                    seconds < 3600 -> quantity(R.plurals.docklet_minutes, seconds / 60)
+                    else -> quantity(R.plurals.docklet_hours, seconds / 3600)
                 }
             } else ""
             val detail = activity?.statusText.orEmpty().trim().takeUnless { it == label }.orEmpty()

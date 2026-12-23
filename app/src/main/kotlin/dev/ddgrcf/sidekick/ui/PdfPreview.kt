@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.content.Context
@@ -68,7 +70,7 @@ internal fun PdfPreview(source: AttachmentSource, dismiss: () -> Unit) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.systemBarsPadding()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭预览") }
+                        IconButton(dismiss) { Icon(Icons.Rounded.Close, tr(R.string.docklet_close_preview)) }
                         Text(source.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         AttachmentMenu(source)
                     }
@@ -77,7 +79,7 @@ internal fun PdfPreview(source: AttachmentSource, dismiss: () -> Unit) {
                         when {
                             failed -> TextButton({
                                 source.external(context)?.let { notifyUser(it) }
-                            }) { Text("无法预览，使用其他应用打开") }
+                            }) { Text(tr(R.string.docklet_cannot_preview_open_in_another_app)) }
                             rendered == null -> CircularProgressIndicator()
                             else -> {
                                 var scale by remember(page) { mutableFloatStateOf(1f) }
@@ -86,7 +88,7 @@ internal fun PdfPreview(source: AttachmentSource, dismiss: () -> Unit) {
                                     scale = (scale * zoom).coerceIn(1f, 5f)
                                     offset = if (scale > 1f) offset + pan else Offset.Zero
                                 }
-                                Image(rendered, "第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
+                                Image(rendered, tr(R.string.docklet_page, page + 1), Modifier.fillMaxSize().graphicsLayer {
                                     scaleX = scale
                                     scaleY = scale
                                     translationX = offset.x
@@ -96,9 +98,9 @@ internal fun PdfPreview(source: AttachmentSource, dismiss: () -> Unit) {
                         }
                     }
                     if (count > 1) Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                        TextButton({ page-- }, enabled = page > 0) { Text("上一页") }
+                        TextButton({ page-- }, enabled = page > 0) { Text(tr(R.string.docklet_previous_page)) }
                         Text("${page + 1} / $count")
-                        TextButton({ page++ }, enabled = page + 1 < count) { Text("下一页") }
+                        TextButton({ page++ }, enabled = page + 1 < count) { Text(tr(R.string.docklet_next_page)) }
                     }
                 }
             }

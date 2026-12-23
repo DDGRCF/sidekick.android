@@ -1,6 +1,8 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.vm
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -238,7 +240,7 @@ class BridgeViewModel @Inject constructor(
                     }
                 }.onFailure { e ->
                     if (!isTransientConnectionError(e)) {
-                        _error.value = formatUserFacingError(e, "连接工作站失败")
+                        _error.value = formatUserFacingError(e, tr(R.string.docklet_failed_to_connect_to_workstation))
                     }
                 }
                 _loading.value = false
@@ -250,7 +252,7 @@ class BridgeViewModel @Inject constructor(
                     repo.refreshHistory(bid)
                 }.onFailure { e ->
                     if (_error.value == null && !isTransientConnectionError(e)) {
-                        _error.value = formatUserFacingError(e, "历史同步失败")
+                        _error.value = formatUserFacingError(e, tr(R.string.docklet_history_sync_failed))
                     }
                 }
                 _syncingHistory.value = false
@@ -288,10 +290,10 @@ class BridgeViewModel @Inject constructor(
                     rows = rows,
                 )
                 if (sess != null) {
-                    onStarted(sess.id, sess.title.ifBlank { "终端 · ${cwd.trimEnd('/').substringAfterLast('/')}" })
+                    onStarted(sess.id, sess.title.ifBlank { tr(R.string.docklet_terminal_2, cwd.trimEnd('/').substringAfterLast('/')) })
                 }
             }.onFailure { e ->
-                _error.value = formatUserFacingError(e, "启动原生终端失败")
+                _error.value = formatUserFacingError(e, tr(R.string.docklet_failed_to_start_native_terminal))
             }
             _startingSession.value = false
         }
@@ -329,10 +331,10 @@ class BridgeViewModel @Inject constructor(
                         isStructured(target.tool),
                     )
                 } else {
-                    _error.value = "移交已完成，未返回目标会话"
+                    _error.value = tr(R.string.docklet_handoff_completed_but_no_target_session)
                 }
             }.onFailure { err ->
-                _error.value = "移交失败: ${err.message ?: err}"
+                _error.value = tr(R.string.docklet_handoff_failed, err.message ?: err)
             }
             _handoverBusy.value = false
         }
@@ -356,7 +358,7 @@ class BridgeViewModel @Inject constructor(
                     onStarted(sess.id, sess.conversation?.id ?: resumeConvId, isStructured(tool))
                 }
             }.onFailure { e ->
-                _error.value = formatUserFacingError(e, "启动会话失败")
+                _error.value = formatUserFacingError(e, tr(R.string.docklet_failed_to_start_session))
             }
             _startingSession.value = false
         }
@@ -368,7 +370,7 @@ class BridgeViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repo.removeSession(bid, session.sid, session.live) }
                 .onSuccess { refreshSessionsQuietly(bid) }
-                .onFailure { e -> _error.value = e.message ?: "停止或移除会话失败" }
+                .onFailure { e -> _error.value = e.message ?: tr(R.string.docklet_failed_to_stop_or_remove_session) }
         }
     }
 
@@ -377,7 +379,7 @@ class BridgeViewModel @Inject constructor(
         if (bid.isBlank()) return
         viewModelScope.launch {
             runCatching { repo.hideHistory(bid, entry.convId) }
-                .onFailure { e -> _error.value = e.message ?: "移除历史失败" }
+                .onFailure { e -> _error.value = e.message ?: tr(R.string.docklet_failed_to_remove_history) }
         }
     }
 
@@ -386,7 +388,7 @@ class BridgeViewModel @Inject constructor(
         if (bid.isBlank()) return
         viewModelScope.launch {
             runCatching { repo.restoreHiddenHistory(bid) }
-                .onFailure { e -> _error.value = e.message ?: "恢复历史失败" }
+                .onFailure { e -> _error.value = e.message ?: tr(R.string.docklet_failed_to_restore_history) }
         }
     }
 
@@ -436,7 +438,7 @@ class BridgeViewModel @Inject constructor(
                             loadingModel = false,
                             fetchingMessages = false,
                             streaming = false,
-                            error = t.message ?: "生成对话概要失败",
+                            error = t.message ?: tr(R.string.docklet_failed_to_generate_conversation_summary),
                         ),
                     )
                 }
@@ -518,7 +520,7 @@ class BridgeViewModel @Inject constructor(
                 _workspacePicker.update {
                     it.copy(
                         loading = false,
-                        error = err.message ?: "无法读取电脑目录",
+                        error = err.message ?: tr(R.string.docklet_unable_to_read_computer_directory),
                     )
                 }
             }
@@ -541,7 +543,7 @@ class BridgeViewModel @Inject constructor(
         val cur = _workspacePicker.value
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) {
-            _workspacePicker.update { it.copy(error = "请输入文件夹名称") }
+            _workspacePicker.update { it.copy(error = tr(R.string.docklet_enter_a_folder_name)) }
             return
         }
         if (bid.isBlank() || cur.busy || cur.currentPath.isBlank()) return
@@ -568,7 +570,7 @@ class BridgeViewModel @Inject constructor(
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 _workspacePicker.update {
-                    it.copy(busy = false, error = err.message ?: "创建文件夹失败")
+                    it.copy(busy = false, error = err.message ?: tr(R.string.docklet_failed_to_create_folder))
                 }
             }
         }
@@ -596,7 +598,7 @@ class BridgeViewModel @Inject constructor(
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 _workspacePicker.update {
-                    it.copy(busy = false, error = err.message ?: "添加工作区失败")
+                    it.copy(busy = false, error = err.message ?: tr(R.string.docklet_failed_to_add_workspace))
                 }
             }
         }

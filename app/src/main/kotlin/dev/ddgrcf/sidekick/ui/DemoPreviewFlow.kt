@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -265,19 +267,19 @@ fun DemoPreviewFlow(
                     val qr = runCatching { json.decodeFromString<QrPairingPayload>(raw) }.getOrNull()
                     if (qr == null || qr.v != 1 || qr.eid.isBlank() || qr.psk.isBlank()) {
                         pairIsError = true
-                        pairStatus = "已扫码内容非 sidekick 配对二维码（需含 v=1/eid/psk）"
+                        pairStatus = tr(R.string.docklet_the_scanned_code_is_not_a)
                     } else {
                         pairIsError = false
-                        pairStatus = "已成功识别配对二维码（eid=${qr.eid}），请连接真实 Relay 后完成加密绑定"
+                        pairStatus = tr(R.string.docklet_pairing_qr_code_recognized_eid_connect, qr.eid)
                     }
                 },
                 onPairManualCode = { userCode, psk ->
                     if (psk.isBlank()) {
                         pairIsError = true
-                        pairStatus = "缺少一次性 PSK，禁止无 PSK 握手"
+                        pairStatus = tr(R.string.docklet_missing_one_time_psk_handshake_without)
                     } else {
                         pairIsError = false
-                        pairStatus = "演示校验通过：配对码 ${userCode.trim()}"
+                        pairStatus = tr(R.string.docklet_demo_verification_passed_pairing_code, userCode.trim())
                     }
                 },
             )
@@ -405,7 +407,7 @@ fun DemoPreviewFlow(
                                 )
                                 demoStreamJob = scope.launch {
                                     delay(160L)
-                                    val fullReply = "已收到「${text.trim()}」，正在 Chat 视图实时流式输出分析结果，并在结构化 Turn 落盘后自动衔接完整记录。"
+                                    val fullReply = tr(R.string.docklet_received_analysis_is_streaming_in_chat, text.trim())
                                     val chunkSize = 5
                                     var pos = 0
                                     while (pos < fullReply.length) {
@@ -432,17 +434,17 @@ fun DemoPreviewFlow(
                             }
                         }
                         if (atts.isNotEmpty()) {
-                            val tier = if (atts.any { it.usesBlobTier }) "加密 Blob (>2MiB)" else "Noise 直传 (≤2MiB)"
-                            demoToast = "演示发送 ${atts.size} 个媒体附件（$tier）"
+                            val tier = if (atts.any { it.usesBlobTier }) tr(R.string.docklet_encrypted_blob_2_mib) else tr(R.string.docklet_noise_direct_transfer_2_mib)
+                            demoToast = tr(R.string.docklet_demo_sending_media_attachments, atts.size, tier)
                         }
                     }
                 },
-                onSendKey = { key -> demoToast = "演示按键: ${key.name}" },
+                onSendKey = { key -> demoToast = tr(R.string.docklet_demo_key, key.name) },
                 onFocusChanged = {},
                 onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                     val existing = targetSid?.let { tid -> DemoSampleData.sessions.firstOrNull { it.sid == tid } }
                     val nextSid = existing?.sid ?: "$targetTool-handover-${messages.size + 1}"
-                    val nextTitle = existing?.title ?: "${ToolVisuals.label(targetTool)} · 接力工作"
+                    val nextTitle = existing?.title ?: tr(R.string.docklet_hand_off_work, ToolVisuals.label(targetTool))
                     val nextStructured = DemoSampleData.tools
                         .firstOrNull { it.name.equals(targetTool, ignoreCase = true) }
                         ?.structured_history ?: true
@@ -457,7 +459,7 @@ fun DemoPreviewFlow(
                             append(note)
                         }
                         if (includeCtx) {
-                            append("\n(已选附带最近对话上下文)")
+                            append(tr(R.string.docklet_n_recent_conversation_context_included))
                         }
                     }
                     val nextSeq = (messages.lastOrNull()?.seq ?: 0L) + 1L
@@ -471,14 +473,14 @@ fun DemoPreviewFlow(
                         model = null,
                     )
                     screenRevision++
-                    appendedTerminalLines += "\u001B[36m[Handover -> $targetTool] ${note.ifBlank { "附带上下文移交" }}\u001B[0m"
+                    appendedTerminalLines += "\u001B[36m[Handover -> $targetTool] ${note.ifBlank { tr(R.string.docklet_hand_off_with_context) }}\u001B[0m"
                     page = DemoPage.Session(
                         sid = nextSid,
                         tool = targetTool,
                         title = nextTitle,
                         structured = nextStructured,
                     )
-                    demoToast = "已移交工作至 ${ToolVisuals.label(targetTool)}"
+                    demoToast = tr(R.string.docklet_work_handed_off_to, ToolVisuals.label(targetTool))
                 },
             )
             }

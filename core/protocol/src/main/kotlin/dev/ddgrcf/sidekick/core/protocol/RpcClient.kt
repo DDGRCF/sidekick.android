@@ -32,7 +32,7 @@ class RpcClient(
                 capabilities = listOf("terminal", "history", "chat_identity_v2", "native_pty_v1"),
             ))
         }.also {
-            check(it.hello?.capabilities?.contains("chat_identity_v2") == true) { "Bridge 握手失败" }
+            check(it.hello?.capabilities?.contains("chat_identity_v2") == true) { (if (java.util.Locale.getDefault().language == "zh") "Bridge 握手失败" else "Bridge handshake failed") }
             helloReply = it
         }
     }

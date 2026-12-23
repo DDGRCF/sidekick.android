@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -29,9 +31,12 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 
-internal enum class NativeEngine(val split: String, val file: String, val digest: String, val title: String) {
-    AI("config.litert", "sidekick-engine.apk", "engine.sha256", "本地推理引擎"),
-    VIDEO("config.webrtc", "sidekick-video.apk", "video.sha256", "屏幕预览引擎");
+internal enum class NativeEngine(val split: String, val file: String, val digest: String, private val titleId: Int) {
+    AI("config.litert", "sidekick-engine.apk", "engine.sha256", R.string.docklet_local_inference_engine),
+    VIDEO("config.webrtc", "sidekick-video.apk", "video.sha256", R.string.docklet_screen_preview_engine);
+
+    val title: String get() = tr(titleId)
+
 
     fun installed(context: Context) = context.applicationInfo.splitNames?.contains(split) == true
 }
@@ -47,34 +52,34 @@ internal suspend fun copyEngine(input: InputStream, output: OutputStream, expect
         val n = input.read(buffer)
         if (n < 0) break
         total += n
-        require(total <= SIZE_LIMIT) { "文件超过引擎大小限制" }
+        require(total <= SIZE_LIMIT) { tr(R.string.docklet_file_exceeds_engine_size_limit) }
         output.write(buffer, 0, n)
         digest.update(buffer, 0, n)
         progress(total)
     }
     val actual = digest.digest().joinToString("") { "%02x".format(it) }
-    require(total > 0 && actual == expected) { "引擎与当前安装包不匹配，请检查引擎版本后重试" }
+    require(total > 0 && actual == expected) { tr(R.string.docklet_engine_does_not_match_this_app) }
 }
 
 private suspend fun installEngine(context: Context, engine: NativeEngine, uri: Uri?, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-    require(uri == null || engine == NativeEngine.VIDEO) { "本地推理引擎只支持在线安装" }
+    require(uri == null || engine == NativeEngine.VIDEO) { tr(R.string.docklet_the_local_inference_engine_only_supports) }
     val log = EngineLog(context)
-    log.record("读取内置校验值")
+    log.record(tr(R.string.docklet_reading_built_in_checksum))
     val expected = context.assets.open(engine.digest).bufferedReader().use { it.readText().trim() }
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_INHERIT_EXISTING)
     params.setAppPackageName(context.packageName)
-    log.record("创建安装会话")
+    log.record(tr(R.string.docklet_creating_installation_session))
     val id = installer.createSession(params)
-    log.record("打开安装会话 #$id")
+    log.record(tr(R.string.docklet_opening_installation_session, id))
     var committed = false
     try {
         installer.openSession(id).use { session ->
             session.openWrite("${engine.split}.apk", 0, -1).use { output ->
                 if (uri != null) {
-                    if (uri.scheme != "content") log.record("不支持的文件地址类型")
-                    require(uri.scheme == "content") { "请选择系统文件管理器中的引擎文件" }
-                    log.record("正在打开所选文件")
+                    if (uri.scheme != "content") log.record(tr(R.string.docklet_unsupported_file_uri_type))
+                    require(uri.scheme == "content") { tr(R.string.docklet_select_the_engine_file_in_the) }
+                    log.record(tr(R.string.docklet_opening_selected_file))
                     val descriptor = checkNotNull(context.contentResolver.openAssetFileDescriptor(uri, "r"))
                     descriptor.use { file ->
                         val size = file.length
@@ -89,8 +94,8 @@ private suspend fun installEngine(context: Context, engine: NativeEngine, uri: U
                         connection.connectTimeout = 15000
                         connection.readTimeout = 30000
                         val code = connection.responseCode
-                        log.record("下载响应 HTTP $code")
-                        check(code == 200) { "当前版本的引擎暂不可下载，请稍后重试" }
+                        log.record(tr(R.string.docklet_download_response_http, code))
+                        check(code == 200) { tr(R.string.docklet_the_engine_for_this_version_is) }
                         val size = connection.contentLengthLong
                         connection.inputStream.use { input ->
                             copyEngine(input, output, expected) { progress(it, size) }
@@ -99,7 +104,7 @@ private suspend fun installEngine(context: Context, engine: NativeEngine, uri: U
                         connection.disconnect()
                     }
                 }
-                log.record("SHA-256 校验通过，写入引擎")
+                log.record(tr(R.string.docklet_sha_256_verified_writing_engine))
                 session.fsync(output)
             }
             currentCoroutineContext().ensureActive()
@@ -107,8 +112,8 @@ private suspend fun installEngine(context: Context, engine: NativeEngine, uri: U
             val callback = PendingIntent.getBroadcast(context, id,
                 Intent(context, EngineInstallReceiver::class.java).setAction(engine.split), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             // The system may call back before commit returns.
-            engineStatus = InstallStatus(id, "文件校验通过，正在等待系统响应…", engine = engine)
-            log.record("提交安装会话 #$id")
+            engineStatus = InstallStatus(id, tr(R.string.docklet_file_verified_waiting_for_system_response), engine = engine)
+            log.record(tr(R.string.docklet_submitting_installation_session, id))
             session.commit(callback.intentSender)
             committed = true
         }
@@ -136,25 +141,25 @@ class EngineInstallReceiver : BroadcastReceiver() {
         val log = EngineLog(context)
         val engine = NativeEngine.entries.firstOrNull { it.split == intent.action } ?: NativeEngine.AI
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        log.record("系统安装回调 #$id，状态 $code")
+        log.record(tr(R.string.docklet_system_installation_callback_status, id, code))
         if (id < 0 || engineStatus?.session?.let { it != id } == true) return
         if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
             if (confirmation != null) {
-                engineStatus = InstallStatus(id, "请在系统弹窗中确认安装。若未弹出，可手动打开。", confirmation, engine = engine)
+                engineStatus = InstallStatus(id, tr(R.string.docklet_confirm_installation_in_the_system_dialog), confirmation, engine = engine)
                 return
             }
         }
         val message = when (code) {
-            PackageInstaller.STATUS_SUCCESS -> "${engine.title}安装完成，请重新打开应用"
-            PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消引擎安装"
-            PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查 Docklet 的安装未知应用权限"
-            PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，请清理后重试"
+            PackageInstaller.STATUS_SUCCESS -> tr(R.string.docklet_installed_reopen_the_app, engine.title)
+            PackageInstaller.STATUS_FAILURE_ABORTED -> tr(R.string.docklet_engine_installation_cancelled)
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> tr(R.string.docklet_system_blocked_installation_check_docklet_s)
+            PackageInstaller.STATUS_FAILURE_STORAGE -> tr(R.string.docklet_not_enough_storage_free_up_space)
             PackageInstaller.STATUS_FAILURE_INVALID, PackageInstaller.STATUS_FAILURE_CONFLICT ->
-                "系统拒绝了引擎分包，请检查主程序和引擎版本（错误 $code）"
-            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "此设备不兼容该引擎"
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> "系统未返回安装确认窗口，请重试"
-            else -> "引擎安装失败（错误 $code），请重试"
+                tr(R.string.docklet_system_rejected_the_engine_package_check, code)
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> tr(R.string.docklet_this_device_is_incompatible_with_the)
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> tr(R.string.docklet_system_did_not_return_an_installation)
+            else -> tr(R.string.docklet_engine_installation_failed_error_try_again, code)
         }
         log.record(message)
         engineStatus = InstallStatus(id, message, waiting = false, engine = engine)
@@ -176,20 +181,20 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     val log = remember(context) { EngineLog(context) }
     var picking by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
-        if (picking) log.record("页面已恢复，尚未收到选文件回调")
-        onPauseOrDispose { if (picking) log.record("选文件期间页面暂停") }
+        if (picking) log.record(tr(R.string.docklet_page_resumed_file_selection_callback_not))
+        onPauseOrDispose { if (picking) log.record(tr(R.string.docklet_page_paused_during_file_selection)) }
     }
     DisposableEffect(Unit) {
-        onDispose { if (picking) log.record("等待文件时导入页面已销毁") }
+        onDispose { if (picking) log.record(tr(R.string.docklet_import_page_destroyed_while_waiting_for)) }
     }
     fun start(uri: Uri?) {
         if (job != null) {
-            log.record("已有任务，忽略重复请求")
+            log.record(tr(R.string.docklet_task_already_in_progress_ignoring_duplicate))
             return
         }
         bytes = 0
         total = 0
-        hint = if (uri == null) "正在下载引擎…" else "正在读取并校验引擎…"
+        hint = if (uri == null) tr(R.string.docklet_downloading_engine) else tr(R.string.docklet_reading_and_verifying_engine)
         job = scope.launch {
             try {
                 var next = 1L
@@ -197,22 +202,22 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
                     total = size
                     bytes = it
                     if (it >= next) {
-                        log.record("已读取 $it 字节")
+                        log.record(tr(R.string.docklet_read_bytes, it))
                         next = (it / 4194304 + 1) * 4194304
                     }
                 }
                 hint = ""
             } catch (cancelled: CancellationException) {
-                log.record("读取取消，已读 $bytes 字节")
-                hint = "已取消操作"
+                log.record(tr(R.string.docklet_reading_cancelled_after_bytes, bytes))
+                hint = tr(R.string.docklet_operation_cancelled)
                 throw cancelled
             } catch (e: Exception) {
-                log.failure("安装失败，已读 $bytes 字节", e)
+                log.failure(tr(R.string.docklet_installation_failed_after_reading_bytes, bytes), e)
                 engineStatus = null
                 hint = when (e) {
-                    is SecurityException -> "权限不足，请检查文件读取和安装未知应用权限"
-                    is IllegalArgumentException, is IllegalStateException -> e.message ?: "无法安装引擎，请重试"
-                    else -> "无法读取引擎，请检查网络、文件和可用空间"
+                    is SecurityException -> tr(R.string.docklet_permission_denied_check_file_access_and)
+                    is IllegalArgumentException, is IllegalStateException -> e.message ?: tr(R.string.docklet_could_not_install_engine_try_again)
+                    else -> tr(R.string.docklet_could_not_read_engine_check_network)
                 }
             } finally {
                 job = null
@@ -221,42 +226,42 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         picking = false
-        log.record(if (uri == null) "选文件回调为空或已取消" else "选文件回调已收到")
-        if (uri != null) start(uri) else hint = "未选择引擎文件"
+        log.record(if (uri == null) tr(R.string.docklet_file_selection_callback_was_empty_or) else tr(R.string.docklet_file_selection_callback_received))
+        if (uri != null) start(uri) else hint = tr(R.string.docklet_no_engine_file_selected)
     }
     fun proceed(import: Boolean) {
         if (!import || engine != NativeEngine.VIDEO) return start(null)
-        hint = "请选择与当前版本配套的引擎文件"
+        hint = tr(R.string.docklet_select_the_engine_file_matching_the)
         picking = true
-        log.record("请求系统文件选择器")
+        log.record(tr(R.string.docklet_requesting_system_file_picker))
         runCatching { picker.launch(arrayOf("*/*")) }
             .onFailure {
                 picking = false
-                log.failure("打开文件选择器失败", it)
-                hint = "无法打开系统文件选择器，请检查系统文件管理器是否启用"
+                log.failure(tr(R.string.docklet_failed_to_open_file_picker), it)
+                hint = tr(R.string.docklet_could_not_open_system_file_picker)
             }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val allowed = context.packageManager.canRequestPackageInstalls()
-        log.record(if (allowed) "授权返回，允许安装" else "授权返回，未允许安装")
+        log.record(if (allowed) tr(R.string.docklet_returned_from_settings_installation_allowed) else tr(R.string.docklet_returned_from_settings_installation_not_allowed))
         if (allowed) proceed(pendingImport)
-        else hint = "未获得安装权限，请允许 Docklet 安装未知应用后重试"
+        else hint = tr(R.string.docklet_installation_permission_not_granted_allow_docklet)
     }
     fun request(import: Boolean) {
         if (engineStatus?.waiting == true) {
-            hint = "请先完成正在进行的引擎安装"
+            hint = tr(R.string.docklet_finish_the_current_engine_installation_first)
             return
         }
         engineStatus = null
-        log.record(if (import) "开始手动导入" else "开始在线下载")
+        log.record(if (import) tr(R.string.docklet_starting_manual_import) else tr(R.string.docklet_starting_online_download))
         if (context.packageManager.canRequestPackageInstalls()) return proceed(import)
-        log.record("请求安装权限")
+        log.record(tr(R.string.docklet_requesting_installation_permission))
         pendingImport = import
-        hint = "请允许 Docklet 安装未知应用，返回后将自动继续"
+        hint = tr(R.string.docklet_allow_docklet_to_install_unknown_apps_2)
         runCatching {
             permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-        }.onFailure { log.failure("启动权限设置失败", it)
-            hint = "无法打开权限设置，请在系统设置中允许 Docklet 安装未知应用" }
+        }.onFailure { log.failure(tr(R.string.docklet_failed_to_open_permission_settings), it)
+            hint = tr(R.string.docklet_could_not_open_permission_settings_allow) }
     }
 
     var opened by rememberSaveable { mutableIntStateOf(-1) }
@@ -264,10 +269,10 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         val intent = current.confirmation ?: return
         if (engineStatus !== current) return
         opened = current.session
-        log.record("打开系统安装确认")
+        log.record(tr(R.string.docklet_open_system_installation_confirmation))
         runCatching { checkNotNull(activity).startActivity(intent) }.onFailure {
-            log.failure("打开确认失败", it)
-            engineStatus = current.copy(message = "无法打开系统安装窗口，请重试", waiting = false)
+            log.failure(tr(R.string.docklet_failed_to_open_confirmation), it)
+            engineStatus = current.copy(message = tr(R.string.docklet_unable_to_open_the_system_installer), waiting = false)
         }
     }
     LaunchedEffect(status) {
@@ -277,37 +282,37 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         } else {
             delay(30_000)
             if (engineStatus === status) {
-                log.record("等待系统回调超时")
-                engineStatus = status.copy(message = "系统尚未响应，请检查安装权限后重试", waiting = false)
+                log.record(tr(R.string.docklet_timed_out_waiting_for_the_system))
+                engineStatus = status.copy(message = tr(R.string.docklet_the_system_has_not_responded_check), waiting = false)
             }
         }
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(engine.title, style = MaterialTheme.typography.titleMedium)
-        Text(if (engine == NativeEngine.VIDEO) "首次使用需下载约 12 MB。仅接收画面，不采集声音或鼠标。安装后重新打开预览。"
-            else "仅端侧摘要和智能标题需要。引擎约 19 MB，模型可下载或从本地导入。",
+        Text(if (engine == NativeEngine.VIDEO) tr(R.string.docklet_first_use_requires_a_download_of)
+            else tr(R.string.docklet_required_only_for_on_device_summaries),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         when {
             status?.confirmation != null -> Row(horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing)) {
-                SettingsButton(SettingsAction.Primary, onClick = { confirm(status) }) { Text("打开安装确认") }
+                SettingsButton(SettingsAction.Primary, onClick = { confirm(status) }) { Text(tr(R.string.docklet_open_installation_confirmation)) }
                 SettingsButton(SettingsAction.Quiet, onClick = {
-                    log.record("手动取消安装")
+                    log.record(tr(R.string.docklet_installation_cancelled_manually))
                     runCatching { context.packageManager.packageInstaller.abandonSession(status.session) }
                     engineStatus = null
-                    hint = "已取消操作"
-                }) { Text("取消") }
+                    hint = tr(R.string.docklet_operation_cancelled)
+                }) { Text(tr(R.string.docklet_cancel)) }
             }
             status?.waiting == true -> LinearProgressIndicator(Modifier.fillMaxWidth())
             job != null -> {
                 TransferProgressDetail(bytes, total)
-                SettingsButton(SettingsAction.Quiet, onClick = { job?.cancel() }) { Text("取消") }
+                SettingsButton(SettingsAction.Quiet, onClick = { job?.cancel() }) { Text(tr(R.string.docklet_cancel)) }
             }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsButton(SettingsAction.Primary, onClick = { request(false) }) { Text("下载并安装") }
+                SettingsButton(SettingsAction.Primary, onClick = { request(false) }) { Text(tr(R.string.docklet_download_and_install)) }
                 if (engine == NativeEngine.VIDEO) {
-                    SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text("导入引擎") }
+                    SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text(tr(R.string.docklet_import_engine)) }
                 }
             }
         }

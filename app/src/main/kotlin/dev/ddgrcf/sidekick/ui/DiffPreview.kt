@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -278,7 +280,7 @@ fun DiffCodeBlock(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "复制 Diff",
+                                contentDescription = tr(R.string.docklet_copy_diff),
                                 tint = extras.codeText.copy(alpha = 0.78f),
                                 modifier = Modifier.size(16.dp),
                             )
@@ -291,7 +293,7 @@ fun DiffCodeBlock(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Fullscreen,
-                                contentDescription = "全屏查看 Diff",
+                                contentDescription = tr(R.string.docklet_view_diff_full_screen),
                                 tint = extras.codeText.copy(alpha = 0.85f),
                                 modifier = Modifier.size(18.dp),
                             )
@@ -324,7 +326,7 @@ fun DiffCodeBlock(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "仅显示前 $maxLines 行（共 ${lines.size} 行）",
+                        text = tr(R.string.docklet_showing_first_lines_total, maxLines, lines.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.codeText.copy(alpha = 0.65f),
                         modifier = Modifier.weight(1f),
@@ -334,7 +336,7 @@ fun DiffCodeBlock(
                             onClick = onOpenFullscreen,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text("全屏查看全部")
+                            Text(tr(R.string.docklet_view_all_full_screen))
                         }
                     }
                 }
@@ -447,7 +449,7 @@ fun FullscreenDiffDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭全屏 Diff",
+                            contentDescription = tr(R.string.docklet_close_full_screen_diff),
                             tint = extras.codeText,
                         )
                     }
@@ -475,7 +477,7 @@ fun FullscreenDiffDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "复制 Diff",
+                            contentDescription = tr(R.string.docklet_copy_diff),
                             tint = extras.codeText,
                         )
                     }

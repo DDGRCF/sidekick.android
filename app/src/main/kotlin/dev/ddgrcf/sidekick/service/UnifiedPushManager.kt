@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.service
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -53,7 +55,7 @@ class UnifiedPushManager @Inject constructor(
 
     suspend fun registerUnifiedPush(distributorPackage: String): String {
         val pkg = distributorPackage.trim()
-        require(pkg.isNotEmpty()) { "请先选择本机已安装的 UnifiedPush 分发器（如 ntfy / Sunup）" }
+        require(pkg.isNotEmpty()) { tr(R.string.docklet_select_an_installed_unifiedpush_distributor_such) }
         val cur = secretStore.current()
         val token = cur.pushToken.ifBlank { UUID.randomUUID().toString() }
         secretStore.updatePushPrefs(
@@ -66,7 +68,7 @@ class UnifiedPushManager @Inject constructor(
             setPackage(pkg)
             putExtra(EXTRA_TOKEN, token)
             putExtra(EXTRA_APPLICATION, context.packageName)
-            putExtra(EXTRA_MESSAGE, "Docklet 后台离线提醒通道")
+            putExtra(EXTRA_MESSAGE, tr(R.string.docklet_docklet_offline_alerts))
         }
         context.sendBroadcast(broadcast)
         return token
@@ -74,13 +76,13 @@ class UnifiedPushManager @Inject constructor(
 
     suspend fun saveDirectNtfyEndpoint(rawUrl: String): String {
         val trimmed = rawUrl.trim()
-        require(trimmed.startsWith("https://")) { "ntfy 推送地址必须以 https:// 开头" }
+        require(trimmed.startsWith("https://")) { tr(R.string.docklet_the_ntfy_endpoint_must_start_with) }
         val cur = secretStore.current()
         if (cur.pushDistributor.isNotBlank() && cur.pushToken.isNotBlank()) {
             sendUnregisterBroadcast(cur.pushDistributor, cur.pushToken)
         }
         val deviceId = cur.deviceId
-        require(deviceId.isNotBlank()) { "当前设备尚未完成注册，请重新登录或配对后再试" }
+        require(deviceId.isNotBlank()) { tr(R.string.docklet_this_device_is_not_registered_sign) }
         val saved = tokenManager.withValidToken { baseUrl, accessToken ->
             api.registerPush(baseUrl, accessToken, deviceId, trimmed, MODE_NTFY)
         }
@@ -99,10 +101,10 @@ class UnifiedPushManager @Inject constructor(
     suspend fun onNewEndpointReceived(token: String, endpoint: String): Result<String> = runCatching {
         val cur = secretStore.current()
         if (cur.pushToken.isNotBlank() && token.isNotBlank() && cur.pushToken != token) {
-            error("忽略不匹配的 UnifiedPush token")
+            error(tr(R.string.docklet_ignoring_mismatched_unifiedpush_token))
         }
         val clean = endpoint.trim()
-        require(clean.isNotEmpty()) { "分发器返回了空的 endpoint" }
+        require(clean.isNotEmpty()) { tr(R.string.docklet_the_distributor_returned_an_empty_endpoint) }
         val deviceId = cur.deviceId
         if (deviceId.isNotBlank()) {
             tokenManager.withValidToken { baseUrl, accessToken ->
@@ -156,8 +158,8 @@ class UnifiedPushManager @Inject constructor(
 
     suspend fun sendTestPush() {
         val cur = secretStore.current()
-        require(cur.deviceId.isNotBlank()) { "当前设备尚未注册" }
-        require(cur.pushEndpoint.isNotBlank()) { "尚未获取到有效的离线推送地址" }
+        require(cur.deviceId.isNotBlank()) { tr(R.string.docklet_this_device_is_not_registered) }
+        require(cur.pushEndpoint.isNotBlank()) { tr(R.string.docklet_no_valid_offline_push_endpoint_available) }
         tokenManager.withValidToken { baseUrl, accessToken ->
             api.sendTestPush(baseUrl, accessToken, cur.deviceId)
         }

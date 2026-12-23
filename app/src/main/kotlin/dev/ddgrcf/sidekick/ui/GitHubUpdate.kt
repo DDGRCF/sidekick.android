@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -50,11 +52,11 @@ internal fun selectRelease(json: String, current: String, withEngine: Boolean, w
     fun asset(name: String): UpdateAsset {
         val item = (0 until assets.length()).map { assets.getJSONObject(it) }
             .singleOrNull { it.optString("name") == name && it.optString("state") == "uploaded" }
-        checkNotNull(item) { "新版文件尚未就绪，请稍后重试" }
+        checkNotNull(item) { tr(R.string.docklet_the_new_release_file_is_not) }
         val digest = item.optString("digest")
         val size = item.optLong("size")
         check(digest.startsWith("sha256:") && shaPattern.matches(digest.substringAfter(':')) &&
-            size in 1..(64L * 1024 * 1024)) { "更新文件校验信息不完整" }
+            size in 1..(64L * 1024 * 1024)) { tr(R.string.docklet_update_file_verification_information_is_incomplete) }
         return UpdateAsset(name, size, digest.substringAfter(':'))
     }
     return AppRelease(tag, asset("sidekick-$tag-arm64-v8a-release.apk"),
@@ -72,7 +74,7 @@ private suspend fun <T> fetch(url: String, read: suspend (InputStream) -> T): T 
         connection.setRequestProperty("User-Agent", "Sidekick-Android/" + BuildConfig.VERSION_NAME)
         connection.useCaches = false
         val code = connection.responseCode
-        check(code == 200) { "GitHub 请求失败（HTTP $code），请稍后重试" }
+        check(code == 200) { tr(R.string.docklet_github_request_failed_http_try_again, code) }
         return connection.inputStream.use { read(it) }
     } finally {
         connection.disconnect()
@@ -100,13 +102,13 @@ internal suspend fun copyUpdateAsset(
         val n = input.read(buffer)
         if (n < 0) break
         total += n
-        check(total <= asset.size) { "下载文件大小异常" }
+        check(total <= asset.size) { tr(R.string.docklet_unexpected_download_file_size) }
         output.write(buffer, 0, n)
         digest.update(buffer, 0, n)
         progress(total)
     }
     check(total == asset.size && digest.digest().joinToString("") { "%02x".format(it) } == asset.sha) {
-        "下载不完整或校验失败，请重新下载"
+        tr(R.string.docklet_download_incomplete_or_verification_failed_download)
     }
 }
 
@@ -118,14 +120,14 @@ private fun verifyBase(context: Context, file: File, release: AppRelease) {
     check(info != null && info.packageName == context.packageName && info.versionName == release.tag.drop(1) &&
         PackageInfoCompat.getLongVersionCode(info) > PackageInfoCompat.getLongVersionCode(installed) &&
         !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(installed.signatures)) {
-        "安装包版本或签名不匹配，已停止更新"
+        tr(R.string.docklet_package_version_or_signature_mismatch_update)
     }
     if (release.splits.isNotEmpty()) ZipFile(file).use { apk ->
         for ((kind, split) in release.splits) {
             val entry = apk.getEntry("assets/${kind.digest}")
             check(entry != null && entry.size in 64..66 &&
                 apk.getInputStream(entry).bufferedReader().use { it.readText().trim() } == split.sha) {
-                "新版${kind.title}与主程序不匹配，已停止更新"
+                tr(R.string.docklet_the_new_is_incompatible_with_the, kind.title)
             }
         }
     }
@@ -164,7 +166,7 @@ internal suspend fun installRelease(context: Context, release: AppRelease, progr
                         completed += engine.size
                     }
                     currentCoroutineContext().ensureActive()
-                    check(release.matches(context)) { "引擎状态已变化，请重新检查更新" }
+                    check(release.matches(context)) { tr(R.string.docklet_engine_status_has_changed_check_for) }
                     val callback = PendingIntent.getBroadcast(context, id,
                         Intent(context, AppUpdateReceiver::class.java),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)

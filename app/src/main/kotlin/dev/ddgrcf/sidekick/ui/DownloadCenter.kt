@@ -1,5 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
@@ -42,14 +45,14 @@ internal fun DownloadAction(media: UiPart.Media) {
         when {
             active -> {
                 val p = item.progress
-                val progressModifier = Modifier.size(24.dp).semantics { contentDescription = "查看下载进度" }
+                val progressModifier = Modifier.size(24.dp).semantics { contentDescription = tr(R.string.docklet_view_download_progress) }
                 if (p.total > 0) CircularProgressIndicator(
                     progress = { p.percent / 100f }, modifier = progressModifier, strokeWidth = 2.dp,
                 ) else CircularProgressIndicator(progressModifier, strokeWidth = 2.dp)
             }
-            saved -> Icon(Icons.Rounded.Check, "已保存，查看文件", tint = MaterialTheme.colorScheme.primary)
-            item != null -> Icon(Icons.Rounded.Refresh, "查看未完成下载")
-            else -> Icon(Icons.Rounded.Download, "下载到手机", tint = MaterialTheme.colorScheme.primary)
+            saved -> Icon(Icons.Rounded.Check, tr(R.string.docklet_saved_view_file), tint = MaterialTheme.colorScheme.primary)
+            item != null -> Icon(Icons.Rounded.Refresh, tr(R.string.docklet_view_unfinished_downloads))
+            else -> Icon(Icons.Rounded.Download, tr(R.string.docklet_download_to_phone), tint = MaterialTheme.colorScheme.primary)
         }
     }
     if (show && item != null) DownloadSheet(store, item) { show = false }
@@ -59,14 +62,14 @@ data class DownloadNotice(val row: DownloadRow, val message: String? = null) {
     val text: String get() {
         message?.let { return it }
         val name = safeDisplayName(row.request.name).take(48)
-        val error = row.progress.error ?: return "已保存 $name"
+        val error = row.progress.error ?: return tr(R.string.docklet_saved_2, name)
         return "$name · ${humanizeTransferError(error).take(72)}"
     }
     val action: String? get() = when {
         message != null -> null
-        row.progress.error == null -> "查看"
-        row.record.outsideWorkspace -> "请重发"
-        else -> "重试"
+        row.progress.error == null -> tr(R.string.docklet_view)
+        row.record.outsideWorkspace -> tr(R.string.docklet_please_resend)
+        else -> tr(R.string.docklet_retry)
     }
 }
 
@@ -91,7 +94,7 @@ internal fun DownloadNotifications(
             )
             if (result != SnackbarResult.ActionPerformed || store?.rows?.value?.none { it === item } == true) return@collectLatest
             when {
-                item.record.outsideWorkspace -> requestResend("请把「${item.request.name}」放到当前工作区内，以附件卡片重新发送。")
+                item.record.outsideWorkspace -> requestResend(tr(R.string.docklet_place_in_the_current_workspace_and, item.request.name))
                 item.progress.error != null -> store?.start(item.request)
                 else -> details = item
             }
@@ -144,7 +147,7 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
             val local = store.localUri(item.record)
             if (store.rows.value.none { it.record == item.record }) return@resolve
             if (local == null) {
-                notifyUser("文件已失效，请重新下载")
+                notifyUser(tr(R.string.docklet_file_expired_download_it_again))
                 return@resolve
             }
             val source = AttachmentSource(local, req.name, mime)
@@ -152,53 +155,61 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
         }
     }
     Column(Modifier.fillMaxWidth()) {
-        Text(if (item.status == "下载中") transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
+        Text(if (item.phase == DownloadPhase.DOWNLOADING) transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
             style = MaterialTheme.typography.bodySmall,
             color = if (p.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if (p.active) TransferProgressBar(p.bytes, p.total, modifier = Modifier.fillMaxWidth())
         if (expanded && item.record.uri.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             Button({ launch(false) }, Modifier.fillMaxWidth()) {
-                Text(if (isApkMedia(mime, req.name)) "安装" else "打开文件")
+                Text(if (isApkMedia(mime, req.name)) tr(R.string.docklet_install) else tr(R.string.docklet_open_file))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton({ launch(true) }, Modifier.weight(1f)) { Text("分享") }
-                OutlinedButton({ saveCopy.launch(safeDisplayName(req.name)) }, Modifier.weight(1f)) { Text("另存为") }
+                OutlinedButton({ launch(true) }, Modifier.weight(1f)) { Text(tr(R.string.docklet_share)) }
+                OutlinedButton({ saveCopy.launch(safeDisplayName(req.name)) }, Modifier.weight(1f)) { Text(tr(R.string.docklet_save_as)) }
             }
             if (isApkMedia(mime, req.name)) {
-                TextButton({ store.start(req) }, Modifier.fillMaxWidth()) { Text("重新下载") }
+                TextButton({ store.start(req) }, Modifier.fillMaxWidth()) { Text(tr(R.string.docklet_download_again)) }
             }
             return@Column
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             when {
                 p.active -> {
-                    if (item.status != "正在保存") {
-                        TextButton({ store.pause(item) }) { Text("暂停") }
-                        TextButton({ store.remove(item) }) { Text("取消") }
+                    if (item.phase != DownloadPhase.SAVING) {
+                        TextButton({ store.pause(item) }) { Text(tr(R.string.docklet_pause)) }
+                        TextButton({ store.remove(item) }) { Text(tr(R.string.docklet_cancel)) }
                     }
                 }
                 item.record.uri.isNotEmpty() -> {
                     if (isApkMedia(mime, req.name)) {
-                        TextButton({ store.start(req) }) { Text("重新下载") }
+                        TextButton({ store.start(req) }) { Text(tr(R.string.docklet_download_again)) }
                     }
-                    TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) "安装" else "打开") }
-                    TextButton({ launch(true) }) { Text("分享") }
-                    TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("另存为") }
+                    TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) tr(R.string.docklet_install) else tr(R.string.docklet_open)) }
+                    TextButton({ launch(true) }) { Text(tr(R.string.docklet_share)) }
+                    TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text(tr(R.string.docklet_save_as)) }
                 }
                 item.progress.localPath.isNotEmpty() -> {
-                    TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) "安装" else "打开") }
-                    TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text("选择保存位置") }
+                    TextButton({ launch(false) }) { Text(if (isApkMedia(mime, req.name)) tr(R.string.docklet_install) else tr(R.string.docklet_open)) }
+                    TextButton({ saveCopy.launch(safeDisplayName(req.name)) }) { Text(tr(R.string.docklet_choose_save_location)) }
                 }
                 else -> {
                     if (!item.record.outsideWorkspace) {
-                        TextButton({ store.start(req) }) { Text(if (p.error == null) "继续" else "重试") }
+                        TextButton({ store.start(req) }) { Text(if (p.error == null) tr(R.string.docklet_resume) else tr(R.string.docklet_retry)) }
                     }
-                    TextButton({ store.remove(item) }) { Text("移除") }
+                    TextButton({ store.remove(item) }) { Text(tr(R.string.docklet_remove)) }
                 }
             }
         }
     }
+}
+
+private enum class DownloadFilter(val label: Int) {
+    ALL(R.string.docklet_all),
+    SESSION(R.string.docklet_this_session),
+    DOWNLOADING(R.string.docklet_downloading),
+    PENDING(R.string.docklet_pending),
+    COMPLETED(R.string.docklet_completed),
 }
 
 @Composable
@@ -206,47 +217,47 @@ internal fun ColumnScope.DownloadList() {
     val session = LocalDownloads.current ?: return
     val store = session.store
     val rows by store.rows.collectAsStateWithLifecycle()
-    var filter by rememberSaveable { mutableStateOf("全部") }
+    var filter by rememberSaveable { mutableStateOf(DownloadFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     val visible = rows.filter {
         it.request.name.contains(query.trim(), true) && when (filter) {
-            "本会话" -> it.request.session == session.session && it.request.bridge == session.bridge
-            "下载中" -> it.progress.active
-            "已完成" -> it.record.uri.isNotEmpty()
-            "待处理" -> !it.progress.active && it.record.uri.isEmpty()
-            else -> true
+            DownloadFilter.SESSION -> it.request.session == session.session && it.request.bridge == session.bridge
+            DownloadFilter.DOWNLOADING -> it.progress.active
+            DownloadFilter.COMPLETED -> it.record.uri.isNotEmpty()
+            DownloadFilter.PENDING -> !it.progress.active && it.record.uri.isEmpty()
+            DownloadFilter.ALL -> true
         }
     }
     SidekickSearchField(
         value = query,
         onValueChange = { query = it },
-        placeholder = "搜索文件名",
+        placeholder = tr(R.string.docklet_search_filenames),
         modifier = Modifier.fillMaxWidth(),
     )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(listOf("全部", "本会话", "下载中", "待处理", "已完成")) {
-            FilterChip(filter == it, { filter = it }, { Text(it) })
+        items(DownloadFilter.entries.toList()) {
+            FilterChip(filter == it, { filter = it }, { Text(tr(it.label)) })
         }
     }
-    val pausable = visible.filter { it.progress.active && it.status != "正在保存" }
+    val pausable = visible.filter { it.progress.active && it.phase != DownloadPhase.SAVING }
     val resumable = visible.filter { !it.record.outsideWorkspace && !it.progress.active && it.record.uri.isEmpty() && it.progress.localPath.isBlank() }
     val completed = visible.filter { it.record.uri.isNotEmpty() }
     if (pausable.size > 1 || resumable.size > 1 || completed.isNotEmpty()) {
         LazyRow {
             if (pausable.size > 1) item {
-                TextButton({ pausable.forEach(store::pause) }) { Text("暂停 ${pausable.size} 项") }
+                TextButton({ pausable.forEach(store::pause) }) { Text(quantity(R.plurals.docklet_pause_items, pausable.size)) }
             }
             if (resumable.size > 1) item {
-                TextButton({ resumable.forEach { store.start(it.request) } }) { Text("继续 ${resumable.size} 项") }
+                TextButton({ resumable.forEach { store.start(it.request) } }) { Text(quantity(R.plurals.docklet_resume_items, resumable.size)) }
             }
             if (completed.isNotEmpty()) item {
                 TextButton({ store.clearCompleted(completed.map { it.key }.toSet()) }) {
-                    Text("清除 ${completed.size} 条完成记录")
+                    Text(tr(R.string.docklet_clear_completed_records, completed.size))
                 }
             }
         }
     }
-    if (visible.isEmpty()) Text(if (rows.isEmpty()) "暂无下载记录" else "暂无匹配的下载", Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (visible.isEmpty()) Text(if (rows.isEmpty()) tr(R.string.docklet_no_download_history) else tr(R.string.docklet_no_matching_downloads), Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn(Modifier.weight(1f, false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(visible, key = { it.key }) { item ->
             Card(Modifier.fillMaxWidth()) {
@@ -257,7 +268,7 @@ internal fun ColumnScope.DownloadList() {
                             (item.record.uri.isNotBlank() || item.record.cache.isNotBlank())
                         ) {
                             IconButton({ store.start(item.request) }) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "重新下载")
+                                Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_download_again))
                             }
                         }
                     }

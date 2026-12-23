@@ -1,6 +1,8 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import dev.ddgrcf.sidekick.vm.SnackbarActionUi
@@ -161,7 +163,7 @@ internal fun HandoverFeedback(host: SnackbarHostState, takeReceipt: () -> Handov
         val receipt = takeReceipt() ?: return@LaunchedEffect
         val result = host.showSnackbar(
             message = receipt.message,
-            actionLabel = if (receipt.prompt.isNotBlank()) "查看" else null,
+            actionLabel = if (receipt.prompt.isNotBlank()) tr(R.string.docklet_view) else null,
             duration = SnackbarDuration.Long,
         )
         if (result == SnackbarResult.ActionPerformed) detail = receipt.prompt
@@ -169,13 +171,13 @@ internal fun HandoverFeedback(host: SnackbarHostState, takeReceipt: () -> Handov
     detail?.let { prompt ->
         AlertDialog(
             onDismissRequest = { detail = null },
-            title = { Text("实际移交内容") },
+            title = { Text(tr(R.string.docklet_actual_handoff_content)) },
             text = {
                 SelectionContainer {
                     Text(prompt, Modifier.verticalScroll(rememberScrollState()))
                 }
             },
-            confirmButton = { TextButton(onClick = { detail = null }) { Text("关闭") } },
+            confirmButton = { TextButton(onClick = { detail = null }) { Text(tr(R.string.docklet_close)) } },
         )
     }
 }
@@ -349,7 +351,7 @@ fun SessionScreen(
     var openGeneration by remember(bridgeId, sid) { mutableIntStateOf(0) }
     fun openLocal(file: File, name: String = file.name, mime: String = "") {
         attachment = localAttachment(context, file, name, mime)
-        if (attachment == null) vm.showToast("文件不可用，请重新下载")
+        if (attachment == null) vm.showToast(tr(R.string.docklet_file_unavailable_download_it_again))
     }
     fun openWorkspaceAttachment(path: String) {
         val req = vm.workspaceDownload(path) ?: return
@@ -863,7 +865,7 @@ fun SessionContent(
         taskOverview(turns, childTasks, isRunning && connected, connected)
     }
     var showTasks by remember(sessionId) { mutableStateOf(false) }
-    var reviewed by remember(sessionId) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var reviewed by remember(sessionId) { mutableStateOf<List<Pair<String, BackgroundTaskStatus>>>(emptyList()) }
     val taskStates = tasks.current.map { it.id to it.status }
     val chat = viewMode == SessionViewMode.CHAT
     val taskPill = tasks.takeIf { chat && it.current.isNotEmpty() && (it.active > 0 || reviewed != taskStates) }
@@ -1017,7 +1019,7 @@ fun SessionContent(
             if (historySeq !in messages.first().seq..messages.last().seq && onExpandTranscript()) return@LaunchedEffect
             if (messages.last().seq >= historySeq) {
                 located = true
-                android.widget.Toast.makeText(context, "历史已更新，原消息不在本机缓存中", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, tr(R.string.docklet_history_has_changed_the_original_message), android.widget.Toast.LENGTH_SHORT).show()
             }
             return@LaunchedEffect
         }
@@ -1109,7 +1111,7 @@ fun SessionContent(
                 } else {
                     null
                 },
-                modelPickerLabel = "切换模型",
+                modelPickerLabel = tr(R.string.docklet_change_model),
                 onOpenHandover = { showHandoverSheet = true },
                 onTakeOverAsRpc = if (viewMode == SessionViewMode.TERMINAL && !isShellOnly) {
                     onTakeOverAsRpc ?: { onSetViewMode(SessionViewMode.CHAT) }
@@ -1118,7 +1120,7 @@ fun SessionContent(
                 },
                 onCopySessionId = {
                     clipboard.setText(AnnotatedString(sessionId))
-                    notify("已复制会话 ID")
+                    notify(tr(R.string.docklet_session_id_copied))
                 },
                 onOpenBtw = if (live) ({ onOpenBtw(null, null) }) else null,
                 smartTitle = smartTitle,
@@ -1157,12 +1159,12 @@ fun SessionContent(
                     val resume = onResumeConversation.takeUnless { child }
                     val primary = onEnterActive ?: resume
                     val status = when {
-                        child -> if (sourceTitle.isBlank()) "只读子任务" else "子任务 · $sourceTitle"
-                        fork -> if (sourceTitle.isBlank()) "Fork" else "派生自 $sourceTitle"
-                        onEnterActive != null -> "会话已恢复"
-                        historyOnly && resume == null -> "只读历史"
-                        historyOnly -> "历史记录"
-                        else -> "会话已关闭"
+                        child -> if (sourceTitle.isBlank()) tr(R.string.docklet_read_only_subtask) else tr(R.string.docklet_subtask, sourceTitle)
+                        fork -> if (sourceTitle.isBlank()) "Fork" else tr(R.string.docklet_derived_from, sourceTitle)
+                        onEnterActive != null -> tr(R.string.docklet_session_restored)
+                        historyOnly && resume == null -> tr(R.string.docklet_read_only_history)
+                        historyOnly -> tr(R.string.docklet_history)
+                        else -> tr(R.string.docklet_session_closed)
                     }
                     if (primary != null && onViewSource != null) {
                         TextButton(onClick = onViewSource, modifier = Modifier.weight(1f, fill = false)) {
@@ -1174,11 +1176,11 @@ fun SessionContent(
                     }
                     TextButton(onClick = primary ?: onViewSource ?: onBack, enabled = switchingMode == null) {
                         val label = when {
-                            switchingMode != null -> "正在恢复…"
-                            onEnterActive != null -> "进入会话"
-                            resume != null -> "恢复会话"
-                            onViewSource != null -> if (fork) "查看来源" else "查看上级会话"
-                            else -> "返回"
+                            switchingMode != null -> tr(R.string.docklet_restoring)
+                            onEnterActive != null -> tr(R.string.docklet_open_session)
+                            resume != null -> tr(R.string.docklet_restore_session)
+                            onViewSource != null -> if (fork) tr(R.string.docklet_view_source) else tr(R.string.docklet_view_parent_session)
+                            else -> tr(R.string.docklet_back)
                         }
                         Text(label)
                     }
@@ -1274,7 +1276,7 @@ fun SessionContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "已排队：本轮回复结束后自动切入终端",
+                                text = tr(R.string.docklet_queued_switch_to_terminal_automatically_after),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -1288,7 +1290,7 @@ fun SessionContent(
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                             ) {
-                                Text("取消")
+                                Text(tr(R.string.docklet_cancel))
                             }
                         }
                         HairlineDivider()
@@ -1300,12 +1302,12 @@ fun SessionContent(
             if (topPendingReq != null) {
                 val approval = topPendingReq.kind == RuntimeRequestKindUi.APPROVAL
                 val status = when {
-                    approval -> "待审批"
-                    topPendingReq.blocking -> "待回答"
-                    else -> "可稍后回答"
+                    approval -> tr(R.string.docklet_needs_approval)
+                    topPendingReq.blocking -> tr(R.string.docklet_needs_an_answer)
+                    else -> tr(R.string.docklet_answer_later)
                 }
                 val pendingBannerText = if (pendingRuntimeRequests.size > 1) {
-                    "$status · 共 ${pendingRuntimeRequests.size} 项"
+                    tr(R.string.docklet_total, status, pendingRuntimeRequests.size)
                 } else status
                 val accent = if (approval) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.secondary
                 Surface(
@@ -1343,7 +1345,7 @@ fun SessionContent(
                             )
                             RequestCountdown(topPendingReq.deadlineMs)
                             Text(
-                                text = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) "查看审批" else "前往作答",
+                                text = if (topPendingReq.kind == RuntimeRequestKindUi.APPROVAL) tr(R.string.docklet_review_request) else tr(R.string.docklet_answer_3),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -1412,7 +1414,7 @@ fun SessionContent(
                     onCopyText = { txt, label ->
                         SidekickHaptics.tick(view)
                         clipboard.setText(AnnotatedString(txt))
-                        notify("已复制$label")
+                        notify(tr(R.string.docklet_copied_2, label))
                     },
                     canReply = live,
                     onQuoteMessage = { author, excerpt, thumb ->
@@ -1613,12 +1615,12 @@ fun SessionContent(
     if (confirmFork && onFork != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmFork = false },
-            title = { Text("创建对话分支") },
-            text = { Text(if (isRunning) "请等本轮结束后再创建分支。" else "新分支会继承当前对话的上下文，之后的回复各自保存。两个对话共用同一工作目录。") },
+            title = { Text(tr(R.string.docklet_create_conversation_branch)) },
+            text = { Text(if (isRunning) tr(R.string.docklet_wait_for_this_turn_to_finish) else tr(R.string.docklet_the_new_branch_inherits_the_current)) },
             confirmButton = {
-                TextButton(enabled = !isRunning, onClick = { confirmFork = false; onFork() }) { Text("创建并打开") }
+                TextButton(enabled = !isRunning, onClick = { confirmFork = false; onFork() }) { Text(tr(R.string.docklet_create_and_open)) }
             },
-            dismissButton = { TextButton(onClick = { confirmFork = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmFork = false }) { Text(tr(R.string.docklet_cancel)) } },
         )
     }
     val activeConfig = sessionConfig
@@ -1782,13 +1784,13 @@ fun SessionContent(
             onCopyText = { txt, label ->
                 SidekickHaptics.tick(view)
                 clipboard.setText(AnnotatedString(txt))
-                notify("已复制$label")
+                notify(tr(R.string.docklet_copied_2, label))
             },
             onInsertToMainComposer = { answer ->
                 SidekickHaptics.click(view)
                 pendingInsertSnippet = ((pendingInsertSnippet?.first ?: 0) + 1) to answer
                 onDismissBtw()
-                notify("已填入主输入框")
+                notify(tr(R.string.docklet_inserted_into_main_input))
             },
         )
     }

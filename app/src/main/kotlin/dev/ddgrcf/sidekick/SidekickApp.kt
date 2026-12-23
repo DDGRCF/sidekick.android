@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick
 
+import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.chatReadingPositions
 import android.app.ActivityManager
 import android.app.Application
@@ -39,6 +40,7 @@ class SidekickApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
+        dev.ddgrcf.sidekick.i18n.initializeStrings(resources)
         super.onCreate()
         installCrashRecorder()
         getSystemService(ActivityManager::class.java)?.let { snapshot.start(appScope, it) }
@@ -48,6 +50,15 @@ class SidekickApp : Application() {
             chatReadingPositions()
             runCatching { secretStoreProvider.get().current() }
         }
+        updateNotificationChannels()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateNotificationChannels()
+    }
+
+    private fun updateNotificationChannels() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         runCatching {
             nm.deleteNotificationChannel("agent_turn")
@@ -56,20 +67,20 @@ class SidekickApp : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_RELAY,
-                "实时工作状态",
+                tr(R.string.docklet_live_activity),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "保持安全加密通道并显示 Agent 实时执行进度"
+                description = tr(R.string.docklet_keep_the_encrypted_connection_open_and)
                 setShowBadge(false)
             },
         )
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_AGENT_TURN,
-                "回合完成",
+                tr(R.string.docklet_turn_complete),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Agent 完成本轮回复时展示摘要并支持快速回复"
+                description = tr(R.string.docklet_show_a_summary_and_quick_reply)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 60L)
             },
@@ -77,10 +88,10 @@ class SidekickApp : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_AGENT_TURN_SILENT,
-                "回合完成（静默）",
+                tr(R.string.docklet_turn_complete_silent),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "静默展示 Agent 回合完成摘要，不响铃不震动"
+                description = tr(R.string.docklet_show_a_summary_without_sound_or)
                 setSound(null, null)
                 enableVibration(false)
             },
@@ -88,10 +99,10 @@ class SidekickApp : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_AGENT_APPROVAL,
-                "审批与提问",
+                tr(R.string.docklet_approvals_and_questions),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Agent 请求执行审批或等待你选择时强提醒"
+                description = tr(R.string.docklet_alert_you_when_an_agent_requests)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 120L, 80L, 120L)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -100,10 +111,10 @@ class SidekickApp : Application() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_AGENT_ERROR,
-                "异常中断",
+                tr(R.string.docklet_unexpected_interruptions),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Agent 异常中断或报错时立即警示"
+                description = tr(R.string.docklet_alert_you_immediately_if_an_agent)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 140L, 70L, 140L, 70L, 180L)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -163,7 +174,7 @@ class SidekickApp : Application() {
             if (javaFile.isFile) {
                 val javaText = javaFile.readText().trim()
                 if (javaText.isNotBlank()) {
-                    sections += if (sections.isEmpty()) javaText else "=== 上次 Java 异常日志 ===\n$javaText"
+                    sections += if (sections.isEmpty()) javaText else tr(R.string.docklet_last_java_exception_n, javaText)
                 }
             }
             sections.joinToString("\n\n")
@@ -192,13 +203,13 @@ class SidekickApp : Application() {
         }
 
         private fun exitReasonLabel(reason: Int): String = when (reason) {
-            ApplicationExitInfo.REASON_CRASH -> "Java 崩溃 (CRASH)"
-            ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃 (CRASH_NATIVE)"
-            ApplicationExitInfo.REASON_SIGNALED -> "信号退出 (SIGNALED)"
-            ApplicationExitInfo.REASON_ANR -> "应用无响应 (ANR)"
-            ApplicationExitInfo.REASON_LOW_MEMORY -> "系统低内存强杀 (LOW_MEMORY)"
-            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "资源占用过高被杀 (EXCESSIVE_RESOURCE)"
-            else -> "异常退出 ($reason)"
+            ApplicationExitInfo.REASON_CRASH -> tr(R.string.docklet_java_crash_crash)
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> tr(R.string.docklet_native_crash_crash_native)
+            ApplicationExitInfo.REASON_SIGNALED -> tr(R.string.docklet_signal_signaled)
+            ApplicationExitInfo.REASON_ANR -> tr(R.string.docklet_app_not_responding_anr)
+            ApplicationExitInfo.REASON_LOW_MEMORY -> tr(R.string.docklet_stopped_due_to_low_memory_low)
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> tr(R.string.docklet_stopped_for_excessive_resource_use_excessive)
+            else -> tr(R.string.docklet_unexpected_exit, reason)
         }
 
         private fun latestAbnormalExitTimestamp(appCtx: Context): Long {
@@ -226,7 +237,7 @@ class SidekickApp : Application() {
 
             val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
             return buildString {
-                appendLine("=== 系统记录的异常退出（含 Native / OOM / ANR）===")
+                appendLine(tr(R.string.docklet_unexpected_exits_recorded_by_android_native))
                 recent.forEachIndexed { idx, info ->
                     if (idx > 0) appendLine("---")
                     appendLine("Time: ${fmt.format(Date(info.timestamp))}")
@@ -234,7 +245,7 @@ class SidekickApp : Application() {
                     val pssMb = info.pss / 1024L
                     val rssMb = info.rss / 1024L
                     if (pssMb > 0L || rssMb > 0L) {
-                        fun mb(value: Long) = if (value > 0) "${value}MB" else "未知"
+                        fun mb(value: Long) = if (value > 0) "${value}MB" else tr(R.string.docklet_unknown)
                         appendLine("Memory: PSS=${mb(pssMb)}, RSS=${mb(rssMb)}")
                     }
                     info.description?.takeIf { it.isNotBlank() }?.let {
@@ -242,8 +253,8 @@ class SidekickApp : Application() {
                     }
                     info.processStateSummary?.toString(Charsets.US_ASCII)?.takeIf { it.startsWith("sk1 ") }?.let {
                         val time = it.substringAfter(" t=", "").substringBefore(' ').toLongOrNull()
-                        val sampled = time?.let { seconds -> fmt.format(Date(seconds * 1000L)) } ?: "时间未知"
-                        appendLine("最近采样 $sampled（队列峰值为进程累计） $it")
+                        val sampled = time?.let { seconds -> fmt.format(Date(seconds * 1000L)) } ?: tr(R.string.docklet_unknown_time)
+                        appendLine(tr(R.string.docklet_last_sample_peak_queue_size_since, sampled, it))
                     }
                     if (idx == 0 && info.reason == ApplicationExitInfo.REASON_ANR) {
                         val trace = runCatching {

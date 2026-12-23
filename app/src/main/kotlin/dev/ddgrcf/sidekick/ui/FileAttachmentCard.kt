@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -57,14 +59,14 @@ internal fun FileAttachmentCard(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmInstall = false },
             title = { Text(media.name) },
-            text = { Text("Android 安装包 · ${formatByteSize(media.sizeBytes)}") },
+            text = { Text(tr(R.string.docklet_android_package, formatByteSize(media.sizeBytes))) },
             confirmButton = {
                 TextButton({
                     confirmInstall = false
                     if (isCached) onOpenFile() else session?.store?.start(session.request(media))
-                }) { Text(if (isCached) "安装" else "下载到手机") }
+                }) { Text(if (isCached) tr(R.string.docklet_install) else tr(R.string.docklet_download_to_phone)) }
             },
-            dismissButton = { TextButton({ confirmInstall = false }) { Text("取消") } },
+            dismissButton = { TextButton({ confirmInstall = false }) { Text(tr(R.string.docklet_cancel)) } },
         )
     }
 
@@ -98,7 +100,7 @@ internal fun FileAttachmentCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = media.caption.ifBlank { media.name.ifBlank { "文件附件" } },
+                        text = media.caption.ifBlank { media.name.ifBlank { tr(R.string.docklet_file_attachment) } },
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -113,12 +115,12 @@ internal fun FileAttachmentCard(
                         isCached -> buildList {
                             format?.let { add(it) }
                             if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                            add("已缓存")
+                            add(tr(R.string.docklet_cached))
                         }.joinToString(" · ")
                         else -> buildList {
                             format?.let { add(it) }
                             if (media.sizeBytes > 0L) add(formatByteSize(media.sizeBytes))
-                            if (isApk) add("安装包")
+                            if (isApk) add(tr(R.string.docklet_installation_package))
                         }.joinToString(" · ")
                     }
                     if (subtitle.isNotBlank()) Text(
@@ -136,7 +138,7 @@ internal fun FileAttachmentCard(
                             else onCancelFileDownload()
                         },
                         modifier = Modifier.testTag("media_file_cancel"),
-                    ) { Icon(Icons.Rounded.Close, "取消下载", Modifier.size(18.dp)) }
+                    ) { Icon(Icons.Rounded.Close, tr(R.string.docklet_cancel_download), Modifier.size(18.dp)) }
                     downloadError != null -> Unit
                     else -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -144,16 +146,16 @@ internal fun FileAttachmentCard(
                                 IconButton(onClick = {
                                     shareMediaFile(
                                         context, File(resolvedPath), inferMediaMime(media.name, media.mimeType),
-                                        media.name.ifBlank { "分享文件" },
+                                        media.name.ifBlank { tr(R.string.docklet_share_file) },
                                     )?.let { notifyUser(it) }
-                                }) { Icon(Icons.Rounded.Share, "分享文件", Modifier.size(18.dp)) }
+                                }) { Icon(Icons.Rounded.Share, tr(R.string.docklet_share_file), Modifier.size(18.dp)) }
                             }
                             if (session != null && media.mediaId.isNotBlank()) DownloadAction(media)
                             else Text(
                                 when {
-                                    isApk && isCached -> "安装"
-                                    isApk -> "下载安装"
-                                    else -> "打开"
+                                    isApk && isCached -> tr(R.string.docklet_install)
+                                    isApk -> tr(R.string.docklet_download_and_install_2)
+                                    else -> tr(R.string.docklet_open)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
@@ -212,7 +214,7 @@ private fun FileThumbnail(media: UiPart.Media, path: String?, isApk: Boolean) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             val page = bitmap
-            if (page != null) Image(page, "PDF 首页", Modifier.fillMaxSize())
+            if (page != null) Image(page, tr(R.string.docklet_pdf_first_page), Modifier.fillMaxSize())
             else Icon(
                 if (isApk) Icons.Rounded.Android else Icons.Rounded.Description,
                 null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp),

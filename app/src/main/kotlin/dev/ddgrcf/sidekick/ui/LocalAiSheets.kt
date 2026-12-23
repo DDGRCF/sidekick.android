@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,7 +115,7 @@ fun ConversationSummarySheet(
                         if (repoName.isNotBlank()) add(repoName)
                         if (state.modelId.isNotBlank()) add(LocalModelCatalog.byId(state.modelId).displayName)
                         if (state.backendUsed.isNotBlank()) add(state.backendUsed.uppercase())
-                        if (state.speedCharsPerSec > 0f) add("${state.speedCharsPerSec.toInt()} 字/s")
+                        if (state.speedCharsPerSec > 0f) add(tr(R.string.docklet_characters_s, state.speedCharsPerSec.toInt()))
                     }.joinToString(" · ")
                     if (meta.isNotBlank()) {
                         Text(
@@ -129,10 +131,10 @@ fun ConversationSummarySheet(
                     onClick = onRefreshSummary,
                     enabled = !state.streaming && !state.loadingModel && !state.fetchingMessages,
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "重新生成标题和概要", tint = MaterialTheme.colorScheme.secondary)
+                    Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_regenerate_title_and_summary), tint = MaterialTheme.colorScheme.secondary)
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_close))
                 }
             }
 
@@ -159,10 +161,10 @@ fun ConversationSummarySheet(
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                             Text(
                                 text = when {
-                                    state.fetchingMessages -> "正在同步会话最近消息…"
-                                    state.loadingModel -> "正在加载端侧模型 ${LocalModelCatalog.byId(state.modelId).displayName}…"
-                                    state.updatingIncremental -> "正在基于历史概要合并新消息…"
-                                    else -> "模型已就绪，正在读取上下文生成概要首字…"
+                                    state.fetchingMessages -> tr(R.string.docklet_syncing_recent_session_messages)
+                                    state.loadingModel -> tr(R.string.docklet_loading_on_device_model, LocalModelCatalog.byId(state.modelId).displayName)
+                                    state.updatingIncremental -> tr(R.string.docklet_merging_new_messages_with_the_previous)
+                                    else -> tr(R.string.docklet_model_ready_reading_context_and_generating)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -186,9 +188,9 @@ fun ConversationSummarySheet(
                             ) {
                                 Text(
                                     text = if (state.hasPendingNewMessages) {
-                                        "已载入历史概要$timeSuffix · 另有 ${state.newMessageCount} 条新消息"
+                                        tr(R.string.docklet_previous_summary_loaded_new_messages, timeSuffix, state.newMessageCount)
                                     } else {
-                                        "已载入历史概要$timeSuffix · 已是最新"
+                                        tr(R.string.docklet_previous_summary_loaded_up_to_date, timeSuffix)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -196,7 +198,7 @@ fun ConversationSummarySheet(
                                 )
                                 if (state.hasPendingNewMessages) {
                                     TextButton(onClick = incHandler) {
-                                        Text("增量更新")
+                                        Text(tr(R.string.docklet_incremental_update))
                                     }
                                 }
                             }
@@ -207,7 +209,7 @@ fun ConversationSummarySheet(
                 if (!state.gpuFallbackReason.isNullOrBlank()) {
                     item {
                         Text(
-                            text = "自动模式已回退 CPU：${state.gpuFallbackReason}",
+                            text = tr(R.string.docklet_automatic_mode_fell_back_to_cpu, state.gpuFallbackReason),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -242,7 +244,7 @@ fun ConversationSummarySheet(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "涉及文件",
+                                text = tr(R.string.docklet_files_involved),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -287,7 +289,7 @@ fun ConversationSummarySheet(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制概要")
+                    Text(tr(R.string.docklet_copy_summary))
                 }
                 if (showOpenSessionButton) {
                     Button(
@@ -298,7 +300,7 @@ fun ConversationSummarySheet(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text("进入会话")
+                        Text(tr(R.string.docklet_open_session))
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
@@ -322,11 +324,11 @@ private fun MissingLocalModelGuideCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "尚未配置端侧小模型",
+                text = tr(R.string.docklet_no_on_device_model_configured),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             Text(
-                text = "支持离线运行 ${LocalModelCatalog.specs.joinToString("、") { it.displayName }}",
+                text = tr(R.string.docklet_supports_offline_operation, LocalModelCatalog.specs.joinToString("、") { it.displayName }),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -338,7 +340,7 @@ private fun MissingLocalModelGuideCard(
                 ) {
                     Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("前往端侧模型设置")
+                    Text(tr(R.string.docklet_go_to_on_device_model_settings))
                 }
             }
         }

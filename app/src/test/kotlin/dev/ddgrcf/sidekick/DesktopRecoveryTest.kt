@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [30])
 class DesktopRecoveryTest {
     @Test fun grantedPreviewStopsPromptingAndLongPollDoesNotExtendStartup() {
         val startup = DesktopStartup()

@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.tr
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
@@ -190,7 +192,7 @@ internal fun NativeTerminalPane(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "正在切换终端…",
+                    text = tr(R.string.docklet_switching_terminal),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TerminalKeyFg,
                 )
@@ -273,7 +275,7 @@ internal fun NativeTerminalPane(
                     if (copied.isNotEmpty()) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", copied))
-                        latestCopyToast("已复制终端选中内容")
+                        latestCopyToast(tr(R.string.docklet_terminal_selection_copied))
                     }
                 },
                 autoDetectUrls = true,
@@ -296,7 +298,7 @@ internal fun NativeTerminalPane(
         val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
         if (text.isEmpty()) {
-            latestCopyToast("剪贴板为空")
+            latestCopyToast(tr(R.string.docklet_clipboard_is_empty))
         } else {
             selectionController?.clearSelection()
             if (emulator != null) emulator.pasteText(text)
@@ -565,7 +567,7 @@ internal fun NativeTerminalPane(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (terminalState.streamConnected) "已连接" else "连接中…",
+                        text = if (terminalState.streamConnected) tr(R.string.docklet_connected) else tr(R.string.docklet_connecting_3),
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         color = TerminalMutedFg,
                     )
@@ -592,7 +594,7 @@ internal fun NativeTerminalPane(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "连接终端中…",
+                            text = tr(R.string.docklet_connecting_terminal),
                             style = MaterialTheme.typography.labelMedium,
                             color = TerminalKeyFg,
                         )
@@ -675,13 +677,13 @@ private fun TerminalStatusStrip(
                     ) {
                         Icon(
                             imageVector = TerminalIcon,
-                            contentDescription = if (terminalState.streamConnected) "终端已连接" else "终端连接中",
+                            contentDescription = if (terminalState.streamConnected) tr(R.string.docklet_terminal_connected) else tr(R.string.docklet_terminal_connecting),
                             tint = if (terminalState.streamConnected) TerminalConnectedGreen else TerminalConnectingAmber,
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
                             text = if (useDesktopFixedSize) {
-                                "桌面 ${displayCols}×${displayRows}"
+                                tr(R.string.docklet_desktop, displayCols, displayRows)
                             } else {
                                 "tmux ${displayCols}×${displayRows}"
                             },
@@ -725,7 +727,7 @@ private fun TerminalStatusStrip(
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = if (terminalState.forceFitPhone) "手机宽" else "桌面宽",
+                                text = if (terminalState.forceFitPhone) tr(R.string.docklet_phone_width) else tr(R.string.docklet_desktop_width),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TerminalKeyFg,
                                 maxLines = 1,
@@ -844,22 +846,22 @@ private fun TerminalExtraKeysBar(
                     TerminalKeyCap(label = "^C", onClick = { onSendBytes(byteArrayOf(0x03)) })
                     TerminalKeyIconCap(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "左方向键",
+                        contentDescription = tr(R.string.docklet_left_arrow),
                         onClick = { onSendBytes("\u001B[D".toByteArray()) },
                     )
                     TerminalKeyIconCap(
                         icon = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "下方向键",
+                        contentDescription = tr(R.string.docklet_down_arrow),
                         onClick = { onSendBytes("\u001B[B".toByteArray()) },
                     )
                     TerminalKeyIconCap(
                         icon = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "上方向键",
+                        contentDescription = tr(R.string.docklet_up_arrow),
                         onClick = { onSendBytes("\u001B[A".toByteArray()) },
                     )
                     TerminalKeyIconCap(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "右方向键",
+                        contentDescription = tr(R.string.docklet_right_arrow),
                         onClick = { onSendBytes("\u001B[C".toByteArray()) },
                     )
                     TerminalKeyCap(label = "/", onClick = { onSendBytes("/".toByteArray()) })
@@ -881,17 +883,17 @@ private fun TerminalExtraKeysBar(
                         .background(TerminalChromeBorder),
                 )
                 if (selecting) {
-                    TerminalKeyCap(label = "粘贴", active = true, onClick = onPaste)
+                    TerminalKeyCap(label = tr(R.string.docklet_paste), active = true, onClick = onPaste)
                 } else {
                     TerminalKeyIconCap(
                         icon = Icons.Rounded.ContentPaste,
-                        contentDescription = "粘贴",
+                        contentDescription = tr(R.string.docklet_paste),
                         onClick = onPaste,
                     )
                 }
                 TerminalKeyIconCap(
                     icon = if (showSoftKeyboard) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                    contentDescription = if (showSoftKeyboard) "隐藏键盘" else "显示键盘",
+                    contentDescription = if (showSoftKeyboard) tr(R.string.docklet_hide_keyboard) else tr(R.string.docklet_show_keyboard),
                     active = showSoftKeyboard,
                     onClick = onToggleKeyboard,
                 )
@@ -984,11 +986,11 @@ internal fun TerminalSelectionTheme(onFeedback: (String) -> Unit, content: @Comp
         object : androidx.compose.ui.platform.ClipboardManager by platform {
             override fun setText(annotatedString: AnnotatedString) {
                 if (annotatedString.text.isBlank()) {
-                    feedback("没有选中文字，请拖动手柄选择")
+                    feedback(tr(R.string.docklet_no_text_selected_drag_the_handles))
                     return
                 }
                 platform.setText(annotatedString)
-                feedback("已复制终端选中内容")
+                feedback(tr(R.string.docklet_terminal_selection_copied))
             }
         }
     }
