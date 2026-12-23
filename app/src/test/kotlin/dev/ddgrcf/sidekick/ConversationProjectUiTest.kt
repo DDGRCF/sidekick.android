@@ -179,7 +179,24 @@ class ConversationProjectUiTest {
         restore.emulateSavedInstanceStateRestore()
         checkOrder(1, 0, 2, 3)
         move(0, 1, false)
-        ui.onNodeWithText("Item 0").performClick()
+        // 检查中间帧，确保下方行随展开与收起连续移动。
+        val closed = bounds(2).top
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithContentDescription("打开工程").performClick()
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(130)
+        val opening = bounds(2).top
+        ui.mainClock.advanceTimeBy(520)
+        val opened = bounds(2).top
+        org.junit.Assert.assertTrue("展开 $closed < $opening < $opened", closed < opening && opening < opened)
+        ui.onNodeWithContentDescription("收起工程").performClick()
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(130)
+        val closing = bounds(2).top
+        org.junit.Assert.assertTrue("收起 $opened > $closing > $closed", opened > closing && closing > closed)
+        ui.onNodeWithContentDescription("打开工程").performClick()
+        ui.mainClock.autoAdvance = true
+        ui.mainClock.advanceTimeBy(550)
         move(0, 1, true, detach = true)
         ui.onNodeWithContentDescription("编辑工程 Item 0").assertDoesNotExist()
         restore.emulateSavedInstanceStateRestore()

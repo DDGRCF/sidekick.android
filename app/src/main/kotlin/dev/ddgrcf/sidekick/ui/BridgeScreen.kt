@@ -489,6 +489,19 @@ internal fun BridgeContent(
         scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
+    val folding = remember(bridgeId) { androidx.compose.runtime.mutableStateMapOf<String, FolderMotion>() }
+    fun toggleFolder(id: String) {
+        val old = expanded
+        val next = if (old == id) "" else id
+        expanded = next
+        for (key in setOf(old, next).filter { it.isNotBlank() }) {
+            val motion = folding.getOrPut(key) { FolderMotion(key == old) }
+            scope.launch {
+                motion.move(key == next)
+                if ((expanded == key) == (next == key)) folding.remove(key)
+            }
+        }
+    }
     val drag = remember(bridgeId) { ProjectDrag() }
     var actionsId by remember(bridgeId) { mutableStateOf<String?>(null) }
     val bySid = remember(sessions) { sessions.associateBy { it.sid } }
@@ -929,14 +942,18 @@ internal fun BridgeContent(
                                 }
                             }
                             sessions.isNotEmpty() || projects.isNotEmpty() -> {
-                                fun LazyListScope.conversations(rows: List<SessionEntity>, inside: Boolean = false) {
+                                fun LazyListScope.conversations(rows: List<SessionEntity>, inside: Boolean = false, motion: FolderMotion? = null) {
                                     itemsIndexed(
                                         rows,
                                         key = { _, it -> it.sid },
                                         contentType = { _, _ -> "live_session" },
                                     ) { idx, s ->
                                         val rowKey = "s::${s.sid}"
-                                        Box(Modifier.animateItem(placementSpec = tween(350, easing = ProjectEasing), fadeInSpec = tween(210), fadeOutSpec = tween(200)).departure(drag, s.sid).projectFrame(drag, s.sid, inside, last = idx == rows.lastIndex, tint = owners[s.memberKey()]?.tint)) {
+                                        Box(Modifier.animateItem(
+                                            placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null,
+                                            fadeInSpec = if (motion == null) tween(210) else null,
+                                            fadeOutSpec = if (motion == null) tween(200) else null,
+                                        ).revealMember(motion, idx).departure(drag, s.sid).projectFrame(drag, s.sid, inside, last = idx == rows.lastIndex, tint = owners[s.memberKey()]?.tint)) {
                                             SwipeRevealActionRow(
                                                 revealed = revealedKey == rowKey,
                                                 actionLabel = if (s.live) null else "移除",
@@ -988,20 +1005,23 @@ internal fun BridgeContent(
                                             conversations(rows)
                                             continue
                                         }
+                                        val motion = folding[folder.id]
                                         item(key = "folder:${folder.id}") {
                                             val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
-                                            Box(Modifier.animateItem(placementSpec = tween(350, easing = ProjectEasing), fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", open, first = true, tint = folder.tint)) {
+                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", open, first = true, tint = folder.tint)) {
                                                 ProjectFolder(folder, rows, open, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
-                                                    else expanded = if (expanded == folder.id) "" else folder.id
+                                                    else toggleFolder(folder.id)
                                                 }, onEdit = { manage(folder.id) }, onMenu = {
                                                     if (drag.tracking) drag.lift(DraggedRow(null, ProjectBlock(folder, rows)), sessionsListState, blocks, expanded)
                                                     else actionsId = folder.id
-                                                })
+                                                }, motion = motion)
                                             }
                                             if (!open) HairlineDivider()
                                         }
-                                        if (expanded == folder.id || (preview && drag.group?.id == folder.id)) conversations(rows, inside = true)
+                                        if (motion != null || expanded == folder.id || (preview && drag.group?.id == folder.id)) {
+                                            conversations(rows, inside = true, motion = motion)
+                                        }
                                     }
                                 }
                             }

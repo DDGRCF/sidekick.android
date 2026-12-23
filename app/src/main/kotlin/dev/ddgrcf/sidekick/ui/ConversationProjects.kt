@@ -5,8 +5,10 @@ package dev.ddgrcf.sidekick.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -153,10 +155,9 @@ internal fun ProjectCover(tools: List<String>, tint: String?, modifier: Modifier
 /** 文件夹封面用至多四个工具图标表示当前会话。 */
 @Composable
 internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntity>, expanded: Boolean,
-    onOpen: () -> Unit, onEdit: () -> Unit, onMenu: () -> Unit) {
+    onOpen: () -> Unit, onEdit: () -> Unit, onMenu: () -> Unit, motion: FolderMotion? = null) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    val angle by animateFloatAsState(if (expanded) 90f else 0f)
     Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { SidekickHaptics.heavy(view); onMenu() }).projectRow(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         val tools = remember(rows, project.anchor) {
@@ -173,7 +174,7 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
         }
         IconButton(onClick = onEdit) { Icon(Icons.Rounded.MoreVert, "编辑工程 ${project.name}", Modifier.size(19.dp)) }
         Icon(Icons.Rounded.ChevronRight,
-            if (expanded) "收起工程" else "打开工程", Modifier.padding(end = 10.dp).size(20.dp).rotate(angle), tint = colors.secondary)
+            if (expanded) "收起工程" else "打开工程", Modifier.padding(end = 10.dp).size(20.dp).graphicsLayer { rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f) }, tint = colors.secondary)
     }
 }
 
@@ -363,4 +364,36 @@ private fun ProjectColors(project: ConversationProject, dismiss: () -> Unit, sav
         }
     }, confirmButton = { TextButton({ save(chosen) }) { Text("保存") } },
         dismissButton = { TextButton(dismiss) { Text("取消") } })
+}
+
+/** 打开和关闭可中途反转，退出前保留列表中的成员。 */
+@Stable
+internal class FolderMotion(open: Boolean) {
+    val progress = androidx.compose.animation.core.Animatable(if (open) 1f else 0f)
+
+    /** 使用同一条曲线驱动箭头和列表的实际高度。 */
+    suspend fun move(open: Boolean) {
+        val end = if (open) 1f else 0f
+        val duration = if (open) 385 else 330
+        val distance = kotlin.math.abs(end - progress.value)
+        progress.animateTo(end, androidx.compose.animation.core.tween(
+            (duration * distance).toInt().coerceAtLeast(90), easing = ProjectEasing))
+    }
+}
+
+/** 逐行显露内容，下方会话跟随实际占位移动，收起时反向回到封面。 */
+internal fun Modifier.revealMember(motion: FolderMotion?, index: Int): Modifier {
+    if (motion == null) return this
+    val delay = index.coerceAtMost(4) * .045f
+    return clipToBounds().layout { measurable, constraints ->
+        val item = measurable.measure(constraints)
+        val fraction = ((motion.progress.value - delay) / (1f - delay)).coerceIn(0f, 1f)
+        val height = (item.height * fraction).roundToInt().coerceAtLeast(1)
+        layout(item.width, height) {
+            item.placeWithLayer(0, (height - item.height) / 2) {
+                alpha = motionPart(fraction, .03f, .85f)
+                translationY = -8.dp.toPx() * (1f - fraction)
+            }
+        }
+    }
 }
