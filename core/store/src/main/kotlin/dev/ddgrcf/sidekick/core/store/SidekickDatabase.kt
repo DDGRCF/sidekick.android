@@ -9,15 +9,14 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
 @Database(
-    entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class, SessionAiMetaEntity::class],
-    version = 7,
+    entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class],
+    version = 8,
     exportSchema = false,
 )
 abstract class SidekickDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
     abstract fun messageDao(): MessageDao
     abstract fun historyDao(): HistoryDao
-    abstract fun sessionAiMetaDao(): SessionAiMetaDao
 
     companion object {
         private val upgradeFromGo = object : Migration(4, 5) {
@@ -40,9 +39,16 @@ abstract class SidekickDatabase : RoomDatabase() {
             }
         }
 
+        private val nativePreview = object : Migration(7, 8) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE sessions ADD COLUMN lastReplyPreview TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("DROP TABLE IF EXISTS session_ai_meta")
+            }
+        }
+
         fun create(context: Context): SidekickDatabase =
             Room.databaseBuilder(context.applicationContext, SidekickDatabase::class.java, "sidekick.db")
-                .addMigrations(upgradeFromGo, separateTitleProgress, historyRelations)
+                .addMigrations(upgradeFromGo, separateTitleProgress, historyRelations, nativePreview)
                 .build()
     }
 }

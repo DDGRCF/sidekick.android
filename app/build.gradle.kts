@@ -149,7 +149,6 @@ dependencies {
     implementation(project(":core:ansi"))
     implementation(project(":core:store"))
     implementation(project(":core:relay"))
-    implementation(project(":core:llm"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -195,7 +194,6 @@ dependencies {
 // Only the production build uses an optional native split. Local debug builds stay self-contained.
 if (official) {
     val engineAssets = layout.buildDirectory.dir("generated/engineAssets")
-    val engineApk = layout.buildDirectory.file("outputs/engine/sidekick-engine.apk")
     val videoApk = layout.buildDirectory.file("outputs/engine/sidekick-video.apk")
     val sdk = androidComponents.sdkComponents.sdkDirectory
     val signing = android.signingConfigs.getByName("officialRelease")
@@ -205,11 +203,11 @@ if (official) {
     val generator = rootProject.file("scripts/engine-pack.py")
     android.sourceSets.getByName("release").assets.srcDir(engineAssets.get().asFile)
     androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
-        variant.packaging.jniLibs.excludes.addAll(listOf("**/libLiteRt*.so", "**/liblitert*.so", "**/libjingle_peerconnection_so.so"))
+        variant.packaging.jniLibs.excludes.addAll(listOf("**/libjingle_peerconnection_so.so"))
         val aars = variant.runtimeConfiguration.incoming.artifactView {
             attributes.attribute(Attribute.of("artifactType", String::class.java), "aar")
             componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
-                it.group in setOf("com.google.ai.edge.litert", "com.google.ai.edge.litertlm", "io.github.webrtc-sdk") }
+                it.group == "io.github.webrtc-sdk" }
         }.files
         val pack = tasks.register("packageEngine") {
             inputs.files(aars, generator)
@@ -219,7 +217,6 @@ if (official) {
             signing.storeFile?.let { inputs.file(it) }
             inputs.property("keyAlias", signing.keyAlias.orEmpty())
             outputs.dir(engineAssets)
-            outputs.file(engineApk)
             outputs.file(videoApk)
             doLast {
                 val root = sdk.get().asFile
@@ -238,7 +235,6 @@ if (official) {
                     }
                     check(child.waitFor() == 0) { "引擎分包生成失败 ${output.name}" }
                 }
-                buildSplit(engineApk.get().asFile)
                 buildSplit(videoApk.get().asFile)
             }
         }

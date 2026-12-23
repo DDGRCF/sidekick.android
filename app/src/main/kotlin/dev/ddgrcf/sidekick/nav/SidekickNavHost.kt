@@ -257,9 +257,6 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         onOpenHit = { entry, seq, id ->
                             backStack.add(historyPreview(entry).copy(historySeq = seq, historyMessageId = id))
                         },
-                        onOpenSettings = {
-                            backStack.add(AppRoute.SettingsRoute)
-                        },
                     )
                 }
             }
@@ -323,9 +320,6 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                                     initialTerminalMode = openTerminal,
                                 ),
                             )
-                        },
-                        onOpenSettings = {
-                            backStack.add(AppRoute.SettingsRoute)
                         },
                     )
                 }

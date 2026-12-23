@@ -1000,6 +1000,7 @@ class SessionRepository @Inject constructor(
         updatedMs = updatedMs,
         activity = activity.name,
         statusText = status_text,
+        lastReplyPreview = last_reply_preview,
         activitySinceMs = activity_since_unix_ms,
     )
 

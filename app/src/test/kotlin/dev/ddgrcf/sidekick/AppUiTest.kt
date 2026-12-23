@@ -69,11 +69,8 @@ import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
-import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
-import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
-import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
 import dev.ddgrcf.sidekick.proto.v1.Key
@@ -83,7 +80,6 @@ import dev.ddgrcf.sidekick.service.PushDistributorInfo
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.BridgeContent
 import dev.ddgrcf.sidekick.ui.BtwBottomSheet
-import dev.ddgrcf.sidekick.ui.ConversationSummarySheet
 import dev.ddgrcf.sidekick.ui.DemoPreviewFlow
 import dev.ddgrcf.sidekick.ui.DockedUserInputCard
 import dev.ddgrcf.sidekick.ui.HomeContent
@@ -1316,7 +1312,7 @@ class AppUiTest {
         composeRule.onNodeWithText("移交内容与指令").performTextInput("继续完成剩余单测并回归")
         composeRule.onNodeWithText("移交给 claude").performScrollTo().performClick()
         composeRule.onNodeWithText("移交给 claude").assertDoesNotExist()
-        composeRule.onNodeWithText("claude").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("claude").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_list").performScrollToNode(hasText("继续完成剩余单测并回归", substring = true))
         composeRule.onNodeWithText("source_agent: codex", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("source_session_id: codex-59bb8424", substring = true).assertIsDisplayed()
@@ -1456,7 +1452,7 @@ class AppUiTest {
         // Initial peek shows only the one-line metadata strip; the title stays in the top bar.
         val expandedCanvasBounds = composeRule.onNodeWithTag("session_canvas").fetchSemanticsNode().boundsInRoot
         composeRule.onNode(hasStateDescription("已展开会话信息")).assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
         composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
 
@@ -1474,7 +1470,7 @@ class AppUiTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasStateDescription("已展开会话信息")).assertIsDisplayed()
         composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
 
         // Offline status keeps the metadata strip visible even after clicking to collapse.
         connState.value = ConnectionState.OFFLINE
@@ -1482,7 +1478,7 @@ class AppUiTest {
         composeRule.onNode(hasStateDescription("已展开会话信息")).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("离线").assertIsDisplayed()
-        composeRule.onNodeWithText("Refactor Noise chunking").assertDoesNotExist()
+        composeRule.onNodeWithText("Refactor Noise chunking").assertIsDisplayed()
     }
 
     @Config(qualifiers = "zh-rCN-w390dp-h844dp")
@@ -1528,7 +1524,7 @@ class AppUiTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("/")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("/compact").assertIsDisplayed()
-        composeRule.onNodeWithText("Tap dismiss session").assertDoesNotExist()
+        composeRule.onNodeWithText("Tap dismiss session").assertIsDisplayed()
         composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
 
         // Tap blank area inside the conversation canvas -> dismisses popup, header strip, and focus while preserving draft "/".
@@ -3075,13 +3071,12 @@ class AppUiTest {
         val deletedHistory = mutableListOf<String>()
         var restoredCount = 0
         var opened = ""
-        var summary = ""
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(
                     bridgeName = "workstation",
                     sessions = listOf(
-                        SessionEntity("b1", "live-1", "codex", "/repo/a", "Live task", null, true, 100L, 100L),
+                        SessionEntity("b1", "live-1", "codex", "/repo/a", "Live task", null, true, 100L, 100L, lastReplyPreview = "原生最终回复"),
                     ),
                     history = listOf(
                         HistoryEntity("b1", "conv-1", "codex", "/repo/a", "Old task", "preview", 100L, null),
@@ -3093,7 +3088,6 @@ class AppUiTest {
                     onBack = {},
                     onRefresh = {},
                     onClickSession = { opened = it.sid },
-                    onOpenSessionSummary = { summary = it.sid },
                     onClickHistory = {},
                     onStartNew = { _, _, _ -> },
                     onDeleteSession = { deletedSessions += it.sid },
@@ -3102,10 +3096,10 @@ class AppUiTest {
                 )
             }
         }
+        composeRule.onNodeWithText("原生最终回复").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("查看对话概要").assertDoesNotExist()
         composeRule.onNodeWithText("Live task").performClick()
         assertEquals("live-1", opened)
-        composeRule.onNodeWithContentDescription("查看对话概要").performClick()
-        assertEquals("live-1", summary)
         composeRule.onNodeWithText("Live task").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("停止").assertDoesNotExist()
@@ -4801,20 +4795,19 @@ class AppUiTest {
     }
 
     @Test
-    fun historyRowsAlignTimeAndKeepSummaryOnLongPress() {
+    fun historyRowsAlignTimeAndOpenActionsOnLongPress() {
         val day = java.time.LocalDate.now()
         fun timestamp(hour: Int) = day.atTime(hour, 10).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val root = HistoryEntity("b", "p", "codex", "/", "父会话", "[下载](https://example.org/file)", timestamp(10), null)
         val child = root.copy(convId = "c", relation = "subagent", parentId = "p")
         val other = root.copy(convId = "other", title = "另一条", updatedMs = timestamp(11), preview = "无关联")
-        var summary = ""
         composeRule.setContent {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(
                     bridgeName = "test", sessions = emptyList(), history = listOf(other, root, child),
                     tools = emptyList(), workspaces = emptyList(), error = null,
                     onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
-                    onOpenHistorySummary = { summary = it.convId }, onStartNew = { _, _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -4830,8 +4823,7 @@ class AppUiTest {
         val gap = bounds("下载").top - bounds("父会话").bottom
         assertTrue("preview follows the title without an agent row", gap >= 0f && gap < bounds("下载").height)
         composeRule.onNodeWithText("父会话").performTouchInput { longClick() }
-        composeRule.onNodeWithText("查看对话概要").performClick()
-        composeRule.runOnIdle { assertEquals("p", summary) }
+        composeRule.onNodeWithText("查看对话概要").assertDoesNotExist()
     }
 
     @Test
@@ -5017,34 +5009,6 @@ class AppUiTest {
     }
 
     @Test
-    fun conversationSummarySheetRendersAndOpensSessionWithoutCrash() {
-        var openedSession = false
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                ConversationSummarySheet(
-                    visible = true,
-                    tool = "pi",
-                    fallbackTitle = "fallback",
-                    cwd = "/home/r/repo",
-                    state = SummaryStreamState(
-                        smartTitle = "修复登录态",
-                        markdown = "### 主题\n修复登录态刷新",
-                        touchedFiles = listOf("Auth.kt"),
-                    ),
-                    showOpenSessionButton = true,
-                    onDismiss = {},
-                    onRefreshSummary = {},
-                    onOpenSession = { openedSession = true },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("修复登录态").assertIsDisplayed()
-        composeRule.onNodeWithText("进入会话").performClick()
-        assertTrue(openedSession)
-    }
-
-    @Test
     fun sharedTransferShowsMeasuredAndUnknownLengths() {
         val total = androidx.compose.runtime.mutableStateOf(400L)
         composeRule.setContent {
@@ -5057,206 +5021,6 @@ class AppUiTest {
         composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
         composeRule.onNode(androidx.compose.ui.test.hasProgressBarRangeInfo(
             androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
-    }
-
-    @Test
-    fun settingsLocalModelDropdownDetailsAndDeleteConfirmWork() {
-        val selectedModelState = androidx.compose.runtime.mutableStateOf(LocalModelCatalog.ID_MINICPM5_2B)
-        val enabledState = androidx.compose.runtime.mutableStateOf(false)
-        var deletedId = ""
-        val lfmSpec = LocalModelCatalog.byId(LocalModelCatalog.ID_LFM3_1_7B)
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                SettingsContent(
-                    themeModeKey = "dark",
-                    relayUrl = "https://relay.example.com",
-                    deviceId = "dev-1",
-                    devices = emptyList(),
-                    otpauthUri = null,
-                    recoveryCodes = emptyList(),
-                    message = null,
-                    onBack = {},
-                    onSetThemeMode = {},
-                    onEnrollTotp = {},
-                    onConfirmTotp = {},
-                    onDismissRecoveryCodes = {},
-                    onRevokeDevice = {},
-                    onLogout = {},
-                    localLlmEnabled = enabledState.value,
-                    localLlmModelId = selectedModelState.value,
-                    installedLocalModels = listOf(
-                        InstalledLocalModel(
-                            spec = lfmSpec,
-                            file = java.io.File("/tmp/LFM3-1.7B_mixed_int4_ekv4096.litertlm"),
-                            sizeBytes = 1_440_000_000L,
-                        ),
-                    ),
-                    modelsDirPath = "/sdcard/Android/data/dev.ddgrcf.sidekick/files/models",
-                    onUpdateLocalLlmPrefs = { en, mId, _, _, _, _, _, _, _ ->
-                        if (en != null) enabledState.value = en
-                        if (mId != null) selectedModelState.value = mId
-                    },
-                    onDeleteLocalModel = { deletedId = it },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("端侧小模型").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("选择端侧模型").assertDoesNotExist()
-
-        composeRule.onNodeWithText("启用端侧摘要与智能标题").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("选择端侧模型"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("选择端侧模型").assertIsDisplayed()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("下载模型"))
-        composeRule.onNodeWithText("导入模型").assertIsDisplayed()
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("LFM3-1.7B (mixed int4)", substring = true).onFirst().performClick()
-        composeRule.waitForIdle()
-        assertEquals(LocalModelCatalog.ID_LFM3_1_7B, selectedModelState.value)
-
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("详情管理"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("详情管理").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Liquid AI 1.7B 三混合架构").assertIsDisplayed()
-        composeRule.onNodeWithText("删除模型").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("确认删除").performClick()
-        assertEquals(LocalModelCatalog.ID_LFM3_1_7B, deletedId)
-    }
-
-    @Test
-    fun conversationSummarySheetIncrementalUpdateUsesIncrementalCallback() {
-        var incClicks = 0
-        var fullClicks = 0
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                ConversationSummarySheet(
-                    visible = true,
-                    tool = "pi",
-                    fallbackTitle = "fallback",
-                    cwd = "/home/r/repo",
-                    state = SummaryStreamState(
-                        cachedUsed = true,
-                        hasPendingNewMessages = true,
-                        newMessageCount = 3,
-                        updatedMs = 1_700_000_000_000L,
-                        smartTitle = "端侧优化",
-                        markdown = "### 主题\n历史概要内容",
-                    ),
-                    showOpenSessionButton = false,
-                    onDismiss = {},
-                    onIncrementalUpdate = { incClicks++ },
-                    onRefreshSummary = { fullClicks++ },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("另有 3 条新消息", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("增量更新").performClick()
-        assertEquals(1, incClicks)
-        assertEquals(0, fullClicks)
-    }
-
-    @Test
-    fun settingsLocalBackendSegmentedButtonsShowAutoGpuCpuAndSelectGpu() {
-        val backendState = androidx.compose.runtime.mutableStateOf("auto")
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                SettingsContent(
-                    themeModeKey = "dark",
-                    relayUrl = "https://relay.example.com",
-                    deviceId = "dev-1",
-                    devices = emptyList(),
-                    otpauthUri = null,
-                    recoveryCodes = emptyList(),
-                    message = null,
-                    onBack = {},
-                    onSetThemeMode = {},
-                    onEnrollTotp = {},
-                    onConfirmTotp = {},
-                    onDismissRecoveryCodes = {},
-                    onRevokeDevice = {},
-                    onLogout = {},
-                    localLlmEnabled = true,
-                    localLlmModelId = LocalModelCatalog.ID_MINICPM5_2B,
-                    localLlmBackend = backendState.value,
-                    onUpdateLocalLlmPrefs = { _, _, backend, _, _, _, _, _, _ ->
-                        if (backend != null) backendState.value = backend
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("端侧小模型").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("高级与功耗设置"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("高级与功耗设置").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("用完即卸"))
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("推理后端偏好"))
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("自动").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("CPU").assertIsDisplayed()
-        composeRule.onNodeWithText("GPU").performClick()
-        assertEquals("gpu", backendState.value)
-    }
-
-    @Test
-    fun settingsLocalModelListsQwen35AndAllowsSelectingContextLength() {
-        val selectedModel = androidx.compose.runtime.mutableStateOf(LocalModelCatalog.ID_MINICPM5_2B)
-        val maxTokensState = androidx.compose.runtime.mutableIntStateOf(0)
-        composeRule.setContent {
-            SidekickTheme(darkTheme = true) {
-                SettingsContent(
-                    themeModeKey = "dark",
-                    relayUrl = "https://relay.example.com",
-                    deviceId = "dev-1",
-                    devices = emptyList(),
-                    otpauthUri = null,
-                    recoveryCodes = emptyList(),
-                    message = null,
-                    onBack = {},
-                    onSetThemeMode = {},
-                    onEnrollTotp = {},
-                    onConfirmTotp = {},
-                    onDismissRecoveryCodes = {},
-                    onRevokeDevice = {},
-                    onLogout = {},
-                    localLlmEnabled = true,
-                    localLlmModelId = selectedModel.value,
-                    localLlmMaxTokens = maxTokensState.intValue,
-                    onUpdateLocalLlmPrefs = { _, mId, _, _, _, _, _, _, maxTok ->
-                        if (mId != null) selectedModel.value = mId
-                        if (maxTok != null) maxTokensState.intValue = maxTok
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("端侧小模型"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("端侧小模型").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Qwen3.5-2B (int8)").assertIsDisplayed()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("高级与功耗设置"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("高级与功耗设置").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("8K"))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("8K").performClick()
-        assertEquals(8192, maxTokensState.intValue)
     }
 
     @Test
@@ -5861,7 +5625,7 @@ class AppUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("session_details_meta_row").assertIsDisplayed()
-        composeRule.onNodeWithText("agy 标题单行验证").assertDoesNotExist()
+        composeRule.onNodeWithText("agy 标题单行验证").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("已连接").assertIsDisplayed()
         composeRule.onNodeWithText("Ctx 42%").assertIsDisplayed()
         composeRule.onNodeWithText("#d556c5").assertIsDisplayed()

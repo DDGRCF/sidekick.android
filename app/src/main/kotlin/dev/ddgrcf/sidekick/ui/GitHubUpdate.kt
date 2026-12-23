@@ -37,7 +37,7 @@ private fun version(value: String): Long? {
     return ((numbers[0] * 10000 + numbers[1]) * 10000 + numbers[2]) * 1_000_001 + numbers[3]
 }
 
-internal fun selectRelease(json: String, current: String, withEngine: Boolean, withVideo: Boolean = false): AppRelease? {
+internal fun selectRelease(json: String, current: String, withVideo: Boolean): AppRelease? {
     val installed = checkNotNull(version(current))
     val releases = JSONArray(json)
     val candidate = (0 until releases.length()).map { releases.getJSONObject(it) }
@@ -61,7 +61,6 @@ internal fun selectRelease(json: String, current: String, withEngine: Boolean, w
     }
     return AppRelease(tag, asset("sidekick-$tag-arm64-v8a-release.apk"),
         buildMap {
-            if (withEngine) put(NativeEngine.AI, asset(NativeEngine.AI.file))
             if (withVideo) put(NativeEngine.VIDEO, asset(NativeEngine.VIDEO.file))
         })
 }
@@ -87,7 +86,7 @@ internal suspend fun checkGitHub(context: Context) = withContext(Dispatchers.IO)
     fetch("https://api.github.com/repos/$REPO/$endpoint") { input ->
         val raw = input.bufferedReader().use { it.readText() }
         selectRelease(if (candidates) raw else "[$raw]", BuildConfig.VERSION_NAME,
-            NativeEngine.AI.installed(context), NativeEngine.VIDEO.installed(context))
+            NativeEngine.VIDEO.installed(context))
     }
 }
 

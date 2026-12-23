@@ -15,7 +15,6 @@ internal class ExitSnapshot {
     private val peak = AtomicLong()
     @Volatile private var network = "-"
     @Volatile private var relay = "-"
-    @Volatile private var model = "off"
     @Volatile private var trim = -1
     @Volatile private var overflow = false
 
@@ -23,8 +22,7 @@ internal class ExitSnapshot {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         scope.launch {
             while (true) {
-                if (model == "off") changes.receive()
-                else kotlinx.coroutines.withTimeoutOrNull(30_000L) { changes.receive() }
+                changes.receive()
                 val runtime = Runtime.getRuntime()
                 val heap = (runtime.totalMemory() - runtime.freeMemory()) / 1048576
                 val native = Debug.getNativeHeapAllocatedSize() / 1048576
@@ -50,19 +48,13 @@ internal class ExitSnapshot {
         changes.trySend(Unit)
     }
 
-    fun model(state: String) {
-        if (model == state) return
-        model = state
-        changes.trySend(Unit)
-    }
-
     fun trim(level: Int) {
         trim = level
         changes.trySend(Unit)
     }
 
     internal fun encode(time: Long, heap: Long, native: Long): ByteArray =
-        ("sk1 t=$time net=$network ws=$relay llm=$model heapMiB=$heap nativeMiB=$native " +
+        ("sk1 t=$time net=$network ws=$relay heapMiB=$heap nativeMiB=$native " +
             "peakKiB=${peak.get() / 1024} full=${if (overflow) 1 else 0} trim=$trim")
             .take(128).toByteArray(Charsets.US_ASCII)
 }

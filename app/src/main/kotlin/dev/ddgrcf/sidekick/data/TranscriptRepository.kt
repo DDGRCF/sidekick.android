@@ -62,13 +62,6 @@ internal class TranscriptRepository(
         if (fromConvId.isBlank() || toConvId.isBlank() || fromConvId == toConvId) return
         val before = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
         db.messageDao().rebindConversation(bridgeId, sid, fromConvId, toConvId)
-        // The title/digest row written while the conversation id was unknown belongs to the chat
-        // that was running then, which is exactly what this rebind is moving away from. Keeping it
-        // let the old text reappear as the new chat's title through any sid fallback.
-        if (fromConvId.startsWith("_pending_")) {
-            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, fromConvId) }
-            runCatching { db.sessionAiMetaDao().deleteByKey(bridgeId, sid) }
-        }
         val after = runCatching { db.messageDao().convIdsForSid(bridgeId, sid) }.getOrDefault(emptyList())
         ChatTrace.i(
             "repo.rebind",

@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
-import dev.ddgrcf.sidekick.data.SummaryStreamState
 import dev.ddgrcf.sidekick.proto.v1.ContextUsage
 import dev.ddgrcf.sidekick.proto.v1.DirEntry
 import dev.ddgrcf.sidekick.proto.v1.HostDirEntry
@@ -746,17 +745,6 @@ data class PtyOutputChunk(
     val reset: Boolean = false,
     val cols: Int = 0,
     val rows: Int = 0,
-)
-
-data class SummarySheetHostState(
-    val visible: Boolean = false,
-    val bridgeId: String = "",
-    val sid: String = "",
-    val convId: String = "",
-    val tool: String = "",
-    val fallbackTitle: String = "",
-    val cwd: String = "",
-    val state: SummaryStreamState = SummaryStreamState(),
 )
 
 data class WorkspacePickerUiState(

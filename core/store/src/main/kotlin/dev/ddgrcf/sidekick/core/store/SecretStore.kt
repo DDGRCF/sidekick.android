@@ -45,14 +45,6 @@ data class SecretPrefs(
     val notifyTurnSilent: Boolean = false,
     val notifyMinTurnSeconds: Int = 0,
     val bridgeNames: Map<String, String> = emptyMap(),
-    val localLlmEnabled: Boolean = false,
-    val localLlmModelId: String = "minicpm5-2b",
-    val localLlmBackend: String = "auto",
-    val localLlmIdleUnloadSec: Int = 120,
-    val localLlmAutoTitle: Boolean = true,
-    val localLlmPauseLowBattery: Boolean = true,
-    val localLlmCustomUrls: Map<String, String> = emptyMap(),
-    val localLlmMaxTokens: Int = 0,
     val pushEnabled: Boolean = false,
     val pushMode: String = "unifiedpush",
     val pushDistributor: String = "",
@@ -196,40 +188,6 @@ class SecretStore(
         }
     }
 
-    suspend fun updateLocalLlmPrefs(
-        enabled: Boolean? = null,
-        modelId: String? = null,
-        backend: String? = null,
-        idleUnloadSec: Int? = null,
-        autoTitle: Boolean? = null,
-        pauseLowBattery: Boolean? = null,
-        customUrlModelId: String? = null,
-        customUrlValue: String? = null,
-        maxTokens: Int? = null,
-    ) {
-        dataStore.updateData { cur ->
-            val nextUrls = if (!customUrlModelId.isNullOrBlank() && customUrlValue != null) {
-                val trimmed = customUrlValue.trim()
-                if (trimmed.isEmpty()) cur.localLlmCustomUrls - customUrlModelId else cur.localLlmCustomUrls + (customUrlModelId to trimmed)
-            } else {
-                cur.localLlmCustomUrls
-            }
-            val nextMaxTokens = maxTokens?.let { v ->
-                if (v in setOf(0, 2048, 4096, 8192)) v else 0
-            } ?: cur.localLlmMaxTokens
-            cur.copy(
-                localLlmEnabled = enabled ?: cur.localLlmEnabled,
-                localLlmModelId = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: cur.localLlmModelId,
-                localLlmBackend = backend?.trim()?.takeIf { it.isNotEmpty() } ?: cur.localLlmBackend,
-                localLlmIdleUnloadSec = idleUnloadSec?.coerceAtLeast(0) ?: cur.localLlmIdleUnloadSec,
-                localLlmAutoTitle = autoTitle ?: cur.localLlmAutoTitle,
-                localLlmPauseLowBattery = pauseLowBattery ?: cur.localLlmPauseLowBattery,
-                localLlmCustomUrls = nextUrls,
-                localLlmMaxTokens = nextMaxTokens,
-            )
-        }
-    }
-
     suspend fun ensureNoiseKeyPair(): DHKeyPair {
         var result: DHKeyPair? = null
         dataStore.updateData { cur ->
@@ -283,14 +241,6 @@ class SecretStore(
                 notifyPreview = cur.notifyPreview,
                 notifyTurnSilent = cur.notifyTurnSilent,
                 notifyMinTurnSeconds = cur.notifyMinTurnSeconds,
-                localLlmEnabled = cur.localLlmEnabled,
-                localLlmModelId = cur.localLlmModelId,
-                localLlmBackend = cur.localLlmBackend,
-                localLlmIdleUnloadSec = cur.localLlmIdleUnloadSec,
-                localLlmAutoTitle = cur.localLlmAutoTitle,
-                localLlmPauseLowBattery = cur.localLlmPauseLowBattery,
-                localLlmCustomUrls = cur.localLlmCustomUrls,
-                localLlmMaxTokens = cur.localLlmMaxTokens,
                 pushMode = cur.pushMode,
             )
         }

@@ -14,10 +14,8 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,38 +42,28 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PermDeviceInformation
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -115,21 +103,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import dev.ddgrcf.sidekick.SidekickApp
-import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
-import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
-import dev.ddgrcf.sidekick.core.llm.LocalBackendPreference
-import dev.ddgrcf.sidekick.core.llm.LocalModelCatalog
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.store.SecretStore
-import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
-import dev.ddgrcf.sidekick.data.ModelTransferState
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
 import dev.ddgrcf.sidekick.service.RelayForegroundService
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.ui.theme.ThemeMode
 import dev.ddgrcf.sidekick.vm.SettingsViewModel
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,7 +119,6 @@ private enum class SettingsPage(private val titleId: Int) {
     HOME(R.string.docklet_settings),
     NOTIFICATIONS(R.string.docklet_notifications_and_live_alerts),
     OFFLINE_PUSH(R.string.docklet_background_offline_push),
-    LOCAL_MODEL(R.string.docklet_on_device_model),
     DEVICES(R.string.docklet_registered_devices),
     TERMINAL_FONT(R.string.docklet_terminal_font);
 
@@ -156,16 +136,11 @@ fun SettingsScreen(
     val otpauthUri by vm.otpauthUri.collectAsStateWithLifecycle()
     val recoveryCodes by vm.recoveryCodes.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
-    val installedLocalModels by vm.installedLocalModels.collectAsStateWithLifecycle()
-    val localModelTransfer by vm.localModelTransfer.collectAsStateWithLifecycle()
-    val localLlmEngineStatus by vm.localLlmEngineStatus.collectAsStateWithLifecycle()
-    val localLlmBenchmark by vm.localLlmBenchmark.collectAsStateWithLifecycle()
     val pushDistributors by vm.pushDistributors.collectAsStateWithLifecycle()
     val pushBusy by vm.pushBusy.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         vm.refreshDevices()
-        vm.refreshLocalModels()
         vm.refreshPushDistributors()
     }
 
@@ -197,26 +172,6 @@ fun SettingsScreen(
         onDismissRecoveryCodes = vm::dismissRecoveryCodes,
         onRevokeDevice = vm::revokeDevice,
         onLogout = { vm.logout(onLoggedOut) },
-        localLlmEnabled = prefs.localLlmEnabled,
-        localLlmModelId = prefs.localLlmModelId,
-        localLlmBackend = prefs.localLlmBackend,
-        localLlmIdleUnloadSec = prefs.localLlmIdleUnloadSec,
-        localLlmAutoTitle = prefs.localLlmAutoTitle,
-        localLlmPauseLowBattery = prefs.localLlmPauseLowBattery,
-        localLlmCustomUrls = prefs.localLlmCustomUrls,
-        localLlmMaxTokens = prefs.localLlmMaxTokens,
-        installedLocalModels = installedLocalModels,
-        localModelTransfer = localModelTransfer,
-        localLlmEngineStatus = localLlmEngineStatus,
-        localLlmBenchmark = localLlmBenchmark,
-        modelsDirPath = vm.modelsDirPath,
-        onUpdateLocalLlmPrefs = vm::updateLocalLlmPrefs,
-        onDownloadLocalModel = vm::downloadLocalModel,
-        onImportLocalModel = vm::importLocalModel,
-        onCancelLocalModelTransfer = vm::cancelLocalModelTransfer,
-        onDeleteLocalModel = vm::deleteLocalModel,
-        onUnloadLocalModel = vm::unloadLocalModel,
-        onBenchmarkLocalModel = vm::benchmarkLocalModel,
         pushEnabled = prefs.pushEnabled,
         pushMode = prefs.pushMode,
         pushDistributor = prefs.pushDistributor,
@@ -269,36 +224,6 @@ fun SettingsContent(
         notifyTurnSilent: Boolean?,
         notifyMinTurnSeconds: Int?,
     ) -> Unit = { _, _, _, _, _, _, _ -> },
-    localLlmEnabled: Boolean = false,
-    localLlmModelId: String = LocalModelCatalog.ID_MINICPM5_2B,
-    localLlmBackend: String = LocalBackendPreference.AUTO.key,
-    localLlmIdleUnloadSec: Int = 120,
-    localLlmAutoTitle: Boolean = true,
-    localLlmPauseLowBattery: Boolean = true,
-    localLlmCustomUrls: Map<String, String> = emptyMap(),
-    localLlmMaxTokens: Int = 0,
-    installedLocalModels: List<InstalledLocalModel> = emptyList(),
-    localModelTransfer: ModelTransferState = ModelTransferState(),
-    localLlmEngineStatus: LlmEngineStatus = LlmEngineStatus(),
-    localLlmBenchmark: LlmBenchmarkUiState = LlmBenchmarkUiState(),
-    modelsDirPath: String = "",
-    onUpdateLocalLlmPrefs: (
-        enabled: Boolean?,
-        modelId: String?,
-        backend: String?,
-        idleUnloadSec: Int?,
-        autoTitle: Boolean?,
-        pauseLowBattery: Boolean?,
-        customUrlModelId: String?,
-        customUrlValue: String?,
-        maxTokens: Int?,
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
-    onDownloadLocalModel: (String, String) -> Unit = { _, _ -> },
-    onImportLocalModel: (String, Uri) -> Unit = { _, _ -> },
-    onCancelLocalModelTransfer: () -> Unit = {},
-    onDeleteLocalModel: (String) -> Unit = {},
-    onUnloadLocalModel: () -> Unit = {},
-    onBenchmarkLocalModel: (String) -> Unit = {},
     pushEnabled: Boolean = false,
     pushMode: String = UnifiedPushManager.MODE_UNIFIED_PUSH,
     pushDistributor: String = "",
@@ -406,21 +331,12 @@ fun SettingsContent(
                     ),
                     offlinePushSummary = offlinePushStatusLabel(pushEnabled, pushMode, pushEndpoint),
                     offlinePushActive = pushEnabled && pushEndpoint.isNotBlank(),
-                    localModelSummary = buildLocalModelSummary(
-                        enabled = localLlmEnabled,
-                        modelId = localLlmModelId,
-                        backendKey = localLlmBackend,
-                        installedModels = installedLocalModels,
-                        transfer = localModelTransfer,
-                    ),
-                    localModelProgress = localModelTransfer.takeIf { it.active },
                     relayUrl = relayUrl,
                     deviceId = deviceId,
                     devices = devices,
                     hasCrashLog = crashLog.isNotBlank(),
                     onOpenNotifications = { currentPage = SettingsPage.NOTIFICATIONS },
                     onOpenOfflinePush = { currentPage = SettingsPage.OFFLINE_PUSH },
-                    onOpenLocalModel = { currentPage = SettingsPage.LOCAL_MODEL },
                     onOpenTotp = { showTotpSheet = true },
                     onOpenDevices = { currentPage = SettingsPage.DEVICES },
                     onOpenChatLog = {
@@ -456,30 +372,6 @@ fun SettingsContent(
                     onSaveDirectNtfyUrl = onSaveDirectNtfyUrl,
                     onDisablePush = onDisableOfflinePush,
                     onSendTestPush = onSendTestPush,
-                    onCopyValue = ::copyWithToast,
-                )
-
-                SettingsPage.LOCAL_MODEL -> LocalModelSettingsPage(
-                    localLlmEnabled = localLlmEnabled,
-                    localLlmModelId = localLlmModelId,
-                    localLlmBackend = localLlmBackend,
-                    localLlmIdleUnloadSec = localLlmIdleUnloadSec,
-                    localLlmAutoTitle = localLlmAutoTitle,
-                    localLlmPauseLowBattery = localLlmPauseLowBattery,
-                    localLlmCustomUrls = localLlmCustomUrls,
-                    localLlmMaxTokens = localLlmMaxTokens,
-                    installedLocalModels = installedLocalModels,
-                    localModelTransfer = localModelTransfer,
-                    localLlmEngineStatus = localLlmEngineStatus,
-                    localLlmBenchmark = localLlmBenchmark,
-                    modelsDirPath = modelsDirPath,
-                    onUpdateLocalLlmPrefs = onUpdateLocalLlmPrefs,
-                    onDownloadLocalModel = onDownloadLocalModel,
-                    onImportLocalModel = onImportLocalModel,
-                    onCancelLocalModelTransfer = onCancelLocalModelTransfer,
-                    onDeleteLocalModel = onDeleteLocalModel,
-                    onUnloadLocalModel = onUnloadLocalModel,
-                    onBenchmarkLocalModel = onBenchmarkLocalModel,
                     onCopyValue = ::copyWithToast,
                 )
 
@@ -642,15 +534,12 @@ private fun SettingsHomePage(
     notificationSummary: String,
     offlinePushSummary: String,
     offlinePushActive: Boolean,
-    localModelSummary: String,
-    localModelProgress: ModelTransferState?,
     relayUrl: String,
     deviceId: String,
     devices: List<RelayDevice>,
     hasCrashLog: Boolean,
     onOpenNotifications: () -> Unit,
     onOpenOfflinePush: () -> Unit,
-    onOpenLocalModel: () -> Unit,
     onOpenTotp: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenChatLog: () -> Unit,
@@ -779,25 +668,6 @@ private fun SettingsHomePage(
                     trailingBadgeColor = extras.success,
                     onClick = onOpenOfflinePush,
                 )
-            }
-        }
-
-        item {
-            SettingsSectionTitle(title = tr(R.string.docklet_on_device_ai))
-            SettingsGroupCard {
-                SettingsNavigationRow(
-                    icon = Icons.Rounded.Memory,
-                    title = tr(R.string.docklet_on_device_model),
-                    subtitle = localModelSummary,
-                    onClick = onOpenLocalModel,
-                )
-                if (localModelProgress != null) {
-                    TransferProgressBar(localModelProgress.transferredBytes, localModelProgress.totalBytes,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 50.dp, end = 16.dp, bottom = 12.dp),
-                    )
-                }
             }
         }
 
@@ -1061,784 +931,6 @@ private fun NotificationSettingsPage(
                 )
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LocalModelSettingsPage(
-    localLlmEnabled: Boolean,
-    localLlmModelId: String,
-    localLlmBackend: String,
-    localLlmIdleUnloadSec: Int,
-    localLlmAutoTitle: Boolean,
-    localLlmPauseLowBattery: Boolean,
-    localLlmCustomUrls: Map<String, String>,
-    localLlmMaxTokens: Int,
-    installedLocalModels: List<InstalledLocalModel>,
-    localModelTransfer: ModelTransferState,
-    localLlmEngineStatus: LlmEngineStatus,
-    localLlmBenchmark: LlmBenchmarkUiState,
-    modelsDirPath: String,
-    onUpdateLocalLlmPrefs: (
-        enabled: Boolean?,
-        modelId: String?,
-        backend: String?,
-        idleUnloadSec: Int?,
-        autoTitle: Boolean?,
-        pauseLowBattery: Boolean?,
-        customUrlModelId: String?,
-        customUrlValue: String?,
-        maxTokens: Int?,
-    ) -> Unit,
-    onDownloadLocalModel: (String, String) -> Unit,
-    onImportLocalModel: (String, Uri) -> Unit,
-    onCancelLocalModelTransfer: () -> Unit,
-    onDeleteLocalModel: (String) -> Unit,
-    onUnloadLocalModel: () -> Unit,
-    onBenchmarkLocalModel: (String) -> Unit,
-    onCopyValue: (label: String, value: String) -> Unit,
-) {
-    val view = LocalView.current
-    val extras = SidekickThemeExtras.colors
-    val engineReady = dev.ddgrcf.sidekick.core.llm.hasLocalEngine(LocalContext.current)
-    var advancedLlmExpanded by rememberSaveable { mutableStateOf(false) }
-    var detailModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var confirmDeleteModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var downloadDialogModelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var downloadDialogUrl by rememberSaveable { mutableStateOf("") }
-
-    val pickerContext = LocalContext.current
-    var importId by rememberSaveable { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val id = importId
-        importId = null
-        if (uri != null && id != null) onImportLocalModel(id, uri)
-    }
-    fun pickModel(id: String) {
-        importId = id
-        detailModelId = null
-        try {
-            picker.launch(arrayOf("*/*"))
-        } catch (_: android.content.ActivityNotFoundException) {
-            importId = null
-            android.widget.Toast.makeText(pickerContext, tr(R.string.docklet_enable_the_system_file_manager_first), android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val installedById = remember(installedLocalModels) {
-        installedLocalModels.associateBy { it.spec.id }
-    }
-    val selectedSpec = LocalModelCatalog.byId(localLlmModelId)
-    val selectedInstalled = installedById[selectedSpec.id]
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
-    ) {
-        item {
-            SettingsSectionTitle(title = tr(R.string.docklet_master_switch), isFirst = true)
-            SettingsGroupCard {
-                if (!engineReady) EngineInstaller()
-                SettingsSwitchRow(
-                    title = tr(R.string.docklet_enable_on_device_summaries_and_smart),
-                    enabled = engineReady,
-                    subtitle = tr(R.string.docklet_runs_entirely_offline_without_using_workstation),
-                    checked = localLlmEnabled && engineReady,
-                    onCheckedChange = { enabled ->
-                        onUpdateLocalLlmPrefs(enabled, null, null, null, null, null, null, null, null)
-                    },
-                )
-                SettingsRowDivider()
-                EngineDiagnostics(onCopyValue)
-            }
-        }
-
-        if ((localLlmEnabled && engineReady) || localModelTransfer.active) {
-            item {
-                SettingsSectionTitle(title = tr(R.string.docklet_choose_on_device_model))
-                SettingsGroupCard {
-                    LocalModelCatalog.specs.forEachIndexed { idx, spec ->
-                        val itemInstalled = installedById[spec.id]
-                        val isCurrent = spec.id == selectedSpec.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !localModelTransfer.active) {
-                                    SidekickHaptics.tick(view)
-                                    onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null, null)
-                                }
-                                .defaultMinSize(minHeight = 60.dp)
-                                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = isCurrent,
-                                onClick = if (localModelTransfer.active) {
-                                    null
-                                } else {
-                                    {
-                                        SidekickHaptics.tick(view)
-                                        onUpdateLocalLlmPrefs(null, spec.id, null, null, null, null, null, null, null)
-                                    }
-                                },
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = spec.displayName,
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (itemInstalled != null) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = tr(R.string.docklet_downloaded),
-                                            tint = extras.success,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = buildString {
-                                        append(
-                                            if (itemInstalled != null) {
-                                                tr(R.string.docklet_downloaded_2, formatModelBytes(itemInstalled.sizeBytes))
-                                            } else {
-                                                tr(R.string.docklet_not_downloaded_about, formatModelBytes(spec.approxSizeBytes))
-                                            },
-                                        )
-                                        if (spec.architecture.isNotBlank()) {
-                                            append(" · ").append(spec.architecture)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { detailModelId = spec.id }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = tr(R.string.docklet_view_details, spec.displayName),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        if (idx < LocalModelCatalog.specs.lastIndex) {
-                            SettingsRowDivider(insetWithIcon = true)
-                        }
-                    }
-
-                    SettingsRowDivider()
-
-                    if (localModelTransfer.active) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(localModelTransfer.sourceLabel, Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleSmall)
-                                SettingsButton(SettingsAction.Quiet, onClick = onCancelLocalModelTransfer) {
-                                    Text(tr(R.string.docklet_cancel))
-                                }
-                            }
-                            TransferProgressDetail(localModelTransfer.transferredBytes, localModelTransfer.totalBytes)
-                        }
-                    } else if (!localModelTransfer.error.isNullOrBlank()) {
-                        Box(Modifier.padding(12.dp)) { ErrorBanner(localModelTransfer.error) }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(SettingsTokens.CardContentPadding),
-                        horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (selectedInstalled == null) {
-                            SettingsButton(
-                                SettingsAction.Primary,
-                                onClick = {
-                                    downloadDialogModelId = selectedSpec.id
-                                    downloadDialogUrl = localLlmCustomUrls[selectedSpec.id].orEmpty()
-                                        .ifBlank { selectedSpec.defaultDownloadUrl }
-                                },
-                                enabled = !localModelTransfer.active,
-                                modifier = Modifier
-                                    .weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr(R.string.docklet_download_model), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                            SettingsButton(SettingsAction.Secondary, onClick = { pickModel(selectedSpec.id) },
-                                enabled = !localModelTransfer.active, modifier = Modifier.weight(1f)) {
-                                Text(tr(R.string.docklet_import_model), maxLines = 1, softWrap = false)
-                            }
-                        } else {
-                            SettingsButton(
-                                SettingsAction.Secondary,
-                                onClick = { onBenchmarkLocalModel(selectedSpec.id) },
-                                enabled = !localLlmBenchmark.running,
-                                modifier = Modifier
-                                    .weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (localLlmBenchmark.running) tr(R.string.docklet_testing_speed) else tr(R.string.docklet_local_speed_test),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            SettingsButton(
-                                SettingsAction.Secondary,
-                                onClick = { detailModelId = selectedSpec.id },
-                                modifier = Modifier
-                                    .weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr(R.string.docklet_manage_details), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val showRuntimeCard = localLlmEngineStatus.loadedModelId.isNotBlank() ||
-                localLlmEngineStatus.loading ||
-                !localLlmEngineStatus.lastGpuError.isNullOrBlank() ||
-                localLlmBenchmark.running ||
-                localLlmBenchmark.charsPerSec > 0f ||
-                !localLlmBenchmark.error.isNullOrBlank()
-
-            if (showRuntimeCard) {
-                item {
-                    SettingsSectionTitle(title = tr(R.string.docklet_runtime_status))
-                    SettingsGroupCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (localLlmEngineStatus.loadedModelId.isNotBlank() || localLlmEngineStatus.loading) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                        Text(
-                                            text = if (localLlmEngineStatus.loading) {
-                                                tr(R.string.docklet_loading_on_device_model_2)
-                                            } else {
-                                                val ctxBadge = if (localLlmEngineStatus.activeMaxTokens > 0) {
-                                                    " · ${localLlmEngineStatus.activeMaxTokens / 1024}K"
-                                                } else {
-                                                    ""
-                                                }
-                                                tr(R.string.docklet_currently_loaded, LocalModelCatalog.byId(localLlmEngineStatus.loadedModelId).displayName, localLlmEngineStatus.backendUsed.uppercase(), ctxBadge)
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    if (!localLlmEngineStatus.loading) {
-                                        SettingsButton(
-                                            SettingsAction.Secondary,
-                                            onClick = onUnloadLocalModel,
-                                        ) {
-                                            Text(tr(R.string.docklet_free_memory), maxLines = 1, softWrap = false)
-                                        }
-                                    }
-                                }
-                            }
-                            if (!localLlmEngineStatus.lastGpuError.isNullOrBlank()) {
-                                Text(
-                                    text = tr(R.string.docklet_gpu_details, localLlmEngineStatus.lastGpuError),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            if (localLlmBenchmark.running || localLlmBenchmark.charsPerSec > 0f || !localLlmBenchmark.error.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (localLlmBenchmark.running) {
-                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                        Text(tr(R.string.docklet_running_local_benchmark), style = MaterialTheme.typography.bodySmall)
-                                    } else if (!localLlmBenchmark.error.isNullOrBlank()) {
-                                        Text(
-                                            text = tr(R.string.docklet_benchmark_failed_2, localLlmBenchmark.error),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = tr(R.string.docklet_load_ms_first_character_ms_chars, localLlmBenchmark.backendUsed.uppercase(), localLlmBenchmark.loadMs, localLlmBenchmark.ttftMs, String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                if (!localLlmBenchmark.gpuFallbackReason.isNullOrBlank() && localLlmBenchmark.error.isNullOrBlank()) {
-                                    Text(
-                                        text = tr(R.string.docklet_automatic_mode_fell_back_to_cpu, localLlmBenchmark.gpuFallbackReason),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                val backendSummary = LocalBackendPreference.fromKey(localLlmBackend).label
-                val normalizedCtx = LocalModelCatalog.normalizeRequestedMaxTokens(localLlmMaxTokens)
-                val contextSummary = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
-                    .firstOrNull { it.first == normalizedCtx }?.second ?: tr(R.string.docklet_automatic)
-                val idleSummary = when (localLlmIdleUnloadSec) {
-                    0 -> tr(R.string.docklet_unload_after_use)
-                    60 -> tr(R.string.docklet_release_after_1_minute_idle)
-                    300 -> tr(R.string.docklet_release_after_5_minutes_idle)
-                    else -> tr(R.string.docklet_release_after_minutes_idle, localLlmIdleUnloadSec / 60)
-                }
-                SettingsSectionTitle(title = tr(R.string.docklet_advanced_and_power))
-                SettingsGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                SidekickHaptics.tick(view)
-                                advancedLlmExpanded = !advancedLlmExpanded
-                            }
-                            .defaultMinSize(minHeight = 60.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(tr(R.string.docklet_advanced_and_power_settings), style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = tr(R.string.docklet_context_2, backendSummary, contextSummary, idleSummary),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(
-                            imageVector = if (advancedLlmExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (advancedLlmExpanded) tr(R.string.docklet_hide_advanced_settings) else tr(R.string.docklet_show_advanced_settings),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    AnimatedVisibility(visible = advancedLlmExpanded) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SettingsRowDivider()
-                            SettingsSwitchRow(
-                                title = tr(R.string.docklet_automatically_update_title_and_summary),
-                                subtitle = tr(R.string.docklet_generate_a_title_and_summary_after),
-                                checked = localLlmAutoTitle,
-                                onCheckedChange = { auto ->
-                                    onUpdateLocalLlmPrefs(null, null, null, null, auto, null, null, null, null)
-                                },
-                            )
-                            SettingsRowDivider()
-                            SettingsSwitchRow(
-                                title = tr(R.string.docklet_pause_background_automatic_inference_on_low),
-                                subtitle = tr(R.string.docklet_pause_automatic_updates_when_unplugged_and),
-                                checked = localLlmPauseLowBattery,
-                                onCheckedChange = { pause ->
-                                    onUpdateLocalLlmPrefs(null, null, null, null, null, pause, null, null, null)
-                                },
-                            )
-                            SettingsRowDivider()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(tr(R.string.docklet_inference_backend_preference), style = MaterialTheme.typography.bodyLarge)
-                                val backendOpts = LocalBackendPreference.entries
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    backendOpts.forEachIndexed { idx, pref ->
-                                        SegmentedButton(
-                                            selected = localLlmBackend.equals(pref.key, ignoreCase = true),
-                                            onClick = {
-                                                SidekickHaptics.tick(view)
-                                                onUpdateLocalLlmPrefs(null, null, pref.key, null, null, null, null, null, null)
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOpts.size),
-                                            icon = {},
-                                        ) {
-                                            Text(pref.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                                val backendExplain = when (LocalBackendPreference.fromKey(localLlmBackend)) {
-                                    LocalBackendPreference.AUTO -> tr(R.string.docklet_automatic_prefer_gpu_fall_back_to)
-                                    LocalBackendPreference.GPU -> tr(R.string.docklet_gpu_use_gpu_only_no_fallback)
-                                    LocalBackendPreference.CPU -> tr(R.string.docklet_cpu_multithreaded_inference_with_high_stability)
-                                }
-                                Text(
-                                    text = backendExplain,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            SettingsRowDivider()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(tr(R.string.docklet_context_length), style = MaterialTheme.typography.bodyLarge)
-                                val ctxOptions = LocalModelCatalog.CONTEXT_LENGTH_OPTIONS
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    ctxOptions.forEachIndexed { idx, (tokens, label) ->
-                                        SegmentedButton(
-                                            selected = normalizedCtx == tokens,
-                                            onClick = {
-                                                SidekickHaptics.tick(view)
-                                                onUpdateLocalLlmPrefs(null, null, null, null, null, null, null, null, tokens)
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = ctxOptions.size),
-                                            icon = {},
-                                        ) {
-                                            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                                val ctxExplain = when (normalizedCtx) {
-                                    2048 -> tr(R.string.docklet_2k_low_memory_use_faster_response)
-                                    4096 -> tr(R.string.docklet_4k_balanced_recommendation_compatible_with_all)
-                                    8192 -> tr(R.string.docklet_8k_larger_summary_capacity_falls_back)
-                                    else -> tr(R.string.docklet_automatic_use_model_default_tokens, selectedSpec.defaultMaxTokens)
-                                }
-                                Text(
-                                    text = ctxExplain,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            SettingsRowDivider()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(tr(R.string.docklet_automatic_model_memory_release_unload_when), style = MaterialTheme.typography.bodyLarge)
-                                val idleOptions = remember {
-                                    listOf(60 to tr(R.string.docklet_1_minute), 120 to tr(R.string.docklet_2_minutes), 300 to tr(R.string.docklet_5_minutes), 0 to tr(R.string.docklet_unload_after_use))
-                                }
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    idleOptions.forEachIndexed { idx, (sec, label) ->
-                                        SegmentedButton(
-                                            selected = localLlmIdleUnloadSec == sec,
-                                            onClick = {
-                                                SidekickHaptics.tick(view)
-                                                onUpdateLocalLlmPrefs(null, null, null, sec, null, null, null, null, null)
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = idleOptions.size),
-                                            icon = {},
-                                        ) {
-                                            Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    detailModelId?.let { targetId ->
-        val spec = LocalModelCatalog.byId(targetId)
-        val installed = installedLocalModels.firstOrNull { it.spec.id == spec.id }
-        val isLoaded = localLlmEngineStatus.loadedModelId == spec.id
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { detailModelId = null },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = if (installed != null) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
-                        contentDescription = null,
-                        tint = if (installed != null) extras.success else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = spec.displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        Text(
-                            text = spec.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                HairlineDivider()
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = SettingsTokens.ControlShape,
-                        border = BorderStroke(0.5.dp, extras.hairline),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (spec.architecture.isNotBlank()) {
-                                ModelDetailRow(tr(R.string.docklet_model_architecture), spec.architecture)
-                            }
-                            ModelDetailRow(tr(R.string.docklet_quantization_precision), spec.quantization, mono = true)
-                            val effectiveCtx = LocalModelCatalog.resolveEffectiveMaxTokens(
-                                spec = spec,
-                                requestedMaxTokens = localLlmMaxTokens,
-                                modelFileName = installed?.file?.name ?: spec.filename,
-                            )
-                            val ctxValue = if (localLlmMaxTokens > 0 && effectiveCtx != spec.defaultMaxTokens) {
-                                tr(R.string.docklet_tokens_current_limit, spec.defaultMaxTokens, effectiveCtx)
-                            } else {
-                                "${spec.defaultMaxTokens} tokens"
-                            }
-                            ModelDetailRow(tr(R.string.docklet_maximum_context), ctxValue, mono = true)
-                            if (spec.preferCpuInAuto) {
-                                ModelDetailRow(tr(R.string.docklet_automatic_backend_policy), tr(R.string.docklet_prefer_cpu_avoid_gpu_memory_exhaustion))
-                            }
-                            if (spec.repoSlug.isNotBlank()) {
-                                ModelDetailRow(
-                                    label = tr(R.string.docklet_source_repository),
-                                    value = spec.repoSlug,
-                                    mono = true,
-                                    onCopy = { onCopyValue(tr(R.string.docklet_model_repository), spec.repoSlug) },
-                                )
-                            }
-                            ModelDetailRow(
-                                label = tr(R.string.docklet_model_file),
-                                value = if (installed != null) {
-                                    "${installed.file.name} (${formatModelBytes(installed.sizeBytes)})"
-                                } else {
-                                    tr(R.string.docklet_about, spec.filename, formatModelBytes(spec.approxSizeBytes))
-                                },
-                                mono = true,
-                            )
-                            val storeLocation = installed?.file?.absolutePath
-                                ?: modelsDirPath.takeIf { it.isNotBlank() }?.let { "$it/${spec.filename}" }.orEmpty()
-                            if (storeLocation.isNotBlank()) {
-                                ModelDetailRow(
-                                    label = tr(R.string.docklet_local_path),
-                                    value = storeLocation,
-                                    mono = true,
-                                    onCopy = { onCopyValue(tr(R.string.docklet_storage_path), storeLocation) },
-                                )
-                            }
-                            if (isLoaded) {
-                                ModelDetailRow(
-                                    label = tr(R.string.docklet_memory_status),
-                                    value = tr(R.string.docklet_resident_in_memory, localLlmEngineStatus.backendUsed.uppercase()),
-                                    mono = true,
-                                )
-                            }
-                            if (localLlmBenchmark.modelId == spec.id && localLlmBenchmark.charsPerSec > 0f) {
-                                ModelDetailRow(
-                                    label = tr(R.string.docklet_latest_benchmark),
-                                    value = tr(R.string.docklet_load_ms_first_character_ms_chars, localLlmBenchmark.backendUsed.uppercase(), localLlmBenchmark.loadMs, localLlmBenchmark.ttftMs, String.format(Locale.US, "%.1f", localLlmBenchmark.charsPerSec)),
-                                    mono = true,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (installed == null) {
-                    SettingsButton(
-                        SettingsAction.Primary,
-                        onClick = {
-                            detailModelId = null
-                            downloadDialogModelId = spec.id
-                            downloadDialogUrl = localLlmCustomUrls[spec.id].orEmpty()
-                                .ifBlank { spec.defaultDownloadUrl }
-                        },
-                        enabled = !localModelTransfer.active,
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(tr(R.string.docklet_download_model), maxLines = 1, softWrap = false)
-                    }
-                    SettingsButton(SettingsAction.Secondary, onClick = { pickModel(spec.id) },
-                        enabled = !localModelTransfer.active, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr(R.string.docklet_import_model))
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(SettingsTokens.ActionRowSpacing),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (isLoaded) {
-                            SettingsButton(
-                                SettingsAction.Secondary,
-                                onClick = onUnloadLocalModel,
-                            ) {
-                                Text(tr(R.string.docklet_free_memory), maxLines = 1, softWrap = false)
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        SettingsButton(
-                            SettingsAction.Destructive,
-                            onClick = { confirmDeleteModelId = spec.id },
-                            enabled = !localModelTransfer.active,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr(R.string.docklet_delete_model), maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    confirmDeleteModelId?.let { targetId ->
-        val spec = LocalModelCatalog.byId(targetId)
-        AlertDialog(
-            onDismissRequest = { confirmDeleteModelId = null },
-            title = { Text(tr(R.string.docklet_delete_2, spec.displayName)) },
-            text = { Text(tr(R.string.docklet_the_local_file_will_be_deleted, spec.filename)) },
-            confirmButton = {
-                SettingsButton(
-                    SettingsAction.Destructive,
-                    onClick = {
-                        confirmDeleteModelId = null
-                        detailModelId = null
-                        onDeleteLocalModel(targetId)
-                    },
-                ) {
-                    Text(tr(R.string.docklet_confirm_deletion))
-                }
-            },
-            dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { confirmDeleteModelId = null }) { Text(tr(R.string.docklet_cancel)) }
-            },
-        )
-    }
-
-    downloadDialogModelId?.let { targetModelId ->
-        val spec = LocalModelCatalog.byId(targetModelId)
-        AlertDialog(
-            onDismissRequest = { downloadDialogModelId = null },
-            title = { Text(tr(R.string.docklet_download_from_huggingface, spec.displayName)) },
-            text = {
-                val usingMirror = downloadDialogUrl.contains("hf-mirror.com", ignoreCase = true)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = !usingMirror,
-                            onClick = {
-                                SidekickHaptics.tick(view)
-                                downloadDialogUrl = spec.defaultDownloadUrl
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            icon = {},
-                        ) {
-                            Text(tr(R.string.docklet_official_source), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        SegmentedButton(
-                            selected = usingMirror,
-                            onClick = {
-                                SidekickHaptics.tick(view)
-                                downloadDialogUrl = spec.mirrorDownloadUrl()
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            icon = {},
-                        ) {
-                            Text("HF-Mirror", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = downloadDialogUrl,
-                        onValueChange = { downloadDialogUrl = it },
-                        label = { Text(tr(R.string.docklet_model_litertlm_download_url)) },
-                        singleLine = false,
-                        maxLines = 3,
-                        shape = SettingsTokens.ControlShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                SettingsButton(
-                    SettingsAction.Primary,
-                    onClick = {
-                        val url = downloadDialogUrl.trim()
-                        downloadDialogModelId = null
-                        onUpdateLocalLlmPrefs(null, targetModelId, null, null, null, null, targetModelId, url, null)
-                        onDownloadLocalModel(targetModelId, url)
-                    },
-                    enabled = downloadDialogUrl.isNotBlank(),
-                ) {
-                    Text(tr(R.string.docklet_start_download))
-                }
-            },
-            dismissButton = {
-                SettingsButton(SettingsAction.Quiet, onClick = { downloadDialogModelId = null }) { Text(tr(R.string.docklet_cancel)) }
-            },
-        )
     }
 }
 
@@ -2152,81 +1244,6 @@ private fun buildNotificationSummary(
         addAll(active.take(3))
         if (threshold != null && notifyTurnCompleted) add(threshold)
     }.joinToString(" · ")
-}
-
-private fun buildLocalModelSummary(
-    enabled: Boolean,
-    modelId: String,
-    backendKey: String,
-    installedModels: List<InstalledLocalModel>,
-    transfer: ModelTransferState,
-): String {
-    if (transfer.active) {
-        val action = if (transfer.mode == "import") tr(R.string.docklet_importing_model) else tr(R.string.docklet_downloading_model)
-        return "$action · ${transferProgressLabel(transfer.transferredBytes, transfer.totalBytes)}"
-    }
-    if (!enabled) return tr(R.string.docklet_disabled_runs_fully_offline)
-    val spec = LocalModelCatalog.byId(modelId)
-    val installed = installedModels.any { it.spec.id == spec.id }
-    val backend = LocalBackendPreference.fromKey(backendKey).label
-    return if (installed) {
-        "${spec.displayName} · $backend"
-    } else {
-        tr(R.string.docklet_not_downloaded, spec.displayName)
-    }
-}
-
-@Composable
-private fun ModelDetailRow(
-    label: String,
-    value: String,
-    mono: Boolean = false,
-    onCopy: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(96.dp),
-        )
-        Text(
-            text = value,
-            style = if (mono) {
-                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            } else {
-                MaterialTheme.typography.bodySmall
-            },
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        if (onCopy != null) {
-            IconButton(
-                onClick = onCopy,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = tr(R.string.docklet_copy_2, label),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
-    }
-}
-
-private fun formatModelBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
-    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-    if (gb >= 1.0) return String.format(Locale.US, "%.2f GB", gb)
-    val mb = bytes / (1024.0 * 1024.0)
-    if (mb >= 1.0) return String.format(Locale.US, "%.1f MB", mb)
-    return "${bytes / 1024} KB"
 }
 
 private fun renderQrBitmap(content: String): Bitmap? {

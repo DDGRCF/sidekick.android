@@ -15,8 +15,6 @@ import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
-import dev.ddgrcf.sidekick.data.AiRefreshMode
-import dev.ddgrcf.sidekick.data.LocalAiCoordinator
 import dev.ddgrcf.sidekick.data.RestoreKey
 import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.data.SessionRepository
@@ -27,7 +25,6 @@ import dev.ddgrcf.sidekick.proto.v1.ErrorCode
 import dev.ddgrcf.sidekick.proto.v1.Key
 import dev.ddgrcf.sidekick.proto.v1.PresenceSource
 import dev.ddgrcf.sidekick.proto.v1.RuntimeAnswer
-import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.SlashCommandSource
 import dev.ddgrcf.sidekick.proto.v1.Stream
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
@@ -76,7 +73,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -96,7 +92,6 @@ class SessionViewModel @Inject constructor(
     val downloads: dev.ddgrcf.sidekick.ui.Downloads,
     private val repo: SessionRepository,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-    private val localAi: LocalAiCoordinator,
     private val secretStore: SecretStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
@@ -224,27 +219,17 @@ class SessionViewModel @Inject constructor(
     private val _availableTools = MutableStateFlow<List<ToolInfo>>(emptyList())
     val availableTools: StateFlow<List<ToolInfo>> = _availableTools.asStateFlow()
 
+    private val _nativeTitle = MutableStateFlow("")
+    val nativeTitle = _nativeTitle.asStateFlow()
+
     private val _otherSessions = MutableStateFlow<List<SessionEntity>>(emptyList())
 
-    private val _aiTitles = MutableStateFlow<Map<String, String>>(emptyMap())
-
-    // First cached user message per session, used when neither the bridge nor the local AI meta
-    // has a title (mux / lease sessions report an empty `Session.title`).
     private val _derivedTitles = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    // The bridge only fills `Session.title` from its own state record, so a mux / lease session
-    // without one reaches the handover sheet as "tool · sid" while the session list shows the
-    // locally generated smart title. Overlay the cached AI titles the same way BridgeScreen does,
-    // then fall back to the first user message.
     val otherSessions: StateFlow<List<SessionEntity>> =
-        combine(_otherSessions, _aiTitles, _derivedTitles) { list, ai, derived ->
+        combine(_otherSessions, _derivedTitles) { list, derived ->
             list.map { s ->
-                val aiTitle = s.convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
-                    ?.let { ai[it] }
-                    ?: ai[s.sid]
-                val title = aiTitle?.takeIf { it.isNotBlank() }
-                    ?: derived[s.sid]?.takeIf { it.isNotBlank() }
-                    ?: s.title
+                val title = s.title?.takeIf { it.isNotBlank() } ?: derived[s.sid]
                 if (title == s.title) s else s.copy(title = title)
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -329,18 +314,6 @@ class SessionViewModel @Inject constructor(
     private val _lastEventMs = MutableStateFlow(0L)
     val lastEventMs: StateFlow<Long> = _lastEventMs.asStateFlow()
 
-    private val _smartTitle = MutableStateFlow("")
-    val smartTitle: StateFlow<String> = _smartTitle.asStateFlow()
-
-    private val _sessionSummary = MutableStateFlow("")
-    val sessionSummary: StateFlow<String> = _sessionSummary.asStateFlow()
-
-    private val _summarySheet = MutableStateFlow(SummarySheetHostState())
-    val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
-
-    private var summaryJob: Job? = null
-    private var autoSummaryJob: Job? = null
-    private var manualSummaryJob: Job? = null
 
     private var bridgeId: String = ""
     private var sid: String = ""
@@ -872,8 +845,6 @@ class SessionViewModel @Inject constructor(
         // Every attach starts fresh collectors. Without cancelling the previous ones they piled
         // up per session switch, each still writing `_messages` for its own conversation, so the
         // transcript could be overwritten by a stale observer.
-        autoSummaryJob?.cancel()
-        manualSummaryJob?.cancel()
         resumeJob?.cancel()
         resumeJob = null
         resumeError = null
@@ -897,6 +868,7 @@ class SessionViewModel @Inject constructor(
         }
         this.bridgeId = bridgeId
         this.sid = sid
+        _nativeTitle.value = ""
         this.routeSid = sid
         previewingHistory = historyOnly
         _previewOwner.value = null
@@ -920,11 +892,6 @@ class SessionViewModel @Inject constructor(
         if (previousSid != sid) {
             _messages.value = emptyList()
             _historyExhausted.value = false
-            _smartTitle.value = ""
-            _sessionSummary.value = ""
-            summaryJob?.cancel()
-            summaryJob = null
-            _summarySheet.value = SummarySheetHostState()
             btw.reset()
             clearCompaction()
             compactRequestJob?.cancel()
@@ -987,19 +954,6 @@ class SessionViewModel @Inject constructor(
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            if (structuredHistory || historyOnly) {
-                launch {
-                    _activeConvId
-                        .flatMapLatest { cid ->
-                            val cleanCid = if (cid.startsWith("_pending_")) "" else cid
-                            localAi.observeMetaForSession(bridgeId, cleanCid, sid)
-                        }
-                        .collect { meta ->
-                            _smartTitle.value = meta?.smartTitle.orEmpty()
-                            _sessionSummary.value = meta?.summaryMarkdown.orEmpty()
-                        }
-                }
-            }
             if (historyOnly) {
                 // 预览期间其他设备也可能恢复同一段对话。只观察本地缓存，不创建远端订阅。
                 val key = ConversationKey(bridgeId, tool, convId)
@@ -1063,18 +1017,9 @@ class SessionViewModel @Inject constructor(
                 }
             }
             launch {
-                localAi.observeMetaByBridge(bridgeId).collect { byKey ->
-                    _aiTitles.value = byKey.mapNotNull { (key, meta) ->
-                        meta.smartTitle.trim().takeIf { it.isNotEmpty() }?.let { key to it }
-                    }.toMap()
-                }
-            }
-            launch {
                 _otherSessions.collect { list ->
                     val missing = list.filter { s ->
                         s.title.isNullOrBlank() &&
-                            _aiTitles.value[s.convId].isNullOrBlank() &&
-                            _aiTitles.value[s.sid].isNullOrBlank() &&
                             !_derivedTitles.value.containsKey(s.sid)
                     }
                     if (missing.isEmpty()) return@collect
@@ -1093,6 +1038,7 @@ class SessionViewModel @Inject constructor(
                 repo.observeSessions(bridgeId).collect { list ->
                     _otherSessions.value = list.filter { it.live && it.sid != sid }
                     val self = list.firstOrNull { it.sid == sid }
+                    _nativeTitle.value = self?.title.orEmpty()
                     if (self != null && !sid.startsWith("_resume_")) {
                         repo.knownIsRpcSession(bridgeId, sid)?.let { rpc ->
                             if (_isRpcSession.value != rpc) {
@@ -1283,7 +1229,6 @@ class SessionViewModel @Inject constructor(
                     _cacheLoaded.value = true
                     _messages.value = msgs
                     reconcileStreamingWithMessages(msgs)
-                    maybeUpdateSummary(msgs)
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     throw c
                 } catch (t: Throwable) {
@@ -1654,7 +1599,6 @@ class SessionViewModel @Inject constructor(
                                 }
                             } finally {
                                 _syncingHistory.value = false
-                                maybeUpdateSummary()
                             }
                         }
                     }
@@ -2014,7 +1958,6 @@ class SessionViewModel @Inject constructor(
             _historyExhausted.value = false
             reanchorOptimisticAfterReset()
         },
-        onReady = { maybeUpdateSummary() },
     )
 
     private fun resyncAfterGap(replaceTail: Boolean = false) = historySync.resyncAfterGap(replaceTail)
@@ -2127,7 +2070,6 @@ class SessionViewModel @Inject constructor(
             _interruptingTurn.value = false
         }
         if (nowRunning && !wasRunning) {
-            autoSummaryJob?.cancel()
             val nowMs = System.currentTimeMillis()
             _turnStartedMs.value = _sessionConfig.value
                 ?.turnStartedUnixMs
@@ -2136,7 +2078,6 @@ class SessionViewModel @Inject constructor(
         } else if (!nowRunning && wasRunning) {
             _turnStartedMs.value = null
             refreshWorkspaceContext(includeDiff = false)
-            maybeUpdateSummary()
         }
     }
 
@@ -2848,117 +2789,12 @@ class SessionViewModel @Inject constructor(
     internal suspend fun desktopPreview(bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.DesktopPreviewRequest) =
         repo.desktopPreview(bridgeId, request)
 
-    fun openCurrentSummary(mode: AiRefreshMode = AiRefreshMode.OPEN) {
-        val bid = bridgeId
-        val s = sid
-        val cid = convId
-        if (bid.isBlank() || s.isBlank()) return
-        // 同一会话的面板还在观察缓存时，复用现有订阅。
-        val cur = _summarySheet.value
-        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true &&
-            cur.bridgeId == bid && cur.sid == s && cur.convId == cid
-        ) {
-            _summarySheet.update { it.copy(visible = true) }
-            return
-        }
-        summaryJob?.cancel()
-        _summarySheet.value = SummarySheetHostState(
-            visible = true,
-            bridgeId = bid,
-            sid = s,
-            convId = convId,
-            tool = tool,
-            fallbackTitle = s,
-            cwd = sessionCwd,
-        )
-        summaryJob = viewModelScope.launch {
-            try {
-                localAi.observeSummarySheet(
-                    bridgeId = bid,
-                    sid = s,
-                    tool = tool,
-                    convId = cid,
-                    mode = mode,
-                ).collect { st ->
-                    _summarySheet.update { it.copy(state = st) }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _summarySheet.update {
-                    it.copy(
-                        state = it.state.copy(
-                            loadingModel = false,
-                            fetchingMessages = false,
-                            streaming = false,
-                            error = t.message ?: tr(R.string.docklet_failed_to_generate_conversation_summary),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun incrementalUpdateCurrentSummary() {
-        openCurrentSummary(mode = AiRefreshMode.INCREMENTAL)
-    }
-
-    fun refreshCurrentSummary() {
-        openCurrentSummary(mode = AiRefreshMode.FULL)
-    }
-
-    fun dismissCurrentSummary() {
-        // 页面只负责观察，关闭后应用内的生成任务仍继续写入缓存。
-        summaryJob?.cancel()
-        _summarySheet.update { it.copy(visible = false) }
-    }
-
-    fun regenerateSmartTitle() {
-        val bid = bridgeId
-        val s = sid
-        val cid = convId
-        if (bid.isBlank() || s.isBlank() || manualSummaryJob?.isActive == true) return
-        autoSummaryJob?.cancel()
-        _toast.value = tr(R.string.docklet_updating_title_and_summary)
-        manualSummaryJob = viewModelScope.launch {
-            val result = runCatchingNonCancel {
-                localAi.streamConversationSummary(bid, s, tool, cid, AiRefreshMode.FULL).last()
-            }
-            if (bridgeId == bid && sid == s && convId == cid) {
-                _toast.value = result.fold(
-                    onSuccess = { it.error ?: if (it.smartTitle.isBlank()) tr(R.string.docklet_summary_updated_no_clear_title_extracted) else tr(R.string.docklet_title_and_summary_updated) },
-                    onFailure = { formatUserFacingError(it, tr(R.string.docklet_failed_to_update_title_and_summary)) },
-                )
-            }
-        }
-    }
-
-    private fun maybeUpdateSummary(msgs: List<MessageEntity> = _messages.value) {
-        autoSummaryJob?.cancel()
-        if (previewingHistory || !structured || msgs.size < 2 || bridgeId.isBlank() || sid.isBlank()) return
-        if (_syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true) return
-        val bid = bridgeId
-        val s = sid
-        val cid = convId
-        autoSummaryJob = viewModelScope.launch {
-            delay(1500L)
-            if (bridgeId != bid || sid != s || convId != cid || previewingHistory ||
-                _syncingHistory.value || _streamingDraft.value.active || _sessionConfig.value?.isRunning == true
-            ) return@launch
-            runCatchingNonCancel { localAi.updateSummaryIfNeeded(bid, s, tool, cid) }
-                .onFailure { android.util.Log.w("SidekickLlm", tr(R.string.docklet_failed_to_update_summary_automatically), it) }
-        }
-    }
-
     fun detach(expectedBridgeId: String = bridgeId, expectedSid: String = sid) {
         if (expectedBridgeId.isBlank() || expectedSid.isBlank()) return
         if (bridgeId != expectedBridgeId || (sid != expectedSid && routeSid != expectedSid)) return
         historySync.cancel()
         requests.reset()
         writer.drain()
-        autoSummaryJob?.cancel()
-        manualSummaryJob?.cancel()
-        summaryJob?.cancel()
         eventsJob?.cancel()
         window = null
         messagesJob?.cancel()
@@ -2981,7 +2817,6 @@ class SessionViewModel @Inject constructor(
         historySync.cancel()
         requests.reset()
         writer.drain()
-        summaryJob?.cancel()
         btw.reset()
         configRefreshJob?.cancel()
         pendingConfigRefreshSignal?.cancel()

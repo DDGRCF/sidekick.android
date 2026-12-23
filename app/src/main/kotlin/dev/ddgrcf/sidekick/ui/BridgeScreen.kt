@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
@@ -117,8 +116,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
-import dev.ddgrcf.sidekick.data.SummaryKey
-import dev.ddgrcf.sidekick.data.SummaryTrace
 import dev.ddgrcf.sidekick.data.RestoreKey
 import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.core.store.SessionEntity
@@ -129,9 +126,7 @@ import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.BridgeViewModel
-import dev.ddgrcf.sidekick.vm.ConversationKey
 import dev.ddgrcf.sidekick.vm.liveConversations
-import dev.ddgrcf.sidekick.vm.liveKey
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import dev.ddgrcf.sidekick.vm.WorkspacePickerUiState
 import java.time.Instant
@@ -151,7 +146,6 @@ fun BridgeScreen(
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
     onOpenHistory: (HistoryEntity) -> Unit,
     onOpenHit: (HistoryEntity, Long, String) -> Unit,
-    onOpenSettings: () -> Unit = {},
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -183,19 +177,7 @@ fun BridgeScreen(
     val error by vm.error.collectAsStateWithLifecycle()
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
     val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
-    val aiTitlesByKey by vm.aiTitlesByKey.collectAsStateWithLifecycle()
     val restores by vm.restoreStatus.collectAsStateWithLifecycle()
-    val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
-    if (summarySheet.visible) {
-        val sheet = summarySheet
-        val cid = sessions.firstOrNull { it.sid == sheet.sid }?.convId ?: sheet.convId
-        val key = cid.takeIf { it.isNotBlank() && !it.startsWith("_pending_") } ?: sheet.sid
-        val conversationTitle = aiTitlesByKey[cid]
-        val sessionTitle = aiTitlesByKey[sheet.sid]
-        LaunchedEffect(bridgeId, key, conversationTitle, sessionTitle, sheet.state.updatedMs, sheet.state.error != null) {
-            SummaryTrace.display(SummaryKey(bridgeId, key), conversationTitle != null, sessionTitle != null, sheet.state)
-        }
-    }
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
@@ -207,7 +189,6 @@ fun BridgeScreen(
         history = history,
         sessionActivities = sessionActivities,
         restoreStatus = { entry -> restores[RestoreKey(entry.bridgeId, entry.tool, entry.convId, entry.cwd)] },
-        aiTitlesByKey = aiTitlesByKey,
         tools = tools,
         workspaces = workspaces,
         toolQuotas = toolQuotas,
@@ -220,14 +201,6 @@ fun BridgeScreen(
         hiddenHistoryCount = hiddenHistoryCount,
         onBack = onBack,
         onRefresh = { vm.refresh(userInitiated = true) },
-        onOpenSessionSummary = { s ->
-            val resolvedTitle = s.title?.takeIf { it.isNotBlank() } ?: s.sid
-            vm.openSessionSummary(s.sid, s.convId.orEmpty(), s.tool, resolvedTitle, s.cwd)
-        },
-        onOpenHistorySummary = { h ->
-            val resolvedTitle = h.title?.takeIf { it.isNotBlank() } ?: h.convId
-            vm.openSessionSummary(h.convId, h.convId, h.tool, resolvedTitle, h.cwd)
-        },
         onClickSession = { s ->
             val resolvedTitle = s.title?.takeIf { it.isNotBlank() } ?: s.sid
             onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
@@ -270,47 +243,6 @@ fun BridgeScreen(
         },
     )
 
-    ConversationSummarySheet(
-        visible = summarySheet.visible,
-        tool = summarySheet.tool,
-        fallbackTitle = summarySheet.fallbackTitle,
-        cwd = summarySheet.cwd,
-        state = summarySheet.state,
-        showOpenSessionButton = true,
-        onDismiss = vm::dismissSessionSummary,
-        onIncrementalUpdate = vm::incrementalUpdateSessionSummary,
-        onRefreshSummary = vm::refreshSessionSummary,
-        onOpenSession = {
-            val liveMatch = sessions.firstOrNull {
-                if (summarySheet.convId.isBlank()) it.sid == summarySheet.sid
-                else it.liveKey() == ConversationKey(bridgeId, summarySheet.tool, summarySheet.convId)
-            }
-            if (liveMatch != null) {
-                val resolvedTitle = liveMatch.title?.takeIf { it.isNotBlank() } ?: liveMatch.sid
-                onOpenSession(
-                    liveMatch.sid,
-                    liveMatch.tool,
-                    resolvedTitle,
-                    liveMatch.convId.orEmpty(),
-                    vm.isStructured(liveMatch.tool),
-                )
-            } else {
-                val histMatch = history.firstOrNull { it.tool == summarySheet.tool && it.convId == summarySheet.convId }
-                if (histMatch != null) {
-                    onOpenHistory(histMatch)
-                } else if (summarySheet.convId.isBlank()) {
-                    onOpenSession(
-                        summarySheet.sid,
-                        summarySheet.tool,
-                        summarySheet.fallbackTitle,
-                        summarySheet.convId,
-                        vm.isStructured(summarySheet.tool),
-                    )
-                }
-            }
-        },
-        onOpenSettings = onOpenSettings,
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -343,9 +275,6 @@ internal fun BridgeContent(
     onDeleteSession: (SessionEntity) -> Unit = {},
     onDeleteHistory: (HistoryEntity) -> Unit = {},
     onRestoreHiddenHistory: () -> Unit = {},
-    aiTitlesByKey: Map<String, String> = emptyMap(),
-    onOpenSessionSummary: ((SessionEntity) -> Unit)? = null,
-    onOpenHistorySummary: ((HistoryEntity) -> Unit)? = null,
     handoverBusy: Boolean = false,
     onHandoverSession: (
         sourceSid: String,
@@ -447,10 +376,10 @@ internal fun BridgeContent(
     val visibleHistory = remember(history, archived, showArchived) {
         history.filter { (it.pinKey() in archived) == showArchived }
     }
-    val matches = remember(term, sessions, visibleHistory, aiTitlesByKey, pinned, owners, days, today, project, tool, group, recent, visits, hits) {
+    val matches = remember(term, sessions, visibleHistory, pinned, owners, days, today, project, tool, group, recent, visits, hits) {
         fun match(vararg values: String?) = term.isEmpty() || values.any { it?.contains(term, true) == true }
         val active = if (term.isEmpty()) sessions else sessions.filter {
-            match(it.sid, it.title, it.tool, it.cwd, aiTitlesByKey[it.sid], it.convId?.let(aiTitlesByKey::get), owners[it.memberKey()]?.name)
+            match(it.sid, it.title, it.tool, it.cwd, it.lastReplyPreview, owners[it.memberKey()]?.name)
         }
         val since = historySince(today, days)
         val past = visibleHistory.filter {
@@ -458,7 +387,7 @@ internal fun BridgeContent(
             (!recent || it.branchKey() in visits) && it.updatedMs >= since &&
                 (project.isBlank() || it.cwd == project) && (tool.isBlank() || it.tool == tool) &&
                 (group.isBlank() || group == owner?.id) && (it.convId in hits ||
-                match(it.convId, it.title, it.tool, it.cwd, it.preview, aiTitlesByKey[it.convId], owner?.name))
+                match(it.convId, it.title, it.tool, it.cwd, it.preview, owner?.name))
         }
         active.sortedByDescending { it.pinKey() in pinned } to
             if (recent) past.sortedBy { visits[it.branchKey()] } else past.sortedByDescending { it.pinKey() in pinned }
@@ -484,8 +413,7 @@ internal fun BridgeContent(
         if (relatedGroup == null) relatedKey = null
     }
     val sources = remember(history) { history.associateBy { it.historyKey() } }
-    fun title(h: HistoryEntity) = aiTitlesByKey[h.convId]?.takeIf { it.isNotBlank() }
-        ?: h.title?.takeIf { it.isNotBlank() } ?: h.convId
+    fun title(h: HistoryEntity) = h.title?.takeIf { it.isNotBlank() } ?: h.convId
     val sessionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -512,8 +440,8 @@ internal fun BridgeContent(
     }
     val drag = remember(bridgeId) { ProjectDrag() }
     val bySid = remember(sessions) { sessions.associateBy { it.sid } }
-    fun display(s: SessionEntity) = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: s.title ?: s.sid
-    val newName = remember(drag.source, projects, aiTitlesByKey) {
+    fun display(s: SessionEntity) = s.title ?: s.sid
+    val newName = remember(drag.source, projects) {
         drag.source?.session?.let { projectTitle(display(it), projects) }.orEmpty()
     }
     val gesture = if (tabIdx != 0) Modifier else projectGestures(drag, sessionsListState,
@@ -1002,12 +930,6 @@ internal fun BridgeContent(
                                                     inside = inside,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
-                                                    onOpenSummary = onOpenSessionSummary?.let { cb ->
-                                                        {
-                                                            SidekickHaptics.tick(view)
-                                                            cb(s)
-                                                        }
-                                                    },
                                                 )
                                             }
                                             MergeMark(drag, s, inside)
@@ -1060,7 +982,7 @@ internal fun BridgeContent(
                         ProjectDragPreview(drag, sessionsListState, owners.containsKey(source.key)) {
                             val row = source.session
                             if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
-                                inside = owners.containsKey(source.key), onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
+                                inside = owners.containsKey(source.key))
                             else source.block?.let { block ->
                                 ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, sessionActivities, {}, {}, {})
                             }
@@ -1153,7 +1075,7 @@ internal fun BridgeContent(
             { projectDialog = ProjectDialog.Create(prompt.key) }, ::saveProjects) { projectDialog = null }
         is ProjectDialog.Create -> Unit // 输入框位于标签页下方。
         is ProjectDialog.Members -> {
-            val choices = remember(sessions, history, aiTitlesByKey) {
+            val choices = remember(sessions, history) {
                 buildMap {
                     sessions.forEach { s -> put(s.memberKey(), display(s)) }
                     history.forEach { h -> putIfAbsent(h.memberKey(), title(h)) }
@@ -1202,7 +1124,7 @@ internal fun BridgeContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = s.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[s.sid] ?: (s.title ?: s.sid),
+                    text = (s.title ?: s.sid),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1266,17 +1188,13 @@ internal fun BridgeContent(
     }
 
     handoverSource?.let { s ->
-        // Target chips must show the same title the session list shows: the bridge leaves
-        // `Session.title` empty for mux / lease sessions, and only `aiTitlesByKey` has their
-        // locally generated smart title.
         val resolvedTitle: (SessionEntity) -> String = { o ->
-            o.convId?.let { aiTitlesByKey[it] } ?: aiTitlesByKey[o.sid] ?: (o.title ?: o.sid)
+            display(o)
         }
         HandoverBottomSheet(
             sourceTool = s.tool,
             sourceSessionId = s.sid,
             sourceTitle = resolvedTitle(s),
-            sourceSummary = "",
             sourceCwd = s.cwd,
             availableTools = tools,
             otherSessions = sessions.filter { it.live && it.sid != s.sid }
@@ -1375,16 +1293,6 @@ internal fun BridgeContent(
                         openEntry(h)
                     },
                 )
-                if (onOpenHistorySummary != null) {
-                    SheetActionRow(
-                        icon = Icons.Rounded.Description,
-                        label = tr(R.string.docklet_view_conversation_summary),
-                        onClick = {
-                            sheetHistory = null
-                            onOpenHistorySummary(h)
-                        },
-                    )
-                }
                 SheetActionRow(
                     icon = Icons.Rounded.ContentCopy,
                     label = tr(R.string.docklet_copy_conversation_id),
@@ -1533,7 +1441,7 @@ private fun SessionListRow(
     projectBadge: ConversationProject? = null,
     bodyHit: Boolean = false,
     inside: Boolean = false,
-    trailing: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
@@ -1594,7 +1502,6 @@ private fun SessionItemRow(
     activity: SessionLiveActivity,
     displayTitle: String = session.title ?: session.sid,
     inside: Boolean = false,
-    onOpenSummary: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
     val needsAttention = session.live && (
@@ -1620,26 +1527,10 @@ private fun SessionItemRow(
         SessionListRow(
             tool = session.tool,
             title = displayTitle,
-            detail = session.cwd,
+            detail = historyPreview(session.lastReplyPreview).takeIf { it.isNotBlank() && it != displayTitle } ?: session.cwd,
             inside = inside,
             activity = activity.takeIf { session.live },
-            endPadding = if (onOpenSummary != null) 6.dp else SessionRowInset,
-        ) {
-            if (onOpenSummary != null) {
-                Spacer(Modifier.width(2.dp))
-                IconButton(
-                    onClick = onOpenSummary,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = tr(R.string.docklet_view_conversation_summary),
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
+        )
     }
 }
 

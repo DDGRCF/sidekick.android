@@ -14,27 +14,6 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class DatabaseTest {
     @Test
-    fun lateBackgroundSummaryCannotPublishAfterAnotherRequest() = runTest {
-        val dao = db.sessionAiMetaDao()
-        val messages = db.messageDao()
-        fun row(seq: Long, role: String) = MessageEntity(
-            "b", "c", seq, role, "[]", createdMs = seq, model = null, sid = "s",
-        )
-        val first = SessionAiMetaEntity("b", "c", smartTitle = "优化通知布局",
-            summaryMarkdown = "### 主题\n优化通知布局\n已调整", coveredMsgSeq = 1004)
-        val last = dao.saveSummary(first)
-        val late = first.copy(smartTitle = "修改其他布局", coveredMsgSeq = 1021)
-        messages.upsertAll(listOf(row(1022, "ROLE_USER"), row(1023, "ROLE_ASSISTANT"), row(1024, "USER")))
-        assertEquals(null, dao.saveAutomaticSummary(late, byConversation = true))
-        assertEquals(last, dao.getOne("b", "c"))
-        assertEquals(null, dao.saveAutomaticSummary(late.copy(sessionKey = "s"), byConversation = false))
-        messages.upsertAll(listOf(row(1025, "ROLE_TOOL"), row(1030, "USER").copy(convId = "other", sid = "other")))
-        val caughtUp = late.copy(coveredMsgSeq = 1024)
-        assertEquals(caughtUp.copy(titleMsgSeq = 1024), dao.saveAutomaticSummary(caughtUp, byConversation = true))
-        assertEquals("修改其他布局", dao.saveAutomaticSummary(caughtUp.copy(sessionKey = "s"), false)?.smartTitle)
-    }
-
-    @Test
     fun replayedCompactionProgressCannotUndoAnOutcome() = runTest {
         val dao = db.messageDao()
         for (outcome in listOf("compact_completed", "compact_failed")) {
@@ -106,7 +85,8 @@ class DatabaseTest {
                 sqlite.execSQL("ALTER TABLE history DROP COLUMN parentId")
                 sqlite.execSQL("ALTER TABLE history DROP COLUMN relation")
                 sqlite.execSQL("ALTER TABLE history DROP COLUMN resumable")
-                sqlite.execSQL("ALTER TABLE session_ai_meta DROP COLUMN titleMsgSeq")
+                sqlite.execSQL("CREATE TABLE session_ai_meta (sessionKey TEXT)")
+                sqlite.execSQL("ALTER TABLE sessions DROP COLUMN lastReplyPreview")
                 sqlite.execSQL("DROP TABLE messages")
                 sqlite.execSQL(
                     """CREATE TABLE messages (
@@ -232,39 +212,6 @@ class DatabaseTest {
         )
         assertEquals(listOf(10L), msgDao.observeMessages("b1", "c1").first().map { it.seq })
 
-        val aiDao = db.sessionAiMetaDao()
-        aiDao.upsert(
-            SessionAiMetaEntity(
-                bridgeId = "b1",
-                sessionKey = "c1",
-                smartTitle = "修复 pi 分页回退",
-                shortDigest = "完成 MessagesPage 接口对齐",
-                summaryMarkdown = "### 主题\n修复 pi 分页回退",
-                touchedFilesCsv = "proc.go,service.go",
-                coveredMsgSeq = 10L,
-                modelId = "minicpm5-2b",
-                updatedMs = 500L,
-            ),
-        )
-        assertEquals("修复 pi 分页回退", aiDao.getOne("b1", "c1")?.smartTitle)
-        assertEquals(1, aiDao.observeByBridge("b1").first().size)
-        val before = requireNotNull(aiDao.getOne("b1", "c1"))
-        // 模拟旧版本单独更新过标题的缓存。
-        aiDao.upsert(before.copy(smartTitle = "Agy 启动异常", titleMsgSeq = 22))
-        val refreshed = before.copy(smartTitle = "聊天翻页修复", summaryMarkdown = "### 主题\n聊天翻页修复\n\n已完成", coveredMsgSeq = 24)
-        val saved = aiDao.saveSummary(refreshed)
-        assertEquals(refreshed.copy(titleMsgSeq = 24), saved)
-        assertEquals(saved, aiDao.getOne("b1", "c1"))
-        assertEquals(saved, aiDao.saveSummary(before))
-        assertEquals(saved, aiDao.getOne("b1", "c1"))
-        val manual = aiDao.saveSummary(refreshed.copy(smartTitle = "重新提炼标题", summaryMarkdown = "### 主题\n重新提炼标题\n\n已验证"))
-        assertEquals("重新提炼标题", manual.smartTitle)
-        assertEquals(manual, aiDao.getOne("b1", "c1"))
-        val untitled = aiDao.saveSummary(manual.copy(smartTitle = "", summaryMarkdown = "已完成验证", coveredMsgSeq = 25))
-        assertEquals(25L, untitled.titleMsgSeq)
-        assertEquals(untitled, aiDao.saveSummary(manual))
-        aiDao.deleteByBridge("b1")
-        assertEquals(0, aiDao.listByBridge("b1").size)
     }
 
     @Test

@@ -7,17 +7,12 @@ import dev.ddgrcf.sidekick.ui.chatReadingPositions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.ddgrcf.sidekick.core.llm.InstalledLocalModel
-import dev.ddgrcf.sidekick.core.llm.LlmEngineStatus
 import dev.ddgrcf.sidekick.core.relay.QrPairingPayload
 import dev.ddgrcf.sidekick.core.relay.RelayApi
 import dev.ddgrcf.sidekick.core.relay.RelayDevice
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
 import dev.ddgrcf.sidekick.core.relay.TokenManager
 import dev.ddgrcf.sidekick.core.store.SecretStore
-import dev.ddgrcf.sidekick.data.LlmBenchmarkUiState
-import dev.ddgrcf.sidekick.data.LocalAiCoordinator
-import dev.ddgrcf.sidekick.data.ModelTransferState
 import dev.ddgrcf.sidekick.service.PushDistributorInfo
 import dev.ddgrcf.sidekick.service.UnifiedPushManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +121,6 @@ class SettingsViewModel @Inject constructor(
     private val secretStore: SecretStore,
     private val socketManager: RelaySocketManager,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-    private val localAi: LocalAiCoordinator,
     private val pushManager: UnifiedPushManager,
 ) : ViewModel() {
     val prefs = secretStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, dev.ddgrcf.sidekick.core.store.SecretPrefs())
@@ -135,11 +129,6 @@ class SettingsViewModel @Inject constructor(
         .filter { it.record.uri.isEmpty() && it.record.cache.isNotBlank() }
         .map { it.record.cache }.toSet()
 
-    val installedLocalModels: StateFlow<List<InstalledLocalModel>> = localAi.installedModels
-    val localModelTransfer: StateFlow<ModelTransferState> = localAi.transferState
-    val localLlmEngineStatus: StateFlow<LlmEngineStatus> = localAi.engineStatus
-    val localLlmBenchmark: StateFlow<LlmBenchmarkUiState> = localAi.benchmarkState
-    val modelsDirPath: String get() = localAi.modelsDirPath()
 
     private val _pushDistributors = MutableStateFlow<List<PushDistributorInfo>>(emptyList())
     val pushDistributors: StateFlow<List<PushDistributorInfo>> = _pushDistributors.asStateFlow()
@@ -281,65 +270,6 @@ class SettingsViewModel @Inject constructor(
                 notifyMinTurnSeconds = notifyMinTurnSeconds,
             )
         }
-    }
-
-    fun updateLocalLlmPrefs(
-        enabled: Boolean? = null,
-        modelId: String? = null,
-        backend: String? = null,
-        idleUnloadSec: Int? = null,
-        autoTitle: Boolean? = null,
-        pauseLowBattery: Boolean? = null,
-        customUrlModelId: String? = null,
-        customUrlValue: String? = null,
-        maxTokens: Int? = null,
-    ) {
-        if (backend != null) {
-            localAi.onBackendPreferenceChanged()
-        } else if (maxTokens != null) {
-            localAi.onContextLengthChanged()
-        }
-        viewModelScope.launch {
-            secretStore.updateLocalLlmPrefs(
-                enabled = enabled,
-                modelId = modelId,
-                backend = backend,
-                idleUnloadSec = idleUnloadSec,
-                autoTitle = autoTitle,
-                pauseLowBattery = pauseLowBattery,
-                customUrlModelId = customUrlModelId,
-                customUrlValue = customUrlValue,
-                maxTokens = maxTokens,
-            )
-        }
-    }
-
-    fun refreshLocalModels() {
-        localAi.refreshInstalledModels()
-    }
-
-    fun downloadLocalModel(modelId: String, customUrl: String = "") {
-        localAi.downloadModel(modelId, customUrl)
-    }
-
-    fun importLocalModel(modelId: String, uri: android.net.Uri) {
-        localAi.importModel(modelId, uri)
-    }
-
-    fun cancelLocalModelTransfer() {
-        localAi.cancelTransfer()
-    }
-
-    fun deleteLocalModel(modelId: String) {
-        localAi.deleteModel(modelId)
-    }
-
-    fun unloadLocalModel() {
-        localAi.unloadModelNow()
-    }
-
-    fun benchmarkLocalModel(modelId: String) {
-        localAi.runBenchmark(modelId)
     }
 
     fun revokeDevice(deviceId: String) {

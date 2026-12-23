@@ -1,5 +1,4 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
-// 2026-12-22 补足历史重置后缺失的标题依据，复用已生成的概要。
 package dev.ddgrcf.sidekick.core.store
 
 import androidx.room3.Dao
@@ -314,70 +313,4 @@ interface HistoryDao {
 
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun deleteByConvId(bridgeId: String, convId: String)
-}
-
-@Dao
-interface SessionAiMetaDao {
-    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId")
-    fun observeByBridge(bridgeId: String): Flow<List<SessionAiMetaEntity>>
-
-    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId")
-    suspend fun listByBridge(bridgeId: String): List<SessionAiMetaEntity>
-
-    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey LIMIT 1")
-    fun observeOne(bridgeId: String, sessionKey: String): Flow<SessionAiMetaEntity?>
-
-    @Query("SELECT * FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey LIMIT 1")
-    suspend fun getOne(bridgeId: String, sessionKey: String): SessionAiMetaEntity?
-
-    @Upsert
-    suspend fun upsert(item: SessionAiMetaEntity)
-
-    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE bridgeId = :bridge AND convId = :conv AND seq > :covered AND role LIKE '%USER%')")
-    suspend fun hasNewRequest(bridge: String, conv: String, covered: Long): Boolean
-
-    @Query(
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE bridgeId = :bridge AND sid = :sid AND convId = (" +
-            "SELECT convId FROM messages WHERE bridgeId = :bridge AND sid = :sid " +
-            "GROUP BY convId ORDER BY MAX(createdMs) DESC, MAX(seq) DESC LIMIT 1" +
-            ") AND seq > :covered AND role LIKE '%USER%')",
-    )
-    suspend fun hasNewSessionRequest(bridge: String, sid: String, covered: Long): Boolean
-
-    // 推理期间可能已开始下一轮。检查与写入在同一事务内，工具事件无需废弃已完成的推理。
-    @androidx.room3.Transaction
-    suspend fun saveAutomaticSummary(item: SessionAiMetaEntity, byConversation: Boolean): SessionAiMetaEntity? {
-        val superseded = if (byConversation) {
-            hasNewRequest(item.bridgeId, item.sessionKey, item.coveredMsgSeq)
-        } else {
-            hasNewSessionRequest(item.bridgeId, item.sessionKey, item.coveredMsgSeq)
-        }
-        return if (superseded) null else saveSummary(item)
-    }
-
-    /** 补题不能覆盖并发刷新，也不能以旧请求为新一轮命名。 */
-    @androidx.room3.Transaction
-    suspend fun repairMissingTitle(old: SessionAiMetaEntity, title: String, now: Long): SessionAiMetaEntity? {
-        require(old.smartTitle.isBlank() && title.isNotBlank())
-        val current = getOne(old.bridgeId, old.sessionKey)
-        if (current != old || hasNewRequest(old.bridgeId, old.sessionKey, old.coveredMsgSeq)) return current
-        return saveSummary(old.copy(smartTitle = title, summaryMarkdown = "### 主题\n$title\n\n${old.summaryMarkdown}", updatedMs = now))
-    }
-
-    // 同一批消息只发布一份完整结果。过时的推理不能覆盖新进展，手动刷新允许重写同一批消息。
-    @androidx.room3.Transaction
-    suspend fun saveSummary(item: SessionAiMetaEntity): SessionAiMetaEntity {
-        require(item.summaryMarkdown.isNotBlank())
-        val current = getOne(item.bridgeId, item.sessionKey)
-        if (current != null && maxOf(current.coveredMsgSeq, current.titleMsgSeq) > item.coveredMsgSeq) return current
-        val linked = item.copy(titleMsgSeq = item.coveredMsgSeq)
-        upsert(linked)
-        return linked
-    }
-
-    @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId")
-    suspend fun deleteByBridge(bridgeId: String)
-
-    @Query("DELETE FROM session_ai_meta WHERE bridgeId = :bridgeId AND sessionKey = :sessionKey")
-    suspend fun deleteByKey(bridgeId: String, sessionKey: String)
 }

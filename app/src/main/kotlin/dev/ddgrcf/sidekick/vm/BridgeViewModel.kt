@@ -8,8 +8,6 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
-import dev.ddgrcf.sidekick.data.AiRefreshMode
-import dev.ddgrcf.sidekick.data.LocalAiCoordinator
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.toFallbackActivity
@@ -41,7 +39,6 @@ class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val notifier: AgentEventNotifier,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
-    private val localAi: LocalAiCoordinator,
 ) : ViewModel() {
     private val _bridgeId = MutableStateFlow("")
     private val _sessionSnapshot = MutableStateFlow<BridgeSessions?>(null)
@@ -101,39 +98,7 @@ class BridgeViewModel @Inject constructor(
     private val _handoverBusy = MutableStateFlow(false)
     val handoverBusy: StateFlow<Boolean> = _handoverBusy.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val aiTitlesByKey: StateFlow<Map<String, String>> = combine(
-        _bridgeId.flatMapLatest { bid ->
-            if (bid.isBlank()) {
-                flowOf(emptyMap())
-            } else {
-                localAi.observeMetaByBridge(bid)
-            }
-        },
-        sessions,
-    ) { byKey, sessionList ->
-        // A row keyed by sid was written while the conversation id was still unknown. Once the
-        // session has a conversation id its title must come from that id: the sid row still holds
-        // the title of an earlier conversation of the same session.
-        val boundSids = sessionList
-            .filter { s -> s.convId?.let { c -> c.isNotBlank() && !c.startsWith("_pending_") } == true }
-            .map { it.sid }
-            .filter { it.isNotBlank() }
-            .toSet()
-        byKey.mapNotNull { (k, v) ->
-            val title = v.smartTitle.trim()
-            when {
-                title.isEmpty() -> null
-                k in boundSids -> null
-                else -> k to title
-            }
-        }.toMap()
-    }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
     internal val restoreStatus = repo.restoreStatus
-    private val _summarySheet = MutableStateFlow(SummarySheetHostState())
-    val summarySheet: StateFlow<SummarySheetHostState> = _summarySheet.asStateFlow()
 
     private val _workspacePicker = MutableStateFlow(WorkspacePickerUiState())
     val workspacePicker: StateFlow<WorkspacePickerUiState> = _workspacePicker.asStateFlow()
@@ -141,7 +106,6 @@ class BridgeViewModel @Inject constructor(
     private var observeJob: Job? = null
     private var refreshJob: Job? = null
     private var quietRefreshJob: Job? = null
-    private var summaryJob: Job? = null
     private var browseDirJob: Job? = null
 
     /** 将正文搜索限定在请求发起时的电脑。 */
@@ -392,92 +356,6 @@ class BridgeViewModel @Inject constructor(
         }
     }
 
-    fun openSessionSummary(
-        sid: String,
-        convId: String,
-        tool: String,
-        fallbackTitle: String,
-        cwd: String,
-        mode: AiRefreshMode = AiRefreshMode.OPEN,
-    ) {
-        val bid = _bridgeId.value
-        if (bid.isBlank()) return
-        // 同一会话的面板还在观察缓存时，复用现有订阅。
-        val cur = _summarySheet.value
-        if (mode == AiRefreshMode.OPEN && summaryJob?.isActive == true && cur.bridgeId == bid && cur.sid == sid && cur.convId == convId) {
-            _summarySheet.update { it.copy(visible = true, fallbackTitle = fallbackTitle, cwd = cwd) }
-            return
-        }
-        summaryJob?.cancel()
-        _summarySheet.value = SummarySheetHostState(
-            visible = true,
-            bridgeId = bid,
-            sid = sid,
-            convId = convId,
-            tool = tool,
-            fallbackTitle = fallbackTitle,
-            cwd = cwd,
-        )
-        summaryJob = viewModelScope.launch {
-            try {
-                localAi.observeSummarySheet(
-                    bridgeId = bid,
-                    sid = sid,
-                    tool = tool,
-                    convId = convId,
-                    mode = mode,
-                ).collect { st ->
-                    _summarySheet.update { it.copy(state = st) }
-                }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _summarySheet.update {
-                    it.copy(
-                        state = it.state.copy(
-                            loadingModel = false,
-                            fetchingMessages = false,
-                            streaming = false,
-                            error = t.message ?: tr(R.string.docklet_failed_to_generate_conversation_summary),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun incrementalUpdateSessionSummary() {
-        val cur = _summarySheet.value
-        if (!cur.visible) return
-        openSessionSummary(
-            sid = cur.sid,
-            convId = cur.convId,
-            tool = cur.tool,
-            fallbackTitle = cur.fallbackTitle,
-            cwd = cur.cwd,
-            mode = AiRefreshMode.INCREMENTAL,
-        )
-    }
-
-    fun refreshSessionSummary() {
-        val cur = _summarySheet.value
-        if (!cur.visible) return
-        openSessionSummary(
-            sid = cur.sid,
-            convId = cur.convId,
-            tool = cur.tool,
-            fallbackTitle = cur.fallbackTitle,
-            cwd = cur.cwd,
-            mode = AiRefreshMode.FULL,
-        )
-    }
-
-    fun dismissSessionSummary() {
-        // 页面只负责观察，关闭后应用内的生成任务仍继续写入缓存。
-        summaryJob?.cancel()
-        _summarySheet.update { it.copy(visible = false) }
-    }
-
     fun openWorkspacePicker(initialPath: String = "") {
         _workspacePicker.update {
             it.copy(visible = true, error = null)
@@ -605,7 +483,6 @@ class BridgeViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        summaryJob?.cancel()
         browseDirJob?.cancel()
         super.onCleared()
     }

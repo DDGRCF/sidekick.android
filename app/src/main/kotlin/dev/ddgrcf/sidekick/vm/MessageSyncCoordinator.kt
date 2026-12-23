@@ -16,7 +16,6 @@ internal class MessageSyncCoordinator(
     private val preview: () -> Boolean,
     private val _syncingHistory: MutableStateFlow<Boolean>,
     private val onReset: () -> Unit,
-    private val onReady: () -> Unit,
 ) {
     private val bridgeId get() = route().bridge
     private val sid get() = route().session
@@ -100,7 +99,6 @@ internal class MessageSyncCoordinator(
             } finally {
                 if (!pending && current()) {
                     _syncingHistory.value = false
-                    onReady()
                 }
             }
         }

@@ -20,7 +20,7 @@ class GitHubUpdateTest {
     private fun asset(name: String) = """{"state":"uploaded","name":"$name","size":3,"digest":"sha256:$hash"}"""
     private fun build(tag: String, engine: Boolean = true, draft: Boolean = false): String {
         val files = mutableListOf(asset("sidekick-$tag-arm64-v8a-release.apk"))
-        if (engine) files.add(asset("sidekick-engine.apk"))
+        if (engine) files.add(asset("sidekick-video.apk"))
         return """{"tag_name":"$tag","draft":$draft,"prerelease":${"-rc" in tag},"assets":[${files.joinToString()}]}"""
     }
 
@@ -41,15 +41,13 @@ class GitHubUpdateTest {
     }
 
     @Test fun updateIncludesOnlyPreviouslyInstalledEngines() {
-        val files = listOf("sidekick-v1.0.0-arm64-v8a-release.apk", "sidekick-engine.apk", "sidekick-video.apk")
+        val files = listOf("sidekick-v1.0.0-arm64-v8a-release.apk", "sidekick-video.apk")
         val json = """[{"tag_name":"v1.0.0","assets":[${files.joinToString { asset(it) }}]}]"""
-        for (ai in listOf(false, true)) for (video in listOf(false, true)) {
-            val release = checkNotNull(selectRelease(json, "0.3.37", ai, video))
-            assertEquals(ai, NativeEngine.AI in release.splits)
+        for (video in listOf(false, true)) {
+            val release = checkNotNull(selectRelease(json, "0.3.37", video))
             assertEquals(video, NativeEngine.VIDEO in release.splits)
             assertEquals(3L * (1 + release.splits.size), release.bytes)
         }
-        assertTrue(runCatching { selectRelease("[${build("v1.0.0")}]", "0.3.37", true, true) }.isFailure)
     }
 
     @Test fun previewAcceptsOneIncomingVideoTrackOnly() {

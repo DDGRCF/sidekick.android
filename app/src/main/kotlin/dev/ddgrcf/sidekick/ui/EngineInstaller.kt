@@ -32,7 +32,6 @@ import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 
 internal enum class NativeEngine(val split: String, val file: String, val digest: String, private val titleId: Int) {
-    AI("config.litert", "sidekick-engine.apk", "engine.sha256", R.string.docklet_local_inference_engine),
     VIDEO("config.webrtc", "sidekick-video.apk", "video.sha256", R.string.docklet_screen_preview_engine);
 
     val title: String get() = tr(titleId)
@@ -62,7 +61,6 @@ internal suspend fun copyEngine(input: InputStream, output: OutputStream, expect
 }
 
 private suspend fun installEngine(context: Context, engine: NativeEngine, uri: Uri?, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-    require(uri == null || engine == NativeEngine.VIDEO) { tr(R.string.docklet_the_local_inference_engine_only_supports) }
     val log = EngineLog(context)
     log.record(tr(R.string.docklet_reading_built_in_checksum))
     val expected = context.assets.open(engine.digest).bufferedReader().use { it.readText().trim() }
@@ -127,7 +125,7 @@ internal data class InstallStatus(
     val message: String,
     val confirmation: Intent? = null,
     val waiting: Boolean = true,
-    val engine: NativeEngine = NativeEngine.AI,
+    val engine: NativeEngine = NativeEngine.VIDEO,
 )
 
 // Keep the system intent in memory across activity recreation. Only the foreground
@@ -139,7 +137,7 @@ class EngineInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val log = EngineLog(context)
-        val engine = NativeEngine.entries.firstOrNull { it.split == intent.action } ?: NativeEngine.AI
+        val engine = NativeEngine.entries.firstOrNull { it.split == intent.action } ?: return
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         log.record(tr(R.string.docklet_system_installation_callback_status, id, code))
         if (id < 0 || engineStatus?.session?.let { it != id } == true) return
@@ -167,7 +165,7 @@ class EngineInstallReceiver : BroadcastReceiver() {
 }
 
 @Composable
-internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
+internal fun EngineInstaller(engine: NativeEngine = NativeEngine.VIDEO) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -230,7 +228,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
         if (uri != null) start(uri) else hint = tr(R.string.docklet_no_engine_file_selected)
     }
     fun proceed(import: Boolean) {
-        if (!import || engine != NativeEngine.VIDEO) return start(null)
+        if (!import) return start(null)
         hint = tr(R.string.docklet_select_the_engine_file_matching_the)
         picking = true
         log.record(tr(R.string.docklet_requesting_system_file_picker))
@@ -289,8 +287,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(engine.title, style = MaterialTheme.typography.titleMedium)
-        Text(if (engine == NativeEngine.VIDEO) tr(R.string.docklet_first_use_requires_a_download_of)
-            else tr(R.string.docklet_required_only_for_on_device_summaries),
+        Text(tr(R.string.docklet_first_use_requires_a_download_of),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val message = status?.message ?: hint
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
@@ -311,9 +308,7 @@ internal fun EngineInstaller(engine: NativeEngine = NativeEngine.AI) {
             }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsButton(SettingsAction.Primary, onClick = { request(false) }) { Text(tr(R.string.docklet_download_and_install)) }
-                if (engine == NativeEngine.VIDEO) {
-                    SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text(tr(R.string.docklet_import_engine)) }
-                }
+                SettingsButton(SettingsAction.Secondary, onClick = { request(true) }) { Text(tr(R.string.docklet_import_engine)) }
             }
         }
     }

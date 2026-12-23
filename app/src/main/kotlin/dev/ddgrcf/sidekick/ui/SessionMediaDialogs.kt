@@ -1129,29 +1129,12 @@ internal fun VideoPlayerDialog(
     }
 }
 
-/** Collapse a cached summary into a one-paragraph snippet for the handover sheet. */
-internal fun handoverSummarySnippet(markdown: String): String =
-    markdown.lineSequence()
-        .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-        .filter { it.isNotBlank() && !it.startsWith("#") }
-        .joinToString(" ")
-        .take(240)
-
-/** The same summary, trimmed for prefilling the handover note. */
-internal fun handoverSummaryNote(markdown: String): String =
-    markdown.lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .joinToString("\n")
-        .take(1200)
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun HandoverBottomSheet(
     sourceTool: String,
     sourceSessionId: String,
     sourceTitle: String,
-    sourceSummary: String,
     sourceCwd: String,
     availableTools: List<ToolInfo>,
     otherSessions: List<SessionEntity>,
@@ -1232,16 +1215,6 @@ internal fun HandoverBottomSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-                    val snippet = handoverSummarySnippet(sourceSummary)
-                    if (snippet.isNotBlank()) {
-                        Text(
-                            text = snippet,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
@@ -1405,23 +1378,6 @@ internal fun HandoverBottomSheet(
                                 HandoverContextChip(tr(R.string.docklet_recent_conversation_context), highlighted = true)
                             }
                         }
-                    }
-                }
-            }
-
-            if (sourceSummary.isNotBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = {
-                            val insert = handoverSummaryNote(sourceSummary)
-                            note = if (note.isBlank()) insert else "$note\n\n$insert"
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text(tr(R.string.docklet_insert_session_introduction))
                     }
                 }
             }

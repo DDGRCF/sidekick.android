@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import dev.ddgrcf.sidekick.data.HandoverReceipt
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -63,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -85,7 +82,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -204,7 +200,6 @@ fun SessionScreen(
     resumeCwd: String = "",
     initialTerminalMode: Boolean = false,
     onOpenSessionWithMode: ((sid: String, tool: String, title: String, convId: String, structured: Boolean, initialTerminalMode: Boolean) -> Unit)? = null,
-    onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -250,6 +245,7 @@ fun SessionScreen(
         sessionOwner.lifecycle.addObserver(observer)
         onDispose { sessionOwner.lifecycle.removeObserver(observer) }
     }
+    val nativeTitle by vm.nativeTitle.collectAsStateWithLifecycle()
     val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
     val terminalFontId by vm.terminalFontId.collectAsStateWithLifecycle()
     val terminalFontSize by vm.terminalFontSize.collectAsStateWithLifecycle()
@@ -371,12 +367,9 @@ fun SessionScreen(
         )
     }
     val turnStartedMs by vm.turnStartedMs.collectAsStateWithLifecycle()
-    val smartTitle by vm.smartTitle.collectAsStateWithLifecycle()
-    val sessionSummary by vm.sessionSummary.collectAsStateWithLifecycle()
     var preview by remember(bridgeId, sid) { mutableStateOf<DesktopLayout?>(null) }
     var installVideo by remember(bridgeId, sid) { mutableStateOf(false) }
     if (installVideo) VideoInstallDialog { installVideo = false }
-    val summarySheet by vm.summarySheet.collectAsStateWithLifecycle()
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
     val chat: @Composable (Modifier) -> Unit = { canvas ->
@@ -405,7 +398,7 @@ fun SessionScreen(
             onResumeConversation = if (canResume && (sessionClosed || historyOnly) && activeConvId.isNotBlank() && !activeConvId.startsWith("_pending_")) {
                 { vm.resumeConversation { id, cid -> onOpenSession(id, tool, title, cid, structuredHistory) } }
             } else null,
-            title = title,
+            title = nativeTitle.ifBlank { title },
             tool = tool,
             convId = convId,
             structuredHistory = structuredHistory,
@@ -552,15 +545,13 @@ fun SessionScreen(
             onHandoverSession = { targetTool, targetSid, note, includeCtx ->
                 vm.handover(targetTool, targetSid, note, includeCtx, onOpenSession)
             },
-            smartTitle = smartTitle,
-            handoverSummary = sessionSummary.ifBlank { summarySheet.state.markdown },
+
             previewCanvas = canvas,
             onOpenPreview = {
                 if (videoEngineAvailable(context)) {
                     if (preview == null) preview = DesktopLayout() else preview?.select(DesktopMode.Split)
                 } else installVideo = true
             },
-            onRegenerateSmartTitle = if (structuredHistory) vm::regenerateSmartTitle else null,
             btwState = btwState,
             onOpenBtw = vm::openBtwSheet,
             onDismissBtw = vm::dismissBtwSheet,
@@ -584,18 +575,6 @@ fun SessionScreen(
         DesktopHost(preview, preview = { layout ->
             DesktopPreview(bridgeId, layout, vm::desktopPreview) { preview = null }
         }, chat = chat)
-        ConversationSummarySheet(
-            visible = summarySheet.visible,
-            tool = tool,
-            fallbackTitle = title,
-            cwd = summarySheet.cwd,
-            state = summarySheet.state,
-            showOpenSessionButton = false,
-            onDismiss = vm::dismissCurrentSummary,
-            onIncrementalUpdate = vm::incrementalUpdateCurrentSummary,
-            onRefreshSummary = vm::refreshCurrentSummary,
-            onOpenSettings = onOpenSettings,
-        )
         attachment?.let { source -> AttachmentPreview(source) { attachment = null } }
     }
 }
@@ -756,11 +735,8 @@ fun SessionContent(
     precomputedAttachments: List<SessionAttachmentEntry>? = null,
     streamingDraftFlow: StateFlow<StreamingMessageState>? = null,
     lastEventMsFlow: StateFlow<Long>? = null,
-    smartTitle: String = "",
-    handoverSummary: String = "",
     onOpenPreview: (() -> Unit)? = null,
     previewCanvas: Modifier = Modifier,
-    onRegenerateSmartTitle: (() -> Unit)? = null,
     btwState: BtwSheetState = BtwSheetState(),
     onOpenBtw: (QuotedMessage?, String?) -> Unit = { _, _ -> },
     onDismissBtw: () -> Unit = {},
@@ -1123,7 +1099,7 @@ fun SessionContent(
                     notify(tr(R.string.docklet_session_id_copied))
                 },
                 onOpenBtw = if (live) ({ onOpenBtw(null, null) }) else null,
-                smartTitle = smartTitle,
+                sessionTitle = title,
                 viewMode = viewMode,
                 isRpcSession = isRpcSession,
                 switchingMode = switchingMode,
@@ -1482,7 +1458,6 @@ fun SessionContent(
                     sessionConfig = sessionConfig,
                     onOpenUsage = { openSessionSettings("quota") },
                     onOpenPreview = onOpenPreview?.let { open -> { dismissConversationChrome(); open() } },
-                    onRegenerateSmartTitle = onRegenerateSmartTitle,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
@@ -1540,7 +1515,6 @@ fun SessionContent(
                         sessionConfig = sessionConfig,
                         onOpenUsage = { openSessionSettings("quota") },
                         onOpenPreview = onOpenPreview?.let { open -> { dismissConversationChrome(); open() } },
-                        onRegenerateSmartTitle = onRegenerateSmartTitle,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .zIndex(2f),
@@ -1588,8 +1562,7 @@ fun SessionContent(
         HandoverBottomSheet(
             sourceTool = tool,
             sourceSessionId = sessionId,
-            sourceTitle = smartTitle.ifBlank { title },
-            sourceSummary = handoverSummary,
+            sourceTitle = title,
             sourceCwd = workspaceContext?.cwd.orEmpty(),
             availableTools = availableTools,
             otherSessions = otherSessions,

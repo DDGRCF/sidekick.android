@@ -17,6 +17,7 @@ data class SessionEntity(
     val activity: String = "",
     val statusText: String = "",
     val activitySinceMs: Long = 0L,
+    @androidx.room3.ColumnInfo(defaultValue = "''") val lastReplyPreview: String = "",
 )
 
 /**
@@ -57,18 +58,4 @@ data class HistoryEntity(
     @androidx.room3.ColumnInfo(defaultValue = "''") val parentId: String = "",
     @androidx.room3.ColumnInfo(defaultValue = "''") val relation: String = "",
     @androidx.room3.ColumnInfo(defaultValue = "0") val resumable: Boolean = false,
-)
-
-@Entity(tableName = "session_ai_meta", primaryKeys = ["bridgeId", "sessionKey"])
-data class SessionAiMetaEntity(
-    val bridgeId: String,
-    val sessionKey: String,
-    val smartTitle: String = "",
-    val shortDigest: String = "",
-    val summaryMarkdown: String = "",
-    val touchedFilesCsv: String = "",
-    @androidx.room3.ColumnInfo(defaultValue = "0") val titleMsgSeq: Long = 0L,
-    val coveredMsgSeq: Long = 0L,
-    val modelId: String = "",
-    val updatedMs: Long = 0L,
 )

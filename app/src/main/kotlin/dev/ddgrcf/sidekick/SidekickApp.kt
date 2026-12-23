@@ -31,9 +31,6 @@ class SidekickApp : Application() {
     lateinit var secretStoreProvider: dagger.Lazy<SecretStore>
 
     @Volatile
-    internal var releaseIdleModel: (() -> Unit)? = null
-
-    @Volatile
     internal var releaseIdleVideo: (() -> Unit)? = null
 
     internal val snapshot = ExitSnapshot()
@@ -125,10 +122,8 @@ class SidekickApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         snapshot.trim(level)
-        // Release an idle resident on-device LLM before Android's LMK kills the whole process.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             RenderCaches.trim(backgroundOnly = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-            releaseIdleModel?.invoke()
             if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) releaseIdleVideo?.invoke()
         }
     }

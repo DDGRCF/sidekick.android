@@ -53,7 +53,7 @@ class EngineConfirmationTest {
         val receiver = EngineInstallReceiver()
         fun report(status: Int, confirmation: Intent? = null, session: Int = 42) {
             compose.runOnIdle {
-                receiver.onReceive(app, Intent()
+                receiver.onReceive(app, Intent(NativeEngine.VIDEO.split)
                     .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
                     .putExtra(PackageInstaller.EXTRA_STATUS, status)
                     .putExtra(Intent.EXTRA_INTENT, confirmation))
@@ -69,7 +69,7 @@ class EngineConfirmationTest {
         report(PackageInstaller.STATUS_FAILURE_STORAGE)
         compose.onNodeWithText("存储空间不足，请清理后重试").assertIsDisplayed()
         compose.onNodeWithText("打开安装确认").assertDoesNotExist()
-        compose.onNodeWithText("导入引擎").assertDoesNotExist()
+        compose.onNodeWithText("导入引擎").assertIsDisplayed()
         compose.onNodeWithText("下载并安装").assertIsDisplayed()
         report(PackageInstaller.STATUS_PENDING_USER_ACTION)
         compose.onNodeWithText("系统未返回安装确认窗口，请重试").assertIsDisplayed()

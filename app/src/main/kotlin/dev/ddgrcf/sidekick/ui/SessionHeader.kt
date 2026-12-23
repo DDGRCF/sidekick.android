@@ -105,7 +105,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
@@ -182,7 +181,7 @@ internal fun SessionAdaptiveHeader(
     onTakeOverAsRpc: (() -> Unit)? = null,
     onCopySessionId: () -> Unit,
     onOpenBtw: (() -> Unit)? = null,
-    smartTitle: String = "",
+    sessionTitle: String = "",
     viewMode: SessionViewMode = SessionViewMode.CHAT,
     isRpcSession: Boolean = false,
     switchingMode: String? = null,
@@ -242,12 +241,12 @@ internal fun SessionAdaptiveHeader(
                         ToolIcon(
                             tool = tool,
                             size = 23.dp,
-                            contentDescription = ToolVisuals.label(tool).takeIf { smartTitle.isNotBlank() },
+                            contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
                             modifier = Modifier.testTag("session_agent_icon"),
                         )
                     }
                     Text(
-                        text = smartTitle.ifBlank { ToolVisuals.label(tool) },
+                        text = sessionTitle.ifBlank { ToolVisuals.label(tool) },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = headerFg,
                         maxLines = 1,
@@ -475,7 +474,6 @@ internal fun SessionTitleDetailsOverlay(
     sessionConfig: SessionConfigUi? = null,
     onOpenUsage: (() -> Unit)? = null,
     onOpenPreview: (() -> Unit)? = null,
-    onRegenerateSmartTitle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -591,40 +589,20 @@ internal fun SessionTitleDetailsOverlay(
                             DemoTag()
                         }
                     }
-                    if (onOpenPreview != null || onRegenerateSmartTitle != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onOpenPreview != null) {
-                                IconButton(
-                                    onClick = {
-                                        SidekickHaptics.tick(view)
-                                        onOpenPreview()
-                                    },
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DesktopWindows,
-                                        contentDescription = tr(R.string.docklet_screen_preview),
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            if (onRegenerateSmartTitle != null) {
-                                IconButton(
-                                    onClick = {
-                                        SidekickHaptics.tick(view)
-                                        onRegenerateSmartTitle()
-                                    },
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = tr(R.string.docklet_regenerate_title_and_summary),
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
+                    if (onOpenPreview != null) {
+                        IconButton(
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                onOpenPreview()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DesktopWindows,
+                                contentDescription = tr(R.string.docklet_screen_preview),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }

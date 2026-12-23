@@ -1,14 +1,7 @@
 <resources>
-    <string name="docklet_1_minute">1 分钟</string>
-    <string name="docklet_2_minutes">2 分钟</string>
-    <string name="docklet_2k_low_memory_use_faster_response">2K：低内存占用、响应更快</string>
-    <string name="docklet_4k_balanced_recommendation_compatible_with_all">4K：均衡推荐，适配全部模型</string>
-    <string name="docklet_5_minutes">5 分钟</string>
     <string name="docklet_6_digit_pairing_code_user_code">6 位配对码 (user_code)</string>
-    <string name="docklet_8k_larger_summary_capacity_falls_back">8K：更大摘要容量，不支持时自动回退 4K</string>
     <string name="docklet_a_project_with_this_name_already">已有同名工程</string>
     <string name="docklet_a_screen_preview_is_already_active">已有屏幕预览，请稍后重试</string>
-    <string name="docklet_about">%1$s (约 %2$s)</string>
     <string name="docklet_access_denied">没有访问权限</string>
     <string name="docklet_account_and_security">账号与安全</string>
     <string name="docklet_action_incomplete">操作未完成</string>
@@ -24,8 +17,6 @@
     <string name="docklet_adjust_reasoning_effort">调整思考强度</string>
     <string name="docklet_adjust_split_screen_height">调整分屏高度</string>
     <string name="docklet_advance_step">推进步骤</string>
-    <string name="docklet_advanced_and_power">高级与功耗</string>
-    <string name="docklet_advanced_and_power_settings">高级与功耗设置</string>
     <string name="docklet_after_the_screen_locks_or_the">锁屏或后台断连后，Relay 仅通过推送通道发送脱敏事件类型（审批 / 提问 / 完成 / 异常），提示词与聊天正文仍保持端到端加密，不经由推送通道传输。</string>
     <string name="docklet_agent_did_not_confirm_the_selected">Agent 未确认所选权限</string>
     <string name="docklet_agent_question">Agent 提问</string>
@@ -113,16 +104,9 @@
     <string name="docklet_audio">音频</string>
     <string name="docklet_automatic">自动</string>
     <string name="docklet_automatic_approval">自动审批</string>
-    <string name="docklet_automatic_backend_policy">自动后端策略</string>
-    <string name="docklet_automatic_mode_fell_back_to_cpu">自动模式已回退 CPU：%1$s</string>
-    <string name="docklet_automatic_model_memory_release_unload_when">模型内存自动释放（闲置卸载）</string>
-    <string name="docklet_automatic_prefer_gpu_fall_back_to">自动：优先 GPU，异常时回退 CPU</string>
-    <string name="docklet_automatic_summary_skipped_due_to_low">可用内存不足，跳过本轮自动概要</string>
     <string name="docklet_automatic_switch_to_terminal_cancelled">已取消自动切终端</string>
-    <string name="docklet_automatic_use_model_default_tokens">自动：跟随模型默认（%1$s tokens）</string>
     <string name="docklet_automatically_accept_edits">自动接受编辑</string>
     <string name="docklet_automatically_load_original_images">自动加载原图</string>
-    <string name="docklet_automatically_update_title_and_summary">自动更新标题和概要</string>
     <string name="docklet_available_version">"可用版本  %1$s"</string>
     <string name="docklet_awaiting_answers">%1$s 待回答</string>
     <string name="docklet_awaiting_approval">等待审批</string>
@@ -145,8 +129,6 @@
     <string name="docklet_background_task_started">后台任务启动</string>
     <string name="docklet_background_task_stopped">后台任务停止</string>
     <string name="docklet_background_tasks">后台任务 %1$s 项，</string>
-    <string name="docklet_benchmark_failed">测速失败</string>
-    <string name="docklet_benchmark_failed_2">测速失败：%1$s</string>
     <string name="docklet_bind_reset">绑定 / 重置</string>
     <string name="docklet_bookmark">书签</string>
     <string name="docklet_bridge_did_not_send_hello_protocol">桥未返回 Hello，无法确认协议能力</string>
@@ -188,7 +170,6 @@
     <string name="docklet_changed_files_in_workspace">工作区 (%1$s) 改动文件：</string>
     <string name="docklet_changes_diff">变更 Diff (%1$s)</string>
     <string name="docklet_changes_diff_2">变更 Diff</string>
-    <string name="docklet_characters_s">%1$s 字/s</string>
     <string name="docklet_chat_and_local_files">聊天与本地文件</string>
     <string name="docklet_chat_app_files">聊天软件文件</string>
     <string name="docklet_chat_input">聊天输入</string>
@@ -204,7 +185,6 @@
     <string name="docklet_choose_a_ttf_otf_file_from">从手机文件选择 .ttf/.otf，或粘贴直链下载。含中文的字体（Sarasa Term SC Nerd 等）官方只发压缩包，先解压再用「从文件选择」。</string>
     <string name="docklet_choose_from_files">从文件选择</string>
     <string name="docklet_choose_model">模型选择 (%1$s)</string>
-    <string name="docklet_choose_on_device_model">选择端侧模型</string>
     <string name="docklet_choose_save_location">选择保存位置</string>
     <string name="docklet_choose_workspace_directory">选择工作区目录</string>
     <string name="docklet_clean_up_templated_ai_visuals_and">清理 AI 模板化视觉并优化交互</string>
@@ -316,10 +296,8 @@
     <string name="docklet_content_is_large_or_malformed_showing">内容较大或格式不完整，已显示原文</string>
     <string name="docklet_content_search_failed_showing_title_and">正文查询失败，当前仅显示标题等匹配</string>
     <string name="docklet_context">上下文</string>
-    <string name="docklet_context_2">%1$s · 上下文 %2$s · %3$s</string>
     <string name="docklet_context_already_compacted_no_need_to">上下文已完成压缩，无需重复操作</string>
     <string name="docklet_context_compaction_failed">上下文压缩失败</string>
-    <string name="docklet_context_length">上下文长度</string>
     <string name="docklet_context_usage_unavailable">暂未获取到上下文用量</string>
     <string name="docklet_continue_answering_completed">继续作答 · 已完成 %1$s / %2$s</string>
     <string name="docklet_continue_conversation">继续对话</string>
@@ -351,7 +329,6 @@
     <string name="docklet_copy_response">复制回复</string>
     <string name="docklet_copy_session_id">复制会话 ID</string>
     <string name="docklet_copy_source">复制源码</string>
-    <string name="docklet_copy_summary">复制概要</string>
     <string name="docklet_copy_text_up_to_4_kb">请复制 4 KB 以内的文本</string>
     <string name="docklet_coral">珊瑚</string>
     <string name="docklet_cost_3f" formatted="false">花费 $%.3f</string>
@@ -359,8 +336,6 @@
     <string name="docklet_could_not_create_a_secure_file">无法生成安全文件访问地址: %1$s</string>
     <string name="docklet_could_not_create_video_answer">无法生成视频应答</string>
     <string name="docklet_could_not_create_video_connection">无法创建视频连接</string>
-    <string name="docklet_could_not_generate_a_session_title">生成会话标题和概要失败</string>
-    <string name="docklet_could_not_generate_a_summary">生成概要失败</string>
     <string name="docklet_could_not_install_engine_try_again">无法安装引擎，请重试</string>
     <string name="docklet_could_not_load_video_engine_reopen">视频引擎无法加载，请重新打开应用或更新引擎</string>
     <string name="docklet_could_not_open_attachment">无法打开附件: %1$s</string>
@@ -378,7 +353,6 @@
     <string name="docklet_could_not_update_the_persistent_notification">常驻通知更新失败</string>
     <string name="docklet_could_not_write_to_cache">无法写入缓存</string>
     <string name="docklet_could_not_write_to_the_cache">缓存写入失败</string>
-    <string name="docklet_cpu_multithreaded_inference_with_high_stability">CPU：多线程推理，稳定性高</string>
     <string name="docklet_crash_log">崩溃日志</string>
     <string name="docklet_create">创建</string>
     <string name="docklet_create_a_session_or_continue_a">新建会话，或从历史记录继续之前的对话</string>
@@ -406,7 +380,6 @@
     <string name="docklet_current_turn_tasks">本轮任务</string>
     <string name="docklet_current_version">"当前版本  %1$s"</string>
     <string name="docklet_current_version_github">当前版本 %1$s · GitHub</string>
-    <string name="docklet_currently_loaded">当前常驻：%1$s (%2$s%3$s)</string>
     <string name="docklet_custom_font">自定义字体</string>
     <string name="docklet_dark">深色</string>
     <string name="docklet_data_and_storage">数据与存储</string>
@@ -425,10 +398,8 @@
         <item quantity="other">委派 %1$s 个子任务</item>
     </plurals>
     <string name="docklet_delete">删除</string>
-    <string name="docklet_delete_2">删除 %1$s？</string>
     <string name="docklet_delete_3">删除 %1$s</string>
     <string name="docklet_delete_4">删除「%1$s」？</string>
-    <string name="docklet_delete_model">删除模型</string>
     <string name="docklet_delete_project">删除工程</string>
     <string name="docklet_delete_workstation">删除工作站 %1$s</string>
     <string name="docklet_delete_workstation_2">删除工作站</string>
@@ -460,7 +431,6 @@
     <string name="docklet_directory">目录</string>
     <string name="docklet_disable_push">关闭推送</string>
     <string name="docklet_disabled">未启用</string>
-    <string name="docklet_disabled_runs_fully_offline">未启用 · 完全离线运行</string>
     <string name="docklet_discard">丢弃</string>
     <string name="docklet_dismiss">忽略提示</string>
     <string name="docklet_dismiss_screenshot_suggestion_settings">忽略截图提醒设置</string>
@@ -473,7 +443,6 @@
     <string name="docklet_down_arrow">下方向键</string>
     <string name="docklet_download">下载</string>
     <string name="docklet_download_again">重新下载</string>
-    <string name="docklet_download_an_on_device_model_in">请先在设置中下载端侧模型</string>
     <string name="docklet_download_and_enable">下载并启用</string>
     <string name="docklet_download_and_install">下载并安装</string>
     <string name="docklet_download_and_install_2">下载安装</string>
@@ -481,21 +450,17 @@
     <string name="docklet_download_cancelled">下载已取消</string>
     <string name="docklet_download_failed">下载失败</string>
     <string name="docklet_download_failed_2">下载失败：%1$s</string>
-    <string name="docklet_download_from_huggingface">从 HuggingFace 下载 %1$s</string>
     <string name="docklet_download_incomplete_or_verification_failed_download">下载不完整或校验失败，请重新下载</string>
-    <string name="docklet_download_model">下载模型</string>
     <string name="docklet_download_progress_notifications">下载进度通知</string>
     <string name="docklet_download_response_http">下载响应 HTTP %1$s</string>
     <string name="docklet_download_to_app">下载到应用</string>
     <string name="docklet_download_to_phone">下载到手机</string>
     <string name="docklet_download_unsaved_items">下载未保存项 (%1$s)</string>
     <string name="docklet_downloaded">已下载</string>
-    <string name="docklet_downloaded_2">已下载 · %1$s</string>
     <string name="docklet_downloading">下载中</string>
     <string name="docklet_downloading_2">正在下载…</string>
     <string name="docklet_downloading_3">正在下载</string>
     <string name="docklet_downloading_engine">正在下载引擎…</string>
-    <string name="docklet_downloading_model">正在下载模型</string>
     <string name="docklet_downloading_video">正在下载视频…</string>
     <string name="docklet_downloading_video_2">正在下载视频 %1$s%%</string>
     <string name="docklet_downloads">下载记录</string>
@@ -517,8 +482,6 @@
     <string name="docklet_empty_binary_or_larger_than_2">空文件、二进制或超过 2 MiB，请用其他应用打开</string>
     <string name="docklet_enable_camera_permission_in_system_settings">去系统设置开启相机权限</string>
     <string name="docklet_enable_mouse_control">开启鼠标控制</string>
-    <string name="docklet_enable_on_device_summaries_and_smart">启用端侧摘要与智能标题</string>
-    <string name="docklet_enable_the_system_file_manager_first">请先启用系统文件管理器</string>
     <string name="docklet_enabled">已启用</string>
     <string name="docklet_enabled_direct_ntfy">已启用 · ntfy 直连</string>
     <string name="docklet_enabled_unifiedpush">已启用 · UnifiedPush</string>
@@ -573,7 +536,6 @@
     <string name="docklet_explain">解释</string>
     <string name="docklet_explain_this_content">解释这段内容</string>
     <string name="docklet_failed">失败</string>
-    <string name="docklet_failed_check_the_model_file_and">%1$s失败，请检查模型文件和可用空间</string>
     <string name="docklet_failed_send_again_to_retry">失败 · 重新发送可重试</string>
     <string name="docklet_failed_to_add_workspace">添加工作区失败</string>
     <string name="docklet_failed_to_change_permissions">权限切换失败</string>
@@ -583,7 +545,6 @@
     <string name="docklet_failed_to_create_folder">创建文件夹失败</string>
     <string name="docklet_failed_to_delete_workstation">删除工作站失败</string>
     <string name="docklet_failed_to_disable_push">关闭推送失败</string>
-    <string name="docklet_failed_to_generate_conversation_summary">生成对话概要失败</string>
     <string name="docklet_failed_to_interrupt">中断失败</string>
     <string name="docklet_failed_to_load_earlier_messages">加载更早消息失败</string>
     <string name="docklet_failed_to_load_file">加载文件失败</string>
@@ -617,8 +578,6 @@
     <string name="docklet_failed_to_switch_to_terminal">切换终端失败</string>
     <string name="docklet_failed_to_switch_to_terminal_no">切换终端失败：未返回新会话</string>
     <string name="docklet_failed_to_unpair">取消配对失败</string>
-    <string name="docklet_failed_to_update_summary_automatically">自动更新概要失败</string>
-    <string name="docklet_failed_to_update_title_and_summary">更新标题和概要失败</string>
     <string name="docklet_feishu">飞书</string>
     <string name="docklet_fetching_original_image">正在拉取原图…</string>
     <string name="docklet_fetching_original_image_it_will_be">正在拉取原图，完成后自动保存</string>
@@ -649,7 +608,6 @@
     <plurals name="docklet_files_changed">
         <item quantity="other">%1$s 个文件有改动</item>
     </plurals>
-    <string name="docklet_files_involved">涉及文件</string>
     <string name="docklet_filter_current_directory">筛选当前目录</string>
     <string name="docklet_filter_loaded_files_and_directories">筛选已加载的文件和目录</string>
     <string name="docklet_find_code">查找代码</string>
@@ -678,20 +636,14 @@
     <string name="docklet_fonts_are_stored_in_the_app">字体保存在应用私有目录，不会出现在相册或下载区；下载会先校验文件是否为字体，失败自动回退系统等宽。</string>
     <string name="docklet_for_example_my_project">例如 my-project</string>
     <string name="docklet_forget_authorization_and_end">忘记授权并结束</string>
-    <string name="docklet_free_memory">释放内存</string>
     <string name="docklet_from">来自 %1$s</string>
     <string name="docklet_full_access">完全访问</string>
     <string name="docklet_full_screen_preview">全屏预览</string>
-    <string name="docklet_generate_a_title_and_summary_after">收到有效回复后一次生成标题和概要，有新进展时增量更新</string>
-    <string name="docklet_generation_interrupted_try_again">生成已中断，请重试</string>
     <string name="docklet_getting_session_information_try_again_shortly">正在获取会话信息，请稍后重试</string>
     <string name="docklet_github_request_failed_http_try_again">GitHub 请求失败（HTTP %1$s），请稍后重试</string>
     <string name="docklet_global">全局</string>
-    <string name="docklet_go_to_on_device_model_settings">前往端侧模型设置</string>
     <string name="docklet_go_to_original_message">定位原消息</string>
     <string name="docklet_got_it">知道了</string>
-    <string name="docklet_gpu_details">GPU 说明：%1$s</string>
-    <string name="docklet_gpu_use_gpu_only_no_fallback">GPU：仅用 GPU，失败不回退</string>
     <string name="docklet_grant_access_to_more_folders">按目录授权更多位置</string>
     <string name="docklet_grant_camera_permission_to_scan">授予相机权限扫码</string>
     <string name="docklet_grant_folder_access">按目录授权</string>
@@ -708,7 +660,6 @@
     <string name="docklet_handoff_completed_but_no_target_session">移交已完成，未返回目标会话</string>
     <string name="docklet_handoff_content_and_instructions">移交内容与指令</string>
     <string name="docklet_handoff_failed">移交失败: %1$s</string>
-    <string name="docklet_hide_advanced_settings">收起高级设置</string>
     <string name="docklet_hide_hidden_directories">隐藏隐藏目录</string>
     <string name="docklet_hide_keyboard">隐藏键盘</string>
     <string name="docklet_hide_performance_data">隐藏性能数据</string>
@@ -747,9 +698,7 @@
     <string name="docklet_image_recently_copied_tap_to_add">刚复制了图片，轻触添加</string>
     <string name="docklet_import">导入</string>
     <string name="docklet_import_engine">导入引擎</string>
-    <string name="docklet_import_model">导入模型</string>
     <string name="docklet_import_page_destroyed_while_waiting_for">等待文件时导入页面已销毁</string>
-    <string name="docklet_importing_model">正在导入模型</string>
     <string name="docklet_in_progress">正在%1$s %2$s</string>
     <string name="docklet_in_progress_2">%1$s 项进行中</string>
     <string name="docklet_in_progress_3">进行中</string>
@@ -760,17 +709,13 @@
     <string name="docklet_incomplete_file">文件不完整</string>
     <string name="docklet_incomplete_file_chunks">文件分片不完整</string>
     <string name="docklet_incorrect_verification_code">验证码错误</string>
-    <string name="docklet_incremental_update">增量更新</string>
-    <string name="docklet_inference_backend_preference">推理后端偏好</string>
     <string name="docklet_inject_into_running_session">注入运行中会话</string>
     <string name="docklet_input">输入 %1$s</string>
     <string name="docklet_input_cancelled">已取消输入…</string>
     <string name="docklet_insert_change_summary">插入改动摘要</string>
     <string name="docklet_insert_into_main_input">填入主框</string>
-    <string name="docklet_insert_session_introduction">插入会话简介</string>
     <string name="docklet_inserted_into_main_input">已填入主输入框</string>
     <string name="docklet_install">安装</string>
-    <string name="docklet_install_the_on_device_inference_engine">请先在设置中安装本地推理引擎</string>
     <string name="docklet_installation_cancelled">已取消安装</string>
     <string name="docklet_installation_cancelled_manually">手动取消安装</string>
     <string name="docklet_installation_failed">安装失败</string>
@@ -802,7 +747,6 @@
     <string name="docklet_last_7_days">近 7 天</string>
     <string name="docklet_last_java_exception_n">=== 上次 Java 异常日志 ===\n%1$s</string>
     <string name="docklet_last_sample_peak_queue_size_since">最近采样 %1$s（队列峰值为进程累计） %2$s</string>
-    <string name="docklet_latest_benchmark">最近测速</string>
     <string name="docklet_latest_crash_log">最近一次崩溃日志</string>
     <string name="docklet_left_arrow">左方向键</string>
     <string name="docklet_let_the_agent_decide_which_operations">由 Agent 判断哪些操作需要确认</string>
@@ -813,30 +757,19 @@
     <string name="docklet_live_terminal_menu">终端实时菜单 · %1$s</string>
     <string name="docklet_live_update_requested_the_system_is">已请求实时更新，系统仍按普通通知显示</string>
     <string name="docklet_load_more">加载更多</string>
-    <string name="docklet_load_ms_first_character_ms_chars">%1$s · 加载 %2$sms · 首字 %3$sms · %4$s 字/s</string>
     <string name="docklet_loading">正在加载…</string>
     <string name="docklet_loading_file_diff_preview">正在加载该文件的 Diff 预览…</string>
-    <string name="docklet_loading_on_device_model">正在加载端侧模型 %1$s…</string>
-    <string name="docklet_loading_on_device_model_2">正在加载端侧模型…</string>
     <string name="docklet_local_distributor">本机分发器</string>
     <string name="docklet_local_files">本地文件</string>
-    <string name="docklet_local_inference_engine">本地推理引擎</string>
-    <string name="docklet_local_path">本地路径</string>
-    <string name="docklet_local_speed_test">本地测速</string>
     <string name="docklet_long_press_an_option_or_question">长按选项或提问可查看完整内容</string>
     <string name="docklet_long_press_any_history_item_to">长按任意历史记录即可归档</string>
     <string name="docklet_maintenance_incomplete">维护未完成</string>
     <string name="docklet_manage_conversations">管理对话 · %1$s</string>
     <string name="docklet_manage_conversations_2">管理对话</string>
-    <string name="docklet_manage_details">详情管理</string>
     <string name="docklet_manage_notification_channels_sounds_and_lock">管理通知渠道、铃声和锁屏显示</string>
     <string name="docklet_manual_pairing_6_digit_pairing_code">手动配对（6 位配对码 + 一次性 PSK）</string>
-    <string name="docklet_master_switch">总开关</string>
-    <string name="docklet_maximum_context">最大上下文</string>
     <string name="docklet_me">我</string>
     <string name="docklet_memory_frame">内存帧</string>
-    <string name="docklet_memory_status">内存状态</string>
-    <string name="docklet_merging_new_messages_with_the_previous">正在基于历史概要合并新消息…</string>
     <string name="docklet_message">消息</string>
     <string name="docklet_mint">薄荷</string>
     <plurals name="docklet_minutes">
@@ -851,13 +784,7 @@
     <string name="docklet_model_and_reasoning_controls">模型与思考控制</string>
     <string name="docklet_model_and_reasoning_settings">模型与思考设置</string>
     <string name="docklet_model_and_reasoning_settings_context">模型与思考设置（上下文 %1$s%%）</string>
-    <string name="docklet_model_architecture">模型架构</string>
-    <string name="docklet_model_changed_generate_again">模型已切换，请重新生成</string>
-    <string name="docklet_model_file">模型文件</string>
     <string name="docklet_model_information_unavailable">暂未获取到模型信息</string>
-    <string name="docklet_model_litertlm_download_url">模型 .litertlm 下载地址</string>
-    <string name="docklet_model_ready_reading_context_and_generating">模型已就绪，正在读取上下文生成概要首字…</string>
-    <string name="docklet_model_repository">模型仓库</string>
     <string name="docklet_model_switch_not_confirmed">未确认模型切换</string>
     <string name="docklet_more_actions">更多操作</string>
     <string name="docklet_more_authorization_options">更多授权范围</string>
@@ -878,7 +805,6 @@
     <string name="docklet_network_error">网络异常</string>
     <string name="docklet_network_unavailable">网络不可用</string>
     <string name="docklet_new_folder">新建文件夹</string>
-    <string name="docklet_new_messages_arrived_the_summary_will">会话已有新消息，等待本轮结束后更新</string>
     <string name="docklet_new_project">新工程</string>
     <string name="docklet_new_project_2">新建工程</string>
     <string name="docklet_new_session">%1$s · 新建会话</string>
@@ -896,7 +822,6 @@
     <string name="docklet_no_attachments_in_the_loaded_conversation">当前已加载的对话中暂无附件</string>
     <string name="docklet_no_attachments_in_this_category">该分类下暂无附件</string>
     <string name="docklet_no_cache_to_clear">暂无可清理的缓存</string>
-    <string name="docklet_no_clear_title_found_kept_the">未提取到明确标题，已保留上次标题和概要</string>
     <string name="docklet_no_connection_notification_currently">当前没有连接通知</string>
     <string name="docklet_no_download_history">暂无下载记录</string>
     <string name="docklet_no_download_required_works_on_any">无需下载，任何设备都能用</string>
@@ -916,7 +841,6 @@
     <string name="docklet_no_matching_options_try_changing_or">没有匹配的选项，试试修改或清除搜索关键词。</string>
     <string name="docklet_no_matching_sessions">没有匹配的会话</string>
     <string name="docklet_no_message_preview">暂无消息预览</string>
-    <string name="docklet_no_on_device_model_configured">尚未配置端侧小模型</string>
     <string name="docklet_no_paired_computers">尚未配对电脑</string>
     <string name="docklet_no_project">不加入工程</string>
     <string name="docklet_no_recently_viewed_conversations">暂无最近查看的对话</string>
@@ -937,8 +861,6 @@
     <string name="docklet_not_added_to_the_main_conversation">不写入主对话</string>
     <string name="docklet_not_allowed">未允许</string>
     <string name="docklet_not_connected_to_the_bridge_host">当前未连接到桥接主机</string>
-    <string name="docklet_not_downloaded">%1$s · 未下载</string>
-    <string name="docklet_not_downloaded_about">未下载 · 约 %1$s</string>
     <string name="docklet_not_enough_storage">存储空间不足</string>
     <string name="docklet_not_enough_storage_free_up_space">存储空间不足，请清理后重试</string>
     <string name="docklet_not_installed">未安装</string>
@@ -953,7 +875,6 @@
     <string name="docklet_ocean_blue">海蓝</string>
     <string name="docklet_of_context_used_compact_to_free">上下文已用 %1$s%%，建议压缩释放空间</string>
     <string name="docklet_off">已关闭</string>
-    <string name="docklet_official_source">官方源</string>
     <string name="docklet_offline">离线</string>
     <string name="docklet_offline_2">" · 离线"</string>
     <string name="docklet_offline_alerts_are_working_you_can">后台离线推送通道已打通，锁屏时也可及时收到审批与完成提醒</string>
@@ -963,8 +884,6 @@
     <string name="docklet_omp_startup_permissions_ask_and_remember">OMP 启动权限 · 询问并记住决定</string>
     <string name="docklet_omp_startup_permissions_full_access">OMP 启动权限 · 完全访问</string>
     <string name="docklet_on">已开启</string>
-    <string name="docklet_on_device_ai">端侧 AI</string>
-    <string name="docklet_on_device_model">端侧小模型</string>
     <string name="docklet_one_time_connection_code">一次性连接码</string>
     <string name="docklet_one_time_psk_base64">一次性 PSK (base64)</string>
     <string name="docklet_one_time_psk_is_missing_downgrading">缺少一次性 PSK，禁止降级为无 PSK 握手，请重新扫码或输入完整 PSK</string>
@@ -1019,8 +938,6 @@
     <string name="docklet_paste_to_computer">粘贴到电脑</string>
     <string name="docklet_pause">暂停</string>
     <string name="docklet_pause_audio">暂停音频</string>
-    <string name="docklet_pause_automatic_updates_when_unplugged_and" formatted="false">未充电且电量低于 20% 时暂停自动更新</string>
-    <string name="docklet_pause_background_automatic_inference_on_low">低电量暂停后台自动推理</string>
     <plurals name="docklet_pause_items">
         <item quantity="other">暂停 %1$s 项</item>
     </plurals>
@@ -1048,7 +965,6 @@
     <string name="docklet_please_resend">请重发</string>
     <string name="docklet_plugin">插件</string>
     <string name="docklet_point_at_the_pairing_qr_code">对准终端中的配对二维码（支持深色/亮色终端）</string>
-    <string name="docklet_prefer_cpu_avoid_gpu_memory_exhaustion">优先 CPU（避免 8GB 设备显存溢出）</string>
     <string name="docklet_preparing_playback">正在准备播放…</string>
     <string name="docklet_preparing_preview">正在准备预览…</string>
     <string name="docklet_press_enter_to_confirm">回车确认</string>
@@ -1059,8 +975,6 @@
     <string name="docklet_previous_2">上一步</string>
     <string name="docklet_previous_page">上一页</string>
     <string name="docklet_previous_question_read_only">历史提问 · 只读</string>
-    <string name="docklet_previous_summary_loaded_new_messages">已载入历史概要%1$s · 另有 %2$s 条新消息</string>
-    <string name="docklet_previous_summary_loaded_up_to_date">已载入历史概要%1$s · 已是最新</string>
     <string name="docklet_privacy_and_quiet_mode">隐私与免打扰</string>
     <string name="docklet_project">工程</string>
     <string name="docklet_project_2">项目</string>
@@ -1078,7 +992,6 @@
     <string name="docklet_push_channel">推送通道</string>
     <string name="docklet_push_privacy_information">推送隐私说明</string>
     <string name="docklet_qr_code_is_missing_a_psk">二维码缺少 PSK，禁止降级为无 PSK 握手，请重新生成</string>
-    <string name="docklet_quantization_precision">量化精度</string>
     <string name="docklet_question">问题 %1$s</string>
     <string name="docklet_question_details">问题详情</string>
     <string name="docklet_question_ended_text_remains_in_the">问题已结束，文字保留在输入框中</string>
@@ -1137,16 +1050,12 @@
     <string name="docklet_refresh_workspace_context">刷新工作区上下文</string>
     <string name="docklet_refreshing_quota_and_usage">正在刷新额度与用量</string>
     <string name="docklet_refreshing_usage">正在刷新用量…</string>
-    <string name="docklet_regenerate_title_and_summary">重新生成标题和概要</string>
     <string name="docklet_registered_devices">已注册设备</string>
     <string name="docklet_registration_requested_from_distributor_waiting_for">已向分发器发起注册，等待推送地址回调…</string>
     <string name="docklet_related_question">所属提问</string>
     <string name="docklet_related_sessions">关联会话</string>
     <string name="docklet_relay_disconnected_waiting_for_network">中继未连接 · 等待网络恢复</string>
     <string name="docklet_relay_server">中继服务器</string>
-    <string name="docklet_release_after_1_minute_idle">闲置 1 分钟释放</string>
-    <string name="docklet_release_after_5_minutes_idle">闲置 5 分钟释放</string>
-    <string name="docklet_release_after_minutes_idle">闲置 %1$s 分钟释放</string>
     <string name="docklet_release_to_add_to">松手加入 · %1$s</string>
     <string name="docklet_release_to_create_project">松手新建工程 · %1$s</string>
     <string name="docklet_release_to_place_here">松手放在此处</string>
@@ -1176,9 +1085,7 @@
     <string name="docklet_requested_a_test_push_from_relay">已请求 Relay 发送测试推送，请留意系统通知</string>
     <string name="docklet_requesting_installation_permission">请求安装权限</string>
     <string name="docklet_requesting_system_file_picker">请求系统文件选择器</string>
-    <string name="docklet_required_only_for_on_device_summaries">仅端侧摘要和智能标题需要。引擎约 19 MB，模型可下载或从本地导入。</string>
     <string name="docklet_resets">%1$s %2$s 重置</string>
-    <string name="docklet_resident_in_memory">常驻内存中 (%1$s)</string>
     <string name="docklet_responding">正在回答…</string>
     <string name="docklet_response">回复</string>
     <string name="docklet_restart">重启</string>
@@ -1223,9 +1130,6 @@
     <string name="docklet_running_4">执行中</string>
     <string name="docklet_running_5">%1$s 个运行中</string>
     <string name="docklet_running_last_time">上次运行中</string>
-    <string name="docklet_running_local_benchmark">正在运行本地测速…</string>
-    <string name="docklet_runs_entirely_offline_without_using_workstation">完全离线运行，不消耗工作站上下文与任何 API 额度</string>
-    <string name="docklet_runtime_status">运行状态</string>
     <string name="docklet_same_workspace">同一工作区</string>
     <string name="docklet_sampling">采样中…</string>
     <string name="docklet_save">保存</string>
@@ -1308,7 +1212,6 @@
     <string name="docklet_session_closed">会话已关闭</string>
     <string name="docklet_session_diagnostics">会话诊断</string>
     <string name="docklet_session_error">%1$s会话异常</string>
-    <string name="docklet_session_history_changed_generate_again">会话记录已更新，请重新生成</string>
     <string name="docklet_session_id_copied">已复制会话 ID</string>
     <string name="docklet_session_information_collapsed">已收起会话信息</string>
     <string name="docklet_session_information_expanded">已展开会话信息</string>
@@ -1348,7 +1251,6 @@
     <string name="docklet_show_a_summary_and_quick_reply">Agent 完成本轮回复时展示摘要并支持快速回复</string>
     <string name="docklet_show_a_summary_without_sound_or">静默展示 Agent 回合完成摘要，不响铃不震动</string>
     <string name="docklet_show_active_download_progress_in_system">在系统通知栏显示主动下载的进度</string>
-    <string name="docklet_show_advanced_settings">展开高级设置</string>
     <string name="docklet_show_alerts_for_permission_requests_or">请求权限或选择题时弹出，支持通知栏一键审批</string>
     <string name="docklet_show_built_in_command_help">显示内置命令帮助</string>
     <string name="docklet_show_current_session_status">显示当前会话状态</string>
@@ -1373,14 +1275,12 @@
     <string name="docklet_source">源码</string>
     <string name="docklet_source_agent">来源 Agent</string>
     <string name="docklet_source_copied">已复制源码</string>
-    <string name="docklet_source_repository">来源仓库</string>
     <string name="docklet_source_session">来源会话</string>
     <string name="docklet_square_compact_glyphs">偏方正，字形紧凑</string>
     <string name="docklet_standard_notifications_are_enabled_live_updates">普通通知已开启，实时更新需系统单独允许</string>
     <string name="docklet_star">星标</string>
     <string name="docklet_start_a_new_session_clear_context">开启新会话 / 清空上下文</string>
     <string name="docklet_start_code_review">发起代码审查</string>
-    <string name="docklet_start_download">开始下载</string>
     <string name="docklet_start_session">启动会话</string>
     <string name="docklet_start_subtask">启动子任务</string>
     <string name="docklet_start_task">开始执行</string>
@@ -1401,7 +1301,6 @@
     <string name="docklet_stopped_for_excessive_resource_use_excessive">资源占用过高被杀 (EXCESSIVE_RESOURCE)</string>
     <string name="docklet_stopped_unexpectedly_tap_for_details">异常中断，点按查看详情</string>
     <string name="docklet_stopping">正在停止…</string>
-    <string name="docklet_storage_path">存储路径</string>
     <string name="docklet_submit_answer">提交回答</string>
     <string name="docklet_submit_plan">提交计划</string>
     <string name="docklet_submitting_installation_session">提交安装会话 #%1$s</string>
@@ -1416,9 +1315,7 @@
     <string name="docklet_suggest_recently_copied_text_or_images">在聊天页提示刚复制的文字或图片，轻触后才读取内容</string>
     <string name="docklet_summarize_progress_so_far">总结目前进展</string>
     <string name="docklet_summarize_the_key_conclusions">总结关键结论</string>
-    <string name="docklet_summary_updated_no_clear_title_extracted">概要已更新，未提取到明确标题</string>
     <string name="docklet_supports_documents_and_media_up_to">支持 ≤ 16 MiB 的文档与媒体，可按目录授权</string>
-    <string name="docklet_supports_offline_operation">支持离线运行 %1$s</string>
     <string name="docklet_switch_automatic_approval_mode">切换自动审批模式</string>
     <string name="docklet_switch_back_to_camera">切回相机扫码</string>
     <string name="docklet_switch_in_progress_try_again_shortly">正在切换，请稍后再试</string>
@@ -1434,7 +1331,6 @@
     <string name="docklet_switched_to_terminal">已切换为终端</string>
     <string name="docklet_switching_terminal">正在切换终端…</string>
     <string name="docklet_syncing_conversation">正在同步对话内容…</string>
-    <string name="docklet_syncing_recent_session_messages">正在同步会话最近消息…</string>
     <string name="docklet_system_blocked_installation_check_docklet_s">系统阻止了安装，请检查 Docklet 的安装未知应用权限</string>
     <string name="docklet_system_confirmation_window_missing_try_again">缺少系统确认窗口，请重试</string>
     <string name="docklet_system_did_not_return_an_installation">系统未返回安装确认窗口，请重试</string>
@@ -1467,7 +1363,6 @@
     <string name="docklet_terminal_model">终端 /model</string>
     <string name="docklet_terminal_selection_copied">已复制终端选中内容</string>
     <string name="docklet_test_push">测试推送</string>
-    <string name="docklet_testing_speed">测速中…</string>
     <string name="docklet_text_recently_copied_tap_to_paste">刚复制了文字，轻触粘贴</string>
     <string name="docklet_texture">纹理</string>
     <string name="docklet_that_is_clear_add_a_screen">清晰了！再把录屏演示和语音说明也放进来我看下</string>
@@ -1480,8 +1375,6 @@
     <string name="docklet_the_file_is_empty">文件是空的</string>
     <string name="docklet_the_file_may_be_damaged">文件可能已损坏</string>
     <string name="docklet_the_host_is_rebuilding_history">主机历史正在重建</string>
-    <string name="docklet_the_local_file_will_be_deleted">将删除本地 %1$s 文件以释放存储空间，后续使用需重新从 HuggingFace 下载。</string>
-    <string name="docklet_the_local_inference_engine_only_supports">本地推理引擎只支持在线安装</string>
     <string name="docklet_the_message_cursor_did_not_advance">消息分页游标没有前进</string>
     <string name="docklet_the_model_is_responding_slowly_still">模型响应较慢，仍在等待</string>
     <string name="docklet_the_new_branch_inherits_the_current">新分支会继承当前对话的上下文，之后的回复各自保存。两个对话共用同一工作目录。</string>
@@ -1496,7 +1389,6 @@
     <string name="docklet_the_system_has_set_the_current">系统已将当前任务设为实时更新</string>
     <string name="docklet_the_system_provides_no_live_update">系统未提供可打开的实时更新设置，普通通知不受影响</string>
     <string name="docklet_the_system_refused_to_open_the">系统拒绝打开安装包，请在文件管理器中打开已保存的 APK</string>
-    <string name="docklet_the_title_and_summary_did_not">标题与概要不一致，未保存本次结果</string>
     <string name="docklet_the_workspace_is_clean_no_uncommitted">当前工作区干净，暂无未提交改动</string>
     <string name="docklet_the_workstation_did_not_return_the">工作站未返回恢复后的会话</string>
     <string name="docklet_the_workstation_returned_no_directory_list">工作站未返回目录列表</string>
@@ -1520,7 +1412,6 @@
     <string name="docklet_this_question_has_closed_and_no">问题已结束，无法再提交</string>
     <string name="docklet_this_session">本会话</string>
     <string name="docklet_this_session_does_not_belong_to">该会话不属于当前工作区或无法恢复</string>
-    <string name="docklet_this_session_has_no_structured_messages">该会话暂无结构化消息可供总结</string>
     <string name="docklet_this_system_version_cannot_save_directly">系统版本不支持直接保存，请使用分享保存</string>
     <string name="docklet_this_turn_is_complete">已完成本轮任务</string>
     <string name="docklet_this_will_clear_the_encrypted_pairing">将清除「%1$s」在本机的加密配对记录与本地缓存，但保留账号下的设备注册。</string>
@@ -1533,9 +1424,7 @@
     <string name="docklet_thumbnail">缩略图</string>
     <string name="docklet_timed_out_opening_video">视频打开超时</string>
     <string name="docklet_timed_out_waiting_for_the_system">等待系统回调超时</string>
-    <string name="docklet_title_and_summary_updated">标题和概要已更新</string>
     <string name="docklet_today">今天</string>
-    <string name="docklet_tokens_current_limit">%1$s tokens（当前上限 %2$s）</string>
     <string name="docklet_tomorrow">明天</string>
     <string name="docklet_too_many_installed_fonts_over_mb">已安装字体过多（超过 %1$s MB），先删掉不用的</string>
     <string name="docklet_too_many_network_candidates">网络候选过多</string>
@@ -1546,7 +1435,6 @@
     <string name="docklet_tool_call">工具调用</string>
     <string name="docklet_tool_execution_requested">请求执行工具</string>
     <string name="docklet_tool_output">工具输出</string>
-    <string name="docklet_topic_n_n_n">### 主题\n%1$s\n\n%2$s</string>
     <string name="docklet_total">%1$s · 共 %2$s 项</string>
     <string name="docklet_totp_verification_failed">TOTP 验证失败</string>
     <string name="docklet_transfer_downloads">传输下载</string>
@@ -1586,7 +1474,6 @@
     <string name="docklet_unknown_error">未知错误</string>
     <string name="docklet_unknown_status">状态未知</string>
     <string name="docklet_unknown_time">时间未知</string>
-    <string name="docklet_unload_after_use">用完即卸</string>
     <string name="docklet_unpair">取消配对</string>
     <string name="docklet_unpair_this_device">取消本机配对</string>
     <string name="docklet_unpair_this_device_2">取消本机配对？</string>
@@ -1617,7 +1504,6 @@
     <string name="docklet_update_to_3">更新 %1$s 至 %2$s？</string>
     <string name="docklet_updated_to_session_restarted">已更新至 %1$s，会话已重启</string>
     <string name="docklet_updating_agent">正在更新 Agent…</string>
-    <string name="docklet_updating_title_and_summary">正在更新标题和概要…</string>
     <string name="docklet_uploaded">已上传</string>
     <string name="docklet_uploading">上传 %1$s%%</string>
     <string name="docklet_use_a_6_digit_totp_code">改用 6 位 TOTP 验证码</string>
@@ -1646,9 +1532,7 @@
     <string name="docklet_view_context_usage">查看上下文用量</string>
     <string name="docklet_view_context_window_and_session_statistics">查看上下文窗口与会话统计</string>
     <string name="docklet_view_context_window_usage">查看上下文窗口占用情况</string>
-    <string name="docklet_view_conversation_summary">查看对话概要</string>
     <string name="docklet_view_current_workspace_changes">查看当前工作区变更</string>
-    <string name="docklet_view_details">查看 %1$s 详情</string>
     <string name="docklet_view_diff">查看 diff</string>
     <string name="docklet_view_diff_full_screen">全屏查看 Diff</string>
     <string name="docklet_view_directory">查看目录</string>
