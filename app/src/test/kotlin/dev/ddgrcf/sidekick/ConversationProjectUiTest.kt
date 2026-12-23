@@ -91,7 +91,7 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("会话 (1)").performClick()
         ui.onNodeWithContentDescription("工程操作 Group A").performClick()
         ui.onNodeWithText("重命名").assertIsDisplayed()
-        ui.onNodeWithText("更改颜色").assertIsDisplayed()
+        ui.onNodeWithText("图标与颜色").assertIsDisplayed()
         ui.onNodeWithText("管理对话").performClick()
         ui.onNodeWithText("工程名称").assertDoesNotExist()
         ui.onNodeWithText("已选 1 个对话").assertIsDisplayed()
@@ -147,6 +147,9 @@ class ConversationProjectUiTest {
         ui.mainClock.autoAdvance = true
         ui.onNodeWithText("Work").performClick()
         ui.onNodeWithText("Row 1").assertIsDisplayed()
+        fun left(name: String) = ui.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        org.junit.Assert.assertTrue("工程内会话应向右缩进", left("Row 1") > left("Work"))
+        ui.onAllNodesWithText("运行中").assertCountEquals(2)
         restore.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Row 1").assertIsDisplayed()
         org.junit.Assert.assertEquals(y, top("Work"), 1f)
@@ -154,6 +157,8 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("1 个运行中").assertIsDisplayed()
         ui.runOnIdle { activities.value = activities.value + ("s2" to SessionLiveActivity(SessionActivityState.IDLE)) }
         ui.onNodeWithText("个运行中", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("空闲").assertIsDisplayed()
+        ui.onNodeWithContentDescription("等待审批").assertIsDisplayed()
         org.junit.Assert.assertEquals(y, top("Work"), 1f)
     }
 
@@ -258,11 +263,19 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Task 0").performTouchInput { longClick() }
         ui.onNodeWithText("管理对话").assertIsDisplayed()
         ui.onNodeWithText("删除工程").assertIsDisplayed()
-        ui.onNodeWithText("更改颜色").performClick()
-        ui.onNodeWithText("紫藤").performClick()
+        ui.onNodeWithText("图标与颜色").performClick()
+        ui.onNodeWithContentDescription("终端").performClick().assertIsSelected()
+        ui.onNodeWithText("紫藤").performScrollTo().performClick()
         ui.onNodeWithText("保存").performClick()
         ui.onNodeWithText("Task 0").performTouchInput { longClick() }
-        ui.onNodeWithText("紫藤").assertIsDisplayed()
+        ui.onNodeWithText("终端 · 紫藤").assertIsDisplayed()
+        ui.onNodeWithText("图标与颜色").performClick()
+        ui.onNodeWithText("恢复默认").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("文件夹").assertIsSelected()
+        ui.onNodeWithText("默认").assertIsSelected()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("Task 0").performTouchInput { longClick() }
+        ui.onNodeWithText("终端 · 紫藤").assertIsDisplayed()
         ui.onNodeWithText("重命名").performClick()
         ui.onNodeWithText("工程名称").performTextReplacement("Team")
         ui.onNodeWithText("保存").performClick()

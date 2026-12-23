@@ -986,6 +986,7 @@ internal fun BridgeContent(
                                             ) {
                                                 SessionItemRow(
                                                     session = s,
+                                                    inside = inside,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
                                                     onOpenSummary = onOpenSessionSummary?.let { cb ->
@@ -996,7 +997,7 @@ internal fun BridgeContent(
                                                     },
                                                 )
                                             }
-                                            MergeMark(drag, s)
+                                            MergeMark(drag, s, inside)
                                         }
                                         if (!inside) SessionRowDivider(last = idx == rows.lastIndex)
                                     }
@@ -1012,7 +1013,7 @@ internal fun BridgeContent(
                                         val motion = folding[folder.id]
                                         item(key = "folder:${folder.id}") {
                                             val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
-                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", open, first = true, tint = folder.tint)) {
+                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", tint = folder.tint)) {
                                                 ProjectFolder(folder, rows, open, sessionActivities, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
                                                     else toggleFolder(folder.id)
@@ -1035,7 +1036,7 @@ internal fun BridgeContent(
                         ProjectDragPreview(drag, sessionsListState, owners.containsKey(source.key)) {
                             val row = source.session
                             if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row),
-                                onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
+                                inside = owners.containsKey(source.key), onOpenSummary = if (onOpenSessionSummary != null) ({}) else null)
                             else source.block?.let { block ->
                                 ProjectFolder(requireNotNull(block.folder), block.rows, expanded == block.folder.id, sessionActivities, {}, {}, {})
                             }
@@ -1191,7 +1192,7 @@ internal fun BridgeContent(
                 )
                 if (s.live) SessionActivityBadge(sessionActivities[s.sid] ?: s.toFallbackActivity(), details = true)
                 Spacer(Modifier.height(8.dp))
-                SheetActionRow(icon = Icons.Rounded.Folder,
+                SheetActionRow(icon = owners[s.memberKey()].symbol.image,
                     label = owners[s.memberKey()]?.let { "更改工程 · ${it.name}" } ?: "移入工程",
                     onClick = { sheetSession = null; projectDialog = ProjectDialog.Move(s.memberKey()) })
                 SheetActionRow(
@@ -1311,7 +1312,7 @@ internal fun BridgeContent(
                         )
                     }
                     TextButton(onClick = { sheetHistory = null; projectDialog = ProjectDialog.Move(h.memberKey()) }) {
-                        Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp))
+                        Icon(owners[h.memberKey()].symbol.image, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (h.memberKey() in owners) "更改工程" else "移入工程")
                     }
@@ -1492,10 +1493,12 @@ private fun SessionListRow(
     query: String = "",
     projectBadge: ConversationProject? = null,
     bodyHit: Boolean = false,
+    inside: Boolean = false,
     trailing: @Composable () -> Unit,
 ) {
     Row(
         modifier = Modifier
+            .padding(start = if (inside) MemberIndent else 0.dp)
             .projectRow(endPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1540,7 +1543,15 @@ private fun SessionListRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        SessionActivityBadge(activity, restoreStatus)
+        if (inside && (activity?.state == SessionActivityState.IDLE || activity?.state == SessionActivityState.WORKING)) {
+            val working = activity.state == SessionActivityState.WORKING
+            val tone = if (working) SidekickThemeExtras.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(Modifier.size(6.dp).background(tone, androidx.compose.foundation.shape.CircleShape))
+            Spacer(Modifier.width(5.dp))
+            Text(if (working) "运行中" else "空闲", style = MaterialTheme.typography.labelSmall, color = tone, maxLines = 1)
+        } else {
+            SessionActivityBadge(activity, restoreStatus)
+        }
         trailing()
     }
 }
@@ -1550,6 +1561,7 @@ private fun SessionItemRow(
     session: SessionEntity,
     activity: SessionLiveActivity,
     displayTitle: String = session.title ?: session.sid,
+    inside: Boolean = false,
     onOpenSummary: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -1577,6 +1589,7 @@ private fun SessionItemRow(
             tool = session.tool,
             title = displayTitle,
             detail = session.cwd,
+            inside = inside,
             activity = activity.takeIf { session.live },
             endPadding = if (onOpenSummary != null) 6.dp else SessionRowInset,
         ) {

@@ -6,7 +6,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
@@ -395,17 +395,17 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
     }
 }
 
-/** 从左侧图标的圆环扩成整行胶囊，离开反向收回。展开时连续绘制上下两端圆角。 */
+/** 常态只画水平分隔线，拖动高亮不改变列表测量高度。 */
 @Composable
 internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Boolean = false,
-    first: Boolean = false, last: Boolean = false, tint: String? = null): Modifier {
+    last: Boolean = false, tint: String? = null): Modifier {
+    val divider = SidekickThemeExtras.colors.hairline
     val color by androidx.compose.animation.animateColorAsState(projectColor(tint))
     val focus = drag.target?.row == key && drag.target?.insert == null
     val lift = drag.source?.sid == key
     val bloom by animateFloatAsState(if (focus) 1f else 0f,
         tween(if (focus) 215 else 175, easing = FastOutSlowInEasing))
     val confirm by animateFloatAsState(if (drag.ready?.row == key) 1f else 0f, spring(stiffness = 420f))
-    val group by animateFloatAsState(if (grouped) 1f else 0f, tween(240))
     val raised by animateFloatAsState(if (lift) 1f else 0f, tween(if (lift) 90 else 0))
     val room by animateFloatAsState(if (focus) 1f else 0f, spring(.9f, 380f))
     return graphicsLayer {
@@ -420,20 +420,10 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Bool
         scaleY = scaleX
     }.drawWithContent {
         drawContent()
-        val closing = drag.group
-        val outline = if (closing?.dissolve == true && (key in closing.members || key == "folder:${closing.id}"))
-            group * (1f - motionPart(drag.departure.value, .1f, .57f)) else group
-        if (outline > 0f) {
-            val r = 22.dp.toPx()
-            val top = if (first) 2.dp.toPx() else -r
-            val bottom = size.height + if (last) -2.dp.toPx() else r
-            val pos = Offset(7.dp.toPx(), top)
-            val width = if (first) ProjectIconSlot.toPx() + (size.width - 14.dp.toPx() - ProjectIconSlot.toPx()) * outline else size.width - 14.dp.toPx()
-            val area = Size(width, bottom - top)
-            clipRect {
-                drawRoundRect(color.copy(alpha = .055f * outline), pos, area, CornerRadius(r))
-                drawRoundRect(color.copy(alpha = .22f * outline), pos, area, CornerRadius(r), style = Stroke(1.dp.toPx()))
-            }
+        if (grouped && size.height > 0f) {
+            val inset = if (last) 0f else (ProjectInset + ProjectIconSlot + ProjectGap + MemberIndent).toPx()
+            val y = size.height - .5f
+            drawLine(divider, Offset(inset, y), Offset(size.width, y), 1f)
         }
         if (bloom > 0f) {
             val h = (40.dp.toPx() + (size.height - 46.dp.toPx()) * bloom).coerceAtLeast(1f)
@@ -449,7 +439,7 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Bool
 
 /** 目标图标原位变成双图标预览，退出期间保留最后的图标。 */
 @Composable
-internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity) {
+internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity, inside: Boolean) {
     val incoming = drag.source?.session?.tool?.takeIf { drag.target?.row == row.sid && drag.target?.insert == null }
     var previous by remember(row.sid) { mutableStateOf<String?>(null) }
     SideEffect { if (incoming != null) previous = incoming }
@@ -457,13 +447,16 @@ internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity) {
         tween(if (incoming == null) 170 else 210, easing = FastOutSlowInEasing))
     if (progress <= 0f) return
     val other = incoming ?: previous ?: return
-    Box(Modifier.align(Alignment.CenterStart).padding(start = ProjectInset).graphicsLayer {
+    Box(Modifier.align(Alignment.CenterStart).padding(start = ProjectInset + if (inside) MemberIndent else 0.dp).graphicsLayer {
         alpha = progress
         scaleX = .55f + .45f * progress
         scaleY = scaleX
     }) {
-        Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.background) {
-            ProjectCover(listOf(row.tool, other), null)
+        Surface(shape = ProjectTileShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
+                ToolIcon(row.tool, size = 16.dp, contentDescription = null, modifier = Modifier.offset((-7).dp, (-7).dp))
+                ToolIcon(other, size = 16.dp, contentDescription = null, modifier = Modifier.offset(7.dp, 7.dp))
+            }
         }
     }
 }

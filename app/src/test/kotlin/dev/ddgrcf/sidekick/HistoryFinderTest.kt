@@ -61,11 +61,22 @@ class HistoryFinderTest {
         val old = kotlinx.serialization.json.Json.decodeFromString<ConversationProject>(
             """{"id":"p","name":"Task","members":[]}""")
         assertEquals("默认", old.tint)
-        val colored = old.copy(tint = "紫藤")
+        assertEquals(ProjectIcon.Folder, old.symbol)
+        assertEquals(ProjectIcon.Folder, old.copy(icon = "unknown").symbol)
+        val colored = old.copy(tint = "紫藤", icon = "terminal")
         val updated = listOf(colored).putProject(colored.copy(name = "Team", members = setOf(row.memberKey())))
         val json = kotlinx.serialization.json.Json
         val raw = json.encodeToString(ConversationProject.serializer(), updated.single())
-        assertEquals("紫藤", json.decodeFromString<ConversationProject>(raw).tint)
+        val restored = json.decodeFromString<ConversationProject>(raw)
+        assertEquals("紫藤", restored.tint)
+        assertEquals(ProjectIcon.Terminal, restored.symbol)
+    }
+
+    @Test fun iconOnlyCustomizationKeepsAutomaticProject() {
+        val group = ConversationProject("p", "Task", setOf("a", "b"), automatic = true)
+        val updated = listOf(group).putProject(group.copy(icon = "code")).removeMember("a")
+        assertEquals(ProjectIcon.Code, updated.single().symbol)
+        assertFalse(updated.single().automatic)
     }
 
     /** 同名加编号，多行标题取首个非空行，避免截断代理对。 */

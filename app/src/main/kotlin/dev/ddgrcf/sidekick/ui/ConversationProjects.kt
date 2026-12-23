@@ -2,6 +2,10 @@
 // 2026-12-22 以持久对话标识管理会话工程，归属与工作目录无关。
 package dev.ddgrcf.sidekick.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -22,7 +26,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -50,6 +53,7 @@ import java.util.UUID
 internal data class ConversationProject(
     val id: String, val name: String, val members: Set<String>, val tint: String = "默认",
     val automatic: Boolean = false, val anchor: String? = null,
+    val icon: String = "folder",
 )
 
 /** 工具和标识种类分开编码，避免不同来源的同名标识合并。 */
@@ -86,7 +90,7 @@ internal fun List<ConversationProject>.bindSessions(sessions: List<SessionEntity
 internal fun List<ConversationProject>.putProject(project: ConversationProject): List<ConversationProject> {
     require(project.name.isNotBlank() && none { it.id != project.id && it.name.equals(project.name, true) })
     val old = find { it.id == project.id }
-    val next = if (old != null && (old.name != project.name || old.tint != project.tint)) {
+    val next = if (old != null && (old.name != project.name || old.tint != project.tint || old.icon != project.icon)) {
         project.copy(automatic = false)
     } else project
     val updated = map { if (it.id == project.id) next else it.copy(members = it.members - project.members) }
@@ -131,10 +135,11 @@ internal fun projectBlocks(rows: List<SessionEntity>, projects: List<Conversatio
     return blocks
 }
 
-/** 工程、会话和拖入预览共用同一排版，图标中心固定在 32dp。 */
+/** 工程与独立会话的图标中心固定在 32dp，成员行额外缩进。 */
 internal val ProjectTileShape = RoundedCornerShape(27)
 internal val ProjectIconSlot = 40.dp
 internal val ProjectInset = 12.dp
+internal val MemberIndent = 12.dp
 internal val ProjectGap = 12.dp
 internal val ProjectCenter = ProjectInset + ProjectIconSlot / 2
 
@@ -142,28 +147,45 @@ internal val ProjectCenter = ProjectInset + ProjectIconSlot / 2
 internal fun Modifier.projectRow(end: androidx.compose.ui.unit.Dp) =
     fillMaxWidth().padding(start = ProjectInset, end = end, top = 12.dp, bottom = 12.dp).heightIn(min = 48.dp)
 
-/** 两个图标沿对角线排布，与拖放目标保持相同几何形状。 */
 @Composable
-internal fun ProjectCover(tools: List<String>, tint: String?, modifier: Modifier = Modifier) {
-    val color = projectColor(tint)
-    val shape = ProjectTileShape
-    Box(modifier.size(ProjectIconSlot).background(color.copy(alpha = .19f), shape)
-        .border(1.dp, color.copy(alpha = .28f), shape), contentAlignment = Alignment.Center) {
-        when (tools.size) {
-            0 -> Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            1 -> ToolIcon(tools.first(), size = 22.dp, contentDescription = null)
-            2 -> {
-                ToolIcon(tools[0], size = 16.dp, contentDescription = null, modifier = Modifier.offset((-7).dp, (-7).dp))
-                ToolIcon(tools[1], size = 16.dp, contentDescription = null, modifier = Modifier.offset(7.dp, 7.dp))
-            }
-            else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (pair in tools.take(4).chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (tool in pair) ToolIcon(tool, size = 14.dp, contentDescription = null)
-                }
-            }
-        }
+private fun folderBackground(tint: String?) = if (tint == null || tint == "默认") {
+    MaterialTheme.colorScheme.surfaceContainer
+} else {
+    projectColor(tint).copy(alpha = .12f)
+}
+
+/** 保存稳定标识，显示名称和图标资源可以独立调整。 */
+internal enum class ProjectIcon(val key: String, val label: String, val image: ImageVector) {
+    Folder("folder", "文件夹", Icons.Rounded.Folder),
+    Code("code", "代码", Icons.Rounded.Code),
+    Terminal("terminal", "终端", Icons.Rounded.Terminal),
+    Database("database", "数据库", Icons.Rounded.Storage),
+    Server("server", "服务器", Icons.Rounded.Dns),
+    Phone("phone", "手机", Icons.Rounded.PhoneAndroid),
+    Desktop("desktop", "电脑", Icons.Rounded.Computer),
+    Web("web", "网页", Icons.Rounded.Language),
+    Robot("robot", "机器人", Icons.Rounded.SmartToy),
+    Cloud("cloud", "云端", Icons.Rounded.Cloud),
+    Document("document", "文档", Icons.Rounded.Description),
+    Bookmark("bookmark", "书签", Icons.Rounded.Bookmark),
+    Star("star", "星标", Icons.Rounded.Star),
+    Tools("tools", "工具", Icons.Rounded.Build),
+    Science("science", "实验室", Icons.Rounded.Science),
+}
+
+internal val ConversationProject?.symbol: ProjectIcon
+    get() = ProjectIcon.entries.firstOrNull { it.key == this?.icon } ?: ProjectIcon.Folder
+
+@Composable
+private fun FolderIcon(project: ConversationProject) {
+    Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
+        Icon(project.symbol.image, null, Modifier.size(27.dp), tint = projectIconColor(project.tint))
     }
 }
+
+@Composable
+private fun projectIconColor(tint: String?) =
+    if (tint == null || tint == "默认") MaterialTheme.colorScheme.secondary else projectColor(tint)
 
 @Composable
 internal fun SessionProjectPicker(
@@ -177,7 +199,7 @@ internal fun SessionProjectPicker(
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer)
             .clickable { open = true }.padding(horizontal = 12.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Folder, null, Modifier.size(20.dp), tint = projectColor(selected?.tint))
+            Icon(selected.symbol.image, null, Modifier.size(20.dp), tint = projectIconColor(selected?.tint))
             Spacer(Modifier.width(10.dp))
             Text("所属工程", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.weight(1f))
@@ -194,6 +216,8 @@ internal fun SessionProjectPicker(
             HorizontalDivider()
             for (folder in listOf(null) + projects) {
                 DropdownMenuItem(onClick = { open = false; select(folder?.id) },
+                    leadingIcon = { Icon(if (folder == null) Icons.Rounded.Close else folder.symbol.image,
+                        null, tint = projectIconColor(folder?.tint)) },
                     text = { Text(folder?.name ?: "不加入工程", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingIcon = { if (!creating && folder == selected) Icon(Icons.Rounded.Check, "已选择", tint = colors.secondary) })
             }
@@ -201,26 +225,22 @@ internal fun SessionProjectPicker(
     }
 }
 
-/** 文件夹封面用至多四个工具图标表示当前会话。 */
+/** 通栏组头只显示工程图标，Agent 图标留给成员行。 */
 @Composable
 internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntity>, expanded: Boolean,
     activities: Map<String, SessionLiveActivity>, onOpen: () -> Unit, onMenu: () -> Unit,
     onLongPress: () -> Unit, motion: FolderMotion? = null) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { SidekickHaptics.heavy(view); onLongPress() }).projectRow(6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        val tools = remember(rows, project.anchor) {
-            rows.sortedByDescending { it.memberKey() == project.anchor }.take(4).map { it.tool }
-        }
-        androidx.compose.animation.Crossfade(tools, animationSpec = androidx.compose.animation.core.tween(240)) {
-            ProjectCover(it, project.tint)
-        }
+    Row(Modifier.fillMaxWidth().background(folderBackground(project.tint))
+        .combinedClickable(onClick = onOpen, onLongClick = { SidekickHaptics.heavy(view); onLongPress() })
+        .projectRow(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FolderIcon(project)
         Spacer(Modifier.width(ProjectGap))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val working = rows.count { it.live && (activities[it.sid] ?: it.toFallbackActivity()).state == SessionActivityState.WORKING }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(project.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
+                Text(project.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (working > 0) {
                     Spacer(Modifier.width(8.dp))
@@ -237,7 +257,7 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
             Text("${rows.size} 个当前会话 · 共 ${project.members.size} 个对话", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreVert, "工程操作 ${project.name}", Modifier.size(19.dp)) }
+        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreHoriz, "工程操作 ${project.name}", Modifier.size(19.dp)) }
         Icon(Icons.Rounded.ChevronRight,
             if (expanded) "收起工程" else "打开工程", Modifier.padding(end = 10.dp).size(20.dp).graphicsLayer { rotationZ = 90f * (motion?.progress?.value ?: if (expanded) 1f else 0f) }, tint = colors.secondary)
     }
@@ -265,7 +285,7 @@ internal fun MoveToProject(
                 SheetActionRow(Icons.Rounded.Close, "移出工程") { apply(projects.removeMember(member)) }
             }
             items(projects, key = { it.id }) { p ->
-                SheetActionRow(if (member in p.members) Icons.Rounded.Check else Icons.Rounded.Folder,
+                SheetActionRow(if (member in p.members) Icons.Rounded.Check else p.symbol.image,
                     p.name, subtitle = "${p.members.size} 个对话") {
                     apply(projects.putProject(p.copy(members = p.members + member)))
                 }
@@ -361,7 +381,7 @@ internal fun ProjectActions(project: ConversationProject, projects: List<Convers
     var name by remember(project.id) { mutableStateOf(project.name) }
     val duplicate = projects.any { it.id != project.id && it.name.equals(name.trim(), true) }
     when (action) {
-        "color" -> ProjectColors(project, dismiss) { save(projects.putProject(project.copy(tint = it))); dismiss() }
+        "appearance" -> ProjectAppearance(project, dismiss) { save(projects.putProject(it)); dismiss() }
         "rename" -> ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
@@ -393,7 +413,7 @@ internal fun ProjectActions(project: ConversationProject, projects: List<Convers
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 SheetActionRow(Icons.Rounded.Edit, "重命名") { action = "rename" }
-                SheetActionRow(Icons.Rounded.Palette, "更改颜色", subtitle = project.tint) { action = "color" }
+                SheetActionRow(project.symbol.image, "图标与颜色", subtitle = "${project.symbol.label} · ${project.tint}") { action = "appearance" }
                 SheetActionRow(Icons.Rounded.Folder, "管理对话", onClick = manageMembers)
                 SheetActionRow(Icons.Rounded.DeleteOutline, "删除工程", destructive = true) { action = "delete" }
             }
@@ -415,36 +435,57 @@ internal fun projectColor(name: String?): Color =
 
 /** 先预览再保存，取消不更改归属或配色。 */
 @Composable
-private fun ProjectColors(project: ConversationProject, dismiss: () -> Unit, save: (String) -> Unit) {
+private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit, save: (ConversationProject) -> Unit) {
     var chosen by remember(project.id) { mutableStateOf(project.tint) }
-    val color by animateColorAsState(projectColor(chosen))
-    AlertDialog(onDismissRequest = dismiss, title = { Text("工程颜色") }, text = {
+    var symbol by remember(project.id) { mutableStateOf(project.symbol) }
+    val preview = project.copy(icon = symbol.key, tint = chosen)
+    AlertDialog(onDismissRequest = dismiss, title = { Text("图标与颜色") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth().background(color.copy(alpha = .12f), RoundedCornerShape(20.dp))
-                .border(1.dp, color.copy(alpha = .45f), RoundedCornerShape(20.dp)).padding(12.dp),
+            Row(Modifier.fillMaxWidth().background(folderBackground(chosen)).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).background(color.copy(alpha = .25f), ProjectTileShape),
-                    contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Folder, null) }
+                FolderIcon(preview)
                 Spacer(Modifier.width(10.dp))
                 Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             }
-            for (line in palette.keys.chunked(4)) Row(Modifier.fillMaxWidth()) {
-                for (name in line) {
-                    val selected = chosen == name
-                    val swatch = projectColor(name)
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .selectable(selected, role = Role.RadioButton, onClick = { chosen = name }).padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(36.dp).border(2.dp, if (selected) swatch else Color.Transparent, CircleShape)
-                            .padding(4.dp).background(swatch.copy(alpha = .58f), CircleShape), contentAlignment = Alignment.Center) {
-                            if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("图标 · ${symbol.label}", style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.selectableGroup()) {
+                    for (line in ProjectIcon.entries.chunked(5)) Row(Modifier.fillMaxWidth()) {
+                        for (option in line) {
+                            val active = option == symbol
+                            val colors = MaterialTheme.colorScheme
+                            Box(Modifier.weight(1f).height(48.dp).clip(CircleShape)
+                                .background(if (active) colors.secondaryContainer else Color.Transparent)
+                                .selectable(active, role = Role.RadioButton, onClick = { symbol = option }),
+                                contentAlignment = Alignment.Center) {
+                                Icon(option.image, option.label, Modifier.size(24.dp),
+                                    tint = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant)
+                            }
                         }
-                        Text(name, style = MaterialTheme.typography.labelSmall)
                     }
                 }
+                Text("颜色", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.selectableGroup()) {
+                    for (line in palette.keys.chunked(4)) Row(Modifier.fillMaxWidth()) {
+                        for (name in line) {
+                            val selected = chosen == name
+                            val swatch = projectColor(name)
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .selectable(selected, role = Role.RadioButton, onClick = { chosen = name }).padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(36.dp).border(2.dp, if (selected) swatch else Color.Transparent, CircleShape)
+                                    .padding(4.dp).background(swatch.copy(alpha = .58f), CircleShape), contentAlignment = Alignment.Center) {
+                                    if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp))
+                                }
+                                Text(name, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = { symbol = ProjectIcon.Folder; chosen = "默认" }) { Text("恢复默认") }
             }
         }
-    }, confirmButton = { TextButton({ save(chosen) }) { Text("保存") } },
+    }, confirmButton = { TextButton({ save(preview) }) { Text("保存") } },
         dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
