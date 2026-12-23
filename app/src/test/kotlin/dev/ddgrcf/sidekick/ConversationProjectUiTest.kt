@@ -185,7 +185,19 @@ class ConversationProjectUiTest {
             org.junit.Assert.assertEquals("成员图标仅缩进 12dp", indent,
                 icon.boundsInRoot.center.x - icons.first().boundsInRoot.center.x, 1f)
         }
-        ui.onAllNodesWithText("运行中").assertCountEquals(2)
+        ui.onNodeWithText("运行中").assertDoesNotExist()
+        val working = ui.onAllNodesWithContentDescription("工作中", useUnmergedTree = true)
+            .assertCountEquals(3).fetchSemanticsNodes()
+        val statusX = working.first().boundsInRoot.center.x
+        fun checkStatus(label: String, count: Int) {
+            val badges = ui.onAllNodesWithContentDescription(label, useUnmergedTree = true).assertCountEquals(count)
+            for (badge in badges.fetchSemanticsNodes()) {
+                org.junit.Assert.assertEquals("状态图标水平对齐", statusX, badge.boundsInRoot.center.x, 1f)
+                org.junit.Assert.assertEquals("状态图标固定宽度", with(ui.density) { 22.dp.toPx() },
+                    badge.boundsInRoot.width, 1f)
+            }
+        }
+        checkStatus("工作中", 3)
         restore.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Row 1").assertIsDisplayed()
         org.junit.Assert.assertEquals(y, top("Work"), 1f)
@@ -193,8 +205,12 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("1 个运行中").assertIsDisplayed()
         ui.runOnIdle { activities.value = activities.value + ("s2" to SessionLiveActivity(SessionActivityState.IDLE)) }
         ui.onNodeWithText("个运行中", substring = true).assertDoesNotExist()
-        ui.onNodeWithText("空闲").assertIsDisplayed()
-        ui.onNodeWithContentDescription("等待审批").assertIsDisplayed()
+        ui.onNodeWithText("空闲").assertDoesNotExist()
+        checkStatus("空闲", 1)
+        checkStatus("等待审批", 1)
+        checkStatus("工作中", 1)
+        ui.runOnIdle { activities.value = activities.value + ("s0" to SessionLiveActivity(SessionActivityState.IDLE)) }
+        checkStatus("空闲", 2)
         org.junit.Assert.assertEquals(y, top("Work"), 1f)
     }
 

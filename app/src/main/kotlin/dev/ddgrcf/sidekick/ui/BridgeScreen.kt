@@ -1580,15 +1580,7 @@ private fun SessionListRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        if (inside && (activity?.state == SessionActivityState.IDLE || activity?.state == SessionActivityState.WORKING)) {
-            val working = activity.state == SessionActivityState.WORKING
-            val tone = if (working) SidekickThemeExtras.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
-            Box(Modifier.size(6.dp).background(tone, androidx.compose.foundation.shape.CircleShape))
-            Spacer(Modifier.width(5.dp))
-            Text(if (working) "运行中" else "空闲", style = MaterialTheme.typography.labelSmall, color = tone, maxLines = 1)
-        } else {
-            SessionActivityBadge(activity, restoreStatus)
-        }
+        SessionActivityBadge(activity, restoreStatus)
         trailing()
     }
 }

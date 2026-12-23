@@ -37,7 +37,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Stop
@@ -169,7 +169,7 @@ internal fun SessionActivityBadge(
     val warning = SidekickThemeExtras.colors.warning
     val (label, icon, tone) = when (activity?.state) {
         SessionActivityState.WORKING -> Triple("工作中", null, colors.secondary)
-        SessionActivityState.IDLE -> Triple("空闲", Icons.Rounded.Coffee, colors.secondary)
+        SessionActivityState.IDLE -> Triple("空闲", Icons.Rounded.RadioButtonUnchecked, colors.onSurfaceVariant)
         SessionActivityState.INPUT -> Triple("等你回答", Icons.Rounded.HelpOutline, warning)
         SessionActivityState.APPROVAL -> Triple("等待审批", Icons.Rounded.GppMaybe, warning)
         SessionActivityState.ERROR -> Triple("异常中断", Icons.Rounded.ErrorOutline, colors.error)
