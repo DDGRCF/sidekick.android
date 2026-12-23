@@ -6238,17 +6238,17 @@ class AppUiTest {
     }
 
     @Test
-    fun workspaceSheetHidesOpenInNvimButtonWhenNoNvimConnected() {
+    fun workspaceSheetFallsBackToDiffWhenEditorDisconnects() {
+        val connected = androidx.compose.runtime.mutableStateOf(true)
         val wc = WorkspaceContextUi(
             cwd = "/repo/sidekick.nvim",
             gitBranch = "main",
-            nvimConnected = false,
-            nvimFile = "",
+            nvimFile = "previous.kt",
         )
         composeRule.setContent {
             SidekickTheme(darkTheme = true) {
                 WorkspaceContextSheet(
-                    workspaceContext = wc,
+                    workspaceContext = wc.copy(nvimConnected = connected.value),
                     loading = false,
                     initialTab = "nvim",
                     onRefresh = {},
@@ -6259,8 +6259,13 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("当前工作区未检测到运行中的 Neovim 实例").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertIsDisplayed()
+        composeRule.runOnIdle { connected.value = false }
+        composeRule.onNodeWithTag("workspace_diff_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_sheet_tab_nvim").assertDoesNotExist()
+        composeRule.onNodeWithTag("workspace_sheet_tab_diff").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_sheet_tab_files").assertIsDisplayed()
+        composeRule.onNodeWithTag("nvim_context_sheet").assertDoesNotExist()
         composeRule.onNodeWithText("在 Neovim 打开当前会话").assertDoesNotExist()
     }
 

@@ -2582,18 +2582,6 @@ private fun NvimContextContent(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!workspaceContext.nvimConnected &&
-            workspaceContext.nvimFile.isBlank() &&
-            workspaceContext.openBuffers.isEmpty() &&
-            workspaceContext.diagnostics.isEmpty()
-        ) {
-            Text(
-                text = "当前工作区未检测到运行中的 Neovim 实例",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
         val hasSnippetActions = workspaceContext.nvimFile.isNotBlank() ||
             workspaceContext.diagnostics.isNotEmpty() ||
             workspaceContext.changedFiles.isNotEmpty()
@@ -2774,7 +2762,8 @@ fun WorkspaceContextSheet(
 ) {
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var requestedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    val selectedTab = if (requestedTab == "nvim" && !workspaceContext.nvimConnected) "diff" else requestedTab
     val changedCount = workspaceContext.changedFiles.size
     val errCount = remember(workspaceContext.diagnostics) {
         workspaceContext.diagnostics.count { it.severity.equals("error", ignoreCase = true) }
@@ -2874,13 +2863,13 @@ fun WorkspaceContextSheet(
                 nvimConnected = workspaceContext.nvimConnected,
                 errCount = errCount,
                 onSelectDiff = {
-                    selectedTab = "diff"
+                    requestedTab = "diff"
                     if (workspaceContext.gitDiff.isBlank()) {
                         onRefresh(true)
                     }
                 },
-                onSelectFiles = { selectedTab = "files" },
-                onSelectNvim = { selectedTab = "nvim" },
+                onSelectFiles = { requestedTab = "files" },
+                onSelectNvim = { requestedTab = "nvim" },
             )
 
             if (selectedTab == "nvim") {
@@ -2979,19 +2968,17 @@ private fun WorkspaceSheetSegmentedTabs(
                     .weight(1f)
                     .testTag("workspace_sheet_tab_files"),
             )
-            WorkspaceSegmentTab(
-                label = when {
-                    errCount > 0 -> "Neovim · $errCount 错误"
-                    nvimConnected -> "Neovim · 已连接"
-                    else -> "Neovim"
-                },
-                icon = Icons.Rounded.Description,
-                selected = nvimSelected,
-                onClick = onSelectNvim,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("workspace_sheet_tab_nvim"),
-            )
+            if (nvimConnected) {
+                WorkspaceSegmentTab(
+                    label = if (errCount > 0) "Neovim · $errCount 错误" else "Neovim · 已连接",
+                    icon = Icons.Rounded.Description,
+                    selected = nvimSelected,
+                    onClick = onSelectNvim,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("workspace_sheet_tab_nvim"),
+                )
+            }
         }
     }
 }
