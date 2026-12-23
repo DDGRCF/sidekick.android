@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.ddgrcf.sidekick.core.store.SessionEntity
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
