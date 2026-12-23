@@ -218,7 +218,7 @@ class RelaySocketAndApiIntegrationTest {
                                                 upload_id = frame.upload_media!!.upload_id,
                                                 next_offset = frame.upload_media!!.total_size,
                                                 committed = frame.upload_media!!.eof,
-                                                rel_path = ".sidekick/attachments/deadbeef1234_${frame.upload_media!!.filename}",
+                                                rel_path = ".docklet/attachments/deadbeef1234_${frame.upload_media!!.filename}",
                                                 sha256_plain = frame.upload_media!!.sha256_plain,
                                             ),
                                         )
@@ -301,7 +301,7 @@ class RelaySocketAndApiIntegrationTest {
                     )
                 }
                 assertTrue(upResp.upload_media_resp!!.committed)
-                assertEquals(".sidekick/attachments/deadbeef1234_memo.m4a", upResp.upload_media_resp!!.rel_path)
+                assertEquals(".docklet/attachments/deadbeef1234_memo.m4a", upResp.upload_media_resp!!.rel_path)
             }
         } finally {
             mgr.stop()

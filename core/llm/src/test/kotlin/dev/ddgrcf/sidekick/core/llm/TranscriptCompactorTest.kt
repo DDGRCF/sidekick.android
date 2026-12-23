@@ -7,7 +7,7 @@ import org.junit.Test
 
 class TranscriptCompactorTest {
     @Test fun intentSkipsEmptyTurnsAndHandoverMetadata() {
-        for (noise in listOf("继续吧", "好的！", "[ERROR] bad", "@.sidekick/attachments/test.jpg", "{\"sidekick_answer_v1\":\"id\"}")) {
+        for (noise in listOf("继续吧", "好的！", "[ERROR] bad", "@.docklet/attachments/test.jpg", "{\"sidekick_answer_v1\":\"id\"}")) {
             assertEquals("", TranscriptCompactor.extractUserIntent(noise, 120))
         }
         assertEquals("修复会话恢复", TranscriptCompactor.extractUserIntent("[Sidekick Handover]\n旧主题\n[移交指令]\n修复会话恢复", 120))

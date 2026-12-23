@@ -309,7 +309,8 @@ fun DemoPreviewFlow(
                         structured = DemoSampleData.tools.firstOrNull { it.name == h.tool }?.structured_history ?: true,
                     )
                 },
-                onStartNew = { tool, cwd ->
+                onStartNew = { tool, cwd, onStarted ->
+                    onStarted("$tool-demo", null)
                     page = DemoPage.Session(
                         sid = "$tool-demo",
                         tool = tool,

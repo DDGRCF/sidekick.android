@@ -23,7 +23,56 @@ import org.robolectric.annotation.Config
 class ConversationProjectUiTest {
     @get:Rule val ui = createComposeRule()
 
-    /** 长按空白不建组、工具栏新建、展开、历史标记、删除分组后会话仍在。 */
+    private fun createProject(name: String) {
+        ui.onNodeWithContentDescription("新建工程").assertDoesNotExist()
+        ui.onNodeWithContentDescription("新建").performClick()
+        ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        ui.onNodeWithText("新建工程").performClick()
+        ui.onNodeWithText("查找会话或历史").assertDoesNotExist()
+        ui.onNodeWithText("创建").assertIsNotEnabled()
+        ui.onNodeWithText("工程名称").performTextInput(name)
+        ui.onNodeWithText("创建").performClick()
+        ui.onNodeWithText("工程").assertDoesNotExist()
+        ui.onNodeWithContentDescription("工程操作 $name").performClick()
+        ui.onNodeWithText("管理对话").performClick()
+    }
+
+    @Test fun assignProjectOnlyAfterStart() {
+        var started: ((String, String?) -> Unit)? = null
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(bridgeId = "assign", bridgeName = "Demo", sessions = emptyList(), history = emptyList(),
+                    tools = listOf(dev.ddgrcf.sidekick.proto.v1.ToolInfo(name = "codex", installed = true)),
+                    workspaces = listOf(dev.ddgrcf.sidekick.proto.v1.Workspace(cwd = "/", name = "Root")),
+                    error = null, onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
+                    onStartNew = { _, _, success -> started = success })
+            }
+        }
+        ui.onNodeWithContentDescription("新建").performClick()
+        ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).performClick()
+        ui.onNodeWithText("不加入工程").performClick()
+        ui.onNodeWithText("新建工程").performClick()
+        ui.onNodeWithText("启动会话").assertIsNotEnabled()
+        ui.onNodeWithText("工程名称").performTextInput("Work")
+        ui.onNodeWithText("启动会话").performClick()
+        ui.onNodeWithText("Work").assertDoesNotExist()
+        ui.runOnIdle { requireNotNull(started)("agent", "conv") }
+        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        fun start(button: String) {
+            ui.onNodeWithContentDescription("新建").performClick()
+            ui.onNode(hasText("新建会话") and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithText("不加入工程").performClick()
+            ui.onNode(hasText("Work") and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithText(button).performClick()
+        }
+        start("启动会话")
+        ui.onNodeWithText("0 个当前会话 · 共 1 个对话").assertIsDisplayed()
+        start("终端")
+        ui.runOnIdle { requireNotNull(started)("shell", null) }
+        ui.onNodeWithText("0 个当前会话 · 共 2 个对话").assertIsDisplayed()
+    }
+
+    /** 长按空白不建组、加号新建、展开、历史标记、删除分组后会话仍在。 */
     @Test fun folderLifecycle() {
         val live = SessionEntity("b", "s", "codex", "/", "Alpha", "c", true, 1, 1)
         val past = HistoryEntity("b", "c", "codex", "/", "Alpha", null, 1L, null)
@@ -31,13 +80,12 @@ class ConversationProjectUiTest {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(bridgeId = "b", bridgeName = "Demo", sessions = listOf(live), history = listOf(past),
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
         ui.onNode(hasScrollToIndexAction()).performTouchInput { longClick(center) }
         ui.onNodeWithText("新建工程").assertDoesNotExist()
-        ui.onNodeWithContentDescription("新建工程").performClick()
-        ui.onNodeWithText("工程名称").performTextInput("Group A")
+        createProject("Group A")
         ui.onAllNodesWithText("Alpha").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
         ui.onNodeWithText("Alpha").assertDoesNotExist()
@@ -74,11 +122,10 @@ class ConversationProjectUiTest {
                 BridgeContent(bridgeId = "entry", bridgeName = "Demo", sessions = if (ready.value) rows else emptyList(),
                     sessionsReady = ready.value, sessionActivities = activities.value, history = emptyList(),
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
-        ui.onNodeWithContentDescription("新建工程").performClick()
-        ui.onNodeWithText("工程名称").performTextInput("Work")
+        createProject("Work")
         for (i in 1..2) ui.onAllNodesWithText("Row $i").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
         ui.onNodeWithText("2 个运行中").assertIsDisplayed()
@@ -121,15 +168,15 @@ class ConversationProjectUiTest {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(bridgeId = "move", bridgeName = "Demo", sessions = listOf(live), history = listOf(past),
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
         ui.onNodeWithText("Live").performTouchInput { longClick() }
         ui.onNodeWithText("移入工程").performClick()
         ui.onNodeWithText("新建工程").performClick()
-        ui.onNodeWithText("已选 1 个对话").assertIsDisplayed()
+        ui.onNodeWithText("查找会话或历史").assertDoesNotExist()
         ui.onNodeWithText("工程名称").performTextInput("Shared")
-        ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("创建").performClick()
         ui.onNodeWithText("Live").assertDoesNotExist()
         ui.onNodeWithText("全部历史 (1)").performClick()
         ui.onNodeWithText("Past").performTouchInput { longClick() }
@@ -153,7 +200,7 @@ class ConversationProjectUiTest {
             SidekickTheme(darkTheme = true) {
                 BridgeContent(bridgeId = "b", bridgeName = "Demo", sessions = emptyList(), history = past,
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
         ui.onNodeWithText("全部历史 (40)").performClick()
@@ -171,7 +218,7 @@ class ConversationProjectUiTest {
             SidekickTheme(darkTheme = true) {
                 BridgeContent(bridgeId = "drag", bridgeName = "Demo", sessions = live, history = emptyList(),
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
         fun drag(from: String, to: String, hold: Boolean, pullBack: Boolean = false) {
@@ -242,7 +289,7 @@ class ConversationProjectUiTest {
             SidekickTheme(darkTheme = false) {
                 BridgeContent(bridgeId = "order", bridgeName = "Demo", sessions = live.value, history = emptyList(),
                     tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> })
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
         fun bounds(i: Int) = ui.onAllNodesWithText("Item $i").onLast().fetchSemanticsNode().boundsInRoot

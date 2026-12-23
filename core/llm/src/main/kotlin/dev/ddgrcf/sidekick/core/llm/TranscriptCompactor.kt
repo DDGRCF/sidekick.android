@@ -180,7 +180,7 @@ object TranscriptCompactor {
         val readable = lines.filterNot { line ->
             stackLineRe.containsMatchIn(line) || logLineRe.containsMatchIn(line) ||
                 (pathOnlyRe.matches(line) && (line.contains('/') || line.contains('\\'))) ||
-                line.startsWith("@.sidekick/attachments/") || acknowledgement.matches(line)
+                line.startsWith("@.docklet/attachments/") || acknowledgement.matches(line)
         }
         // Prefer lines that carry prose; a turn written without CJK falls back to the readable set.
         val prose = readable.filter { line -> line.count { it.code in CJK_RANGE } >= 3 }

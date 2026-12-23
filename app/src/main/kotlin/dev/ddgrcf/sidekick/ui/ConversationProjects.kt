@@ -37,6 +37,12 @@ import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.toFallbackActivity
 import kotlinx.serialization.Serializable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import java.util.UUID
 
 /** 每台电脑独立保存一组文件夹，改名不会改变关联键。 */
@@ -51,7 +57,9 @@ private fun member(tool: String, id: String, temporary: Boolean = false) =
     "${tool.length}:$tool:${if (temporary) "s" else "c"}:$id"
 
 /** 没有对话编号的运行实例先按 sid 整理。 */
-internal fun SessionEntity.memberKey() = convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
+internal fun SessionEntity.memberKey() = sessionMemberKey(tool, sid, convId)
+
+internal fun sessionMemberKey(tool: String, sid: String, convId: String?) = convId?.takeIf { it.isNotBlank() && !it.startsWith("_pending_") }
     ?.let { member(tool, it) } ?: member(tool, sid, true)
 
 /** 手动顺序与工程使用同一个临时标识。 */
@@ -124,6 +132,7 @@ internal fun projectBlocks(rows: List<SessionEntity>, projects: List<Conversatio
 }
 
 /** 工程、会话和拖入预览共用同一排版，图标中心固定在 32dp。 */
+internal val ProjectTileShape = RoundedCornerShape(27)
 internal val ProjectIconSlot = 40.dp
 internal val ProjectInset = 12.dp
 internal val ProjectGap = 12.dp
@@ -137,7 +146,7 @@ internal fun Modifier.projectRow(end: androidx.compose.ui.unit.Dp) =
 @Composable
 internal fun ProjectCover(tools: List<String>, tint: String?, modifier: Modifier = Modifier) {
     val color = projectColor(tint)
-    val shape = RoundedCornerShape(15.dp)
+    val shape = ProjectTileShape
     Box(modifier.size(ProjectIconSlot).background(color.copy(alpha = .19f), shape)
         .border(1.dp, color.copy(alpha = .28f), shape), contentAlignment = Alignment.Center) {
         when (tools.size) {
@@ -151,6 +160,42 @@ internal fun ProjectCover(tools: List<String>, tint: String?, modifier: Modifier
                 for (pair in tools.take(4).chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (tool in pair) ToolIcon(tool, size = 14.dp, contentDescription = null)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SessionProjectPicker(
+    projects: List<ConversationProject>, selectedId: String?, creating: Boolean,
+    select: (String?) -> Unit, create: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val selected = projects.find { it.id == selectedId }
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer)
+            .clickable { open = true }.padding(horizontal = 12.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Folder, null, Modifier.size(20.dp), tint = projectColor(selected?.tint))
+            Spacer(Modifier.width(10.dp))
+            Text("所属工程", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.weight(1f))
+            Text(if (creating) "新建工程" else selected?.name ?: "不加入工程", Modifier.widthIn(max = 160.dp),
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            modifier = Modifier.width(268.dp).heightIn(max = 320.dp), shape = RoundedCornerShape(16.dp)) {
+            DropdownMenuItem(onClick = { open = false; create() },
+                leadingIcon = { Icon(Icons.Rounded.Add, null, tint = colors.secondary) },
+                text = { Text("新建工程", color = colors.secondary) })
+            HorizontalDivider()
+            for (folder in listOf(null) + projects) {
+                DropdownMenuItem(onClick = { open = false; select(folder?.id) },
+                    text = { Text(folder?.name ?: "不加入工程", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = { if (!creating && folder == selected) Icon(Icons.Rounded.Check, "已选择", tint = colors.secondary) })
             }
         }
     }
@@ -179,9 +224,14 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (working > 0) {
                     Spacer(Modifier.width(8.dp))
-                    CircularProgressIndicator(Modifier.size(12.dp), color = colors.secondary, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(5.dp))
-                    Text("$working 个运行中", style = MaterialTheme.typography.labelSmall, color = colors.secondary, maxLines = 1)
+                    val palette = SidekickThemeExtras.colors
+                    Row(Modifier.background(palette.successContainer, RoundedCornerShape(7.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).background(palette.success, CircleShape))
+                        Spacer(Modifier.width(5.dp))
+                        Text("$working 个运行中", style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSuccessContainer, maxLines = 1)
+                    }
                 }
             }
             Text("${rows.size} 个当前会话 · 共 ${project.members.size} 个对话", style = MaterialTheme.typography.bodySmall,
@@ -196,7 +246,8 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
 /** 工程只保留一个操作菜单。移动和选成员分别只处理当前选择。 */
 internal sealed interface ProjectDialog {
     data class Actions(val id: String) : ProjectDialog
-    data class Members(val id: String? = null, val include: String? = null) : ProjectDialog
+    data class Members(val id: String) : ProjectDialog
+    data class Create(val include: String? = null) : ProjectDialog
     data class Move(val key: String) : ProjectDialog
 }
 
@@ -225,31 +276,52 @@ internal fun MoveToProject(
 
 /** 只在新建时填写名称。保留筛选范围外的成员，点保存后才更新归属。 */
 @Composable
+internal fun CreateProjectRow(
+    projects: List<ConversationProject>, include: String?,
+    save: (List<ConversationProject>) -> Unit, dismiss: () -> Unit,
+) {
+    var name by remember(include) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val duplicate = projects.any { it.name.equals(name.trim(), true) }
+    val valid = name.isNotBlank() && !duplicate
+    fun create() {
+        if (!valid) return
+        val project = ConversationProject(UUID.randomUUID().toString(), name.trim(), setOfNotNull(include))
+        save(projects.putProject(project))
+    }
+    androidx.activity.compose.BackHandler(onBack = dismiss)
+    LaunchedEffect(focus) { focus.requestFocus() }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(name, { name = it.take(36) }, Modifier.weight(1f).focusRequester(focus),
+            singleLine = true, label = { Text("工程名称") }, shape = RoundedCornerShape(14.dp),
+            isError = duplicate, supportingText = if (duplicate) ({ Text("已有同名工程") }) else null,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { create() }))
+        TextButton(onClick = dismiss) { Text("取消") }
+        TextButton(enabled = valid, onClick = ::create) { Text("创建") }
+    }
+}
+
+@Composable
 internal fun ProjectMembers(
     projects: List<ConversationProject>, prompt: ProjectDialog.Members, choices: Map<String, String>,
     save: (List<ConversationProject>) -> Unit, dismiss: () -> Unit,
 ) {
-    val target = projects.find { it.id == prompt.id }
-    var name by remember(prompt) { mutableStateOf("") }
-    var chosen by remember(prompt) { mutableStateOf(target?.members ?: setOfNotNull(prompt.include)) }
+    val target = projects.find { it.id == prompt.id } ?: return
+    var chosen by remember(prompt) { mutableStateOf(target.members) }
     var filter by remember(prompt) { mutableStateOf("") }
     val colors = MaterialTheme.colorScheme
     val owner = remember(projects) { projects.flatMap { p -> p.members.map { it to p } }.toMap() }
-    val duplicate = projects.any { it.name.equals(name.trim(), true) }
     val filtered = remember(choices, filter, target) {
         choices.entries.filter { it.value.contains(filter.trim(), true) }
-            .sortedByDescending { it.key in target?.members.orEmpty() }
+            .sortedByDescending { it.key in target.members }
     }
     AlertDialog(onDismissRequest = dismiss, modifier = Modifier.width(400.dp).padding(horizontal = 20.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false), title = {
-        Text(if (target == null) "新建工程" else "管理对话 · ${target.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("管理对话 · ${target.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
     }, text = {
         Column(Modifier.fillMaxWidth()) {
-            if (target == null) {
-                OutlinedTextField(name, { name = it.take(36) }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("工程名称") }, shape = RoundedCornerShape(16.dp), isError = duplicate)
-                if (duplicate) Text("已有同名工程", color = colors.error)
-            }
             OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
                 placeholder = { Text("查找会话或历史") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape)
             Text("已选 ${chosen.size} 个对话", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
@@ -263,7 +335,7 @@ internal fun ProjectMembers(
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                            owner[key]?.takeIf { it.id != target?.id }?.let {
+                            owner[key]?.takeIf { it.id != target.id }?.let {
                                 Text("来自 ${it.name}", style = MaterialTheme.typography.labelSmall, color = colors.secondary)
                             }
                         }
@@ -273,9 +345,8 @@ internal fun ProjectMembers(
             }
         }
     }, confirmButton = {
-        TextButton(enabled = target != null || (name.isNotBlank() && !duplicate), onClick = {
-            val draft = target?.copy(members = chosen) ?: ConversationProject(UUID.randomUUID().toString(), name.trim(), chosen)
-            save(projects.putProject(draft))
+        TextButton(onClick = {
+            save(projects.putProject(target.copy(members = chosen)))
             dismiss()
         }) { Text("保存") }
     }, dismissButton = { TextButton(dismiss) { Text("取消") } })
@@ -352,7 +423,7 @@ private fun ProjectColors(project: ConversationProject, dismiss: () -> Unit, sav
             Row(Modifier.fillMaxWidth().background(color.copy(alpha = .12f), RoundedCornerShape(20.dp))
                 .border(1.dp, color.copy(alpha = .45f), RoundedCornerShape(20.dp)).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).background(color.copy(alpha = .25f), RoundedCornerShape(14.dp)),
+                Box(Modifier.size(38.dp).background(color.copy(alpha = .25f), ProjectTileShape),
                     contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Folder, null) }
                 Spacer(Modifier.width(10.dp))
                 Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)

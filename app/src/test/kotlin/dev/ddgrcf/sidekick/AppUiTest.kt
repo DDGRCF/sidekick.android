@@ -583,7 +583,7 @@ class AppUiTest {
                     tools = emptyList(), workspaces = emptyList(), error = null,
                     loading = loading, syncingHistory = syncing, pullRefreshing = pulling,
                     onBack = {}, onRefresh = { pulls++; pulling = true; loading = true; syncing = true },
-                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -617,7 +617,7 @@ class AppUiTest {
                 BridgeContent(
                     bridgeName = "workstation", sessions = emptyList(), history = history,
                     tools = emptyList(), workspaces = emptyList(), error = null, syncingHistory = syncing,
-                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -648,7 +648,7 @@ class AppUiTest {
                     onRefresh = {},
                     onClickSession = {},
                     onClickHistory = {},
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -1039,7 +1039,7 @@ class AppUiTest {
                     title = "history", tool = "codex", structuredHistory = true, historyOnly = true,
                     connectionState = ConnectionState.CONNECTED,
                     messages = listOf(MessageEntity("b", "c", 1, "ROLE_USER", "old", createdMs = sent, model = null)),
-                    decodeParts = { listOf(UiPart.Text("看看截图\n\n@.sidekick/attachments/0123456789abcdef01234567_截图 1.jpg")) },
+                    decodeParts = { listOf(UiPart.Text("看看截图\n\n@.docklet/attachments/0123456789abcdef01234567_截图 1.jpg")) },
                     screenLines = emptyList(), screenRevision = 0L, toast = null,
                     onClearToast = {}, onBack = {}, onSendInput = { _, _ -> },
                     onSendKey = {}, onFocusChanged = {},
@@ -1049,7 +1049,7 @@ class AppUiTest {
         composeRule.onNodeWithText("2020年5月6日 14:20").assertIsDisplayed()
         composeRule.onNodeWithText("看看截图").assertIsDisplayed()
         composeRule.onNodeWithText("截图 1.jpg").assertIsDisplayed()
-        composeRule.onNodeWithText(".sidekick/attachments", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText(".docklet/attachments", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -1862,7 +1862,7 @@ class AppUiTest {
                     bridgeName = "test", sessions = emptyList(), history = listOf(child),
                     tools = emptyList(), workspaces = emptyList(), error = null,
                     onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -3095,7 +3095,7 @@ class AppUiTest {
                     onClickSession = { opened = it.sid },
                     onOpenSessionSummary = { summary = it.sid },
                     onClickHistory = {},
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                     onDeleteSession = { deletedSessions += it.sid },
                     onDeleteHistory = { deletedHistory += it.convId },
                     onRestoreHiddenHistory = { restoredCount++ },
@@ -3867,7 +3867,7 @@ class AppUiTest {
                     onRefresh = {},
                     onClickSession = {},
                     onClickHistory = {},
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -4814,7 +4814,7 @@ class AppUiTest {
                     bridgeName = "test", sessions = emptyList(), history = listOf(other, root, child),
                     tools = emptyList(), workspaces = emptyList(), error = null,
                     onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {},
-                    onOpenHistorySummary = { summary = it.convId }, onStartNew = { _, _ -> },
+                    onOpenHistorySummary = { summary = it.convId }, onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -4846,7 +4846,7 @@ class AppUiTest {
                 BridgeContent(
                     bridgeName = "test", sessions = emptyList(), history = listOf(first.copy(preview = preview), next),
                     tools = emptyList(), workspaces = emptyList(), error = null,
-                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -4875,7 +4875,7 @@ class AppUiTest {
                     bridgeName = "test", sessions = listOf(SessionEntity("b", "live", "codex", "/", "主会话", "p", true, 1L, 1L)), history = listOf(child, root, fork),
                     tools = emptyList(), workspaces = emptyList(), error = null,
                     onBack = {}, onRefresh = {}, onClickSession = { opened = it.sid }, onClickHistory = { opened = it.convId },
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -4945,7 +4945,7 @@ class AppUiTest {
                     bridgeName = "test", sessions = active,
                     history = listOf(entry, entry.copy(convId = "d", title = "历史乙")),
                     tools = emptyList(), workspaces = emptyList(), error = null,
-                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _ -> },
+                    onBack = {}, onRefresh = {}, onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -5006,7 +5006,7 @@ class AppUiTest {
                     onRefresh = {},
                     onClickSession = {},
                     onClickHistory = { h -> openedHistoryId = h.convId },
-                    onStartNew = { _, _ -> },
+                    onStartNew = { _, _, _ -> },
                 )
             }
         }
@@ -5884,7 +5884,7 @@ class AppUiTest {
                     onRefresh = {},
                     onClickSession = {},
                     onClickHistory = {},
-                    onStartNew = { tool, cwd -> started = tool to cwd },
+                    onStartNew = { tool, cwd, _ -> started = tool to cwd },
                     workspacePicker = pickerState.value,
                     onOpenWorkspacePicker = {
                         pickerState.value = WorkspacePickerUiState(

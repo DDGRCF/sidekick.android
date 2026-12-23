@@ -372,7 +372,7 @@ private fun PreviewBridgeDark() {
             onRefresh = {},
             onClickSession = {},
             onClickHistory = {},
-            onStartNew = { _, _ -> },
+            onStartNew = { _, _, _ -> },
         )
     }
 }

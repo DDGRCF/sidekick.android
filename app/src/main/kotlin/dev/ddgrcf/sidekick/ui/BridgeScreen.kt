@@ -53,12 +53,15 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
@@ -227,13 +230,15 @@ fun BridgeScreen(
         onClickHistory = onOpenHistory,
         searchBody = vm::searchHistoryText,
         onOpenHit = onOpenHit,
-        onStartNew = { tool, cwd ->
+        onStartNew = { tool, cwd, onStarted ->
             if (tool.equals("shell", ignoreCase = true)) {
                 vm.startShellTerminal(cwd) { sid, title ->
+                    onStarted(sid, null)
                     onOpenSession(sid, "shell", title, "", false)
                 }
             } else {
                 vm.startOrResume(tool, cwd) { sid, convId, structured ->
+                    onStarted(sid, convId)
                     onOpenSession(sid, tool, sid, convId, structured)
                 }
             }
@@ -329,7 +334,7 @@ internal fun BridgeContent(
     onClickHistory: (HistoryEntity) -> Unit,
     searchBody: suspend (String, String) -> Map<String, HistoryHit> = { _, _ -> emptyMap() },
     onOpenHit: (HistoryEntity, Long, String) -> Unit = { h, _, _ -> onClickHistory(h) },
-    onStartNew: (tool: String, cwd: String) -> Unit,
+    onStartNew: (tool: String, cwd: String, onStarted: (String, String?) -> Unit) -> Unit,
     onDeleteSession: (SessionEntity) -> Unit = {},
     onDeleteHistory: (HistoryEntity) -> Unit = {},
     onRestoreHiddenHistory: () -> Unit = {},
@@ -741,9 +746,6 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
-                            if (tabIdx == 0) IconButton({ projectDialog = ProjectDialog.Members() }) {
-                                Icon(Icons.Rounded.CreateNewFolder, "新建工程")
-                            }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) "返回历史" else "查看归档")
@@ -751,6 +753,7 @@ internal fun BridgeContent(
                             }
                             IconButton({
                                 SidekickHaptics.tick(view)
+                                if (projectDialog is ProjectDialog.Create) projectDialog = null
                                 focusOnOpen = true
                                 searching = true
                             }) { Icon(Icons.Rounded.Search, contentDescription = "搜索会话") }
@@ -766,22 +769,38 @@ internal fun BridgeContent(
             }
         },
         floatingActionButton = {
-            if (tools.isNotEmpty() && !searching && !(tabIdx == 0 && sessions.isEmpty() && !loading && error.isNullOrBlank())) {
-                FloatingActionButton(
-                    onClick = {
-                        SidekickHaptics.click(view)
-                        showStartSheet = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 1.dp,
-                        pressedElevation = 2.dp,
-                        focusedElevation = 1.dp,
-                        hoveredElevation = 2.dp,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建会话")
+            if (!searching && projectDialog == null) {
+                var menu by remember(bridgeId) { mutableStateOf(false) }
+                Box {
+                    FloatingActionButton(
+                        onClick = {
+                            SidekickHaptics.click(view)
+                            menu = true
+                        },
+                        shape = ProjectTileShape,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 1.dp,
+                            pressedElevation = 2.dp,
+                            focusedElevation = 1.dp,
+                            hoveredElevation = 2.dp,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
+                        DropdownMenuItem(text = { Text("新建会话") }, enabled = tools.isNotEmpty(),
+                            leadingIcon = { Icon(TerminalIcon, null) }, onClick = {
+                                menu = false
+                                showStartSheet = true
+                            })
+                        DropdownMenuItem(text = { Text("新建工程") },
+                            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) }, onClick = {
+                                menu = false
+                                projectDialog = ProjectDialog.Create()
+                            })
+                    }
                 }
             }
         },
@@ -825,6 +844,13 @@ internal fun BridgeContent(
                         )
                     },
                 )
+            }
+            (projectDialog as? ProjectDialog.Create)?.let { prompt ->
+                CreateProjectRow(projects, prompt.include, { next ->
+                    saveProjects(next)
+                    projectDialog = null
+                    if (prompt.include == null) tabIdx = 0
+                }) { projectDialog = null }
             }
             if (tabIdx == 1) {
                 HistoryFilters(projects, group, { group = it }, visibleHistory, recent, days, project, tool,
@@ -1116,7 +1142,8 @@ internal fun BridgeContent(
             }
         }
         is ProjectDialog.Move -> MoveToProject(projects, prompt.key,
-            { projectDialog = ProjectDialog.Members(include = prompt.key) }, ::saveProjects) { projectDialog = null }
+            { projectDialog = ProjectDialog.Create(prompt.key) }, ::saveProjects) { projectDialog = null }
+        is ProjectDialog.Create -> Unit // 输入框位于标签页下方。
         is ProjectDialog.Members -> {
             val choices = remember(sessions, history, aiTitlesByKey) {
                 buildMap {
@@ -1407,6 +1434,7 @@ internal fun BridgeContent(
             }
         }
         StartSessionSheet(
+            projects = projects,
             tools = tools,
             workspaces = workspaces,
             toolQuotas = toolQuotas,
@@ -1420,11 +1448,19 @@ internal fun BridgeContent(
                 pickedWorkspaceCwd = null
                 showStartSheet = false
             },
-            onStart = { tool, cwd ->
+            onStart = { tool, cwd, projectId, newName ->
                 onCloseWorkspacePicker()
                 pickedWorkspaceCwd = null
                 showStartSheet = false
-                onStartNew(tool, cwd)
+                onStartNew(tool, cwd) { sid, convId ->
+                    val folder = if (newName == null) savedProjects.find { it.id == projectId }
+                    else savedProjects.find { it.name.equals(newName, ignoreCase = true) }
+                        ?: ConversationProject(java.util.UUID.randomUUID().toString(), newName, emptySet())
+                    if (folder != null && sid.isNotBlank()) {
+                        val key = sessionMemberKey(tool, sid, convId)
+                        saveProjects(savedProjects.putProject(folder.copy(members = folder.members + key)))
+                    }
+                }
             },
         )
         WorkspaceDirectoryPickerDialog(
@@ -1481,7 +1517,10 @@ private fun SessionListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
-            ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+            Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
+                ProjectTileShape), contentAlignment = Alignment.Center) {
+                ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+            }
         }
         Spacer(Modifier.width(SessionIconGap))
         Column(
@@ -1703,6 +1742,7 @@ internal fun pickerQuotaText(installed: Boolean, quota: QuotaInfoUi?): String? {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StartSessionSheet(
+    projects: List<ConversationProject>,
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
     toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
@@ -1712,8 +1752,13 @@ private fun StartSessionSheet(
     pickedWorkspaceCwd: String? = null,
     onOpenWorkspacePicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    onStart: (String, String) -> Unit,
+    onStart: (String, String, String?, String?) -> Unit,
 ) {
+    var selectedProject by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftName by rememberSaveable { mutableStateOf<String?>(null) }
+    val name = draftName?.trim()
+    val duplicate = name != null && projects.any { it.name.equals(name, ignoreCase = true) }
+    val validProject = name == null || (name.isNotBlank() && !duplicate)
     var selectedTool by remember(tools) { mutableStateOf(tools.firstOrNull { it.installed }?.name.orEmpty()) }
     var selectedCwd by remember { mutableStateOf(workspaces.firstOrNull()?.cwd ?: "") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1756,6 +1801,18 @@ private fun StartSessionSheet(
                     if (onRefresh != null) IconButton(onClick = onRefresh, enabled = !checking) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新 Agent 额度")
                     }
+                }
+                Spacer(Modifier.height(14.dp))
+                SessionProjectPicker(projects, selectedProject, draftName != null,
+                    select = { selectedProject = it; draftName = null },
+                    create = { selectedProject = null; draftName = draftName.orEmpty() })
+                if (draftName != null) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(focus) { focus.requestFocus() }
+                    OutlinedTextField(draftName.orEmpty(), { draftName = it.take(36) },
+                        Modifier.fillMaxWidth().padding(top = 6.dp).focusRequester(focus),
+                        singleLine = true, label = { Text("工程名称") }, shape = RoundedCornerShape(14.dp),
+                        isError = duplicate, supportingText = if (duplicate) ({ Text("已有同名工程") }) else null)
                 }
                 Spacer(Modifier.height(14.dp))
                 SectionHeader("选择 Agent", modifier = Modifier.padding(bottom = 6.dp))
@@ -1963,9 +2020,9 @@ private fun StartSessionSheet(
                 OutlinedButton(
                     onClick = {
                         SidekickHaptics.confirm(view)
-                        onStart("shell", selectedCwd)
+                        onStart("shell", selectedCwd, selectedProject, name)
                     },
-                    enabled = selectedCwd.isNotBlank(),
+                    enabled = validProject && selectedCwd.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -1979,9 +2036,9 @@ private fun StartSessionSheet(
                 Button(
                     onClick = {
                         SidekickHaptics.confirm(view)
-                        onStart(selectedTool, selectedCwd)
+                        onStart(selectedTool, selectedCwd, selectedProject, name)
                     },
-                    enabled = selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
+                    enabled = validProject && selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier

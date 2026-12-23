@@ -264,7 +264,8 @@ internal class MediaRepository(
                     )
                 }.upload_media_resp ?: error("empty upload response")
                 if (eof) {
-                    require(resp.committed && resp.rel_path.isNotBlank()) { "media upload not committed" }
+                    require(resp.committed) { "media upload not committed" }
+                    require(resp.rel_path.startsWith(".docklet/attachments/")) { "请更新 Bridge 后重新上传附件" }
                     committedPath = resp.rel_path
                 }
                 offset = nextOffset
