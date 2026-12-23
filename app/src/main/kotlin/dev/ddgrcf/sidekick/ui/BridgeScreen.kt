@@ -573,6 +573,7 @@ internal fun BridgeContent(
                 if (target.other != null) saveOrder(order.replace(target.other, "folder:${folder.id}"))
                 saveProjects(projects.putProject(folder.copy(members = folder.members + source.key)))
                 if (searching) { searching = false; query = "" }
+                drag.landedFolder = folder.id
                 if (expanded == folder.id) source.sid else "folder:${folder.id}"
             }
         })
@@ -946,7 +947,8 @@ internal fun BridgeContent(
                                 }
                             }
                             sessions.isNotEmpty() || projects.isNotEmpty() -> {
-                                fun LazyListScope.conversations(rows: List<SessionEntity>, inside: Boolean = false, motion: FolderMotion? = null) {
+                                fun LazyListScope.conversations(rows: List<SessionEntity>, folder: ConversationProject? = null, motion: FolderMotion? = null) {
+                                    val inside = folder != null
                                     itemsIndexed(
                                         rows,
                                         key = { _, it -> it.sid },
@@ -957,9 +959,13 @@ internal fun BridgeContent(
                                             placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null,
                                             fadeInSpec = if (motion == null) tween(210) else null,
                                             fadeOutSpec = if (motion == null) tween(200) else null,
-                                        ).revealMember(motion, idx).departure(drag, s.sid).projectFrame(drag, s.sid, inside, last = idx == rows.lastIndex, tint = owners[s.memberKey()]?.tint)) {
+                                        ).revealMember(motion, idx).departure(drag, s.sid).projectFrame(
+                                            drag, s.sid, folder, grouped = inside, last = idx == rows.lastIndex,
+                                        )) {
                                             SwipeRevealActionRow(
                                                 revealed = revealedKey == rowKey,
+                                                backgroundColor = if (inside) folderBackground(folder?.tint, member = true)
+                                                    else MaterialTheme.colorScheme.background,
                                                 actionLabel = if (s.live) null else "移除",
                                                 actionContentDescription = if (s.live) "停止会话 ${s.sid}" else "移除会话 ${s.sid}",
                                                 actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
@@ -1005,7 +1011,19 @@ internal fun BridgeContent(
                                 val preview = drag.holdLayout
                                 if (!preview && term.isNotBlank()) conversations(matches.first)
                                 else {
-                                    for ((folder, rows) in if (preview) drag.previousBlocks else blocks) {
+                                    val visibleBlocks = if (preview) drag.previousBlocks else blocks
+                                    // 只在连续区段起点插入标题，保留置顶和手动排序。无工程时不显示分区。
+                                    val showSections = visibleBlocks.any { it.folder != null }
+                                    var sectionEnd = 0
+                                    for ((index, block) in visibleBlocks.withIndex()) {
+                                        val (folder, rows) = block
+                                        if (showSections && index == sectionEnd) {
+                                            val grouped = folder != null
+                                            while (sectionEnd < visibleBlocks.size &&
+                                                (visibleBlocks[sectionEnd].folder != null) == grouped) sectionEnd++
+                                            val count = sectionEnd - index
+                                            item { ProjectSectionHeader(grouped, count) }
+                                        }
                                         if (folder == null) {
                                             conversations(rows)
                                             continue
@@ -1013,7 +1031,7 @@ internal fun BridgeContent(
                                         val motion = folding[folder.id]
                                         item(key = "folder:${folder.id}") {
                                             val open = (expanded == folder.id || (preview && drag.group?.id == folder.id)) && rows.isNotEmpty()
-                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", tint = folder.tint)) {
+                                            Box(Modifier.animateItem(placementSpec = if (folding.isEmpty()) tween(350, easing = ProjectEasing) else null, fadeInSpec = tween(260), fadeOutSpec = tween(240)).departure(drag, "folder:${folder.id}").projectFrame(drag, "folder:${folder.id}", folder, last = !open)) {
                                                 ProjectFolder(folder, rows, open, sessionActivities, onOpen = {
                                                     if (rows.isEmpty()) { resetFilters(); group = folder.id; showArchived = false; tabIdx = 1 }
                                                     else toggleFolder(folder.id)
@@ -1022,10 +1040,9 @@ internal fun BridgeContent(
                                                     else projectDialog = ProjectDialog.Actions(folder.id)
                                                 }, motion = motion)
                                             }
-                                            if (!open) HairlineDivider()
                                         }
                                         if (motion != null || expanded == folder.id || (preview && drag.group?.id == folder.id)) {
-                                            conversations(rows, inside = true, motion = motion)
+                                            conversations(rows, folder, motion)
                                         }
                                     }
                                 }
@@ -1581,7 +1598,7 @@ private fun SessionItemRow(
     ) {
         if (accentColor != null) {
             Box(Modifier.matchParentSize()) {
-                Spacer(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
+                Spacer(Modifier.padding(start = if (inside) MemberIndent else 0.dp).width(3.dp).fillMaxHeight().padding(vertical = 10.dp)
                     .background(accentColor, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)))
             }
         }

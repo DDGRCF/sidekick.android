@@ -56,6 +56,19 @@ class HistoryFinderTest {
         assertEquals(moved, listOf(first, moved.last()).bindSessions(listOf(active)).mapIndexed { i, p -> if (i == 0) p.copy(name = "B") else p })
     }
 
+    @Test fun highlightWholeDestinationOnlyForMerges() {
+        val drop = ProjectDrop("a", "p", null, "Demo")
+        for (key in listOf("folder:p", "a", "b")) {
+            assertTrue(drop.highlights(key, "p"))
+            assertTrue(drop.copy(row = "folder:p").highlights(key, "p"))
+            assertFalse(drop.copy(remove = true).highlights(key, "p"))
+            assertFalse(drop.copy(insert = InsertAt("p", "b", true)).highlights(key, "p"))
+        }
+        assertFalse(drop.highlights("c", "other"))
+        assertFalse(drop.highlights("c", null))
+        assertTrue(ProjectDrop("a", null, "key", "New").highlights("a", null))
+    }
+
     /** 旧版无颜色字段时跟随主题，改名和移入对话保留自选配色。 */
     @Test fun projectTint() {
         val old = kotlinx.serialization.json.Json.decodeFromString<ConversationProject>(

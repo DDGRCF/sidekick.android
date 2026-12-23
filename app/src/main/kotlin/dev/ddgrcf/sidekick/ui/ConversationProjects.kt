@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
@@ -26,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -148,10 +151,10 @@ internal fun Modifier.projectRow(end: androidx.compose.ui.unit.Dp) =
     fillMaxWidth().padding(start = ProjectInset, end = end, top = 12.dp, bottom = 12.dp).heightIn(min = 48.dp)
 
 @Composable
-private fun folderBackground(tint: String?) = if (tint == null || tint == "默认") {
-    MaterialTheme.colorScheme.surfaceContainer
-} else {
-    projectColor(tint).copy(alpha = .12f)
+internal fun folderBackground(tint: String?, member: Boolean = false): Color {
+    val colors = MaterialTheme.colorScheme
+    if (tint == null || tint == "默认") return if (member) colors.surfaceContainerLow else colors.surfaceContainer
+    return projectColor(tint).copy(alpha = if (member) .06f else .12f).compositeOver(colors.background)
 }
 
 /** 保存稳定标识，显示名称和图标资源可以独立调整。 */
@@ -184,7 +187,7 @@ private fun FolderIcon(project: ConversationProject) {
 }
 
 @Composable
-private fun projectIconColor(tint: String?) =
+internal fun projectIconColor(tint: String?) =
     if (tint == null || tint == "默认") MaterialTheme.colorScheme.secondary else projectColor(tint)
 
 @Composable
@@ -225,6 +228,27 @@ internal fun SessionProjectPicker(
     }
 }
 
+/** 不占用行宽，组头、成员与配色预览沿用同一条色带。 */
+@Composable
+internal fun Modifier.projectStripe(tint: String?): Modifier {
+    val ink = projectIconColor(tint)
+    return drawWithContent {
+        drawContent()
+        drawRect(ink, size = Size(3.dp.toPx(), size.height))
+    }
+}
+
+@Composable
+internal fun ProjectSectionHeader(grouped: Boolean, count: Int) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val ink = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(if (grouped) "工程分组" else "未分组", style = MaterialTheme.typography.labelLarge, color = ink)
+        Text(if (grouped) "$count 个工程" else "$count 个会话", style = MaterialTheme.typography.bodySmall, color = ink)
+        HairlineDivider(Modifier.weight(1f))
+    }
+}
+
 /** 通栏组头只显示工程图标，Agent 图标留给成员行。 */
 @Composable
 internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntity>, expanded: Boolean,
@@ -232,7 +256,7 @@ internal fun ProjectFolder(project: ConversationProject, rows: List<SessionEntit
     onLongPress: () -> Unit, motion: FolderMotion? = null) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    Row(Modifier.fillMaxWidth().background(folderBackground(project.tint))
+    Row(Modifier.fillMaxWidth().background(folderBackground(project.tint)).projectStripe(project.tint)
         .combinedClickable(onClick = onOpen, onLongClick = { SidekickHaptics.heavy(view); onLongPress() })
         .projectRow(6.dp), verticalAlignment = Alignment.CenterVertically) {
         FolderIcon(project)
@@ -441,7 +465,7 @@ private fun ProjectAppearance(project: ConversationProject, dismiss: () -> Unit,
     val preview = project.copy(icon = symbol.key, tint = chosen)
     AlertDialog(onDismissRequest = dismiss, title = { Text("图标与颜色") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth().background(folderBackground(chosen)).padding(8.dp),
+            Row(Modifier.fillMaxWidth().background(folderBackground(chosen)).projectStripe(chosen).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 FolderIcon(preview)
                 Spacer(Modifier.width(10.dp))

@@ -5,9 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
-import androidx.compose.ui.graphics.drawscope.Stroke
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -116,6 +114,8 @@ internal class ProjectDrag {
     var down = Offset.Zero
     var origin = 0f
     var landing by mutableStateOf<String?>(null)
+    // 展开工程的落点是会话本身，单独保留工程标识直到收拢动画结束。
+    var landedFolder by mutableStateOf<String?>(null)
     var merging = false
     var generation by mutableIntStateOf(0)
     var edgeSpeed by mutableFloatStateOf(0f)
@@ -142,6 +142,7 @@ internal class ProjectDrag {
         }
         origin = item.offset.toFloat()
         landing = null
+        landedFolder = null
         generation++
         source = row
     }
@@ -333,6 +334,7 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
         if (drag.generation == generation) {
             drag.source = null
             drag.landing = null
+            drag.landedFolder = null
             drag.group = null
             drag.previousBlocks = emptyList()
         }
@@ -395,44 +397,43 @@ internal fun BoxScope.ProjectDragPreview(drag: ProjectDrag, list: LazyListState,
     }
 }
 
-/** 常态只画水平分隔线，拖动高亮不改变列表测量高度。 */
+/** 工程按归属整组响应，独立会话和搜索结果只标记命中的一行。 */
+internal fun ProjectDrop.highlights(key: String, folderId: String?): Boolean =
+    !remove && insert == null && (if (folderId == null) row == key else folder == folderId)
+
 @Composable
-internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Boolean = false,
-    last: Boolean = false, tint: String? = null): Modifier {
+internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, folder: ConversationProject?,
+    grouped: Boolean = false, last: Boolean = false): Modifier {
     val divider = SidekickThemeExtras.colors.hairline
-    val color by androidx.compose.animation.animateColorAsState(projectColor(tint))
-    val focus = drag.target?.row == key && drag.target?.insert == null
+    val color = projectIconColor(folder?.tint)
+    val landed = folder != null && folder.id == drag.landedFolder
+    val focus = landed || drag.target?.highlights(key, folder?.id) == true
+    val ready = landed || drag.ready?.highlights(key, folder?.id) == true
     val lift = drag.source?.sid == key
-    val bloom by animateFloatAsState(if (focus) 1f else 0f,
-        tween(if (focus) 215 else 175, easing = FastOutSlowInEasing))
-    val confirm by animateFloatAsState(if (drag.ready?.row == key) 1f else 0f, spring(stiffness = 420f))
+    val highlight by animateFloatAsState(if (ready) 1f else if (focus) .55f else 0f,
+        tween(if (focus) 110 else 180, easing = FastOutSlowInEasing))
     val raised by animateFloatAsState(if (lift) 1f else 0f, tween(if (lift) 90 else 0))
-    val room by animateFloatAsState(if (focus) 1f else 0f, spring(.9f, 380f))
-    return graphicsLayer {
+    val frame = if (grouped && folder != null) projectStripe(folder.tint) else this
+    return frame.graphicsLayer {
         val t = drag.settle.value
         val hide = if (lift) raised * (1f - motionPart(t, .89f, 1f)) else 0f
         alpha = 1f - hide
         val old = drag.coverStart
         val final = drag.coverEnd
         val follow = if (key == drag.landing && old != null && final != null) (old - final) * (1f - t) else 0f
-        translationY = 8.dp.toPx() * room + follow
+        translationY = follow
         scaleX = 1f - hide * .035f
         scaleY = scaleX
     }.drawWithContent {
         drawContent()
-        if (grouped && size.height > 0f) {
+        if (folder != null && (grouped || last) && size.height > 0f) {
             val inset = if (last) 0f else (ProjectInset + ProjectIconSlot + ProjectGap + MemberIndent).toPx()
             val y = size.height - .5f
             drawLine(divider, Offset(inset, y), Offset(size.width, y), 1f)
         }
-        if (bloom > 0f) {
-            val h = (40.dp.toPx() + (size.height - 46.dp.toPx()) * bloom).coerceAtLeast(1f)
-            val w = h + (size.width - 16.dp.toPx() - h) * bloom
-            val pos = Offset((12.dp.toPx() - 4.dp.toPx() * bloom), (size.height - h) / 2)
-            val radius = CornerRadius(h / 2 + (21.dp.toPx() - h / 2) * bloom)
-            drawRoundRect(color.copy(alpha = (.10f + .09f * confirm) * bloom), pos, Size(w, h), radius)
-            drawRoundRect(color.copy(alpha = (.42f + .38f * confirm) * bloom), pos, Size(w, h), radius,
-                style = Stroke((1.3f + confirm).dp.toPx()))
+        if (highlight > 0f) {
+            drawRect(color.copy(alpha = .18f * highlight))
+            if (folder == null) drawRect(color.copy(alpha = highlight), size = Size(3.dp.toPx(), size.height))
         }
     }
 }
@@ -440,7 +441,7 @@ internal fun Modifier.projectFrame(drag: ProjectDrag, key: String, grouped: Bool
 /** 目标图标原位变成双图标预览，退出期间保留最后的图标。 */
 @Composable
 internal fun BoxScope.MergeMark(drag: ProjectDrag, row: SessionEntity, inside: Boolean) {
-    val incoming = drag.source?.session?.tool?.takeIf { drag.target?.row == row.sid && drag.target?.insert == null }
+    val incoming = drag.source?.session?.tool?.takeIf { drag.target?.row == row.sid && drag.target?.other != null }
     var previous by remember(row.sid) { mutableStateOf<String?>(null) }
     SideEffect { if (incoming != null) previous = incoming }
     val progress by animateFloatAsState(if (incoming == null) 0f else 1f,

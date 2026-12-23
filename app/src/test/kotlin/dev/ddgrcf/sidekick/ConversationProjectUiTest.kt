@@ -103,6 +103,27 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("删除工程").performClick()
         ui.onNodeWithText("Alpha").assertIsDisplayed()
         ui.onNodeWithText("Group A").assertDoesNotExist()
+        ui.onNodeWithText("未分组").assertDoesNotExist()
+        ui.onNodeWithText("工程分组").assertDoesNotExist()
+    }
+
+    @Test fun adjacentProjectsShareHeaderAndHaveNoGap() {
+        val rows = List(2) { SessionEntity("b", "s$it", "codex", "/", "Row $it", "c$it", true, 1, 1) }
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                BridgeContent(bridgeId = "adjacent", bridgeName = "Demo", sessions = rows, history = emptyList(),
+                    tools = emptyList(), workspaces = emptyList(), error = null, onBack = {}, onRefresh = {},
+                    onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
+            }
+        }
+        createProject("First", "Row 0")
+        createProject("Second", "Row 1")
+        ui.onNodeWithText("工程分组").assertIsDisplayed()
+        ui.onNodeWithText("2 个工程").assertIsDisplayed()
+        ui.onNodeWithText("未分组").assertDoesNotExist()
+        fun bounds(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot
+        val ordered = listOf("First", "Second").sortedBy { bounds(it).top }
+        org.junit.Assert.assertEquals(bounds(ordered.first()).bottom, bounds(ordered.last()).top, 1f)
     }
 
     /** 重新打开页面时先读到工程，再读到会话。第一帧就应位于普通会话下方。 */
@@ -120,11 +141,16 @@ class ConversationProjectUiTest {
                     onClickSession = {}, onClickHistory = {}, onStartNew = { _, _, _ -> })
             }
         }
+        ui.onNodeWithText("未分组").assertDoesNotExist()
+        ui.onNodeWithText("工程分组").assertDoesNotExist()
         createProject("Work", "Row 1")
         ui.onNodeWithContentDescription("工程操作 Work").performClick()
         ui.onNodeWithText("管理对话").performClick()
         ui.onAllNodesWithText("Row 2").onLast().performClick()
         ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("未分组").assertIsDisplayed()
+        ui.onNodeWithText("工程分组").assertIsDisplayed()
+        ui.onNodeWithText("1 个工程").assertIsDisplayed()
         ui.onNodeWithText("2 个运行中").assertIsDisplayed()
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.top
         val y = top("Work")
@@ -284,6 +310,9 @@ class ConversationProjectUiTest {
         ui.onNodeWithText("Team").performClick()
         ui.onNodeWithText("Task 2").assertIsDisplayed()
         drag("Task 2", "", true)
+        drag("Task 2", "Task 1", true)
+        ui.onNodeWithText("3 个当前会话 · 共 3 个对话").assertIsDisplayed()
+        drag("Task 2", "", true)
         drag("Task 1", "", true)
         ui.onNodeWithContentDescription("工程操作 Team").assertIsDisplayed()
         ui.onNodeWithText("Task 1").assertExists()
@@ -349,6 +378,8 @@ class ConversationProjectUiTest {
         ui.mainClock.advanceTimeBy(550)
         move(0, 1, true, detach = true)
         ui.onNodeWithContentDescription("工程操作 Item 0").assertDoesNotExist()
+        ui.onNodeWithText("未分组").assertDoesNotExist()
+        ui.onNodeWithText("工程分组").assertDoesNotExist()
         restore.emulateSavedInstanceStateRestore()
         checkOrder(1, 0, 2, 3)
     }
