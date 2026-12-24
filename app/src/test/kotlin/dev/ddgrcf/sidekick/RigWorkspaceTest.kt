@@ -1,8 +1,13 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ddgrcf.sidekick.proto.v1.RigCall
 import dev.ddgrcf.sidekick.proto.v1.RigLine
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
@@ -30,6 +35,81 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30], qualifiers = "zh-rCN-w411dp-h880dp")
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun modelNoticesStayDistinctAndRefreshNeverResubmitsTheTask() {
+        val actions = mutableListOf<String>()
+        var notice = "model_auth"
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("model-status", listOf("/project"), { _, req ->
+                    actions += req.action
+                    RigResponse(phase = "idle", tool_policy = "review", notice = notice)
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithText("模型认证失败", substring = true).assertExists()
+        for ((code, label) in listOf(
+            "model_config" to "模型配置不可用",
+            "model_timeout" to "模型响应超时",
+            "model_rate_limit" to "模型调用限制",
+            "model_request" to "未接受请求",
+            "model_unavailable" to "服务暂时不可用",
+            "model_network" to "连接模型服务失败",
+            "model_refused" to "模型拒绝",
+            "inference_failed" to "回复不完整",
+        )) {
+            ui.runOnIdle { notice = code }
+            ui.onNodeWithText("刷新").performClick()
+            ui.onNodeWithText(label, substring = true).assertExists()
+        }
+        ui.runOnIdle { assertTrue(actions.all { it == "state" }) }
+    }
+
+    @Test fun interruptedStateRefreshRecoversWithoutSendingAnotherPrompt() {
+        val actions = mutableListOf<String>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("interrupted", listOf("/project"), { _, req ->
+                    actions += req.action
+                    if (actions.size == 1) throw java.io.IOException("offline")
+                    RigResponse(phase = "idle", tool_policy = "read", turn_id = "original",
+                        lines = listOf(RigLine(role = "assistant", turn_id = "original", text = "恢复原任务结果")))
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithText("刷新").performClick()
+        ui.onNodeWithText("恢复原任务结果", substring = true).assertExists()
+        ui.onNodeWithText("刷新").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(actions.size >= 2 && actions.all { it == "state" }) }
+    }
+
+    @Test fun foregroundRecoveryClearsOnlyTheFailedStatusRead() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        val actions = mutableListOf<String>()
+        ui.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                SidekickTheme(darkTheme = false) {
+                    RigWorkspace("foreground", listOf("/project"), { _, req ->
+                        actions += req.action
+                        if (actions.size == 1) throw java.io.IOException("offline")
+                        RigResponse(phase = "idle", tool_policy = "read", notice = "model_timeout")
+                    }, {}, {})
+                }
+            }
+        }
+        ui.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        ui.onNodeWithText("暂时无法连接 Rig", substring = true).assertExists()
+        ui.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
+        ui.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        ui.onNodeWithText("暂时无法连接 Rig", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("模型响应超时", substring = true).assertExists()
+        ui.runOnIdle {
+            assertEquals(listOf("state", "state"), actions)
+            owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+        }
+    }
 
     @Test fun replyAndLookupAreDistinctFromExecution() {
         ui.setContent {
@@ -185,6 +265,7 @@ class RigWorkspaceTest {
             ui.onNodeWithText("example").assertExists()
             ui.onNodeWithTag("composer_send_button").performClick()
             ui.waitForIdle()
+            if (it == 0) ui.onNodeWithText("暂时无法连接 Rig", substring = true).assertExists()
         }
         ui.onNodeWithText("example").assertDoesNotExist()
         ui.onNode(hasSetTextAction()).performClick()

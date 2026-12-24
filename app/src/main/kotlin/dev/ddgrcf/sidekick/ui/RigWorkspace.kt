@@ -118,7 +118,9 @@ internal fun RigWorkspace(
         var data by remember { mutableStateOf(RigResponse()) }
         var busy by remember { mutableStateOf(false) }
         var revision by remember { mutableIntStateOf(0) }
-        var error by remember { mutableStateOf(false) }
+        var actionFailed by remember { mutableStateOf(false) }
+        var stateFailed by remember { mutableStateOf(false) }
+        val error = actionFailed || stateFailed
         var menu by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf("") }
         var taskTarget by remember { mutableStateOf("") }
@@ -177,7 +179,8 @@ internal fun RigWorkspace(
             busy = true
             sending = action == "send" || action == "steer"
             show = false
-            error = false
+            actionFailed = false
+            stateFailed = false
             val req = RigRequest(cwd = cwd, action = action, text = text,
                 turn_id = if (action == "send") UUID.randomUUID().toString() else call?.turn_id ?: data.turn_id,
                 session_id = call?.session_id.orEmpty(), conversation_id = call?.conversation_id.orEmpty(),
@@ -201,7 +204,9 @@ internal fun RigWorkspace(
                         onOpen(independent)
                     }
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { error = true }
+                catch (_: Exception) {
+                    if (action == "state") stateFailed = true else actionFailed = true
+                }
                 finally { busy = false; sending = false }
             }
         }
@@ -214,10 +219,12 @@ internal fun RigWorkspace(
                     try {
                         val current = request(bridge, RigRequest(cwd = cwd, action = "state"))
                         if (busy || stamp != revision) break
+                        // 成功读回快照只能确认连接恢复，不能确认上次发送或审批是否成功。
+                        stateFailed = false
                         data = current
                         if (current.phase == "idle") skills = current.skills
                     } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { if (stamp == revision) error = true; break }
+                    catch (_: Exception) { if (stamp == revision) stateFailed = true; break }
                     if (data.phase == "idle") break
                     delay(1100)
                 } while (!busy)
@@ -392,6 +399,15 @@ internal fun RigWorkspace(
                         error -> R.string.rig_error
                         data.notice == "task_save_failed" -> R.string.rig_task_storage_error
                         data.notice == "skill_unavailable" -> R.string.rig_task_skill_error
+                        data.notice == "model_config" -> R.string.rig_model_config
+                        data.notice == "model_auth" -> R.string.rig_model_auth
+                        data.notice == "model_timeout" -> R.string.rig_model_timeout
+                        data.notice == "model_rate_limit" -> R.string.rig_model_rate_limit
+                        data.notice == "model_request" -> R.string.rig_model_request
+                        data.notice == "model_unavailable" -> R.string.rig_model_unavailable
+                        data.notice == "model_network" -> R.string.rig_model_network
+                        data.notice == "model_refused" -> R.string.rig_model_refused
+                        data.notice == "inference_failed" -> R.string.rig_model_invalid
                         else -> R.string.rig_model
                     }), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
@@ -408,8 +424,8 @@ internal fun RigWorkspace(
                 }
                 RigComposer(draft, canSubmit || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
                     policy = if (data.tool_policy.isNotEmpty()) policy else "", onPolicy = { policy = it }, running = running,
-                    skills = skills.orEmpty(), skill = skill, onSkill = { skill = it; if (missingSkill) error = false },
-                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = ""; if (missingSkill) error = false },
+                    skills = skills.orEmpty(), skill = skill, onSkill = { skill = it; if (missingSkill) actionFailed = false },
+                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = ""; if (missingSkill) actionFailed = false },
                     onSend = { message ->
                         if ((canSubmit || canSteer) && message.isNotBlank()) {
                             val plan = if (idle && !solo && data.tasks_supported && draft.text == message) {

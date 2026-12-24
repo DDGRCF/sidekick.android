@@ -1,0 +1,11 @@
+<resources>
+    <string name="rig_model_config">Check the model name and key file on the workstation.</string>
+    <string name="rig_model_auth">Authentication failed. Check the API key and model access on the workstation.</string>
+    <string name="rig_model_timeout">The model timed out. Check task progress before trying again.</string>
+    <string name="rig_model_rate_limit">The model reached its usage limit. Try again later.</string>
+    <string name="rig_model_request">The provider rejected the request. Check the model name and input.</string>
+    <string name="rig_model_unavailable">The model service is unavailable. Try again later.</string>
+    <string name="rig_model_network">The workstation could not reach the model service. Check its network connection.</string>
+    <string name="rig_model_refused">The model declined this request. Revise the task description.</string>
+    <string name="rig_model_invalid">The model returned an incomplete or invalid reply. Check task progress before trying again.</string>
+</resources>
