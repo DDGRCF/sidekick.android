@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -78,6 +79,30 @@ internal fun RigWorkspace(
     onOpen: (RigCall) -> Unit,
 ) {
     var selected by rememberSaveable(bridge) { mutableStateOf(workspaces.first()) }
+    val entry = LocalRigTarget.current
+    var locating by rememberSaveable(bridge, entry) { mutableStateOf(entry.isNotEmpty()) }
+    var target by rememberSaveable(bridge, entry) { mutableStateOf("") }
+    var expired by remember(bridge, entry) { mutableStateOf(false) }
+    LaunchedEffect(bridge, entry) {
+        if (locating) {
+            try {
+                val folder = request(bridge, RigRequest(action = "locate", task_key = entry)).task_cwd
+                if (folder in workspaces) {
+                    selected = folder
+                    target = entry
+                } else expired = true
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { expired = true }
+            finally { locating = false }
+        }
+    }
+    if (locating) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    if (expired) AlertDialog(onDismissRequest = { expired = false },
+        text = { Text(tr(R.string.rig_task_expired)) },
+        confirmButton = { TextButton(onClick = { expired = false }) { Text(tr(R.string.rig_close)) } })
     val cwd = workspaces.firstOrNull { it == selected } ?: workspaces.first()
     val drafts = remember(bridge) { mutableMapOf<String, RigDraft>() }
     val people = rememberRigIdentities(bridge)
@@ -96,6 +121,14 @@ internal fun RigWorkspace(
         var error by remember { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf("") }
+        var taskTarget by remember { mutableStateOf("") }
+        var preview by remember { mutableStateOf<dev.ddgrcf.sidekick.proto.v1.RigPlan?>(null) }
+        var taskRefresh by remember { mutableIntStateOf(0) }
+        LaunchedEffect(bridge) {
+            dev.ddgrcf.sidekick.service.RigSignals.refresh.collect { station ->
+                if (station == bridge) taskRefresh++
+            }
+        }
         var promote by remember { mutableStateOf<RigCall?>(null) }
         val input = drafts.getOrPut(cwd) { RigDraft() }
         var solo by input.solo
@@ -138,7 +171,7 @@ internal fun RigWorkspace(
         }
 
         // 写入不重放。切换目录时整个作用域取消，旧轮次的快照不能覆盖写入结果。
-        fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "") {
+        fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "", inspect: Boolean = false) {
             if (busy) return
             revision++
             busy = true
@@ -149,9 +182,9 @@ internal fun RigWorkspace(
                 turn_id = if (action == "send") UUID.randomUUID().toString() else call?.turn_id ?: data.turn_id,
                 session_id = call?.session_id.orEmpty(), conversation_id = call?.conversation_id.orEmpty(),
                 approval_id = approval,
-                skill = if (action == "send" && !solo) skill else "",
-                tool_policy = if (action == "send" && data.tool_policy.isNotEmpty()) policy else "",
-                mode = if (solo) "solo" else "auto")
+                skill = if (action == "send" && !solo && !inspect) skill else "",
+                tool_policy = if (inspect) "read" else if (action == "send" && data.tool_policy.isNotEmpty()) policy else "",
+                mode = if (solo && !inspect) "solo" else "auto")
             if (action == "send" && policy == "edit") policy = "review"
             scope.launch {
                 try {
@@ -159,7 +192,7 @@ internal fun RigWorkspace(
                     if (action == "send" && skill == req.skill) skill = ""
                     if (action == "send" || action == "steer") {
                         scrollRequest++
-                        if (draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
+                        if (!inspect && draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
                     }
                     if (action == "promote" && call != null) {
                         val independent = data.calls.single { it.turn_id == call.turn_id &&
@@ -173,7 +206,7 @@ internal fun RigWorkspace(
             }
         }
         // 同一帧完成的发送也要重新获取技能列表，且不能被较早的 state 回包覆盖。
-        LaunchedEffect(lifecycle, busy, revision) {
+        LaunchedEffect(lifecycle, busy, revision, taskRefresh) {
             if (busy) return@LaunchedEffect
             val stamp = revision
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -188,6 +221,17 @@ internal fun RigWorkspace(
                     if (data.phase == "idle") break
                     delay(1100)
                 } while (!busy)
+            }
+        }
+        LaunchedEffect(data, target) {
+            if (target.isNotEmpty() && data.phase.isNotEmpty()) {
+                if (data.current_key == target && data.approval_id.isNotEmpty()) {
+                    reviewing = true
+                } else {
+                    taskTarget = target
+                    dialog = "tasks"
+                }
+                target = ""
             }
         }
         LaunchedEffect(show, data.turn_id, data.phase, language) {
@@ -245,6 +289,11 @@ internal fun RigWorkspace(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.rig_back))
                     } },
                     actions = {
+                        if (data.tasks_supported) {
+                            IconButton(onClick = { taskTarget = ""; dialog = "tasks" }) {
+                                Icon(Icons.AutoMirrored.Rounded.EventNote, tr(R.string.rig_tasks))
+                            }
+                        }
                         IconButton(onClick = { dialog = "memory" }) { Icon(Icons.Rounded.Psychology, tr(R.string.rig_memory)) }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.rig_actions)) }
@@ -339,7 +388,12 @@ internal fun RigWorkspace(
                 } else if (!error && data.notice == "stopped") {
                     Text(tr(R.string.rig_turn_stopped), style = MaterialTheme.typography.bodySmall)
                 } else if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(if (error) R.string.rig_error else R.string.rig_model), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                    Text(tr(when {
+                        error -> R.string.rig_error
+                        data.notice == "task_save_failed" -> R.string.rig_task_storage_error
+                        data.notice == "skill_unavailable" -> R.string.rig_task_skill_error
+                        else -> R.string.rig_model
+                    }), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
                 }
                 if (running) {
@@ -356,7 +410,19 @@ internal fun RigWorkspace(
                     policy = if (data.tool_policy.isNotEmpty()) policy else "", onPolicy = { policy = it }, running = running,
                     skills = skills.orEmpty(), skill = skill, onSkill = { skill = it; if (missingSkill) error = false },
                     onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = ""; if (missingSkill) error = false },
-                    onSend = { if ((canSubmit || canSteer) && it.isNotBlank()) act(if (idle) "send" else "steer", it) })
+                    onSend = { message ->
+                        if ((canSubmit || canSteer) && message.isNotBlank()) {
+                            val plan = if (idle && !solo && data.tasks_supported && draft.text == message) {
+                                rigPlanDraft(message, skill, java.time.ZonedDateTime.now()).takeIf { it.goal != message }
+                            } else null
+                            if (plan != null) {
+                                preview = plan
+                                taskTarget = ""
+                                dialog = "tasks"
+                                focus.clearFocus()
+                            } else act(if (idle) "send" else "steer", message)
+                        }
+                    })
             }
         }
         if (reviewing && data.approval_id.isNotEmpty()) {
@@ -378,6 +444,30 @@ internal fun RigWorkspace(
                     reviewing = false
                     act("reject", approval = proposal.approval_id)
                 }) { Text(tr(R.string.rig_reject_once)) } })
+        }
+        if (dialog == "tasks") {
+            RigTasks(cwd, draft.text, skill, taskTarget, data.phase, taskRefresh,
+                preview = preview, request = { req -> request(bridge, req) },
+                dismiss = { dialog = ""; preview = null },
+                onSendNow = {
+                    dialog = ""
+                    preview = null
+                    if (canSubmit) act("send", draft.text)
+                },
+                onInspect = { task ->
+                    if (canSend && data.tool_policy.isNotEmpty()) {
+                        dialog = ""
+                        preview = null
+                        val message = tr(R.string.rig_inspect_prompt) + "\n" + task.goal.take(720) +
+                            "\n" + task.steps.joinToString("\n").take(960)
+                        act("send", message, inspect = true)
+                    }
+                },
+                onCreated = { original ->
+                    preview = null
+                    if (draft.text == original) { draft = TextFieldValue(); skill = ""; focus.clearFocus() }
+                    policy = "review"
+                })
         }
         if (dialog == "memory") RigMemory(data.memories, canSend, { dialog = "" }) { action, fact -> act(action, fact) }
         interrupt?.let { target ->

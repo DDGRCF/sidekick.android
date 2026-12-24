@@ -9,6 +9,13 @@ import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
 import dev.ddgrcf.sidekick.proto.v1.RigSkill
 import dev.ddgrcf.sidekick.ui.RigWorkspace
+import dev.ddgrcf.sidekick.ui.LocalRigTarget
+import dev.ddgrcf.sidekick.ui.rigPlanDraft
+import dev.ddgrcf.sidekick.service.RigSignals
+import dev.ddgrcf.sidekick.proto.v1.RigAlert
+import dev.ddgrcf.sidekick.proto.v1.RigPlan
+import dev.ddgrcf.sidekick.proto.v1.RigTask
+import java.time.ZonedDateTime
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -23,6 +30,120 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30], qualifiers = "zh-rCN-w411dp-h880dp")
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun planDraftUsesLocalClockAndNeverGrantsWrites() {
+        val friday = ZonedDateTime.parse("2026-12-25T17:30:00+08:00[Asia/Hong_Kong]")
+        val weekdays = rigPlanDraft("每个工作日早上九点检查构建", "ci", friday)
+        assertEquals("weekdays", weekdays.cadence)
+        assertEquals("检查构建", weekdays.goal)
+        assertEquals("ci", weekdays.skill)
+        assertEquals("read", weekdays.policy)
+        assertEquals(friday.plusDays(3).withHour(9).withMinute(0).toEpochSecond(), weekdays.next_at)
+        val weekly = rigPlanDraft("每周一下午两点半，汇总", "", friday)
+        assertEquals(friday.plusDays(3).withHour(14).toEpochSecond(), weekly.next_at)
+        assertEquals("weekly", weekly.cadence)
+        assertEquals("once", rigPlanDraft("查看构建", "", friday).cadence)
+    }
+
+    @Test fun timedMessageOpensPreviewBeforeAnyRemoteWrite() {
+        val calls = mutableListOf<RigRequest>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("timed", listOf("/a"), { _, req ->
+                    calls.add(req)
+                    RigResponse(phase = "idle", tool_policy = "review", tasks_supported = true)
+                }, {}, {})
+            }
+        }
+        val prompt = "每个工作日早上九点检查构建"
+        ui.onNode(hasSetTextAction()).performTextInput(prompt)
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.onNodeWithTag("rig_goal").assertTextContains("检查构建")
+        ui.runOnIdle { assertTrue(calls.all { it.action == "state" || it.action == "tasks" }) }
+        ui.onNodeWithText("直接发送原消息，不创建计划").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(prompt, calls.single { it.action == "send" }.text)
+            assertTrue(calls.none { it.action == "schedule" })
+        }
+    }
+
+    @Test fun unknownResultsCanOnlyBeCheckedWithReadAccess() {
+        val calls = mutableListOf<RigRequest>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("recovery", listOf("/a"), { _, req ->
+                    calls.add(req)
+                    RigResponse(phase = "idle", tool_policy = "review", tasks_supported = true,
+                        tasks = listOf(RigTask(key = "old", status = "unknown", goal = "先前任务", steps = listOf("? edit"))))
+                }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("另一条草稿")
+        ui.onNodeWithContentDescription("任务").performClick()
+        ui.onNodeWithText("先前任务").performClick()
+        ui.onNodeWithText("只读核对结果").performScrollTo().performClick()
+        ui.onNodeWithText("另一条草稿").assertExists()
+        ui.runOnIdle {
+            val sent = calls.single { it.action == "send" }
+            assertEquals("read", sent.tool_policy)
+            assertTrue(sent.text.contains("? edit"))
+            assertTrue(sent.text != "先前任务")
+        }
+    }
+
+    @Test fun planIsOnlySentAfterPreviewAndCanBePaused() {
+        val calls = mutableListOf<RigRequest>()
+        var plans = emptyList<RigPlan>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("plans", listOf("/project"), { _, req ->
+                    calls.add(req)
+                    if (req.action == "schedule") plans = listOf(requireNotNull(req.plan).copy(id = "item", revision = "v1"))
+                    if (req.action == "pause") plans = listOf(plans.single().copy(paused = true, revision = "v2"))
+                    RigResponse(phase = "idle", tool_policy = "review", tasks_supported = true, plans = plans)
+                }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("每天早上九点检查构建")
+        ui.onNodeWithContentDescription("任务").performClick()
+        ui.onNodeWithText("新建计划").performClick()
+        ui.onNodeWithTag("rig_goal").assertTextContains("检查构建")
+        ui.runOnIdle { assertTrue(calls.none { it.action == "schedule" || it.action == "send" }) }
+        ui.onNodeWithText("确认计划").performScrollTo().performClick()
+        ui.onNodeWithText("暂停").performClick()
+        ui.onNodeWithText("已暂停").assertExists()
+        ui.runOnIdle {
+            val create = requireNotNull(calls.single { it.action == "schedule" }.plan)
+            assertEquals("daily", create.cadence)
+            assertEquals("read", create.policy)
+            assertEquals("v1", calls.single { it.action == "pause" }.plan?.revision)
+        }
+    }
+
+    @Test fun notificationResolvesWorkspaceAndOpensTheMatchingResult() {
+        val key = "a".repeat(32)
+        val id = "b".repeat(32)
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        assertTrue(RigSignals.valid(RigAlert(key, "turn_completed", id)))
+        assertTrue(RigSignals.consume(context, "station", id))
+        assertTrue(!RigSignals.consume(context, "station", id))
+        assertTrue(RigSignals.consume(context, "other", id))
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalRigTarget provides key) {
+                    RigWorkspace("station", listOf("/a", "/b"), { _, req ->
+                        if (req.action == "locate") RigResponse(task_cwd = "/b")
+                        else {
+                            assertEquals("/b", req.cwd)
+                            RigResponse(phase = "idle", tasks_supported = true, tasks = listOf(
+                                RigTask(key = key, goal = "检查", summary = "测试已通过", status = "done")))
+                        }
+                    }, {}, {})
+                }
+            }
+        }
+        ui.onNodeWithText("测试已通过").assertExists()
+    }
 
     @Test fun selectedSkillBelongsOnlyToOneSuccessfulAutoSend() {
         val sends = mutableListOf<RigRequest>()

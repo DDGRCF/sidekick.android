@@ -29,7 +29,7 @@ class RpcClient(
         helloReply ?: request(10_000L) { id ->
             Frame(id = id, hello = Hello(
                 agent = "oms-rust/3",
-                capabilities = listOf("terminal", "history", "chat_identity_v2", "native_pty_v1"),
+                capabilities = listOf("terminal", "history", "chat_identity_v2", "native_pty_v1", "rig_alerts_v1"),
             ))
         }.also {
             check(it.hello?.capabilities?.contains("chat_identity_v2") == true) { (if (java.util.Locale.getDefault().language == "zh") "Bridge 握手失败" else "Bridge handshake failed") }

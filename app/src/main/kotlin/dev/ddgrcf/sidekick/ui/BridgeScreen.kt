@@ -139,6 +139,7 @@ fun BridgeScreen(
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
     onOpenHistory: (HistoryEntity) -> Unit,
     onOpenHit: (HistoryEntity, Long, String) -> Unit,
+    rigKey: String = "",
 ) {
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -175,15 +176,17 @@ fun BridgeScreen(
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
     val rigAvailable by vm.rigAvailable.collectAsStateWithLifecycle()
-    var showRig by rememberSaveable(bridgeId) { mutableStateOf(false) }
+    var showRig by rememberSaveable(bridgeId, rigKey) { mutableStateOf(rigKey.isNotEmpty()) }
     if (showRig && rigAvailable && workspaces.isNotEmpty()) {
         RigRiveProvider {
-            RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
-                showRig = false
-                vm.refreshSessionsQuietly(bridgeId)
-            }) { call ->
-                vm.refreshSessionsQuietly(bridgeId)
-                onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
+            androidx.compose.runtime.CompositionLocalProvider(LocalRigTarget provides rigKey) {
+                RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
+                    showRig = false
+                    vm.refreshSessionsQuietly(bridgeId)
+                }) { call ->
+                    vm.refreshSessionsQuietly(bridgeId)
+                    onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
+                }
             }
         }
         return

@@ -15,7 +15,9 @@ sealed interface AppRoute {
     data object HomeRoute : AppRoute
 
     @Serializable
-    data class BridgeRoute(val bridgeId: String, val bridgeName: String) : AppRoute
+    data class BridgeRoute(
+        val bridgeId: String, val bridgeName: String, val rigKey: String = "", val rigVisit: Long = 0L,
+    ) : AppRoute
 
     @Serializable
     data class SessionRoute(

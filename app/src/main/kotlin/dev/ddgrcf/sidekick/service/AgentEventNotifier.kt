@@ -544,6 +544,17 @@ class AgentEventNotifier @Inject constructor(
     internal fun liveWorkSummary(): LiveWorkSummary = registry.liveWorkSummary()
 
     internal suspend fun onEvent(bridgeId: String, frame: dev.ddgrcf.sidekick.proto.v1.Frame) {
+        frame.rig_resp?.alert?.let { alert ->
+            if (frame.reply_to != 0L || !RigSignals.valid(alert)) return
+            RigSignals.refresh.tryEmit(bridgeId)
+            val sid = "rig:" + alert.key
+            if (alert.kind != "approval") {
+                context.getSystemService(NotificationManager::class.java)?.cancel(offlineRequestId(key(bridgeId, sid)))
+            }
+            if (alert.kind == "resolved" || !RigSignals.consume(context, bridgeId, alert.event_id)) return
+            postOfflinePushWakeup(alert.kind, bridgeId, "", sid, "Rig")
+            return
+        }
         val se = frame.event ?: return
         val sid = se.session_id
         if (sid.isBlank()) return
@@ -1138,7 +1149,7 @@ class AgentEventNotifier @Inject constructor(
             else -> turnNotifId(target)
         }
         val notification = Notification.Builder(context, channelId)
-            .setContentTitle(title)
+            .setContentTitle(if (sid.startsWith("rig:")) "Rig · $title" else title)
             .setContentText(body)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
             .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
