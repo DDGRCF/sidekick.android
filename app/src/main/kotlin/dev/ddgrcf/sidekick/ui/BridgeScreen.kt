@@ -91,6 +91,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -706,7 +707,12 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
-                            if (onRig != null) TextButton(onClick = onRig) { Text("Rig") }
+                            if (onRig != null) {
+                                val host = rememberRigIdentities(bridgeId)["Rig"]
+                                IconButton(onClick = onRig) {
+                                    RigPortrait(host, 29.dp, modifier = Modifier.semantics { contentDescription = host.label })
+                                }
+                            }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))

@@ -1,6 +1,6 @@
 <resources>
     <string name="rig_hint">发消息，输入 @ 指定协作者</string>
-    <string name="rig_intro">把目标告诉 Rig，它会选择当前工作站的 Agent 并汇总结果。</string>
+    <string name="rig_intro">告诉我你的目标，我来协调分工，汇总结果。</string>
     <string name="rig_auto">自动协作</string>
     <string name="rig_solo">独立回答</string>
     <string name="rig_new">新话题</string>
@@ -18,8 +18,8 @@
     <string name="rig_close">关闭</string>
     <string name="rig_done">已完成</string>
     <string name="rig_working">执行中</string>
-    <string name="rig_thinking">Rig 正在分析</string>
-    <string name="rig_summarizing">Rig 正在汇总</string>
+    <string name="rig_thinking">正在分析</string>
+    <string name="rig_summarizing">正在汇总</string>
     <string name="rig_approval">等待审批</string>
     <string name="rig_question">等待回答</string>
     <string name="rig_independent">已独立</string>
@@ -40,4 +40,14 @@
     <string name="rig_actions">更多操作</string>
     <string name="rig_role">你</string>
     <string name="rig_candidate">建议记住</string>
+    <string name="rig_edit">编辑形象</string>
+    <string name="rig_nickname">昵称</string>
+    <string name="rig_bio">一句话简介</string>
+    <string name="rig_avatar">形象 %1$d</string>
+    <string name="rig_local">仅在这台设备显示，不影响模型、权限或任务分配。</string>
+    <string name="rig_team">协作成员</string>
+    <string name="rig_reset">恢复默认</string>
+    <string name="rig_apply">保存形象</string>
+    <string name="rig_preview">预览工作状态</string>
+    <string name="rig_rest">预览待机状态</string>
 </resources>

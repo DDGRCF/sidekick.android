@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.ddgrcf.sidekick.proto.v1.RigCall
 import dev.ddgrcf.sidekick.proto.v1.RigLine
@@ -34,7 +35,7 @@ class RigWorkspaceTest {
                 RigWorkspace("test", listOf("/test"), { _, req ->
                     requests.add(req)
                     when (req.action) {
-                        "suggest" -> snapshot.copy(suggestions = listOf("模型返回的问题"))
+                        "suggest" -> snapshot.copy(suggestions = listOf("模型返回的问题", "下一步", "第三个问题"))
                         "promote" -> snapshot.copy(calls = listOf(call.copy(status = "independent")))
                         else -> snapshot
                     }
@@ -49,7 +50,9 @@ class RigWorkspaceTest {
         ui.onNodeWithText("记住").performClick()
         ui.runOnIdle { assertEquals("偏好中文", requests.single { it.action == "remember" }.text) }
         ui.onNodeWithContentDescription("AI 推荐").performClick()
-        ui.onNodeWithText("模型返回的问题").assertExists()
+        val first = ui.onNode(hasText("模型返回的问题") and hasClickAction()).assertHeightIsEqualTo(48.dp).getUnclippedBoundsInRoot()
+        val second = ui.onNode(hasText("下一步") and hasClickAction()).assertHeightIsEqualTo(48.dp).getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
         ui.onNode(hasSetTextAction()).performClick()
         ui.onNodeWithText("自动协作").assertExists()
         ui.onNodeWithText("转为独立会话").performClick()
@@ -61,5 +64,26 @@ class RigWorkspaceTest {
             assertEquals(call.turn_id, sent.turn_id)
             assertEquals(call.copy(status = "independent"), opened)
         }
+    }
+
+    @Test fun editProfileAndMentionStillUsesToolId() {
+        var sent = ""
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("synthetic-persona", listOf("/test"), { _, req ->
+                    if (req.action == "send") sent = req.text
+                    RigResponse(phase = "idle", tools = listOf("pi", "codex"))
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithText("Pi").performClick()
+        ui.onNodeWithContentDescription("形象 3").performClick()
+        ui.onNodeWithText("昵称").performTextReplacement("小禾")
+        ui.onNodeWithText("保存形象").performClick()
+        ui.onNodeWithText("小禾").assertExists()
+        ui.onNode(hasSetTextAction()).performTextInput("@小")
+        ui.onNodeWithText("小禾 · pi").performClick()
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle { assertEquals("@pi ", sent) }
     }
 }

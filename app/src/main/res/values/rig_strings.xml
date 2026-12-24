@@ -1,6 +1,6 @@
 <resources>
     <string name="rig_hint">Message or @ an agent</string>
-    <string name="rig_intro">Tell Rig your goal. It can delegate to agents on this workstation and summarize their results.</string>
+    <string name="rig_intro">Tell me your goal. I can delegate to your team and summarize the results.</string>
     <string name="rig_auto">Auto</string>
     <string name="rig_solo">Solo</string>
     <string name="rig_new">New topic</string>
@@ -18,8 +18,8 @@
     <string name="rig_close">Close</string>
     <string name="rig_done">Completed</string>
     <string name="rig_working">Running</string>
-    <string name="rig_thinking">Rig is thinking</string>
-    <string name="rig_summarizing">Rig is summarizing</string>
+    <string name="rig_thinking">Thinking</string>
+    <string name="rig_summarizing">Summarizing</string>
     <string name="rig_approval">Approval needed</string>
     <string name="rig_question">Input needed</string>
     <string name="rig_independent">Independent</string>
@@ -40,4 +40,14 @@
     <string name="rig_actions">More actions</string>
     <string name="rig_role">You</string>
     <string name="rig_candidate">Suggested memory</string>
+    <string name="rig_edit">Edit profile</string>
+    <string name="rig_nickname">Name</string>
+    <string name="rig_bio">Short bio</string>
+    <string name="rig_avatar">Portrait %1$d</string>
+    <string name="rig_local">Only on this device. Model settings, permissions and assignments stay the same.</string>
+    <string name="rig_team">Team</string>
+    <string name="rig_reset">Reset</string>
+    <string name="rig_apply">Save profile</string>
+    <string name="rig_preview">Preview working</string>
+    <string name="rig_rest">Preview idle</string>
 </resources>
