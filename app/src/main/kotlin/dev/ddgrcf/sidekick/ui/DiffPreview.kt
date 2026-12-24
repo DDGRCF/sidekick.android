@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -279,7 +278,7 @@ fun DiffCodeBlock(
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
+                                imageVector = ActionIcons.Copy,
                                 contentDescription = tr(R.string.docklet_copy_diff),
                                 tint = extras.codeText.copy(alpha = 0.78f),
                                 modifier = Modifier.size(16.dp),
@@ -476,7 +475,7 @@ fun FullscreenDiffDialog(
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
+                            imageVector = ActionIcons.Copy,
                             contentDescription = tr(R.string.docklet_copy_diff),
                             tint = extras.codeText,
                         )

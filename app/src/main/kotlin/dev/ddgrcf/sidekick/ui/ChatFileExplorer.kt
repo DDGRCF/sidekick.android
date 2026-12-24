@@ -29,13 +29,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -582,12 +578,7 @@ fun ChatAppFileExplorerSheet(
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     items(filtered, key = { it.id }) { file ->
-                        val icon = when (file.kind) {
-                            MediaKind.IMAGE -> Icons.Rounded.Image
-                            MediaKind.VIDEO -> Icons.Rounded.Videocam
-                            MediaKind.AUDIO -> Icons.Rounded.AudioFile
-                            MediaKind.FILE -> Icons.Rounded.Description
-                        }
+                        val icon = file.kind.icon
                         Surface(
                             onClick = {
                                 selected = if (file.uri in selected) selected - file.uri else selected + (file.uri to file)

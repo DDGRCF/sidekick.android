@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -181,7 +180,7 @@ internal fun HtmlPreviewDialog(
                         }
                         IconButton(onClick = onCopy) {
                             Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
+                                imageVector = ActionIcons.Copy,
                                 contentDescription = tr(R.string.docklet_copy_source),
                                 modifier = Modifier.size(20.dp),
                             )

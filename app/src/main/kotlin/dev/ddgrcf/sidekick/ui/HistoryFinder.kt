@@ -128,7 +128,7 @@ internal fun HistoryFilters(
         FilterChip(selected = recent, onClick = { onRecent(!recent) }, shape = CircleShape,
             leadingIcon = { Icon(if (recent) Icons.Rounded.Check else Icons.Rounded.History, null, Modifier.size(16.dp)) },
             label = { Text(tr(R.string.docklet_recently_viewed)) })
-        if (projects.isNotEmpty()) HistoryMenu(projects.find { it.id == group }?.name ?: tr(R.string.docklet_project), Icons.Rounded.AccountTree,
+        if (projects.isNotEmpty()) HistoryMenu(projects.find { it.id == group }?.name ?: tr(R.string.docklet_project), WorkspaceIcons.Projects,
             group, listOf("" to tr(R.string.docklet_all_projects)) + projects.map { it.id to it.name }, onGroup)
         HistoryMenu(dates.find { it.first == days.toString() }?.second ?: tr(R.string.docklet_date), Icons.Rounded.DateRange,
             if (days == 0) "" else days.toString(), dates) { onDays(it.toIntOrNull() ?: 0) }

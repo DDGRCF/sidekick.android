@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.vm.MediaKind
 
 object ToolVisuals {
     fun color(tool: String): Color = color(tool, isDark = true)
@@ -55,3 +56,11 @@ object ToolVisuals {
         else -> tool
     }
 }
+
+internal val MediaKind.icon: ImageVector
+    get() = when (this) {
+        MediaKind.IMAGE -> AttachmentIcons.Image
+        MediaKind.VIDEO -> AttachmentIcons.Video
+        MediaKind.AUDIO -> AttachmentIcons.Audio
+        MediaKind.FILE -> DocumentIcon
+    }

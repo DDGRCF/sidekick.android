@@ -15,8 +15,6 @@ import kotlinx.serialization.json.Json
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +42,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
@@ -64,8 +61,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -699,7 +694,7 @@ internal fun BridgeContent(
                         actions = {
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
-                                    Icon(if (showArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))
+                                    Icon(if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))
                                 }
                             }
                             IconButton({
@@ -833,7 +828,7 @@ internal fun BridgeContent(
                     subtitle = tr(R.string.docklet_try_another_date_project_or_tool), actionLabel = tr(R.string.docklet_clear_filter), onAction = { resetFilters() })
             } else if (tabIdx == 1 && history.isNotEmpty() && matches.second.isEmpty() && query.isBlank()) {
                 EmptyStateView(
-                    icon = if (showArchived) Icons.Rounded.Archive else Icons.Rounded.History,
+                    icon = if (showArchived) WorkspaceIcons.Archive else Icons.Rounded.History,
                     title = if (showArchived) tr(R.string.docklet_no_archived_sessions) else tr(R.string.docklet_history_archived),
                     subtitle = if (showArchived) tr(R.string.docklet_long_press_any_history_item_to) else tr(R.string.docklet_archived_history_is_available_in_the),
                     actionLabel = if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive),
@@ -1174,7 +1169,7 @@ internal fun BridgeContent(
                     },
                 )
                 SheetActionRow(
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = ActionIcons.Copy,
                     label = tr(R.string.docklet_copy_session_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(s.sid))
@@ -1304,7 +1299,7 @@ internal fun BridgeContent(
                     },
                 )
                 SheetActionRow(
-                    icon = Icons.Rounded.Archive,
+                    icon = if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive,
                     label = if (showArchived) tr(R.string.docklet_remove_from_archive) else tr(R.string.docklet_archive_history),
                     onClick = {
                         val unarchive = showArchived
@@ -1323,7 +1318,7 @@ internal fun BridgeContent(
                     },
                 )
                 SheetActionRow(
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = ActionIcons.Copy,
                     label = tr(R.string.docklet_copy_conversation_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(h.convId))
@@ -1480,7 +1475,7 @@ private fun SessionListRow(
                     val fork = relation == "fork"
                     Spacer(Modifier.width(6.dp))
                     Icon(
-                        imageVector = if (fork) Icons.Rounded.CallSplit else Icons.Rounded.AccountTree,
+                        imageVector = if (fork) Icons.Rounded.CallSplit else WorkspaceIcons.Tasks,
                         contentDescription = if (fork) "Fork" else tr(R.string.docklet_subtask_3),
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.secondary,
@@ -1558,18 +1553,10 @@ private fun RelatedCount(count: Int, running: Int, iconSize: Dp = 16.dp) {
     val description = tr(R.string.docklet_view_related_sessions, count)
     val status = if (running > 0) tr(R.string.docklet_running_5, running) else null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box {
-            Icon(Icons.Rounded.Layers, description, Modifier.size(iconSize).semantics {
-                if (status != null) stateDescription = status
-            }, tint = tint)
-            if (running > 0) {
-                Box(Modifier.align(Alignment.TopEnd).size(8.dp)
-                    .background(MaterialTheme.colorScheme.background, androidx.compose.foundation.shape.CircleShape)
-                    .padding(1.dp)
-                    .background(tint, androidx.compose.foundation.shape.CircleShape))
-            }
-        }
-        Text(count.toString(), color = tint,
+        Icon(WorkspaceIcons.Tasks, description, Modifier.size(iconSize).semantics {
+            if (status != null) stateDescription = status
+        }, tint = tint)
+        Text(if (running > 0) "$running/$count" else count.toString(), color = tint,
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1)
     }
 }

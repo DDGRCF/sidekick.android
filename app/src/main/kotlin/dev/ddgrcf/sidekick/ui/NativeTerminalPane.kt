@@ -46,7 +46,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -886,7 +885,7 @@ private fun TerminalExtraKeysBar(
                     TerminalKeyCap(label = tr(R.string.docklet_paste), active = true, onClick = onPaste)
                 } else {
                     TerminalKeyIconCap(
-                        icon = Icons.Rounded.ContentPaste,
+                        icon = AttachmentIcons.Clipboard,
                         contentDescription = tr(R.string.docklet_paste),
                         onClick = onPaste,
                     )

@@ -7,7 +7,6 @@ import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -45,7 +44,7 @@ internal fun DownloadSettings(protectedPaths: () -> Set<String>, onNotify: (Stri
             title = tr(R.string.docklet_automatically_load_original_images),
             subtitle = tr(R.string.docklet_when_off_show_thumbnails_first_tap),
             checked = original,
-            icon = Icons.Rounded.Image,
+            icon = AttachmentIcons.Image,
         ) {
             original = it
             prefs.edit().putBoolean("original", it).apply()

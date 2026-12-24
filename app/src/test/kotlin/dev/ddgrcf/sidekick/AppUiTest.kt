@@ -3772,6 +3772,7 @@ class AppUiTest {
         }
         composeRule.waitForIdle()
         // Both rows reserve the full send target, even when the active model has a long name.
+        composeRule.onNodeWithTag("composer_config_pill").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("发送").assertIsDisplayed().assertWidthIsEqualTo(48.dp)
         composeRule.onNode(hasSetTextAction()).performTextInput("hello")
         composeRule.onNodeWithTag("composer_config_pill").assertIsDisplayed()
@@ -4904,6 +4905,7 @@ class AppUiTest {
         fun bounds(label: String) = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
         assertEquals(bounds("子会话").height, bounds(title).height, 1f)
         composeRule.onNode(hasStateDescription("1 个运行中"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1/1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(title).performClick()
         composeRule.runOnIdle { assertEquals("main", opened) }
         composeRule.onNodeWithContentDescription("查看 1 条关联会话").performClick()

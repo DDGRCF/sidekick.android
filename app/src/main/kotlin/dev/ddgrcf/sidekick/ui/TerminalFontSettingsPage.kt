@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material3.Icon
@@ -256,7 +255,7 @@ internal fun TerminalFontSettingsPage(
                             IconButton(onClick = {
                                 clipboard.getText()?.text?.let { url = it.trim() }
                             }) {
-                                Icon(Icons.Rounded.ContentPaste, contentDescription = tr(R.string.docklet_paste))
+                                Icon(AttachmentIcons.Clipboard, contentDescription = tr(R.string.docklet_paste))
                             }
                         },
                     )

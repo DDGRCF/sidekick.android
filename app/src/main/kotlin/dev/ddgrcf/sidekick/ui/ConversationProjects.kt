@@ -162,7 +162,7 @@ internal enum class ProjectIcon(val key: String, private val labelId: Int, val i
     Web("web", R.string.docklet_web, ProjectIcons.Web),
     Robot("robot", R.string.docklet_robot, ProjectIcons.Robot),
     Cloud("cloud", R.string.docklet_cloud, ProjectIcons.Cloud),
-    Document("document", R.string.docklet_document, ProjectIcons.Document),
+    Document("document", R.string.docklet_document, DocumentIcon),
     Bookmark("bookmark", R.string.docklet_bookmark, ProjectIcons.Bookmark),
     Star("star", R.string.docklet_star, ProjectIcons.Star),
     Tools("tools", R.string.docklet_tool, ProjectIcons.Tools),

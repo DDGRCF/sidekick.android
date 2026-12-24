@@ -66,14 +66,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -939,10 +933,10 @@ internal fun SessionComposer(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     listOf(
-                        Triple(Icons.Rounded.Image, tr(R.string.docklet_image)) { openPicker(MediaKind.IMAGE) },
-                        Triple(Icons.Rounded.Videocam, tr(R.string.docklet_video)) { openPicker(MediaKind.VIDEO) },
-                        Triple(Icons.Rounded.AudioFile, tr(R.string.docklet_audio)) { openPicker(MediaKind.AUDIO) },
-                        Triple(Icons.Rounded.ContentPaste, tr(R.string.docklet_clipboard)) {
+                        Triple(AttachmentIcons.Image, tr(R.string.docklet_image)) { openPicker(MediaKind.IMAGE) },
+                        Triple(AttachmentIcons.Video, tr(R.string.docklet_video)) { openPicker(MediaKind.VIDEO) },
+                        Triple(AttachmentIcons.Audio, tr(R.string.docklet_audio)) { openPicker(MediaKind.AUDIO) },
+                        Triple(AttachmentIcons.Clipboard, tr(R.string.docklet_clipboard)) {
                             showMediaSheet = false
                             val clip = clipboard.getText()?.text
                             if (!clip.isNullOrEmpty()) {
@@ -1001,7 +995,7 @@ internal fun SessionComposer(
                 )
                 HairlineDivider(Modifier.padding(start = 34.dp))
                 MediaPickerTile(
-                    icon = Icons.Rounded.Description,
+                    icon = DocumentIcon,
                     title = tr(R.string.docklet_local_files),
                     subtitle = tr(R.string.docklet_pdf_documents_code_archives),
                     onClick = {
@@ -1159,12 +1153,7 @@ private fun PendingAttachmentChip(
 ) {
     val notifyUser = rememberSessionNotice()
     val previewContext = androidx.compose.ui.platform.LocalContext.current
-    val icon = when (att.kind) {
-        MediaKind.IMAGE -> Icons.Rounded.Image
-        MediaKind.VIDEO -> Icons.Rounded.Videocam
-        MediaKind.AUDIO -> Icons.Rounded.AudioFile
-        MediaKind.FILE -> Icons.Rounded.Description
-    }
+    val icon = att.kind.icon
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1367,7 +1356,7 @@ private fun PendingQuoteChip(
                     Image(bitmap, tr(R.string.docklet_image_in_quote), Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)),
                         contentScale = ContentScale.Crop)
                 } else {
-                    Icon(Icons.Rounded.FormatQuote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                    Icon(ActionIcons.Quote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(tr(R.string.docklet_quote_2, quote.author), style = MaterialTheme.typography.labelSmall,
@@ -1630,7 +1619,7 @@ private fun FileMentionAutocompleteSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Description,
+                            imageVector = DocumentIcon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(18.dp),

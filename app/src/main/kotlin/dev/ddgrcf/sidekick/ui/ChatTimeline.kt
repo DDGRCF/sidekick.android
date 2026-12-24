@@ -53,25 +53,19 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Button
@@ -978,12 +972,12 @@ internal fun ChatView(
 
     bubbleMenuText?.let { (targetText, targetThumb) ->
         val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
-            add(Triple(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_message)) {
+            add(Triple(ActionIcons.Copy, tr(R.string.docklet_copy_message)) {
                 bubbleMenuText = null
                 onCopyText(targetText, tr(R.string.docklet_message))
             })
             if (!canReply) return@buildList
-            add(Triple(Icons.Rounded.FormatQuote, tr(R.string.docklet_quote_reply)) {
+            add(Triple(ActionIcons.Quote, tr(R.string.docklet_quote_reply)) {
                 bubbleMenuText = null
                 onQuoteMessage(tr(R.string.docklet_you_author), summarizeExcerpt(targetText), targetThumb)
             })
@@ -991,7 +985,7 @@ internal fun ChatView(
                 bubbleMenuText = null
                 onReeditMessage(targetText)
             })
-            add(Triple(Icons.Rounded.QuestionAnswer, tr(R.string.docklet_aside_follow_up)) {
+            add(Triple(ActionIcons.Aside, tr(R.string.docklet_aside_follow_up)) {
                 bubbleMenuText = null
                 onBtwQuoteMessage(tr(R.string.docklet_you_author), summarizeExcerpt(targetText), targetThumb)
             })
@@ -1037,20 +1031,20 @@ internal fun ChatView(
             }
             if (target.plainText.isNotBlank()) {
                 add(
-                    Triple(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_response)) {
+                    Triple(ActionIcons.Copy, tr(R.string.docklet_copy_response)) {
                         assistantMenuTarget = null
                         onCopyText(target.plainText, tr(R.string.docklet_response))
                     },
                 )
                 if (!canReply) return@buildList
                 add(
-                    Triple(Icons.Rounded.FormatQuote, tr(R.string.docklet_quote_reply)) {
+                    Triple(ActionIcons.Quote, tr(R.string.docklet_quote_reply)) {
                         assistantMenuTarget = null
                         onQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
                 )
                 add(
-                    Triple(Icons.Rounded.QuestionAnswer, tr(R.string.docklet_aside_follow_up)) {
+                    Triple(ActionIcons.Aside, tr(R.string.docklet_aside_follow_up)) {
                         assistantMenuTarget = null
                         onBtwQuoteMessage(target.authorLabel, summarizeExcerpt(target.plainText), target.mediaThumbnailB64)
                     },
@@ -1810,8 +1804,7 @@ internal fun InteractiveDialogOverlay(
     }
 
     val headerIcon = when (dialog.kind) {
-        "model" -> Icons.Rounded.SwapHoriz
-        "thinking" -> Icons.Rounded.Psychology
+        "model", "thinking" -> ActionIcons.ModelSettings
         "permission", "confirm" -> Icons.Rounded.ErrorOutline
         else -> Icons.Rounded.Build
     }
@@ -2038,7 +2031,7 @@ private fun UploadedFileRow(path: String) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(if (image) Icons.Rounded.Image else Icons.Rounded.Description, null,
+            Icon(if (image) AttachmentIcons.Image else DocumentIcon, null,
                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2192,7 +2185,7 @@ private fun MessageActionRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         MessageActionItem(
-            icon = if (copiedRecently) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            icon = if (copiedRecently) Icons.Rounded.Check else ActionIcons.Copy,
             label = if (copiedRecently) tr(R.string.docklet_copied) else tr(R.string.docklet_copy),
             contentDescription = copyContentDescription,
             highlighted = copiedRecently,
@@ -2202,7 +2195,7 @@ private fun MessageActionRow(
             },
         )
         if (onQuote != null) MessageActionItem(
-            icon = Icons.Rounded.FormatQuote,
+            icon = ActionIcons.Quote,
             label = tr(R.string.docklet_quote_3),
             contentDescription = quoteContentDescription,
             highlighted = false,
@@ -2211,7 +2204,7 @@ private fun MessageActionRow(
         val context = androidx.compose.ui.platform.LocalContext.current
         val notifyUser = rememberSessionNotice()
         MessageActionItem(
-            icon = Icons.Rounded.Share, label = tr(R.string.docklet_share), contentDescription = tr(R.string.docklet_share_response), highlighted = false,
+            icon = ActionIcons.Share, label = tr(R.string.docklet_share), contentDescription = tr(R.string.docklet_share_response), highlighted = false,
             onClick = {
                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -2319,7 +2312,7 @@ private fun QuotedReplyCard(
         Box(Modifier.width(3.dp).fillMaxHeight().background(accent.copy(alpha = 0.7f), RoundedCornerShape(2.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Rounded.FormatQuote, null, Modifier.size(14.dp), tint = accent)
+                Icon(ActionIcons.Quote, null, Modifier.size(14.dp), tint = accent)
                 Text(quote.author, style = MaterialTheme.typography.labelMedium, color = accent,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -2555,7 +2548,7 @@ private fun BtwAsideCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.QuestionAnswer,
+                    imageVector = ActionIcons.Aside,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp),

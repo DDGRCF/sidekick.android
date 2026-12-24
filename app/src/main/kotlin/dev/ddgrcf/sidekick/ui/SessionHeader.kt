@@ -44,12 +44,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Refresh
@@ -73,7 +69,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -289,7 +284,7 @@ internal fun SessionAdaptiveHeader(
                             DropdownMenuItem(
                                 colors = menuColors,
                                 text = { Text(tr(R.string.docklet_background_task)) },
-                                leadingIcon = { Icon(Icons.Rounded.AccountTree, null) },
+                                leadingIcon = { Icon(WorkspaceIcons.Tasks, null) },
                                 onClick = { onDismissOverflow(); onOpenTasks() },
                             )
                         }
@@ -377,7 +372,7 @@ internal fun SessionAdaptiveHeader(
                             DropdownMenuItem(
                                 colors = menuColors,
                                 text = { Text(modelPickerLabel) },
-                                leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                                leadingIcon = { Icon(ActionIcons.ModelSettings, contentDescription = null) },
                                 onClick = {
                                     SidekickHaptics.tick(view)
                                     onDismissOverflow()
@@ -402,7 +397,7 @@ internal fun SessionAdaptiveHeader(
                                 DropdownMenuItem(
                                     colors = menuColors,
                                     text = { Text(tr(R.string.docklet_aside_follow_up)) },
-                                    leadingIcon = { Icon(Icons.Rounded.QuestionAnswer, contentDescription = null) },
+                                    leadingIcon = { Icon(ActionIcons.Aside, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
                                         onDismissOverflow()
@@ -418,7 +413,7 @@ internal fun SessionAdaptiveHeader(
                                             if (attachmentCount > 0) tr(R.string.docklet_attachments_2, attachmentCount) else tr(R.string.docklet_attachment),
                                         )
                                     },
-                                    leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
+                                    leadingIcon = { Icon(AttachmentIcons.Attach, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
                                         onDismissOverflow()
@@ -431,7 +426,7 @@ internal fun SessionAdaptiveHeader(
                             DropdownMenuItem(
                                 colors = menuColors,
                                 text = { Text(tr(R.string.docklet_copy_id)) },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                leadingIcon = { Icon(ActionIcons.Copy, contentDescription = null) },
                                 onClick = {
                                     SidekickHaptics.tick(view)
                                     onDismissOverflow()

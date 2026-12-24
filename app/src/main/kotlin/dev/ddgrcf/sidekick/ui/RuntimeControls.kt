@@ -52,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,7 +65,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -414,7 +412,7 @@ fun ComposerConfigIcon(
                     }
                 }
                 Icon(
-                    imageVector = Icons.Rounded.Psychology,
+                    imageVector = ActionIcons.ModelSettings,
                     contentDescription = if (showRing) tr(R.string.docklet_model_and_reasoning_settings_context, ctxPercent) else tr(R.string.docklet_model_and_reasoning_settings),
                     tint = when {
                         isThinkingActive -> thinkingAccent
@@ -1602,7 +1600,7 @@ fun DockedApprovalCard(
                         clipboard.setText(AnnotatedString(request.detail))
                         SidekickHaptics.tick(view)
                     }) {
-                        Icon(Icons.Rounded.ContentCopy, tr(R.string.docklet_copy_approval_details), Modifier.size(17.dp))
+                        Icon(ActionIcons.Copy, tr(R.string.docklet_copy_approval_details), Modifier.size(17.dp))
                     }
                 }
             }

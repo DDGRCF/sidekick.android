@@ -82,7 +82,7 @@ internal fun HeaderWorkspacePill(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (overview != null) {
                         val count = overview.current.size
-                        if (running) Icon(Icons.Rounded.AccountTree, null, Modifier.size(16.dp), tint = tone)
+                        if (running) Icon(WorkspaceIcons.Tasks, null, Modifier.size(16.dp), tint = tone)
                         else Icon(when (overview.status) {
                             BackgroundTaskStatus.COMPLETED -> Icons.Rounded.CheckCircle
                             BackgroundTaskStatus.FAILED -> Icons.Rounded.ErrorOutline
@@ -96,7 +96,7 @@ internal fun HeaderWorkspacePill(
                             })
                         if (running) (overview.start ?: turnStartedMs)?.takeIf { it > 0 }?.let { WorkspaceTimer(it) }
                     } else {
-                        Icon(if (branch.isNotBlank() || changes > 0) Icons.Rounded.AccountTree else OpenFolderIcon,
+                        Icon(if (branch.isNotBlank() || changes > 0) WorkspaceIcons.Branch else OpenFolderIcon,
                             if (summary.isBlank()) tr(R.string.docklet_workspace) else null, Modifier.size(15.dp), tint = tone)
                         if (summary.isNotBlank()) Text(summary, Modifier.weight(1f, fill = false),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)

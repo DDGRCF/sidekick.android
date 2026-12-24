@@ -37,14 +37,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Image as ImageIcon
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -53,7 +49,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,11 +164,11 @@ internal fun iconForFilename(name: String): ImageVector {
         ext in setOf("zip", "tar", "gz", "7z", "rar") -> Icons.Rounded.FolderZip
         ext in setOf("html", "htm", "svg", "xml") -> Icons.Rounded.Language
         ext in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "md", "txt", "csv") -> Icons.Rounded.Article
-        ext in videoExtensions -> Icons.Rounded.Videocam
-        ext in audioExtensions -> Icons.Rounded.AudioFile
-        isImageRelPath(name) -> Icons.Rounded.ImageIcon
+        ext in videoExtensions -> AttachmentIcons.Video
+        ext in audioExtensions -> AttachmentIcons.Audio
+        isImageRelPath(name) -> AttachmentIcons.Image
         syntaxLanguageFor(name) != null -> Icons.Rounded.Code
-        else -> Icons.Rounded.Description
+        else -> DocumentIcon
     }
 }
 
@@ -741,7 +736,7 @@ fun WorkspaceFileViewerDialog(
                                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    imageVector = if (copied) Icons.Rounded.Check else ActionIcons.Copy,
                                     contentDescription = when {
                                         copied -> tr(R.string.docklet_copied)
                                         state.truncated || !state.eof -> tr(R.string.docklet_copy_loaded_content)

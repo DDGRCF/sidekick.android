@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LinkOff
@@ -455,7 +454,7 @@ fun HomeContent(
                     )
                 }
                 SheetActionRow(
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = ActionIcons.Copy,
                     label = tr(R.string.docklet_copy_device_id),
                     onClick = {
                         clipboard.setText(AnnotatedString(dev.id))

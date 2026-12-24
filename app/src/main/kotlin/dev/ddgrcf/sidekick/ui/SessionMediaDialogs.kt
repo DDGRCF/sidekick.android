@@ -57,14 +57,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -257,7 +253,7 @@ internal fun MediaPartCard(
                                 media.sizeBytes > 0L -> formatByteSize(media.sizeBytes)
                                 else -> null
                             }
-                            PreviewCaption(Icons.Rounded.Image, imageLabel, detail, Modifier.align(Alignment.BottomStart))
+                            PreviewCaption(AttachmentIcons.Image, imageLabel, detail, Modifier.align(Alignment.BottomStart))
                         }
                         // The menu must be anchored to a Box wrapping only the button;
                         // as a child of the full-image Box it positioned from the image corner.
@@ -359,7 +355,7 @@ internal fun MediaPartCard(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Image,
+                                imageVector = AttachmentIcons.Image,
                                 contentDescription = media.name.ifBlank { null },
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp),
@@ -436,7 +432,7 @@ internal fun MediaPartCard(
                                 Icon(Icons.Rounded.PlayArrow, tr(R.string.docklet_video_preview), Modifier.size(26.dp), tint = Color.White)
                             }
                         }
-                        PreviewCaption(Icons.Rounded.Videocam, label, detail, Modifier.align(Alignment.BottomStart))
+                        PreviewCaption(AttachmentIcons.Video, label, detail, Modifier.align(Alignment.BottomStart))
                     }
                 }
                 if (LocalDownloads.current != null && media.mediaId.isNotBlank()) {
@@ -773,11 +769,11 @@ internal fun SessionAttachmentsSheet(
                                 val isVideo = media.kind.equals("video", ignoreCase = true)
                                 val isAudio = media.kind.equals("audio", ignoreCase = true)
                                 val icon = when {
-                                    isImage -> Icons.Rounded.Image
-                                    isVideo -> Icons.Rounded.Videocam
-                                    isAudio -> Icons.Rounded.AudioFile
+                                    isImage -> AttachmentIcons.Image
+                                    isVideo -> AttachmentIcons.Video
+                                    isAudio -> AttachmentIcons.Audio
                                     isApkMedia(media.mimeType, media.name) -> Icons.Rounded.Android
-                                    else -> Icons.Rounded.Description
+                                    else -> DocumentIcon
                                 }
                                 val thumbPath = fetchedMediaPaths[media.mediaId]
                                 val thumbBmp by produceState<ImageBitmap?>(
@@ -1563,7 +1559,7 @@ internal fun MediaLightboxDialog(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Image,
+                            imageVector = AttachmentIcons.Image,
                             contentDescription = media.name,
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(72.dp),

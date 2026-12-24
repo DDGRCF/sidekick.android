@@ -12,8 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -148,7 +146,7 @@ internal fun FileAttachmentCard(
                                         context, File(resolvedPath), inferMediaMime(media.name, media.mimeType),
                                         media.name.ifBlank { tr(R.string.docklet_share_file) },
                                     )?.let { notifyUser(it) }
-                                }) { Icon(Icons.Rounded.Share, tr(R.string.docklet_share_file), Modifier.size(18.dp)) }
+                                }) { Icon(ActionIcons.Share, tr(R.string.docklet_share_file), Modifier.size(18.dp)) }
                             }
                             if (session != null && media.mediaId.isNotBlank()) DownloadAction(media)
                             else Text(
@@ -216,7 +214,7 @@ private fun FileThumbnail(media: UiPart.Media, path: String?, isApk: Boolean) {
             val page = bitmap
             if (page != null) Image(page, tr(R.string.docklet_pdf_first_page), Modifier.fillMaxSize())
             else Icon(
-                if (isApk) Icons.Rounded.Android else Icons.Rounded.Description,
+                if (isApk) Icons.Rounded.Android else DocumentIcon,
                 null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp),
             )
         }

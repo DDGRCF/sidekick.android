@@ -20,8 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,7 +69,7 @@ internal fun PasteSuggestionSettings() {
         setShots(access)
     }
     SettingsSwitchRow(
-        title = tr(R.string.docklet_paste_suggestions), icon = Icons.Rounded.ContentPaste,
+        title = tr(R.string.docklet_paste_suggestions), icon = AttachmentIcons.Clipboard,
         subtitle = tr(R.string.docklet_suggest_recently_copied_text_or_images),
         checked = clips,
     ) {
@@ -80,7 +78,7 @@ internal fun PasteSuggestionSettings() {
     }
     SettingsRowDivider(insetWithIcon = true)
     SettingsSwitchRow(
-        title = tr(R.string.docklet_recent_screenshot_suggestions), icon = Icons.Rounded.Image,
+        title = tr(R.string.docklet_recent_screenshot_suggestions), icon = AttachmentIcons.Image,
         subtitle = when {
             !access && (denied || shots) -> tr(R.string.docklet_photo_permission_required_enable_it_in)
             access && Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED ->
@@ -273,7 +271,7 @@ internal fun RecentPasteHint(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val color = MaterialTheme.colorScheme.secondary
-            Icon(if (candidate.kind == PasteKind.TEXT) Icons.Rounded.ContentPaste else Icons.Rounded.Image,
+            Icon(if (candidate.kind == PasteKind.TEXT) AttachmentIcons.Clipboard else AttachmentIcons.Image,
                 null, Modifier.size(16.dp), tint = color)
             Text(when (candidate.kind) {
                 PasteKind.TEXT -> tr(R.string.docklet_text_recently_copied_tap_to_paste)
