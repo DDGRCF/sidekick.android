@@ -118,6 +118,9 @@
     <string name="rig_daily">每天</string>
     <string name="rig_weekly">每周</string>
     <string name="rig_weekdays">工作日</string>
+    <string name="rig_task_answered">已回复</string>
+    <string name="rig_task_checked">已查询</string>
+    <string name="rig_task_executed">已执行</string>
     <string name="rig_task_running">执行中</string>
     <string name="rig_unknown">待核对</string>
     <string name="rig_unknown_note">工作站重启前的执行结果不确定。请先核对原会话或产物，避免重复操作。</string>

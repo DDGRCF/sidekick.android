@@ -214,7 +214,9 @@ private fun Note(value: String) {
 private fun TaskCard(task: RigTask, expanded: Boolean, inspect: ((RigTask) -> Unit)?, toggle: () -> Unit) {
     val status = when (task.status) {
         "running" -> R.string.rig_task_running
-        "done" -> R.string.rig_done
+        "answered" -> R.string.rig_task_answered
+        "checked" -> R.string.rig_task_checked
+        "done" -> R.string.rig_task_executed
         "failed" -> R.string.rig_failed
         "stopped" -> R.string.rig_stopped
         else -> R.string.rig_unknown

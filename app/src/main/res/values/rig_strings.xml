@@ -118,6 +118,9 @@
     <string name="rig_daily">Daily</string>
     <string name="rig_weekly">Weekly</string>
     <string name="rig_weekdays">Weekdays</string>
+    <string name="rig_task_answered">Replied</string>
+    <string name="rig_task_checked">Checked</string>
+    <string name="rig_task_executed">Executed</string>
     <string name="rig_task_running">Running</string>
     <string name="rig_unknown">Check result</string>
     <string name="rig_unknown_note">The workstation restarted before the result was saved. Check the session or output before retrying.</string>

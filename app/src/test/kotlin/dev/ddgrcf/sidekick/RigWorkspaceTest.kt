@@ -31,6 +31,23 @@ import org.robolectric.annotation.Config
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun replyAndLookupAreDistinctFromExecution() {
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("receipts", listOf("/project"), { _, _ ->
+                    RigResponse(phase = "idle", tasks_supported = true,
+                        tasks = listOf("done", "checked", "answered").map {
+                            RigTask(key = it, status = it, goal = it)
+                        })
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithContentDescription("任务").performClick()
+        for (status in listOf("已回复", "已查询", "已执行")) {
+            ui.onNodeWithText(status + " ·", substring = true).assertExists()
+        }
+    }
+
     @Test fun planDraftUsesLocalClockAndNeverGrantsWrites() {
         val friday = ZonedDateTime.parse("2026-12-25T17:30:00+08:00[Asia/Hong_Kong]")
         val weekdays = rigPlanDraft("每个工作日早上九点检查构建", "ci", friday)
