@@ -141,4 +141,7 @@
     <string name="rig_memory_empty">还没有保存的记忆</string>
     <string name="rig_memory_no_match">没有匹配的记忆</string>
     <string name="rig_dismiss">忽略</string>
+    <plurals name="rig_tool_steps">
+        <item quantity="other">%1$d 步工具调用</item>
+    </plurals>
 </resources>

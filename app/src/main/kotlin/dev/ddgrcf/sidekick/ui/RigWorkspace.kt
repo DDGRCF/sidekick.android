@@ -48,7 +48,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.proto.v1.RigCall
@@ -274,6 +277,7 @@ internal fun RigWorkspace(
             catch (_: Exception) { suggestFailed = true }
         }
         val rows = remember(data.lines, data.calls) { rigTranscript(data) }
+        val displayItems = remember(rows) { groupRigTranscript(rows) }
         // 只有读者滚动才解除跟随。键盘、长回复和调用预览改变高度时，末尾标记仍对齐视口。
         LaunchedEffect(list) {
             snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.layoutInfo.totalItemsCount) }
@@ -286,7 +290,7 @@ internal fun RigWorkspace(
         LaunchedEffect(scrollRequest) {
             if (scrollRequest > 0) {
                 follow = true
-                list.scrollToItem(rows.size)
+                list.scrollToItem(displayItems.size)
             }
         }
         Scaffold(
@@ -462,11 +466,16 @@ internal fun RigWorkspace(
                                 onSuggest = { show = true },
                             ) { editing = it }
                         }
-                        itemsIndexed(rows, key = { _, it -> it.key }) { index, row ->
+                        items(displayItems, key = { it.key }) { item ->
+                            if (item is RigDisplayItem.ToolGroup) {
+                                RigToolGroup(item)
+                                return@items
+                            }
+                            val entry = item as RigDisplayItem.Entry
+                            val row = entry.row
                             val line = row.line
-                            val prevRole = rows.getOrNull(index - 1)?.line?.role
                             if (line.role == "memory_candidate") {
-                                if (line.text in dismissedCandidates) return@itemsIndexed
+                                if (line.text in dismissedCandidates) return@items
                                 Surface(
                                     Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(16.dp),
@@ -500,7 +509,7 @@ internal fun RigWorkspace(
                                         }
                                     }
                                 }
-                                return@itemsIndexed
+                                return@items
                             }
                             when (line.role) {
                                 "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -514,7 +523,7 @@ internal fun RigWorkspace(
                                     }
                                 }
                                 "assistant" -> {
-                                    if (prevRole != "assistant") {
+                                    if (!entry.hideAssistantHeader) {
                                         Row(Modifier.clickable { editing = "Rig" }.padding(bottom = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically) {
                                             RigPortrait(host, 24.dp)
@@ -548,12 +557,12 @@ internal fun RigWorkspace(
                                 RigCalls(row.calls, people, { editing = it }, !busy, onOpen, { promote = it }, { interrupt = it })
                             }
                         }
-                        if (rows.isNotEmpty()) item("tail") { Spacer(Modifier.height(1.dp)) }
+                        if (displayItems.isNotEmpty()) item("tail") { Spacer(Modifier.height(1.dp)) }
                     }
-                    androidx.compose.animation.AnimatedVisibility(visible = !follow && rows.isNotEmpty(),
+                    androidx.compose.animation.AnimatedVisibility(visible = !follow && displayItems.isNotEmpty(),
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)) {
                         ScrollToBottomButton(onClick = {
-                            scope.launch { list.animateScrollToItem(rows.size) }
+                            scope.launch { list.animateScrollToItem(displayItems.size) }
                         }, hasLiveActivity = !idle)
                     }
                 }
@@ -724,6 +733,38 @@ internal fun RigWorkspace(
 
 internal data class RigTranscriptRow(val key: String, val line: RigLine, val calls: List<RigCall>)
 
+private sealed interface RigDisplayItem {
+    val key: String
+    data class Entry(val row: RigTranscriptRow, val hideAssistantHeader: Boolean) : RigDisplayItem {
+        override val key: String get() = row.key
+    }
+    data class ToolGroup(override val key: String, val steps: List<RigLine>) : RigDisplayItem
+}
+
+private fun groupRigTranscript(rows: List<RigTranscriptRow>): List<RigDisplayItem> {
+    val out = mutableListOf<RigDisplayItem>()
+    var i = 0
+    while (i < rows.size) {
+        val current = rows[i]
+        val isTool = current.line.role == "tool" || current.line.role == "tool_error"
+        if (isTool) {
+            var end = i + 1
+            while (end < rows.size && (rows[end].line.role == "tool" || rows[end].line.role == "tool_error")) {
+                end++
+            }
+            if (end - i >= 2) {
+                out.add(RigDisplayItem.ToolGroup("${current.key}:group", rows.subList(i, end).map { it.line }))
+                i = end
+                continue
+            }
+        }
+        val prevRole = rows.getOrNull(i - 1)?.line?.role
+        out.add(RigDisplayItem.Entry(current, hideAssistantHeader = current.line.role == "assistant" && prevRole == "assistant"))
+        i++
+    }
+    return out
+}
+
 internal fun rigTranscript(snapshot: RigResponse): List<RigTranscriptRow> {
     val calls = snapshot.calls.groupBy { it.turn_id }.toMutableMap()
     val counts = mutableMapOf<String, Int>()
@@ -825,33 +866,115 @@ private fun RigPulseDot(color: Color, size: androidx.compose.ui.unit.Dp = 6.dp) 
     Box(Modifier.size(size).alpha(alpha).background(color, CircleShape))
 }
 
+private fun rigToolMeta(tool: String) = when (tool) {
+    "list_agents" -> R.string.rig_tool_list_agents to Icons.Rounded.Groups
+    "recall_memory" -> R.string.rig_tool_recall_memory to Icons.Rounded.Psychology
+    "reflect_memory" -> R.string.rig_tool_reflect_memory to Icons.Rounded.AutoAwesome
+    "read_conversation" -> R.string.rig_tool_read_conversation to Icons.Rounded.Forum
+    "read_message" -> R.string.rig_tool_read_message to Icons.Rounded.Description
+    "list_artifacts" -> R.string.rig_tool_list_artifacts to Icons.Rounded.FolderOpen
+    "read_artifact" -> R.string.rig_tool_read_artifact to Icons.Rounded.Description
+    "list_dir" -> R.string.rig_tool_list_dir to Icons.Rounded.FolderOpen
+    "find" -> R.string.rig_tool_find to Icons.Rounded.Search
+    "grep" -> R.string.rig_tool_grep to Icons.Rounded.Search
+    "read" -> R.string.rig_tool_read to Icons.Rounded.Description
+    "write" -> R.string.rig_tool_write to Icons.Rounded.EditNote
+    "edit" -> R.string.rig_tool_edit to Icons.Rounded.EditNote
+    "git_diff" -> R.string.rig_tool_git_diff to Icons.AutoMirrored.Rounded.CompareArrows
+    "git_status" -> R.string.rig_tool_git_status to Icons.AutoMirrored.Rounded.CompareArrows
+    "shell" -> R.string.rig_tool_shell to Icons.Rounded.Terminal
+    "list_skills" -> R.string.rig_tool_list_skills to Icons.Rounded.Extension
+    "read_skill" -> R.string.rig_tool_read_skill to Icons.Rounded.Extension
+    "parallel" -> R.string.rig_tool_parallel to Icons.Rounded.Layers
+    "send_agent" -> R.string.rig_tool_send_agent to Icons.Rounded.Forum
+    "mcp_list" -> R.string.rig_tool_mcp_list to Icons.Rounded.Extension
+    "mcp_call" -> R.string.rig_tool_mcp_call to Icons.Rounded.Extension
+    else -> R.string.rig_tool_other to Icons.Rounded.Build
+}
+
+@Composable
+private fun RigToolGroup(group: RigDisplayItem.ToolGroup) {
+    val collapsible = group.steps.size >= 3
+    var expanded by rememberSaveable(group.key) { mutableStateOf(true) }
+    val palette = MaterialTheme.colorScheme
+    val colors = SidekickThemeExtras.colors
+    val summary = remember(group.steps) {
+        group.steps.map { rigToolMeta(it.text).first }.distinct()
+    }.joinToString(", ") { tr(it) }
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = palette.surfaceContainerLow.copy(alpha = 0.65f),
+        border = BorderStroke(0.5.dp, colors.hairline),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(if (collapsible) Modifier.clickable { expanded = !expanded } else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(Icons.Rounded.Layers, null, Modifier.size(15.dp), tint = palette.primary)
+                Text(
+                    quantity(R.plurals.rig_tool_steps, group.steps.size),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = palette.onSurfaceVariant,
+                )
+                if (!expanded) {
+                    Text(
+                        "· $summary",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (collapsible) {
+                    if (expanded) {
+                        Text(tr(R.string.docklet_collapse), style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSurfaceVariant)
+                    }
+                    Icon(
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        null,
+                        Modifier.size(16.dp),
+                        tint = palette.onSurfaceVariant,
+                    )
+                }
+            }
+            AnimatedVisibility(expanded) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, bottom = 10.dp)
+                        .drawBehind {
+                            val x = 0.5.dp.toPx()
+                            drawLine(
+                                color = colors.hairline,
+                                start = Offset(x, 2.dp.toPx()),
+                                end = Offset(x, size.height - 2.dp.toPx()),
+                                strokeWidth = 1.dp.toPx(),
+                            )
+                        }
+                        .padding(start = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    group.steps.forEach { step ->
+                        RigToolTrace(step.text, step.role == "tool_error")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RigToolTrace(tool: String, unavailable: Boolean) {
-    val (label, symbol) = when (tool) {
-        "list_agents" -> R.string.rig_tool_list_agents to Icons.Rounded.Groups
-        "recall_memory" -> R.string.rig_tool_recall_memory to Icons.Rounded.Psychology
-        "reflect_memory" -> R.string.rig_tool_reflect_memory to Icons.Rounded.AutoAwesome
-        "read_conversation" -> R.string.rig_tool_read_conversation to Icons.Rounded.Forum
-        "read_message" -> R.string.rig_tool_read_message to Icons.Rounded.Description
-        "list_artifacts" -> R.string.rig_tool_list_artifacts to Icons.Rounded.FolderOpen
-        "read_artifact" -> R.string.rig_tool_read_artifact to Icons.Rounded.Description
-        "list_dir" -> R.string.rig_tool_list_dir to Icons.Rounded.FolderOpen
-        "find" -> R.string.rig_tool_find to Icons.Rounded.Search
-        "grep" -> R.string.rig_tool_grep to Icons.Rounded.Search
-        "read" -> R.string.rig_tool_read to Icons.Rounded.Description
-        "write" -> R.string.rig_tool_write to Icons.Rounded.EditNote
-        "edit" -> R.string.rig_tool_edit to Icons.Rounded.EditNote
-        "git_diff" -> R.string.rig_tool_git_diff to Icons.AutoMirrored.Rounded.CompareArrows
-        "git_status" -> R.string.rig_tool_git_status to Icons.AutoMirrored.Rounded.CompareArrows
-        "shell" -> R.string.rig_tool_shell to Icons.Rounded.Terminal
-        "list_skills" -> R.string.rig_tool_list_skills to Icons.Rounded.Extension
-        "read_skill" -> R.string.rig_tool_read_skill to Icons.Rounded.Extension
-        "parallel" -> R.string.rig_tool_parallel to Icons.Rounded.Layers
-        "send_agent" -> R.string.rig_tool_send_agent to Icons.Rounded.Forum
-        "mcp_list" -> R.string.rig_tool_mcp_list to Icons.Rounded.Extension
-        "mcp_call" -> R.string.rig_tool_mcp_call to Icons.Rounded.Extension
-        else -> R.string.rig_tool_other to Icons.Rounded.Build
-    }
+    val (label, symbol) = rigToolMeta(tool)
     val tint = if (unavailable) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Icon(if (unavailable) Icons.Rounded.ErrorOutline else symbol,

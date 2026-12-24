@@ -141,4 +141,8 @@
     <string name="rig_memory_empty">No saved memories yet</string>
     <string name="rig_memory_no_match">No matching memories</string>
     <string name="rig_dismiss">Dismiss</string>
+    <plurals name="rig_tool_steps">
+        <item quantity="one">%1$d step</item>
+        <item quantity="other">%1$d steps</item>
+    </plurals>
 </resources>

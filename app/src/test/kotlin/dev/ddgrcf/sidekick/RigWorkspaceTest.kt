@@ -477,6 +477,11 @@ class RigWorkspaceTest {
         ui.onNodeWithText("综合项目记忆").assertExists()
         ui.onNodeWithText("读取文本产物").assertExists()
         ui.onNodeWithText("暂不可用").assertExists()
+        ui.onNodeWithText("3 步工具调用").performClick()
+        ui.onNodeWithText("暂不可用").assertDoesNotExist()
+        ui.onNodeWithText("3 步工具调用").performClick()
+        ui.onNodeWithText("暂不可用").assertExists()
+        ui.runOnIdle { assertTrue(requests.all { it.action == "state" }) }
         ui.onNodeWithText("自动协作").assertDoesNotExist()
         ui.onNodeWithText("模型返回的问题").assertDoesNotExist()
         ui.runOnIdle { assertTrue(requests.none { it.action == "suggest" }) }
