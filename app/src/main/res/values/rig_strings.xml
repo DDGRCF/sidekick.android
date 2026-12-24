@@ -58,4 +58,12 @@
     <string name="rig_sending">Sending</string>
     <string name="rig_interrupt_confirm">Interrupt this agent’s current task?</string>
     <string name="rig_progress">%1$d/%2$d completed</string>
+    <string name="rig_tool_list_agents">Check assignments</string>
+    <string name="rig_tool_recall_memory">Search project memory</string>
+    <string name="rig_tool_read_conversation">Review agent conversation</string>
+    <string name="rig_tool_read_message">Read full message</string>
+    <string name="rig_tool_list_artifacts">List artifacts</string>
+    <string name="rig_tool_read_artifact">Read text artifact</string>
+    <string name="rig_tool_unavailable">Unavailable</string>
+    <string name="rig_tool_other">Inspect task</string>
 </resources>

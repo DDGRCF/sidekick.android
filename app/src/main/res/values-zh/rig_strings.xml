@@ -58,4 +58,12 @@
     <string name="rig_sending">正在发送</string>
     <string name="rig_interrupt_confirm">确认中断这个 Agent 正在执行的任务？</string>
     <string name="rig_progress">已完成 %1$d/%2$d</string>
+    <string name="rig_tool_list_agents">查询协作任务</string>
+    <string name="rig_tool_recall_memory">检索项目记忆</string>
+    <string name="rig_tool_read_conversation">查阅 Agent 对话</string>
+    <string name="rig_tool_read_message">展开消息详情</string>
+    <string name="rig_tool_list_artifacts">查看产物列表</string>
+    <string name="rig_tool_read_artifact">读取文本产物</string>
+    <string name="rig_tool_unavailable">暂不可用</string>
+    <string name="rig_tool_other">查询任务信息</string>
 </resources>

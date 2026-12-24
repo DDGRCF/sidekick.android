@@ -293,6 +293,7 @@ internal fun RigWorkspace(
                                         cacheDocument = false,
                                     )
                                 }
+                                "tool", "tool_error" -> RigToolTrace(line.text, line.role == "tool_error")
                                 "transfer" -> Text(line.text.substringBefore(" · ") + " · " + tr(R.string.rig_independent),
                                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -371,6 +372,26 @@ internal fun rigStatus(value: String) = tr(when (value) {
     "summarizing" -> R.string.rig_summarizing
     else -> R.string.rig_thinking
 })
+
+@Composable
+private fun RigToolTrace(tool: String, unavailable: Boolean) {
+    val label = when (tool) {
+        "list_agents" -> R.string.rig_tool_list_agents
+        "recall_memory" -> R.string.rig_tool_recall_memory
+        "read_conversation" -> R.string.rig_tool_read_conversation
+        "read_message" -> R.string.rig_tool_read_message
+        "list_artifacts" -> R.string.rig_tool_list_artifacts
+        "read_artifact" -> R.string.rig_tool_read_artifact
+        else -> R.string.rig_tool_other
+    }
+    val tint = if (unavailable) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Icon(if (unavailable) Icons.Rounded.ErrorOutline else Icons.Rounded.ManageSearch,
+            null, Modifier.size(17.dp), tint = tint)
+        Text(tr(label), style = MaterialTheme.typography.bodySmall, color = tint)
+        if (unavailable) Text(tr(R.string.rig_tool_unavailable), style = MaterialTheme.typography.labelSmall, color = tint)
+    }
+}
 
 @Composable
 private fun RigCalls(calls: List<RigCall>, people: RigIdentities, edit: (String) -> Unit,
