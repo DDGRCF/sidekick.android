@@ -799,11 +799,7 @@ private fun BtwComposerRow(
                         interactionSource = sendInteraction,
                         enabled = canSend,
                         shape = CircleShape,
-                        color = if (canSend) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
+                        color = MaterialTheme.colorScheme.sendButtonBackground(canSend),
                         modifier = Modifier
                             .padding(bottom = 10.dp)
                             .size(36.dp)
@@ -817,11 +813,7 @@ private fun BtwComposerRow(
                             Icon(
                                 imageVector = Icons.Rounded.ArrowUpward,
                                 contentDescription = tr(R.string.docklet_send_aside),
-                                tint = if (canSend) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                                },
+                                tint = MaterialTheme.colorScheme.sendButtonForeground(canSend),
                                 modifier = Modifier.size(18.dp),
                             )
                         }

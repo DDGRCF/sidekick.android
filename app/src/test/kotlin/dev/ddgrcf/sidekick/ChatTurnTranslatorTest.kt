@@ -185,6 +185,62 @@ class ChatTurnTranslatorTest {
     }
 
     @Test
+    fun emptyReceiptsNeverCreateRowsWhileTheCallHistoryLoads() {
+        fun decode(body: String): List<UiPart> = when (body) {
+            "reply" -> listOf(UiPart.Text("已完成"))
+            "call" -> listOf(UiPart.ToolCall("a", "bash", "{}", "TOOL_CALL_STATUS_COMPLETED"))
+            else -> listOf(UiPart.ToolResult(body, "  \n", isError = false, truncated = false))
+        }
+        val receipts = listOf("a", "b", "c", "").mapIndexed { i, id -> row(i + 3L, "ROLE_TOOL", id) }
+        val reply = row(2, "ROLE_ASSISTANT", "reply")
+        val grouper = IncrementalTurnGrouper(::decode)
+        assertTrue(grouper.group(receipts).isEmpty())
+        val partial = grouper.group(listOf(reply) + receipts).single() as ChatTurn.Assistant
+        assertEquals(listOf(TurnWorkStep.Prose("已完成")), partial.timeline)
+        assertTrue(partial.activities.isEmpty())
+        val full = listOf(row(1, "ROLE_ASSISTANT", "call"), reply) + receipts
+        val restored = grouper.group(full)
+        assertEquals(groupMessagesIntoChatTurns(full, ::decode), restored)
+        assertTrue((restored.single() as ChatTurn.Assistant).activities.single().hasResult)
+    }
+
+    @Test
+    fun emptyReceiptCanFinishAnEarlierCallWithoutHidingErrorsOrRealOutput() {
+        val parts = mapOf(
+            "call" to UiPart.ToolCall("a", "bash", "{}", "TOOL_CALL_STATUS_RUNNING"),
+            "partial" to UiPart.ToolResult("a", "部分输出", false, false),
+            "next" to UiPart.Text("继续"),
+            "done" to UiPart.ToolResult("a", "", false, false),
+            "error" to UiPart.ToolResult("b", "", true, false),
+            "content" to UiPart.ToolResult("", "真实输出", false, false),
+            "missing" to UiPart.ToolResult("c", "", false, false),
+        )
+        val grouper = IncrementalTurnGrouper { listOf(parts.getValue(it)) }
+        val before = listOf(
+            row(0, "ROLE_ASSISTANT", "call"),
+            row(1, "ROLE_TOOL", "partial"),
+            row(2, "ROLE_USER", "next"),
+        )
+        val pending = grouper.group(before).first() as ChatTurn.Assistant
+        val done = before + row(3, "ROLE_TOOL", "done")
+        val after = grouper.group(done)
+        assertEquals(2, after.size)
+        val call = (after.first() as ChatTurn.Assistant).activities.single()
+        assertTrue(pending.activities.single().isRunning)
+        assertFalse(call.isRunning)
+        assertTrue(call.hasResult)
+        assertEquals("部分输出", call.detailOutput)
+        val visible = grouper.group(done + listOf(
+            row(4, "ROLE_TOOL", "error"),
+            row(5, "ROLE_TOOL", "content"),
+            row(6, "ROLE_TOOL", "missing"),
+        )).last() as ChatTurn.Assistant
+        assertEquals(2, visible.activities.size)
+        assertTrue(visible.activities.first().isError)
+        assertEquals("真实输出", visible.activities.last().detailOutput)
+    }
+
+    @Test
     fun chatSearchMatchesOncePerTurnInOrder() {
         val turns = groupMessagesIntoChatTurns(
             listOf(row(1, "ROLE_USER", "Codex 部署"), row(2, "ROLE_ASSISTANT", "CODEX codex")),

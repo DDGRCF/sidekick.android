@@ -1073,10 +1073,10 @@ private fun ComposerTrailingControls(
         ComposerAction(
             tag = "composer_send", description = tr(R.string.docklet_send), faceSize = faceSize,
             enabled = hasPayload, onClick = onSend,
-            background = if (hasPayload) colors.primary else colors.surfaceContainerHigh,
+            background = colors.sendButtonBackground(hasPayload),
         ) {
             Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(20.dp),
-                tint = if (hasPayload) colors.onPrimary else colors.onSurfaceVariant)
+                tint = colors.sendButtonForeground(hasPayload))
         }
     }
 }
@@ -1136,7 +1136,6 @@ private fun ComposerAction(
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                    alpha = if (enabled) 1f else 0.45f
                 }
                 .clip(CircleShape)
                 .background(background)

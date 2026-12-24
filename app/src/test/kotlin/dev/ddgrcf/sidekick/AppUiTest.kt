@@ -1,6 +1,9 @@
 package dev.ddgrcf.sidekick
 
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
+import dev.ddgrcf.sidekick.ui.sendButtonBackground
+import dev.ddgrcf.sidekick.ui.sendButtonForeground
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.ddgrcf.sidekick.ui.LocalSessionNotices
 import dev.ddgrcf.sidekick.ui.SessionNoticeLayer
@@ -155,7 +158,12 @@ class AppUiTest {
             composeRule.runOnIdle {
                 assertEquals(night, extras.isDark)
                 assertEquals(androidx.compose.ui.graphics.Color(if (night) 0xFF131416 else 0xFFFBFAF7), colors.background)
+                assertEquals(colors.secondary, colors.sendButtonBackground(true))
+                val idle = colors.sendButtonBackground(false)
+                assertEquals(colors.secondaryContainer, idle)
                 val pairs = listOf(
+                    colors.sendButtonForeground(true) to colors.sendButtonBackground(true),
+                    colors.sendButtonForeground(false).compositeOver(idle) to idle,
                     colors.onBackground to colors.background,
                     colors.onPrimary to colors.primary,
                     colors.secondary to colors.background,
@@ -2790,7 +2798,7 @@ class AppUiTest {
         }
 
         // In RPC Chat mode, empty send must not dispatch KEY_ENTER or message.
-        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.onNodeWithContentDescription("发送").assertIsNotEnabled().performClick()
         composeRule.waitForIdle()
         assertEquals(0, sentCount)
         assertTrue(enterKeys.isEmpty())
@@ -2798,6 +2806,7 @@ class AppUiTest {
         // Type draft in session s1, switch to s2 (clean), then switch back to s1 (restored).
         composeRule.onNode(hasSetTextAction()).performTextInput("draft in s1")
         composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("发送").assertIsEnabled()
         composeRule.runOnIdle { activeSid.value = "codex s2" }
         composeRule.waitForIdle()
         composeRule.onNode(hasSetTextAction() and hasText("")).assertIsDisplayed()
@@ -5206,6 +5215,7 @@ class AppUiTest {
         val questions = listOf("目前进展到哪了？", "刚才改了哪些文件？", "下一步要注意什么？")
         val toggle = composeRule.onNodeWithContentDescription("展开快捷提问")
         val field = composeRule.onNodeWithTag("btw_input_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("btw_send_button").assertIsNotEnabled()
         composeRule.onNodeWithText("看进展").assertDoesNotExist()
         composeRule.onNodeWithText(questions.first()).assertDoesNotExist()
         toggle.performClick()
@@ -5225,7 +5235,7 @@ class AppUiTest {
         }
         assertEquals(questions, sent)
         field.assertTextContains("草稿")
-        composeRule.onNodeWithTag("btw_send_button").performClick()
+        composeRule.onNodeWithTag("btw_send_button").assertIsEnabled().performClick()
         assertEquals(questions + "草稿", sent)
     }
 

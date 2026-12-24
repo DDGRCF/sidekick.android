@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -336,6 +337,12 @@ fun ErrorBanner(
         }
     }
 }
+
+internal fun ColorScheme.sendButtonBackground(enabled: Boolean) =
+    if (enabled) secondary else secondaryContainer
+
+internal fun ColorScheme.sendButtonForeground(enabled: Boolean) =
+    if (enabled) onSecondary else onSecondaryContainer.copy(alpha = 0.86f)
 
 internal object SessionStopStyle {
     val icon get() = Icons.Rounded.Stop

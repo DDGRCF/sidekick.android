@@ -506,8 +506,8 @@ private fun settleStaleCompactionEvents(turns: List<ChatTurn>): List<ChatTurn> {
 }
 
 private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> {
-    if (turns.size < 2 || turns.none { turn ->
-        turn is ChatTurn.Assistant && turn.activities.any { it.orphanResult && it.callId.isNotBlank() }
+    if (turns.none { turn ->
+        turn is ChatTurn.Assistant && turn.activities.any { it.orphanResult }
     }) return turns
 
     class Slot(val turnIndex: Int, val activityIndex: Int, val activity: TranslatedToolActivity)
@@ -540,7 +540,6 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
         duplicateCallIds.forEach { owners.remove(it) }
     }
     duplicateCallIds.forEach { questionOwners.remove(it) }
-    if (owners.isEmpty() && questionOwners.isEmpty()) return turns
 
     val replaced = IdentityHashMap<TranslatedToolActivity, TranslatedToolActivity>()
     val dropped: MutableSet<TranslatedToolActivity> =
@@ -549,7 +548,10 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
     for ((ti, turn) in turns.withIndex()) {
         if (turn !is ChatTurn.Assistant) continue
         for (a in turn.activities) {
-            if (!a.orphanResult || a.callId.isBlank() || a in dropped) continue
+            if (!a.orphanResult) continue
+            // 空的成功回执能结束先前的调用，但在历史尚未补齐时不能单独显示为一个步骤。
+            if (!a.isError && a.detailOutput.isEmpty()) dropped += a
+            if (a.callId.isBlank()) continue
             val questionTurn = questionOwners[a.callId]
             if (questionTurn != null && questionTurn < ti && a.callId !in owners) {
                 lateAnswers[a.callId] = a.detailOutput
@@ -563,13 +565,13 @@ private fun stitchToolResultsAcrossTurns(turns: List<ChatTurn>): List<ChatTurn> 
                 statusLabel = a.statusLabel,
                 isRunning = false,
                 isError = owner.activity.isError || a.isError,
-                detailOutput = a.detailOutput,
+                detailOutput = a.detailOutput.ifEmpty { owner.activity.detailOutput },
                 hasResult = true,
                 endedMs = if (a.endedMs > 0) a.endedMs else owner.activity.endedMs,
             )
         }
     }
-    if (replaced.isEmpty() && lateAnswers.isEmpty()) return turns
+    if (dropped.isEmpty()) return turns
 
     fun patch(a: TranslatedToolActivity): TranslatedToolActivity = replaced[a] ?: a
 
