@@ -206,6 +206,8 @@ if (official) {
     val generator = rootProject.file("scripts/engine-pack.py")
     android.sourceSets.getByName("release").assets.srcDir(engineAssets.get().asFile)
     androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+        // 主包与投屏分包均在安装时解压原生库，减小下载体积。
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
         variant.packaging.jniLibs.excludes.addAll(listOf("**/libjingle_peerconnection_so.so"))
         val aars = variant.runtimeConfiguration.incoming.artifactView {
             attributes.attribute(Attribute.of("artifactType", String::class.java), "aar")

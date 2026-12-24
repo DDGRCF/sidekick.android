@@ -36,6 +36,38 @@ import org.robolectric.annotation.Config
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun pickingAWorkstationModelRequiresConfirmationAndKeepsDraft() {
+        val actions = mutableListOf<RigRequest>()
+        val models = listOf("local", "flash").map { name ->
+            dev.ddgrcf.sidekick.proto.v1.ModelOption(id = "pi:gateway/$name", provider = "gateway", name = name)
+        }
+        var current = models.first().id
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("picker", listOf("/project"), { _, req ->
+                    actions += req
+                    if (req.action == "select_model") current = req.model_id
+                    RigResponse(phase = "idle", turn_id = "turn-0001", tool_policy = "read", models = models, model_id = current)
+                }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("保留草稿")
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("选择模型").performClick()
+        ui.onNodeWithText("flash").performClick()
+        ui.runOnIdle { assertTrue(actions.all { it.action == "state" }) }
+        ui.onNodeWithText("切换模型").performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains("保留草稿")
+        ui.runOnIdle {
+            val selected = actions.single { it.action == "select_model" }
+            assertEquals("pi:gateway/flash", selected.model_id)
+            assertEquals("turn-0001", selected.turn_id)
+            assertTrue(selected.text.isEmpty())
+        }
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle { assertEquals(current, actions.single { it.action == "send" }.model_id) }
+    }
+
     @Test fun modelNoticesStayDistinctAndRefreshNeverResubmitsTheTask() {
         val actions = mutableListOf<String>()
         var notice = "model_auth"

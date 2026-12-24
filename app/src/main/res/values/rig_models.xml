@@ -1,0 +1,9 @@
+<resources>
+    <string name="rig_models">Choose model</string>
+    <string name="rig_models_search">Search models or providers</string>
+    <string name="rig_models_empty">No matching models</string>
+    <string name="rig_models_current">Current model</string>
+    <string name="rig_models_info">Configured on this workstation. Access and usage limits depend on the provider.</string>
+    <string name="rig_models_confirm">Future chats, suggestions, and scheduled tasks in this workspace will use this model. Relevant messages, memories, and tool results may be sent to its provider.</string>
+    <string name="rig_models_switch">Switch model</string>
+</resources>

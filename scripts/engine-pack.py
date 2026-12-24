@@ -18,7 +18,7 @@ assets.mkdir(parents=True, exist_ok=True)
 manifest = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
  package="{package}" android:versionCode="{int(code)}" split="{split}">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
- <application android:hasCode="false" android:extractNativeLibs="false"/>
+ <application android:hasCode="false" android:extractNativeLibs="true"/>
 </manifest>'''
 required = {"libjingle_peerconnection_so.so"}
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="oms-engine-") as tmp:
@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="oms-engine-") as tmp:
                 for path in dep.namelist():
                     name = Path(path).name
                     if path == "jni/arm64-v8a/" + name and name in required:
-                        apk.writestr(zipfile.ZipInfo("lib/arm64-v8a/" + name), dep.read(path))
+                        apk.writestr(zipfile.ZipInfo("lib/arm64-v8a/" + name), dep.read(path),
+                                     compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
                         required.remove(name)
     if required:
         raise SystemExit(f"缺少引擎库 {sorted(required)}")

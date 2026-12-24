@@ -153,7 +153,8 @@ internal fun RigWorkspace(
         val language = LocalConfiguration.current.locales[0].language
         val canSend = idle && !busy
         val missingSkill = idle && skill.isNotEmpty() && skills?.none { it.name == skill } == true
-        val canSubmit = canSend && !missingSkill && (skill.isEmpty() || skills != null)
+        val modelMissing = idle && data.models.isNotEmpty() && data.models.none { it.id == data.model_id }
+        val canSubmit = canSend && !modelMissing && !missingSkill && (skill.isEmpty() || skills != null)
         val running = data.tool_policy.isNotEmpty() && data.phase !in listOf("", "idle", "stopping")
         val canSteer = running && !busy && data.approval_id.isEmpty() && draft.text.toByteArray().size <= 4096
         var reviewing by remember(data.approval_id) { mutableStateOf(false) }
@@ -173,7 +174,7 @@ internal fun RigWorkspace(
         }
 
         // 写入不重放。切换目录时整个作用域取消，旧轮次的快照不能覆盖写入结果。
-        fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "", inspect: Boolean = false) {
+        fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "", inspect: Boolean = false, selectedModel: String = "") {
             if (busy) return
             revision++
             busy = true
@@ -185,6 +186,7 @@ internal fun RigWorkspace(
                 turn_id = if (action == "send") UUID.randomUUID().toString() else call?.turn_id ?: data.turn_id,
                 session_id = call?.session_id.orEmpty(), conversation_id = call?.conversation_id.orEmpty(),
                 approval_id = approval,
+                model_id = if (action == "send") data.model_id else selectedModel,
                 skill = if (action == "send" && !solo && !inspect) skill else "",
                 tool_policy = if (inspect) "read" else if (action == "send" && data.tool_policy.isNotEmpty()) policy else "",
                 mode = if (solo && !inspect) "solo" else "auto")
@@ -241,13 +243,13 @@ internal fun RigWorkspace(
                 target = ""
             }
         }
-        LaunchedEffect(show, data.turn_id, data.phase, language) {
+        LaunchedEffect(show, data.turn_id, data.phase, data.model_id, language) {
             suggestions = null
             suggestFailed = false
-            if (!show || !idle) return@LaunchedEffect
+            if (!show || !idle || modelMissing) return@LaunchedEffect
             val turn = data.turn_id
             try {
-                val response = request(bridge, RigRequest(cwd = cwd, action = "suggest", turn_id = turn, text = language))
+                val response = request(bridge, RigRequest(cwd = cwd, action = "suggest", turn_id = turn, text = language, model_id = data.model_id))
                 if (response.turn_id == turn && show && data.turn_id == turn) suggestions = response.suggestions
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { suggestFailed = true }
@@ -305,6 +307,19 @@ internal fun RigWorkspace(
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.rig_actions)) }
                             DropdownMenu(menu, { menu = false }) {
+                                if (data.models.isNotEmpty() || data.model_id.isNotEmpty()) DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(tr(R.string.rig_models))
+                                            data.models.firstOrNull { it.id == data.model_id }?.let { selected ->
+                                                Text(selected.name, style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    },
+                                    enabled = canSend, onClick = { menu = false; dialog = "models"; taskRefresh++ },
+                                )
                                 DropdownMenuItem(text = { Text(tr(R.string.rig_edit)) },
                                     onClick = { menu = false; editing = "Rig" })
                                 DropdownMenuItem(text = { Text(tr(R.string.rig_new)) }, enabled = canSend,
@@ -389,7 +404,9 @@ internal fun RigWorkspace(
                         }, hasLiveActivity = !idle)
                     }
                 }
-                if (missingSkill) {
+                if (modelMissing && !error) {
+                    TextButton(onClick = { dialog = "models"; taskRefresh++ }) { Text(tr(R.string.rig_models)) }
+                } else if (missingSkill) {
                     Text(tr(R.string.rig_skill_missing), color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall)
                 } else if (!error && data.notice == "stopped") {
@@ -460,6 +477,12 @@ internal fun RigWorkspace(
                     reviewing = false
                     act("reject", approval = proposal.approval_id)
                 }) { Text(tr(R.string.rig_reject_once)) } })
+        }
+        if (dialog == "models" && canSend) {
+            RigModels(data.models, data.model_id, onDismiss = { dialog = "" }) { model ->
+                dialog = ""
+                act("select_model", selectedModel = model)
+            }
         }
         if (dialog == "tasks") {
             RigTasks(cwd, draft.text, skill, taskTarget, data.phase, taskRefresh,

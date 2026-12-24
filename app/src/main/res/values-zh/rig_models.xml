@@ -1,0 +1,9 @@
+<resources>
+    <string name="rig_models">选择模型</string>
+    <string name="rig_models_search">搜索模型或服务商</string>
+    <string name="rig_models_empty">没有匹配的模型</string>
+    <string name="rig_models_current">当前模型</string>
+    <string name="rig_models_info">来自工作站的本地配置。实际访问权限和额度以服务商为准。</string>
+    <string name="rig_models_confirm">此工作目录之后的对话、推荐和计划任务将使用该模型。相关历史消息、记忆和工具结果可能会发送给它的服务商。</string>
+    <string name="rig_models_switch">切换模型</string>
+</resources>
