@@ -64,7 +64,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -396,7 +395,7 @@ private fun BtwTurnCard(
                             modifier = Modifier.defaultMinSize(minHeight = 32.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = ActionIcons.Refresh,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp),
                             )

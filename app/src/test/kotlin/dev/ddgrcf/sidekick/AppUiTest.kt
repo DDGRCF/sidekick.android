@@ -591,6 +591,31 @@ class AppUiTest {
     }
 
     @Test
+    fun homeRefreshButtonTracksManualRefreshAndRecoversAfterCompletion() {
+        var manual by mutableStateOf(false)
+        var requests = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                HomeContent(
+                    connectionState = ConnectionState.CONNECTED,
+                    bridges = emptyList(),
+                    refreshing = manual,
+                    pullRefreshing = manual,
+                    error = null,
+                    onRefresh = { requests++; manual = true },
+                    onOpenBridge = {}, onOpenPair = {}, onOpenSettings = {},
+                )
+            }
+        }
+        val refresh = composeRule.onNodeWithContentDescription("刷新")
+        refresh.assertIsEnabled().performClick()
+        composeRule.onNode(hasStateDescription("正在刷新")).assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals(1, requests); manual = false }
+        composeRule.onNode(hasStateDescription("正在刷新")).assertDoesNotExist()
+        refresh.assertIsEnabled()
+    }
+
+    @Test
     fun sessionRefreshKeepsListAndHeaderInPlaceAcrossSyncAndReordering() {
         fun session(i: Int) = SessionEntity("b", "sid$i", "codex", "/repo", "Task $i", "c$i", true, 1000L, 1000L)
         var sessions by mutableStateOf(List(80, ::session))
@@ -613,8 +638,17 @@ class AppUiTest {
         val list = composeRule.onNode(hasScrollToIndexAction())
         val header = top("workstation")
         val first = top("Task 0")
+        val refresh = composeRule.onNodeWithContentDescription("刷新")
+        composeRule.onNodeWithContentDescription("搜索会话").assertIsDisplayed()
+        refresh.performClick()
+        composeRule.onNode(hasStateDescription("正在刷新")).assertIsNotEnabled()
+        assertEquals(first, top("Task 0"), 0.1f)
+        composeRule.runOnIdle { assertEquals(1, pulls); loading = false; pulling = false; syncing = false }
+        refresh.assertIsEnabled()
         list.performTouchInput { swipeDown() }
-        composeRule.runOnIdle { assertEquals(1, pulls) }
+        composeRule.runOnIdle { assertEquals(2, pulls) }
+        refresh.assertIsNotEnabled()
+        composeRule.onNode(hasStateDescription("正在刷新")).assertDoesNotExist()
         assertEquals(first, top("Task 0"), 0.1f)
         composeRule.runOnIdle { loading = false; pulling = false }
         assertEquals(first, top("Task 0"), 0.1f)

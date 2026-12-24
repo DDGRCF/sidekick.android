@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -218,7 +217,7 @@ internal fun OfflinePushSettingsPage(
                                 enabled = !pushBusy,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Refresh,
+                                    imageVector = ActionIcons.Refresh,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )

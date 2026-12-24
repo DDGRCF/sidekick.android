@@ -8,13 +8,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-/** 24 单位网格，所有图形共用圆端和圆角描边，颜色由使用处提供。 */
-private fun outline(name: String, path: String) =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+/** 路径以默认显示尺寸为网格，颜色由使用处提供。 */
+private fun outline(name: String, path: String, size: Int = 24, strokeWidth: Float = 1.9f) =
+    ImageVector.Builder(name, size.dp, size.dp, size.toFloat(), size.toFloat())
         .addPath(
             pathData = PathParser().parsePathString(path).toNodes(),
             stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
+            strokeLineWidth = strokeWidth,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ).build()
@@ -67,6 +67,12 @@ internal object WorkspaceIcons {
 }
 
 internal object ActionIcons {
+    val Search = outline("Search",
+        "M2.7 9.5A6.8 6.8 0 1 0 16.3 9.5A6.8 6.8 0 1 0 2.7 9.5Z M14.3 14.3L19.3 19.3",
+        size = 22, strokeWidth = 1.8f)
+    val Refresh = outline("Refresh",
+        "M18.75 13.5A8.15 8.15 0 1 1 18.4 7.5 M13.5 7.5H18.4V2.6",
+        size = 22, strokeWidth = 1.8f)
     val ModelSettings = outline("ModelSettings",
         "M3 7H7 M12 7H21 M3 17H12 M17 17H21 M7 7A2.5 2.5 0 1 0 12 7A2.5 2.5 0 1 0 7 7Z " +
             "M12 17A2.5 2.5 0 1 0 17 17A2.5 2.5 0 1 0 12 17Z")

@@ -4,6 +4,7 @@ import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.quantity
 import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -50,6 +51,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,12 +68,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -336,6 +341,54 @@ fun ErrorBanner(
             }
         }
     }
+}
+
+@Composable
+internal fun RefreshIconButton(
+    refreshing: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val status = if (refreshing) tr(R.string.docklet_refreshing) else null
+    IconButton(
+        onClick = onClick,
+        enabled = enabled && !refreshing,
+        modifier = Modifier.semantics { if (status != null) stateDescription = status },
+    ) {
+        RefreshIcon(
+            refreshing = refreshing,
+            contentDescription = contentDescription,
+            tint = when {
+                refreshing -> MaterialTheme.colorScheme.primary
+                enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
+        )
+    }
+}
+
+@Composable
+internal fun RefreshIcon(
+    refreshing: Boolean,
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val rotation = if (refreshing) {
+        rememberInfiniteTransition(label = "refresh").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing)),
+            label = "refresh_rotation",
+        )
+    } else null
+    Icon(
+        imageVector = ActionIcons.Refresh,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = if (rotation == null) modifier else modifier.graphicsLayer { rotationZ = rotation.value },
+    )
 }
 
 internal fun ColorScheme.sendButtonBackground(enabled: Boolean) =

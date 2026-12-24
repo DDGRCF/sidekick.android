@@ -28,16 +28,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -464,13 +460,12 @@ fun ChatAppFileExplorerSheet(
                     Button(onClick = { onSelectFiles(selected.values.map { it.toPendingAttachment() }) }) {
                         Text(tr(R.string.docklet_add, selected.size))
                     }
-                } else if (loading && scanResult.files.isNotEmpty()) {
-                    CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
-                } else IconButton(onClick = { refreshNonce++ }, enabled = !loading) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                } else {
+                    RefreshIconButton(
+                        refreshing = loading && scanResult.files.isNotEmpty(),
+                        enabled = !loading,
                         contentDescription = tr(R.string.docklet_refresh_file_list),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = { refreshNonce++ },
                     )
                 }
             }

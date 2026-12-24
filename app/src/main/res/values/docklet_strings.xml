@@ -1061,6 +1061,7 @@
     <string name="docklet_recovery_code">Recovery code</string>
     <string name="docklet_recovery_failed">Recovery failed</string>
     <string name="docklet_refresh">Refresh</string>
+    <string name="docklet_refreshing">Refreshing</string>
     <string name="docklet_refresh_agent_quota">Refresh agent quota</string>
     <string name="docklet_refresh_failed_local_messages_retained">Refresh failed; local messages retained</string>
     <string name="docklet_refresh_file_list">Refresh file list</string>

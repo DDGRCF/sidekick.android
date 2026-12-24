@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -59,7 +58,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -296,6 +294,8 @@ internal fun BridgeContent(
     var handoverSource by remember { mutableStateOf<SessionEntity?>(null) }
     var sheetHistory by remember { mutableStateOf<HistoryEntity?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var refreshFromToolbar by remember { mutableStateOf(false) }
+    val toolbarRefreshing = pullRefreshing && refreshFromToolbar && !searching
     var query by rememberSaveable { mutableStateOf("") }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("conversation_view", 0)
     var pinned by remember { mutableStateOf(prefs.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
@@ -702,13 +702,23 @@ internal fun BridgeContent(
                                 if (projectDialog is ProjectDialog.Create) projectDialog = null
                                 focusOnOpen = true
                                 searching = true
-                            }) { Icon(Icons.Rounded.Search, contentDescription = tr(R.string.docklet_search_sessions)) }
-                            IconButton(onClick = {
-                                SidekickHaptics.tick(view)
-                                onRefresh()
                             }) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh))
+                                Icon(
+                                    ActionIcons.Search,
+                                    contentDescription = tr(R.string.docklet_search_sessions),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
+                            RefreshIconButton(
+                                refreshing = toolbarRefreshing,
+                                enabled = !pullRefreshing,
+                                contentDescription = tr(R.string.docklet_refresh),
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    refreshFromToolbar = true
+                                    onRefresh()
+                                },
+                            )
                         },
                     )
                 }
@@ -804,7 +814,7 @@ internal fun BridgeContent(
                     val otherCount = if (tabIdx == 0) groups.size else matches.first.size
                     val otherLabel = if (tabIdx == 1) tr(R.string.docklet_sessions_2) else if (showArchived) tr(R.string.docklet_archived) else tr(R.string.docklet_all_history_2)
                     EmptyStateView(
-                        icon = Icons.Rounded.Search,
+                        icon = ActionIcons.Search,
                         title = tr(R.string.docklet_no_matching_sessions),
                         subtitle = if (otherCount > 0) {
                             tr(R.string.docklet_no_results_in_this_tab_but, otherLabel, otherCount)
@@ -856,8 +866,13 @@ internal fun BridgeContent(
                 }
             }
             PullToRefreshBox(
-                isRefreshing = pullRefreshing,
-                onRefresh = onRefresh,
+                isRefreshing = pullRefreshing && !toolbarRefreshing,
+                onRefresh = {
+                    if (!pullRefreshing) {
+                        refreshFromToolbar = false
+                        onRefresh()
+                    }
+                },
                 modifier = Modifier.weight(1f).fillMaxWidth().then(gesture),
             ) {
                 if (tabIdx == 0 && (!sessionsReady || (loading && sessions.isEmpty()))) {
@@ -1699,9 +1714,11 @@ private fun StartSessionSheet(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(R.string.docklet_new_session_2), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    if (onRefresh != null) IconButton(onClick = onRefresh, enabled = !checking) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh_agent_quota))
-                    }
+                    if (onRefresh != null) RefreshIconButton(
+                        refreshing = checking,
+                        contentDescription = tr(R.string.docklet_refresh_agent_quota),
+                        onClick = onRefresh,
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 SessionProjectPicker(projects, selectedProject, draftName != null,

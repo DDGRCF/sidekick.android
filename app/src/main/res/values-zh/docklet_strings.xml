@@ -1040,6 +1040,7 @@
     <string name="docklet_recovery_code">恢复码</string>
     <string name="docklet_recovery_failed">恢复失败</string>
     <string name="docklet_refresh">刷新</string>
+    <string name="docklet_refreshing">正在刷新</string>
     <string name="docklet_refresh_agent_quota">刷新 Agent 额度</string>
     <string name="docklet_refresh_failed_local_messages_retained">刷新失败，已保留本地消息</string>
     <string name="docklet_refresh_file_list">刷新文件列表</string>

@@ -343,7 +343,14 @@ internal fun ProjectMembers(
     }, text = {
         Column(Modifier.fillMaxWidth()) {
             OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-                placeholder = { Text(tr(R.string.docklet_find_sessions_or_history)) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape)
+                placeholder = { Text(tr(R.string.docklet_find_sessions_or_history)) },
+                leadingIcon = { Icon(ActionIcons.Search, null) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedLeadingIconColor = colors.primary,
+                    unfocusedLeadingIconColor = if (filter.isBlank()) colors.onSurfaceVariant else colors.primary,
+                ),
+                shape = CircleShape,
+            )
             Text(quantity(R.plurals.docklet_conversations_selected, chosen.size), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 210.dp)) {
                 items(filtered, key = { it.key }) { (key, title) ->

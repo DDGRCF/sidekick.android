@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -151,6 +150,8 @@ fun HomeContent(
     }
 
     val listState = rememberLazyListState()
+    var refreshFromToolbar by remember { mutableStateOf(false) }
+    val toolbarRefreshing = pullRefreshing && refreshFromToolbar
     var revealedKey by remember { mutableStateOf<String?>(null) }
     var sheetTarget by remember { mutableStateOf<Pair<RelayDevice, Boolean>?>(null) }
     var pendingDeleteTarget by remember { mutableStateOf<Pair<RelayDevice, Boolean>?>(null) }
@@ -192,12 +193,16 @@ fun HomeContent(
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            SidekickHaptics.tick(view)
-                            onRefresh()
-                        }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh))
-                        }
+                        RefreshIconButton(
+                            refreshing = toolbarRefreshing,
+                            enabled = !pullRefreshing,
+                            contentDescription = tr(R.string.docklet_refresh),
+                            onClick = {
+                                SidekickHaptics.tick(view)
+                                refreshFromToolbar = true
+                                onRefresh()
+                            },
+                        )
                         IconButton(onClick = {
                             SidekickHaptics.tick(view)
                             onOpenSettings()
@@ -239,8 +244,13 @@ fun HomeContent(
                 AppUpdateHomeBanner(release) { AppUpdates.visible = true }
             }
             PullToRefreshBox(
-                isRefreshing = pullRefreshing,
-                onRefresh = onRefresh,
+                isRefreshing = pullRefreshing && !toolbarRefreshing,
+                onRefresh = {
+                    if (!pullRefreshing) {
+                        refreshFromToolbar = false
+                        onRefresh()
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

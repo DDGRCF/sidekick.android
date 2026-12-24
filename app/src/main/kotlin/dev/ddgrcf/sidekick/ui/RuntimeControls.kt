@@ -69,7 +69,6 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Shield
@@ -2645,29 +2644,19 @@ fun WorkspaceContextSheet(
                         )
                     }
                 }
-                if (loading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    IconButton(
-                        onClick = {
-                            SidekickHaptics.click(view)
-                            if (selectedTab == "files") {
-                                onReloadFileBrowser()
-                                onRefresh(true)
-                            } else {
-                                onRefresh(selectedTab == "diff")
-                            }
-                        },
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_refresh_workspace_context))
-                    }
-                }
+                RefreshIconButton(
+                    refreshing = loading,
+                    contentDescription = tr(R.string.docklet_refresh_workspace_context),
+                    onClick = {
+                        SidekickHaptics.click(view)
+                        if (selectedTab == "files") {
+                            onReloadFileBrowser()
+                            onRefresh(true)
+                        } else {
+                            onRefresh(selectedTab == "diff")
+                        }
+                    },
+                )
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -3223,21 +3212,6 @@ private fun SettingsRefreshButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val spinDegState = if (refreshing) {
-        val transition = rememberInfiniteTransition(label = "settings_refresh_spin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "settings_refresh_deg",
-        )
-    } else {
-        null
-    }
-
     SettingsTactileIconButton(
         onClick = onClick,
         enabled = !refreshing,
@@ -3246,14 +3220,7 @@ private fun SettingsRefreshButton(
         contentDescription = if (refreshing) tr(R.string.docklet_refreshing_quota_and_usage) else tr(R.string.docklet_refresh_quota_and_usage),
         modifier = modifier.testTag("settings_refresh_usage_button"),
     ) { contentColor ->
-        Icon(
-            imageVector = Icons.Rounded.Refresh,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier
-                .size(18.dp)
-                .graphicsLayer { rotationZ = spinDegState?.value ?: 0f },
-        )
+        RefreshIcon(refreshing, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
     }
 }
 

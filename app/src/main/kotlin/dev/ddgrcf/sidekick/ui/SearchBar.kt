@@ -35,7 +35,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -115,7 +114,7 @@ internal fun SidekickSearchField(
         MaterialTheme.colorScheme.surfaceContainerLow
     }
     val borderColor by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else extras.hairline,
+        targetValue = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else extras.hairline,
         animationSpec = tween(150),
         label = "search_border_color",
     )
@@ -125,7 +124,7 @@ internal fun SidekickSearchField(
         label = "search_border_width",
     )
     val iconTint by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (focused || value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(150),
         label = "search_icon_tint",
     )
@@ -156,10 +155,9 @@ internal fun SidekickSearchField(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Search,
+                imageVector = ActionIcons.Search,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
             Box(
@@ -182,7 +180,7 @@ internal fun SidekickSearchField(
                     onValueChange = onValueChange,
                     singleLine = true,
                     textStyle = textStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = { if (onSearch != null) onSearch() else keyboardController?.hide() },

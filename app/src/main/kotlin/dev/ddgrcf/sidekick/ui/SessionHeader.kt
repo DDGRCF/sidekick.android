@@ -46,9 +46,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.CallSplit
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -342,7 +340,7 @@ internal fun SessionAdaptiveHeader(
                             DropdownMenuItem(
                                 colors = menuColors,
                                 text = { Text(tr(R.string.docklet_restart_session)) },
-                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                leadingIcon = { Icon(ActionIcons.Refresh, contentDescription = null) },
                                 enabled = switchingMode == null,
                                 onClick = {
                                     onDismissOverflow()
@@ -385,7 +383,7 @@ internal fun SessionAdaptiveHeader(
                                 DropdownMenuItem(
                                     colors = menuColors,
                                     text = { Text(tr(R.string.docklet_search_conversation)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    leadingIcon = { Icon(ActionIcons.Search, contentDescription = null) },
                                     onClick = {
                                         SidekickHaptics.tick(view)
                                         onDismissOverflow()

@@ -6,7 +6,6 @@ import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Refresh
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -51,7 +50,7 @@ internal fun DownloadAction(media: UiPart.Media) {
                 ) else CircularProgressIndicator(progressModifier, strokeWidth = 2.dp)
             }
             saved -> Icon(Icons.Rounded.Check, tr(R.string.docklet_saved_view_file), tint = MaterialTheme.colorScheme.primary)
-            item != null -> Icon(Icons.Rounded.Refresh, tr(R.string.docklet_view_unfinished_downloads))
+            item != null -> Icon(ActionIcons.Refresh, tr(R.string.docklet_view_unfinished_downloads))
             else -> Icon(Icons.Rounded.Download, tr(R.string.docklet_download_to_phone), tint = MaterialTheme.colorScheme.primary)
         }
     }
@@ -268,7 +267,7 @@ internal fun ColumnScope.DownloadList() {
                             (item.record.uri.isNotBlank() || item.record.cache.isNotBlank())
                         ) {
                             IconButton({ store.start(item.request) }) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.docklet_download_again))
+                                Icon(ActionIcons.Refresh, contentDescription = tr(R.string.docklet_download_again))
                             }
                         }
                     }

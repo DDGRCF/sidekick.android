@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -189,7 +188,7 @@ internal fun HtmlPreviewDialog(
                             downloadAction()
                         } else if (!source && !structured) IconButton(onClick = { reloadGen++ }) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = ActionIcons.Refresh,
                                 contentDescription = tr(R.string.docklet_refresh_preview),
                                 modifier = Modifier.size(20.dp),
                             )

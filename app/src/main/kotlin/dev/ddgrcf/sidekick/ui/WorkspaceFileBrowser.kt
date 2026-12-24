@@ -44,11 +44,9 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -630,7 +628,7 @@ private fun FileTransferButton(state: FileDownloadUi, download: () -> Unit, open
                 modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
             )
             saved -> Icon(Icons.Rounded.Check, tr(R.string.docklet_open_downloaded_file))
-            state.error != null -> Icon(Icons.Rounded.Refresh, tr(R.string.docklet_retry_download))
+            state.error != null -> Icon(ActionIcons.Refresh, tr(R.string.docklet_retry_download))
             else -> Icon(Icons.Rounded.Download, tr(R.string.docklet_download_to_phone))
         }
     }
@@ -720,7 +718,7 @@ fun WorkspaceFileViewerDialog(
                             modifier = Modifier.weight(1f),
                         )
                         if (showText && state.data.isNotEmpty()) {
-                            IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, if (find) tr(R.string.docklet_close_search_2) else tr(R.string.docklet_find_code)) }
+                            IconButton({ find = !find }) { Icon(if (find) Icons.Rounded.Close else ActionIcons.Search, if (find) tr(R.string.docklet_close_search_2) else tr(R.string.docklet_find_code)) }
                         }
                         if ((showText || isImage) && state.data.isNotEmpty() && !state.loading) {
                             if (!downloadState.active && downloadState.error == null) {
