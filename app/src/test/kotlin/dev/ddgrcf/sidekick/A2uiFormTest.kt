@@ -6,91 +6,67 @@ import dev.ddgrcf.sidekick.vm.RuntimeQuestionUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestKindUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestOptionUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class A2uiFormTest {
-    private val labels = A2uiForm.Labels("Submit", "Cancel", "Answer", "Other")
-    private val choice = RuntimeQuestionUi(
-        "q/~0", question = "Channel", allowCustomAnswer = false,
-        options = listOf(RuntimeRequestOptionUi("local/1", "本地"), RuntimeRequestOptionUi("test", "测试")),
-    )
-    private val request = RuntimeRequestUi(
-        "same-id", RuntimeRequestKindUi.USER_INPUT, deadlineMs = 500,
+internal fun surfaceExample(deadline: Long = System.currentTimeMillis() + 300_000): RuntimeRequestUi {
+    val components = requireNotNull(A2uiFormTest::class.java.getResource("/a2ui.json")).readText()
+        .let { Json.parseToJsonElement(it).jsonObject["components"] }
+    val id = "0123456789abcdef0123456789abcdef"
+    return RuntimeRequestUi(
+        requestId = "docklet-ui-$id-1", kind = RuntimeRequestKindUi.USER_INPUT, toolName = "docklet.a2ui",
+        title = "测试计划", deadlineMs = deadline, blocking = false,
+        detail = """{"sidekickDeadlineMs":$deadline,"isBlocking":false,"a2ui":[
+            {"version":"v0.9.1","createSurface":{"surfaceId":"$id","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}},
+            {"version":"v0.9.1","updateComponents":{"surfaceId":"$id","components":$components}}]}""",
         questions = listOf(
-            choice,
-            choice.copy(id = "multi", multiSelect = true, allowCustomAnswer = true),
-            RuntimeQuestionUi("note", question = "Note"),
+            RuntimeQuestionUi("scope", question = "测试范围", multiSelect = true, allowCustomAnswer = false,
+                options = listOf(RuntimeRequestOptionUi("chat", "会话"), RuntimeRequestOptionUi("files", "附件"))),
+            RuntimeQuestionUi("branch", question = "目标分支"),
+            RuntimeQuestionUi("_action", question = "测试计划", allowCustomAnswer = false,
+                options = listOf(RuntimeRequestOptionUi("run", "提交计划"), RuntimeRequestOptionUi("save", "保存草稿"))),
         ),
     )
-    private val form = requireNotNull(A2uiForm.create(request, labels))
+}
 
-    @Test fun selectionAndFreeTextUseOriginalIdsAndOnlyDeclaredBindings() {
-        assertFalse(form.surface.shouldSendDataModel)
+class A2uiFormTest {
+    private val request = surfaceExample(500)
+    private val form = requireNotNull(A2uiForm.parse(request))
+
+    @Test fun agentDefinesOrderBindingsAndActions() {
         assertEquals(form.surface.surfaceId, form.layout.surfaceId)
-        assertEquals("Submit", form.submitLabel)
-        assertEquals("Cancel", form.cancelLabel)
-        assertEquals("Channel", form.fields[0].prompt)
-        assertEquals(choice.options, form.fields[0].options)
-        assertFalse(form.fields[0].multiple)
-        assertNull(form.fields[0].inputLabel)
-        assertTrue(form.fields[1].multiple)
-        assertEquals("Other", form.fields[1].inputLabel)
-        assertEquals("Answer", form.fields[2].inputLabel)
-        request.selections["q/~0"] = setOf("local/1")
-        request.selections["multi"] = linkedSetOf("test", "local/1")
-        request.custom["multi"] = "另一个选项"
-        request.custom["note"] = "hello"
-        request.custom["q/~0"] = "not a custom field"
-        val event = requireNotNull(form.event(false, 100))
-        assertEquals(setOf("choice0", "choice1", "text1", "text2"), event.context.keys)
-        val results = mutableListOf<List<RuntimeAnswerInput>>()
-        form.respond(event, 110) { answers, cancelled ->
-            assertFalse(cancelled)
-            results += answers
-        }
-        assertEquals(listOf(
-            RuntimeAnswerInput("q/~0", listOf("local/1")),
-            RuntimeAnswerInput("multi", listOf("test", "local/1"), "另一个选项"),
-            RuntimeAnswerInput("note", customText = "hello"),
-        ), results.single())
+        assertEquals(listOf("heading", "note", "scope", "separator", "branch", "run", "save"), form.ordered.map { it.id })
+        assertNull(form.event("run", 100))
+        request.selections["scope"] = linkedSetOf("chat", "files")
+        request.custom["branch"] = "main"
+        val event = requireNotNull(form.event("save", 100))
+        assertEquals("draft", event.type)
+        assertEquals(mapOf("scope" to listOf("chat", "files"), "branch" to "main"), event.context)
+        assertNull(form.event("run", 500))
+        assertNull(form.event("unknown", 100))
+        val sent = mutableListOf<List<RuntimeAnswerInput>>()
+        form.respond(event, 101) { answers, _ -> sent += answers }
+        assertEquals(RuntimeAnswerInput("_action", listOf("save")), sent.single().last())
+        val forged = A2uiClientEventMessage("plan", "other", "run", 100, event.context)
+        form.respond(forged, 110) { _, _ -> error("wrong surface") }
+        request.custom["branch"] = "changed"
+        form.respond(event, 110) { _, _ -> error("stale answer") }
     }
 
-    @Test fun anotherSurfaceExpiredAndInvalidEventsCannotRespond() {
-        val next = requireNotNull(A2uiForm.create(request.copy(), labels))
-        assertNotEquals(form.surface.surfaceId, next.surface.surfaceId)
-        val cancel = requireNotNull(form.event(true, 200))
-        next.respond(cancel, 200) { _, _ -> error("stale surface") }
-        form.respond(cancel, 500) { _, _ -> error("expired") }
-        form.respond(requireNotNull(form.event(false, 200)), 200) { _, _ -> error("incomplete") }
-        val single = requireNotNull(A2uiForm.create(
-            request.copy(questions = listOf(choice), dismissible = false), labels,
-        ))
-        assertNull(single.event(true, 200))
-        for (value in listOf(listOf("本地"), listOf("test", "local/1"), listOf(1), "test")) {
-            val bad = A2uiClientEventMessage(
-                "submit_answers", single.surface.surfaceId, "submit", 100, mapOf("choice0" to value),
-            )
-            single.respond(bad, 120) { _, _ -> error("invalid option") }
+    @Test fun ordinaryQuestionsAndUntrustedLayoutsCannotProduceActions() {
+        assertNull(A2uiForm.parse(request.copy(toolName = "ask_user_question")))
+        assertNull(A2uiForm.parse(request.copy(kind = RuntimeRequestKindUi.APPROVAL)))
+        assertNull(A2uiForm.parse(request.copy(requestId = "docklet-ui-other-1")))
+        assertNull(A2uiForm.parse(request.copy(questions = request.questions.reversed())))
+        for ((from, to) in listOf(
+            "Divider" to "WebView", "/scope" to "/branch", "v0.9.1" to "v1",
+            "runLabel" to "saveLabel", "chat" to "altered", "event" to "functionCall",
+        )) {
+            assertNull(from, A2uiForm.parse(request.copy(detail = request.detail.replace(from, to))))
         }
-        var cancelled = false
-        form.respond(cancel, 200) { answers, isCancelled ->
-            assertTrue(answers.isEmpty())
-            cancelled = isCancelled
-        }
-        assertTrue(cancelled)
-    }
-
-    @Test fun approvalsAndUnrepresentableRequestsNeverBecomeForms() {
-        assertNull(A2uiForm.create(request.copy(kind = RuntimeRequestKindUi.APPROVAL), labels))
-        assertNull(A2uiForm.create(request.copy(questions = emptyList()), labels))
-        assertNull(A2uiForm.create(request.copy(questions = listOf(choice, choice)), labels))
-        assertNull(A2uiForm.create(request.copy(questions = List(65) { choice.copy(id = it.toString()) }), labels))
-        val repeated = choice.copy(options = choice.options + choice.options)
-        assertNull(A2uiForm.create(request.copy(questions = listOf(repeated)), labels))
+        assertNull(A2uiForm.parse(request.copy(detail = "{}")))
     }
 }

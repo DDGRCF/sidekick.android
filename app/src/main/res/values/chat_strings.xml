@@ -3,4 +3,6 @@
     <string name="chat_quota_loading">Checking quota</string>
     <string name="chat_quota_unavailable">No quota data</string>
     <string name="chat_open_form">Open form · %1$d total</string>
+    <string name="chat_local_tool">Local tool</string>
+    <string name="chat_invalid_surface">This form is unavailable. Ask the tool to send it again.</string>
 </resources>

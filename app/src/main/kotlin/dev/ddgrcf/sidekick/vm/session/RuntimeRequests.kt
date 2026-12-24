@@ -110,7 +110,7 @@ internal class RuntimeRequests(private val scope: CoroutineScope, private val no
         return true
     }
 
-    private fun draftText(request: RuntimeRequestUi) = request.questions.mapNotNull { q ->
+    private fun draftText(request: RuntimeRequestUi) = if (request.isAgentSurface) "" else request.questions.mapNotNull { q ->
         request.custom[q.id]?.takeIf { it.isNotBlank() }
     }.joinToString("\n")
 

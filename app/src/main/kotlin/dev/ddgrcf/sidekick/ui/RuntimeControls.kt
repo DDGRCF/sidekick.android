@@ -1917,7 +1917,7 @@ internal fun DockedUserInputCard(
     onSubmit: (answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     expandSignal: Int = 0,
-    form: A2uiForm? = null,
+    inTimeline: Boolean = false,
     onOpenBtw: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -1926,18 +1926,13 @@ internal fun DockedUserInputCard(
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(140.dp, 360.dp)
 
-    val compact = form != null && (request.questions.size > 2 || request.questions.any {
+    val compact = inTimeline && (request.questions.size > 2 || request.questions.any {
         it.options.size > 5 || it.question.length > 200
     })
     var collapsed by rememberSaveable(request.requestId) { mutableStateOf(compact) }
     var lastSignal by rememberSaveable(request.requestId) { mutableStateOf(expandSignal) }
     fun submit(cancel: Boolean) {
-        val now = System.currentTimeMillis()
-        if (form != null) {
-            form.event(cancel, now)?.let { form.respond(it, now, onSubmit) }
-        } else {
-            onSubmit(if (cancel) emptyList() else request.answers(), cancel)
-        }
+        onSubmit(if (cancel) emptyList() else request.answers(), cancel)
     }
     var expandedSheet by rememberSaveable(request.requestId) { mutableStateOf(false) }
     var hoverPreview by remember(request.requestId) { mutableStateOf<QuestionHoverPreview?>(null) }
@@ -1985,12 +1980,10 @@ internal fun DockedUserInputCard(
                 key = { position, _ -> if (allQuestions) position else index },
             ) { position, q ->
                 val fieldIndex = if (allQuestions) position else index
-                val field = form?.fields?.get(fieldIndex)
-                val prompt = field?.prompt ?: q.question
-                val multiple = field?.multiple ?: q.multiSelect
-                val choices = field?.options ?: q.options
+                val prompt = q.question
+                val multiple = q.multiSelect
+                val choices = q.options
                 val inputLabel = when {
-                    field != null -> field.inputLabel
                     q.options.isEmpty() -> tr(R.string.docklet_enter_an_answer)
                     q.allowCustomAnswer -> tr(R.string.docklet_other_answer)
                     else -> null
@@ -2177,7 +2170,7 @@ internal fun DockedUserInputCard(
                 TextButton(onClick = {
                     SidekickHaptics.tick(view)
                     submit(true)
-                }) { Text(form?.cancelLabel ?: tr(R.string.docklet_cancel)) }
+                }) { Text(tr(R.string.docklet_cancel)) }
             }
             if (!allQuestions && index > 0) {
                 TextButton(onClick = { page = index - 1 }) { Text(tr(R.string.docklet_previous_2)) }
@@ -2192,7 +2185,7 @@ internal fun DockedUserInputCard(
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(if (hasNext) tr(R.string.docklet_next_steps) else form?.submitLabel ?: tr(R.string.docklet_submit_answer))
+                Text(if (hasNext) tr(R.string.docklet_next_steps) else tr(R.string.docklet_submit_answer))
             }
         }
     }
@@ -2381,7 +2374,7 @@ internal fun DockedUserInputCard(
                 QuestionsListBody(
                     listModifier = Modifier
                         .fillMaxWidth()
-                        .then(if (form != null) Modifier.weight(1f, fill = false) else Modifier)
+                        .then(if (inTimeline) Modifier.weight(1f, fill = false) else Modifier)
                         .heightIn(max = maxListHeight)
                         .testTag("user_input_questions_list"),
                 )

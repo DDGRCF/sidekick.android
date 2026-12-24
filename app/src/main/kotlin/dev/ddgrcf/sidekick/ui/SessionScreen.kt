@@ -880,19 +880,14 @@ fun SessionContent(
     val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
         ?: pendingRuntimeRequests.firstOrNull()
     val topPendingReqId = topPendingReq?.requestId
-    val form = if (live && isRpcSession && !isShellOnly && viewMode != SessionViewMode.TERMINAL &&
-        topPendingReq?.kind == RuntimeRequestKindUi.USER_INPUT
-    ) {
-        val labels = A2uiForm.Labels(
-            tr(R.string.docklet_submit_answer), tr(R.string.docklet_cancel),
-            tr(R.string.docklet_enter_an_answer), tr(R.string.docklet_other_answer),
-        )
-        remember(sessionId, topPendingReq, labels) { A2uiForm.create(topPendingReq, labels) }
-    } else null
+    val inlineQuestion = topPendingReq?.takeIf {
+        live && isRpcSession && !isShellOnly && viewMode != SessionViewMode.TERMINAL &&
+            it.kind == RuntimeRequestKindUi.USER_INPUT && (it.isAgentSurface || it.questions.isNotEmpty())
+    }
     LaunchedEffect(topPendingReqId) {
         if (!topPendingReqId.isNullOrBlank()) {
             SidekickHaptics.click(view)
-            if (form == null) jumpToPendingSignal++
+            if (inlineQuestion == null) jumpToPendingSignal++
         }
     }
 
@@ -1119,7 +1114,7 @@ fun SessionContent(
                 isRpcSession = isRpcSession,
                 switchingMode = switchingMode,
                 darkTerminalStyle = useImmersiveTerminal,
-                onToggleViewMode = if (viewMode != SessionViewMode.TERMINAL && live && !isDemo && !isShellOnly) {
+                onToggleViewMode = if (viewMode != SessionViewMode.TERMINAL && live && !isDemo && !isShellOnly && tool != "docklet-ui") {
                     {
                         dismissChatIme()
                         if (isRpcSession) {
@@ -1176,7 +1171,7 @@ fun SessionContent(
                         Text(label)
                     }
                 }
-            } else if (viewMode != SessionViewMode.TERMINAL) {
+            } else if (viewMode != SessionViewMode.TERMINAL && tool != "docklet-ui") {
             SessionComposer(
                 tool = tool,
                 draftKey = if (!isDemo && sessionId.isNotBlank()) "$tool::$sessionId" else "",
@@ -1188,7 +1183,7 @@ fun SessionContent(
                 recoveredAnswer = recoveredAnswer,
                 onConsumeRecoveredAnswer = onConsumeRecoveredAnswer,
                 expandRequestSignal = jumpToPendingSignal,
-                questionInTimeline = form != null,
+                questionInTimeline = inlineQuestion != null,
                 workspaceContext = workspaceContext,
                 turnStartedMs = turnStartedMs,
                 pendingInsertSnippet = pendingInsertSnippet,
@@ -1289,7 +1284,7 @@ fun SessionContent(
                     }
                 }
             }
-            if (topPendingReq != null) {
+            if (topPendingReq != null && !topPendingReq.isAgentSurface) {
                 val approval = topPendingReq.kind == RuntimeRequestKindUi.APPROVAL
                 val status = when {
                     approval -> tr(R.string.docklet_needs_approval)
@@ -1440,23 +1435,29 @@ fun SessionContent(
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
                     onExpandTranscript = onExpandTranscript,
-                    pendingForm = if (form == null) null else {
+                    pendingForm = if (inlineQuestion == null) null else {
                         { bounds ->
-                            androidx.compose.runtime.key(sessionId, form.request.requestId) {
-                                DockedUserInputCard(
-                                    request = form.request,
-                                    form = form,
-                                    modifier = bounds,
-                                    expandSignal = jumpToPendingSignal,
-                                    onSubmit = { answers, cancelled ->
-                                        onRespondUserInput(form.request.requestId, answers, cancelled)
-                                        dismissChatIme()
-                                    },
-                                    onOpenBtw = {
-                                        val excerpt = form.request.questions.joinToString("\n") { it.question }.take(240)
-                                        onOpenBtw(QuotedMessage(tr(R.string.docklet_agent_question), excerpt), null)
-                                    },
-                                )
+                            val request = inlineQuestion
+                            androidx.compose.runtime.key(sessionId, request.requestId) {
+                                val submit: (List<RuntimeAnswerInput>, Boolean) -> Unit = { answers, cancelled ->
+                                    onRespondUserInput(request.requestId, answers, cancelled)
+                                    dismissChatIme()
+                                }
+                                if (request.isAgentSurface) {
+                                    AgentSurfaceCard(request, bounds, submit)
+                                } else {
+                                    DockedUserInputCard(
+                                        request = request,
+                                        inTimeline = true,
+                                        modifier = bounds,
+                                        expandSignal = jumpToPendingSignal,
+                                        onSubmit = submit,
+                                        onOpenBtw = {
+                                            val excerpt = request.questions.joinToString("\n") { it.question }.take(240)
+                                            onOpenBtw(QuotedMessage(tr(R.string.docklet_agent_question), excerpt), null)
+                                        },
+                                    )
+                                }
                             }
                         }
                     },
@@ -1466,8 +1467,8 @@ fun SessionContent(
                     // the optimistic window runs out: otherwise it reappears as unanswered and a
                     // second tap posts the option text as a normal message.
                     answeredByDock = pendingRuntimeRequests.any {
-                        it.kind == RuntimeRequestKindUi.USER_INPUT
-                    } || answeredRuntimeRequestIds.isNotEmpty(),
+                        it.kind == RuntimeRequestKindUi.USER_INPUT && !it.isAgentSurface
+                    } || answeredRuntimeRequestIds.any { !it.startsWith("docklet-ui-") },
                     // RPC 只允许待答卡片按 requestId 提交，历史问题不可重发为用户消息。
                     onSelectQuestionOption = if (live && !isRpcSession && !tool.equals("codex", true)) {
                         { optionIndex, optionLabel, isSingleSelect ->

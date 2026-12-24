@@ -3,4 +3,6 @@
     <string name="chat_quota_loading">正在查询额度</string>
     <string name="chat_quota_unavailable">暂无额度数据</string>
     <string name="chat_open_form">填写表单 · 共 %1$d 题</string>
+    <string name="chat_local_tool">本地工具</string>
+    <string name="chat_invalid_surface">此表单暂不可用，请让工具重新发送。</string>
 </resources>

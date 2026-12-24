@@ -145,6 +145,41 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class AppUiTest {
     @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h720dp")
+    fun standaloneSurfaceSupportsRealButtonsWithoutOrdinaryInput() {
+        val request = dev.ddgrcf.sidekick.ui.surfaceExample()
+        val replies = mutableListOf<List<RuntimeAnswerInput>>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = false) {
+                SessionContent(
+                    title = "Docklet · 测试计划", tool = "docklet-ui", structuredHistory = false,
+                    isRpcSession = true, live = true, connectionState = ConnectionState.CONNECTED,
+                    messages = emptyList(), pendingRuntimeRequests = listOf(request), decodeParts = { emptyList() },
+                    screenLines = emptyList(), screenRevision = 1L, toast = null, onClearToast = {},
+                    onBack = {}, onFocusChanged = {}, onSendKey = { error("PTY") },
+                    onSendInput = { _, _ -> error("ordinary input") },
+                    onRespondUserInput = { id, answers, cancelled ->
+                        assertEquals(request.requestId, id)
+                        assertTrue(!cancelled)
+                        replies += answers
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("agent_surface").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_request_jump_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("pending_user_input_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer_send_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("agent_action_run").assertIsNotEnabled()
+        composeRule.onNodeWithText("会话").performScrollTo().performClick()
+        composeRule.onNodeWithTag("agent_field_branch").performScrollTo().performTextInput("main")
+        composeRule.onNodeWithTag("agent_action_save").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("chat"), replies.single()[0].selectedValues)
+        assertEquals("main", replies.single()[1].customText)
+        assertEquals(listOf("save"), replies.single()[2].selectedValues)
+    }
+
+    @Test
     fun inkThemeKeepsTextAndControlsReadableInBothModes() {
         val dark = androidx.compose.runtime.mutableStateOf(false)
         lateinit var colors: androidx.compose.material3.ColorScheme
@@ -2464,7 +2499,7 @@ class AppUiTest {
 
     @Test
     @Config(qualifiers = "en-rUS-w320dp-h720dp")
-    fun longA2uiFormKeepsOneEntryAndRestoresDraftWhenReopened() {
+    fun longNativeFormKeepsOneEntryAndRestoresDraftWhenReopened() {
         val request = RuntimeRequestUi(
             requestId = "form-1", kind = RuntimeRequestKindUi.USER_INPUT,
             questions = List(3) { RuntimeQuestionUi("field/$it", question = "Field $it") },

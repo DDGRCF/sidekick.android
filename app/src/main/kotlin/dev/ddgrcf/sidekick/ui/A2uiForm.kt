@@ -5,168 +5,162 @@ import androidx.a2ui.model.protocol.A2uiComponentPayload
 import androidx.a2ui.model.protocol.A2uiCreateSurfaceMessage
 import androidx.a2ui.model.protocol.A2uiUpdateComponentsMessage
 import dev.ddgrcf.sidekick.vm.RuntimeAnswerInput
-import dev.ddgrcf.sidekick.vm.RuntimeRequestKindUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestOptionUi
 import dev.ddgrcf.sidekick.vm.RuntimeRequestUi
-import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
-/**
- * Local A2UI Basic Catalog subset. Only a live USER_INPUT can create a surface.
- * Component IDs and paths are positional. Agent-supplied IDs are opaque answer values,
- * never component references, paths, actions or executable content.
- */
+/** Only the dedicated runtime channel can supply a surface. Never interpret transcript text. */
 internal class A2uiForm private constructor(
     val surface: A2uiCreateSurfaceMessage,
     val layout: A2uiUpdateComponentsMessage,
     val request: RuntimeRequestUi,
+    val ordered: List<A2uiComponentPayload>,
+    val actions: Map<String, String>,
 ) {
-    private val components = layout.components.associateBy { it.id }
-    private fun children(parent: String): List<A2uiComponentPayload> =
-        (components.getValue(parent).properties.getValue("children") as List<*>)
-            .map { components.getValue(it as String) }
-
-    data class Labels(val submit: String, val cancel: String, val answer: String, val other: String)
-
-    private val root = children("root")
-    private val groups = root.filter { it.type == "Column" }.map { children(it.id) }
-    private val buttons = root.filter { it.type == "Button" }
-
-    class Field(
-        val prompt: String,
-        val options: List<RuntimeRequestOptionUi>,
-        val multiple: Boolean,
-        val inputLabel: String?,
-    )
-
-    // Decode only our own template. Keep casts and catalog keys out of composition.
-    val fields = groups.mapIndexed { index, nodes ->
-        val source = request.questions[index]
-        val picker = nodes.firstOrNull { it.type == "ChoicePicker" }?.properties
-        val input = nodes.firstOrNull { it.type == "TextField" }
-        val options = (picker?.get("options") as? List<*>).orEmpty().mapIndexed { i, item ->
-            val option = item as Map<*, *>
-            // Descriptions and long-press previews belong to the host.
-            source.options[i].copy(id = option["value"] as String, label = option["label"] as String)
-        }
-        Field(
-            prompt = nodes.first { it.type == "Text" }.properties.getValue("text") as String,
-            options = options,
-            multiple = picker?.get("variant") == "multipleSelection",
-            inputLabel = input?.properties?.get("label") as? String,
-        )
+    fun answers(button: String): List<RuntimeAnswerInput> = request.answers().map {
+        if (it.questionId == ACTION) it.copy(selectedValues = listOf(button)) else it
     }
 
-    private fun label(id: String): String? {
-        val child = components[id]?.properties?.get("child") as? String ?: return null
-        return components[child]?.properties?.get("text") as? String
+    fun event(button: String, now: Long): A2uiClientEventMessage? {
+        val action = actions[button] ?: return null
+        val answers = answers(button)
+        if (!request.validAnswers(answers) || now >= (request.deadlineMs ?: return null)) return null
+        val values = answers.filterNot { it.questionId == ACTION }.associate {
+            it.questionId to (if (it.selectedValues.isEmpty()) it.customText else it.selectedValues)
+        }
+        return A2uiClientEventMessage(action, surface.surfaceId, button, now, values)
     }
 
-    val submitLabel = requireNotNull(label("submit"))
-    val cancelLabel = label("cancel")
-
-    private val paths = buildMap {
-        groups.forEachIndexed { index, field ->
-            for (component in field) {
-                val binding = component.properties["value"] as? Map<*, *> ?: continue
-                put(binding["path"] as String, index to component.type)
-            }
+    fun respond(event: A2uiClientEventMessage, now: Long, submit: (List<RuntimeAnswerInput>, Boolean) -> Unit) {
+        val current = event(event.componentId, now) ?: return
+        if (current.surfaceId == event.surfaceId && current.type == event.type && current.context == event.context) {
+            submit(answers(event.componentId), false)
         }
-    }
-
-    // The request owns the live data model, including replay and failed-submission drafts.
-    // Only take a snapshot on explicit submission, never on every keystroke.
-    fun event(cancel: Boolean, now: Long): A2uiClientEventMessage? {
-        val button = buttons.firstOrNull { it.id == (if (cancel) "cancel" else "submit") } ?: return null
-        val action = button.properties["action"] as Map<*, *>
-        val event = action["event"] as Map<*, *>
-        val context = buildMap<String, Any> {
-            for ((key, binding) in event["context"] as Map<*, *>) {
-                val path = (binding as Map<*, *>)["path"] as String
-                val (index, type) = paths.getValue(path)
-                val id = request.questions[index].id
-                put(key as String, when (type) {
-                    "ChoicePicker" -> request.selections[id].orEmpty().toList()
-                    "TextField" -> request.custom[id].orEmpty()
-                    else -> return null
-                })
-            }
-        }
-        return A2uiClientEventMessage(event["name"] as String, surface.surfaceId, button.id, now, context)
-    }
-
-    fun respond(
-        event: A2uiClientEventMessage,
-        now: Long,
-        onSubmit: (List<RuntimeAnswerInput>, Boolean) -> Unit,
-    ) {
-        if (event.surfaceId != surface.surfaceId || request.deadlineMs?.let { it <= now } == true) return
-        if (event.componentId == "cancel" && event.type == "cancel_answers" && request.dismissible) {
-            onSubmit(emptyList(), true)
-            return
-        }
-        if (event.componentId != "submit" || event.type != "submit_answers" ||
-            event.context.size != paths.size
-        ) return
-        val answers = request.questions.mapIndexed { i, question ->
-            val values = if (question.options.isEmpty()) emptyList<Any>()
-                else event.context["choice$i"] as? List<*> ?: return
-            val text = if (question.allowCustomAnswer || question.options.isEmpty())
-                event.context["text$i"] as? String ?: return
-            else ""
-            RuntimeAnswerInput(question.id, values.map { it as? String ?: return }, text)
-        }
-        if (request.validAnswers(answers)) onSubmit(answers, false)
     }
 
     companion object {
-        // The official v0.9.1 Basic Catalog keeps the v0_9 catalog ID.
+        const val ACTION = "_action"
         private const val CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+        private val identifier = Regex("[A-Za-z][A-Za-z0-9_]{0,47}")
 
-        fun create(request: RuntimeRequestUi, labels: Labels): A2uiForm? {
-            if (request.kind != RuntimeRequestKindUi.USER_INPUT || request.requestId.isBlank() ||
-                request.questions.size !in 1..64
-            ) return null
-            val ids = request.questions.map { it.id }
-            if (ids.any { it.isBlank() } || ids.distinct().size != ids.size) return null
-            if (request.questions.sumOf { it.options.size } > 256) return null
-            val surface = A2uiCreateSurfaceMessage(UUID.randomUUID().toString(), CATALOG)
-            val nodes = mutableListOf<A2uiComponentPayload>()
-            fun node(id: String, type: String, vararg properties: Pair<String, Any>): String {
-                nodes += A2uiComponentPayload(id, type, mapOf(*properties))
-                return id
+        fun parse(request: RuntimeRequestUi): A2uiForm? {
+            if (!request.isAgentSurface || request.detail.length > 40_960 || request.deadlineMs == null) return null
+            return try {
+                decode(request)
+            } catch (_: IllegalArgumentException) {
+                null
             }
-            val root = mutableListOf<String>()
-            val bindings = mutableMapOf<String, Map<String, String>>()
-            fun bind(key: String) = mapOf("path" to "/$key").also { bindings[key] = it }
-            for ((i, question) in request.questions.withIndex()) {
-                val options = question.options
-                if (options.size > 128 || options.any { it.id.isBlank() } ||
-                    options.distinctBy { it.id }.size != options.size
-                ) return null
-                val children = mutableListOf(node("prompt$i", "Text", "text" to question.question))
-                if (options.isNotEmpty()) {
-                    children += node(
-                        "picker$i", "ChoicePicker",
-                        "options" to options.map { mapOf("label" to it.label, "value" to it.id) },
-                        "variant" to if (question.multiSelect) "multipleSelection" else "mutuallyExclusive",
-                        "value" to bind("choice$i"),
-                    )
+        }
+
+        private fun string(value: JsonElement?) = requireNotNull((value as? JsonPrimitive)
+            ?.takeIf { it.isString && it.content.isNotBlank() }?.content)
+
+        private fun JsonObject.only(vararg keys: String) {
+            require(this.keys.all { it in keys })
+        }
+
+        private fun property(value: JsonElement, depth: Int = 0): Any {
+            require(depth <= 5)
+            return when (value) {
+                is JsonObject -> value.mapValues { property(it.value, depth + 1) }
+                is JsonArray -> value.map { property(it, depth + 1) }
+                else -> string(value)
+            }
+        }
+
+        private fun decode(request: RuntimeRequestUi): A2uiForm {
+            val messages = requireNotNull(Json.parseToJsonElement(request.detail).jsonObject["a2ui"]).jsonArray
+            require(messages.size == 2 && messages.all { string(it.jsonObject["version"]) == "v0.9.1" })
+            val create = requireNotNull(messages[0].jsonObject["createSurface"]).jsonObject
+            val update = requireNotNull(messages[1].jsonObject["updateComponents"]).jsonObject
+            create.only("surfaceId", "catalogId")
+            update.only("surfaceId", "components")
+            val surface = A2uiCreateSurfaceMessage(string(create["surfaceId"]), string(create["catalogId"]))
+            require(surface.catalogId == CATALOG && string(update["surfaceId"]) == surface.surfaceId)
+            require(surface.surfaceId.matches(Regex("[0-9a-f]{32}")))
+            val revision = request.requestId.removePrefix("docklet-ui-${surface.surfaceId}-")
+            require((revision.toLongOrNull() ?: 0) > 0)
+            val nodes = mutableMapOf<String, JsonObject>()
+            val components = requireNotNull(update["components"]).jsonArray
+            require(components.size in 1..64)
+            val payloads = components.map { entry ->
+                val node = entry.jsonObject
+                val id = string(node["id"])
+                require(identifier.matches(id) && nodes.put(id, node) == null)
+                A2uiComponentPayload(id, string(node["component"]), (node - "id" - "component").mapValues { property(it.value) })
+            }
+            val layout = A2uiUpdateComponentsMessage(surface.surfaceId, payloads)
+            val byId = payloads.associateBy { it.id }
+            val root = requireNotNull(nodes.remove("root"))
+            root.only("id", "component", "children")
+            require(string(root["component"]) == "Column")
+            val fields = request.questions.dropLast(1)
+            require(fields.size <= 12)
+            val buttons = requireNotNull(request.questions.lastOrNull())
+            require(buttons.id == ACTION && !buttons.multiSelect && !buttons.allowCustomAnswer && buttons.options.size in 1..4)
+            val actions = linkedMapOf<String, String>()
+            val bindings = mutableMapOf<String, JsonElement>()
+            var hasTitle = false
+            val ordered = requireNotNull(root["children"]).jsonArray.map { ref ->
+                val id = string(ref)
+                val node = requireNotNull(nodes.remove(id))
+                val item = requireNotNull(byId[id])
+                require(actions.isEmpty() || item.type == "Button")
+                when (item.type) {
+                    "Text" -> {
+                        node.only("id", "component", "text", "variant")
+                        require(string(node["text"]).length <= 2048)
+                        require(node["variant"] == null || string(node["variant"]) in listOf("h2", "body", "caption"))
+                        hasTitle = true
+                    }
+                    "Divider" -> node.only("id", "component")
+                    "TextField", "ChoicePicker" -> {
+                        val q = requireNotNull(fields.getOrNull(bindings.size))
+                        require(q.id == id && q.question == string(node["label"]))
+                        val binding = JsonObject(mapOf("path" to JsonPrimitive("/$id")))
+                        require(node["value"] == binding)
+                        bindings[id] = binding
+                        if (item.type == "TextField") {
+                            node.only("id", "component", "label", "value")
+                            require(q.options.isEmpty() && q.allowCustomAnswer && !q.multiSelect)
+                        } else {
+                            node.only("id", "component", "label", "value", "variant", "options")
+                            val variant = node["variant"]?.let(::string) ?: "mutuallyExclusive"
+                            require(variant in listOf("multipleSelection", "mutuallyExclusive"))
+                            require(!q.allowCustomAnswer && q.multiSelect == (variant == "multipleSelection"))
+                            val options = requireNotNull(node["options"]).jsonArray.map {
+                                it.jsonObject.only("value", "label")
+                                RuntimeRequestOptionUi(string(it.jsonObject["value"]), string(it.jsonObject["label"]))
+                            }
+                            require(options.size in 1..24 && options == q.options && options.distinctBy { it.id }.size == options.size)
+                        }
+                    }
+                    "Button" -> {
+                        node.only("id", "component", "child", "action")
+                        val label = requireNotNull(nodes.remove(string(node["child"])))
+                        label.only("id", "component", "text", "variant")
+                        require(string(label["component"]) == "Text")
+                        val option = requireNotNull(buttons.options.getOrNull(actions.size))
+                        require(id == option.id && string(label["text"]) == option.label)
+                        val action = requireNotNull(node["action"]).jsonObject
+                        action.only("event")
+                        val event = requireNotNull(action["event"]).jsonObject
+                        event.only("name", "context")
+                        require(event["context"] == JsonObject(bindings))
+                        actions[id] = string(event["name"]).also { require(identifier.matches(it)) }
+                    }
+                    else -> throw IllegalArgumentException("Unsupported component")
                 }
-                if (options.isEmpty() || question.allowCustomAnswer) {
-                    val label = if (options.isEmpty()) labels.answer else labels.other
-                    children += node("input$i", "TextField", "label" to label, "value" to bind("text$i"))
-                }
-                root += node("question$i", "Column", "children" to children)
+                item
             }
-            fun button(id: String, title: String, context: Map<String, Any>) {
-                val label = node("${id}Label", "Text", "text" to title)
-                val event = mapOf("name" to "${id}_answers", "context" to context)
-                root += node(id, "Button", "child" to label, "action" to mapOf("event" to event))
-            }
-            if (request.dismissible) button("cancel", labels.cancel, emptyMap())
-            button("submit", labels.submit, bindings)
-            node("root", "Column", "children" to root)
-            return A2uiForm(surface, A2uiUpdateComponentsMessage(surface.surfaceId, nodes), request)
+            require(hasTitle && nodes.isEmpty() && actions.size == buttons.options.size && fields.size == bindings.size)
+            return A2uiForm(surface, layout, request, ordered, actions)
         }
     }
 }

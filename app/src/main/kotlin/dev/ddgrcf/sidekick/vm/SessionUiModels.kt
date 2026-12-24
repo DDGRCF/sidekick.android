@@ -262,6 +262,9 @@ data class RuntimeRequestUi(
     val deadlineMs: Long? = null,
     val blocking: Boolean = true,
 ) {
+    internal val isAgentSurface: Boolean
+        get() = kind == RuntimeRequestKindUi.USER_INPUT && toolName == "docklet.a2ui" && requestId.startsWith("docklet-ui-")
+
     // Session-owned, in memory only. Keep edits when the card leaves composition.
     internal val selections = androidx.compose.runtime.mutableStateMapOf<String, Set<String>>()
     internal val custom = androidx.compose.runtime.mutableStateMapOf<String, String>()
@@ -271,6 +274,7 @@ data class RuntimeRequestUi(
     }
 
     internal fun composerQuestion(): RuntimeQuestionUi? {
+        if (isAgentSurface) return null
         val missing = questions.filter { selections[it.id].isNullOrEmpty() && custom[it.id].isNullOrBlank() }
         return (missing.singleOrNull() ?: questions.singleOrNull())?.takeIf { it.allowCustomAnswer || it.options.isEmpty() }
     }
