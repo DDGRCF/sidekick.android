@@ -2,4 +2,5 @@
 <resources>
     <string name="chat_quota_loading">正在查询额度</string>
     <string name="chat_quota_unavailable">暂无额度数据</string>
+    <string name="chat_open_form">填写表单 · 共 %1$d 题</string>
 </resources>

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -2461,6 +2463,43 @@ class AppUiTest {
     }
 
     @Test
+    @Config(qualifiers = "en-rUS-w320dp-h720dp")
+    fun longA2uiFormKeepsOneEntryAndRestoresDraftWhenReopened() {
+        val request = RuntimeRequestUi(
+            requestId = "form-1", kind = RuntimeRequestKindUi.USER_INPUT,
+            questions = List(3) { RuntimeQuestionUi("field/$it", question = "Field $it") },
+        )
+        val replies = mutableListOf<String>()
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                SessionContent(
+                    title = "OpenCode", tool = "opencode", structuredHistory = true, isRpcSession = true,
+                    live = true, connectionState = ConnectionState.CONNECTED, messages = emptyList(),
+                    pendingRuntimeRequests = listOf(request), decodeParts = { emptyList() },
+                    screenLines = emptyList(), screenRevision = 1L, toast = null, onClearToast = {},
+                    onBack = {}, onFocusChanged = {}, onSendKey = { error("PTY") },
+                    onSendInput = { _, _ -> error("ordinary input") },
+                    onRespondUserInput = { id, answers, cancelled ->
+                        assertTrue(cancelled)
+                        assertTrue(answers.isEmpty())
+                        replies += id
+                    },
+                )
+            }
+        }
+        composeRule.onAllNodesWithTag("pending_user_input_pill").assertCountEquals(1)
+        composeRule.onNodeWithTag("pending_user_input_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("pending_user_input_pill").performClick()
+        composeRule.onNodeWithTag("answer_field_0").performTextInput("draft")
+        composeRule.onNodeWithText("Submit answer").assertIsNotEnabled()
+        composeRule.onNodeWithTag("close_answer_sheet").performClick()
+        composeRule.onNodeWithTag("pending_user_input_pill").performClick()
+        composeRule.onNodeWithTag("answer_field_0").assertTextContains("draft")
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf("form-1"), replies)
+    }
+
+    @Test
     fun sessionDockedUserInputCardSupportsSelectionCollapseAndSubmit() {
         var submitted: Triple<String, List<RuntimeAnswerInput>, Boolean>? = null
         val userReq = RuntimeRequestUi(
@@ -2516,7 +2555,7 @@ class AppUiTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("pending_user_input_card").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("pending_user_input_card") and hasAnyAncestor(hasTestTag("chat_list"))).assertIsDisplayed()
         // Collapse to pill and expand back.
         composeRule.onNodeWithContentDescription("收起提问卡片").performClick()
         composeRule.onNodeWithTag("pending_user_input_pill").assertIsDisplayed().performClick()
@@ -3592,10 +3631,11 @@ class AppUiTest {
         composeRule.onNodeWithTag("interactive_question_card").assertDoesNotExist()
 
         // Picking an option only marks it: nothing is submitted until "提交回答" is pressed.
-        composeRule.onNodeWithTag("docked_question_option_1").performClick()
-        composeRule.waitForIdle()
+        val option = composeRule.onNodeWithTag("docked_question_option_1")
+        option.performScrollTo().assertIsDisplayed().performClick()
+        option.assertIsSelected()
         assertNull(submittedInput)
-        composeRule.onNodeWithText("提交回答").performClick()
+        composeRule.onNodeWithText("提交回答").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         composeRule.waitForIdle()
 
         assertEquals(emptyList<Key>(), sentKeys)

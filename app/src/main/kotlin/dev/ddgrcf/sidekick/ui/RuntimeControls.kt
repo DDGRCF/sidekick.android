@@ -1912,11 +1912,12 @@ internal fun RequestCountdown(deadlineMs: Long?) {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun DockedUserInputCard(
+internal fun DockedUserInputCard(
     request: RuntimeRequestUi,
     onSubmit: (answers: List<RuntimeAnswerInput>, cancelled: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     expandSignal: Int = 0,
+    form: A2uiForm? = null,
     onOpenBtw: (() -> Unit)? = null,
 ) {
     val extras = SidekickThemeExtras.colors
@@ -1925,7 +1926,19 @@ fun DockedUserInputCard(
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxListHeight = (screenHeightDp * 0.42f).dp.coerceIn(140.dp, 360.dp)
 
-    var collapsed by rememberSaveable(request.requestId) { mutableStateOf(false) }
+    val compact = form != null && (request.questions.size > 2 || request.questions.any {
+        it.options.size > 5 || it.question.length > 200
+    })
+    var collapsed by rememberSaveable(request.requestId) { mutableStateOf(compact) }
+    var lastSignal by rememberSaveable(request.requestId) { mutableStateOf(expandSignal) }
+    fun submit(cancel: Boolean) {
+        val now = System.currentTimeMillis()
+        if (form != null) {
+            form.event(cancel, now)?.let { form.respond(it, now, onSubmit) }
+        } else {
+            onSubmit(if (cancel) emptyList() else request.answers(), cancel)
+        }
+    }
     var expandedSheet by rememberSaveable(request.requestId) { mutableStateOf(false) }
     var hoverPreview by remember(request.requestId) { mutableStateOf<QuestionHoverPreview?>(null) }
 
@@ -1948,8 +1961,9 @@ fun DockedUserInputCard(
         dev.ddgrcf.sidekick.util.ChatTrace.i("question.card", "collapsed=$collapsed count=${request.questions.size} options=${request.questions.sumOf { it.options.size }}")
     }
     LaunchedEffect(expandSignal) {
-        if (expandSignal > 0) {
-            collapsed = false
+        if (expandSignal != lastSignal) {
+            lastSignal = expandSignal
+            if (compact) expandedSheet = true else collapsed = false
         }
     }
 
@@ -1970,6 +1984,17 @@ fun DockedUserInputCard(
                 if (allQuestions) request.questions else listOfNotNull(current),
                 key = { position, _ -> if (allQuestions) position else index },
             ) { position, q ->
+                val fieldIndex = if (allQuestions) position else index
+                val field = form?.fields?.get(fieldIndex)
+                val prompt = field?.prompt ?: q.question
+                val multiple = field?.multiple ?: q.multiSelect
+                val choices = field?.options ?: q.options
+                val inputLabel = when {
+                    field != null -> field.inputLabel
+                    q.options.isEmpty() -> tr(R.string.docklet_enter_an_answer)
+                    q.allowCustomAnswer -> tr(R.string.docklet_other_answer)
+                    else -> null
+                }
                 val chosen = selectedMap[q.id].orEmpty()
                 val customText = customMap[q.id].orEmpty()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1981,7 +2006,7 @@ fun DockedUserInputCard(
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (q.multiSelect) Text(tr(R.string.docklet_multiple_choice), style = MaterialTheme.typography.labelSmall)
+                            if (multiple) Text(tr(R.string.docklet_multiple_choice), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Box(
@@ -1994,28 +2019,28 @@ fun DockedUserInputCard(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     hoverPreview = QuestionHoverPreview(
                                         header = q.header,
-                                        question = q.question,
+                                        question = prompt,
                                     )
                                 },
                             ),
                     ) {
                         MarkdownContent(
-                            md = q.question,
+                            md = prompt,
                             textColor = MaterialTheme.colorScheme.onSurface,
                             onCopyCode = {},
                         )
                     }
-                    q.options.forEachIndexed { optIdx, opt ->
+                    choices.forEachIndexed { optIdx, opt ->
                         val value = opt.id.ifBlank { opt.label }
                         val isPicked = value in chosen
                         val pickOption = {
                             SidekickHaptics.tick(view)
-                            selectedMap[q.id] = if (q.multiSelect) {
+                            selectedMap[q.id] = if (multiple) {
                                 if (isPicked) chosen - value else chosen + value
                             } else {
                                 setOf(value)
                             }
-                            if (!q.multiSelect) {
+                            if (!multiple) {
                                 customMap.remove(q.id)
                             }
                         }
@@ -2024,7 +2049,7 @@ fun DockedUserInputCard(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("docked_question_option_$optIdx")
-                                .semantics { selected = isPicked; role = if (q.multiSelect) Role.Checkbox else Role.RadioButton }
+                                .semantics { selected = isPicked; role = if (multiple) Role.Checkbox else Role.RadioButton }
                                 .clip(RoundedCornerShape(12.dp))
                                 .combinedClickable(
                                     onClick = pickOption,
@@ -2032,7 +2057,7 @@ fun DockedUserInputCard(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         hoverPreview = QuestionHoverPreview(
                                             header = q.header,
-                                            question = q.question,
+                                            question = prompt,
                                             optionIndex = optIdx,
                                             optionLabel = opt.label,
                                             optionDescription = opt.description,
@@ -2040,7 +2065,7 @@ fun DockedUserInputCard(
                                             canSelect = true,
                                             isSelected = isPicked,
                                             onSelect = {
-                                                if (!isPicked || !q.multiSelect) {
+                                                if (!isPicked || !multiple) {
                                                     pickOption()
                                                 }
                                             },
@@ -2048,7 +2073,7 @@ fun DockedUserInputCard(
                                     },
                                 ),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isPicked) extras.successContainer else Color.Transparent,
+                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                         ) {
                             Row(
                                 modifier = Modifier
@@ -2059,14 +2084,14 @@ fun DockedUserInputCard(
                             ) {
                                 Icon(
                                     imageVector = when {
-                                        q.multiSelect && isPicked -> Icons.Rounded.CheckBox
-                                        q.multiSelect -> Icons.Rounded.CheckBoxOutlineBlank
+                                        multiple && isPicked -> Icons.Rounded.CheckBox
+                                        multiple -> Icons.Rounded.CheckBoxOutlineBlank
                                         isPicked -> Icons.Rounded.RadioButtonChecked
                                         else -> Icons.Rounded.RadioButtonUnchecked
                                     },
                                     contentDescription = null,
                                     tint = if (isPicked) {
-                                        extras.onSuccessContainer
+                                        MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     },
@@ -2083,7 +2108,7 @@ fun DockedUserInputCard(
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Normal,
                                         ),
-                                        color = if (isPicked) extras.onSuccessContainer else MaterialTheme.colorScheme.onSurface,
+                                        color = if (isPicked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -2119,20 +2144,20 @@ fun DockedUserInputCard(
                             }
                         }
                     }
-                    if (q.allowCustomAnswer || q.options.isEmpty()) {
+                    if (inputLabel != null) {
                         OutlinedTextField(
                             value = customText,
                             onValueChange = {
                                 customMap[q.id] = it
-                                if (!q.multiSelect && it.isNotBlank()) {
+                                if (!multiple && it.isNotBlank()) {
                                     selectedMap.remove(q.id)
                                 }
                             },
                             leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(17.dp)) },
-                            placeholder = { Text(if (q.options.isEmpty()) tr(R.string.docklet_enter_an_answer) else tr(R.string.docklet_other_answer)) },
+                            placeholder = { Text(inputLabel) },
                             maxLines = 4,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("answer_field_$fieldIndex"),
                         )
                     }
                 }
@@ -2151,8 +2176,8 @@ fun DockedUserInputCard(
             if (request.dismissible) {
                 TextButton(onClick = {
                     SidekickHaptics.tick(view)
-                    onSubmit(emptyList(), true)
-                }) { Text(tr(R.string.docklet_cancel)) }
+                    submit(true)
+                }) { Text(form?.cancelLabel ?: tr(R.string.docklet_cancel)) }
             }
             if (!allQuestions && index > 0) {
                 TextButton(onClick = { page = index - 1 }) { Text(tr(R.string.docklet_previous_2)) }
@@ -2161,13 +2186,13 @@ fun DockedUserInputCard(
                 enabled = if (hasNext) currentAnswered else canSubmit,
                 onClick = {
                     SidekickHaptics.click(view)
-                    if (hasNext) page = index + 1 else onSubmit(request.answers(), false)
+                    if (hasNext) page = index + 1 else submit(false)
                 },
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(if (hasNext) tr(R.string.docklet_next_steps) else tr(R.string.docklet_submit_answer))
+                Text(if (hasNext) tr(R.string.docklet_next_steps) else form?.submitLabel ?: tr(R.string.docklet_submit_answer))
             }
         }
     }
@@ -2218,7 +2243,7 @@ fun DockedUserInputCard(
                             SidekickHaptics.tick(view)
                             expandedSheet = false
                         },
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        modifier = Modifier.testTag("close_answer_sheet").defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_collapse_full_screen_answers))
                     }
@@ -2238,13 +2263,13 @@ fun DockedUserInputCard(
         Surface(
             onClick = {
                 SidekickHaptics.tick(view)
-                collapsed = false
+                if (compact) expandedSheet = true else collapsed = false
             },
             modifier = modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
                 .testTag("pending_user_input_pill"),
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
         ) {
@@ -2255,12 +2280,21 @@ fun DockedUserInputCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = tr(R.string.docklet_continue_answering_completed, answeredCount, request.questions.size),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (compact) {
+                        Text(
+                            request.questions.first().question.ifBlank { cardTitle },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        if (compact && answeredCount == 0) tr(R.string.chat_open_form, request.questions.size)
+                        else tr(R.string.docklet_continue_answering_completed, answeredCount, request.questions.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.ExpandLess,
                     contentDescription = tr(R.string.docklet_expand_question_card),
@@ -2291,14 +2325,14 @@ fun DockedUserInputCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.QuestionAnswer, null, Modifier.size(18.dp), tint = extras.success)
+                Icon(Icons.Rounded.QuestionAnswer, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(
                     text = (current?.header?.takeIf { it.isNotBlank() } ?: cardTitle) +
                         if (current?.multiSelect == true) tr(R.string.docklet_multiple_choice_2) else "",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = extras.success,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 if (request.questions.size > 1) {
@@ -2347,6 +2381,7 @@ fun DockedUserInputCard(
                 QuestionsListBody(
                     listModifier = Modifier
                         .fillMaxWidth()
+                        .then(if (form != null) Modifier.weight(1f, fill = false) else Modifier)
                         .heightIn(max = maxListHeight)
                         .testTag("user_input_questions_list"),
                 )

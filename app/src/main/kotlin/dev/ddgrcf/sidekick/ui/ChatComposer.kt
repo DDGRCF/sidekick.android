@@ -156,6 +156,7 @@ internal fun SessionComposer(
     sessionConfig: SessionConfigUi? = null,
     pendingRuntimeRequests: List<RuntimeRequestUi> = emptyList(),
     expandRequestSignal: Int = 0,
+    questionInTimeline: Boolean = false,
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
     turnStartedMs: Long? = null,
     recoveredAnswer: String = "",
@@ -518,7 +519,7 @@ internal fun SessionComposer(
                     onOpenBtw(QuotedMessage(author, excerpt), null)
                 },
             )
-        } else if (topUserInput != null) {
+        } else if (topUserInput != null && !questionInTimeline) {
             DockedUserInputCard(
                 request = topUserInput,
                 expandSignal = expandRequestSignal,

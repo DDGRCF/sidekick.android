@@ -4,6 +4,7 @@ kotlin = "2.4.21"
 ksp = "2.3.14"
 wire = "7.2.2"
 composeBom = "2026.11.01"
+a2ui = "1.0.0-alpha03"
 navigation3 = "1.2.2"
 lifecycle = "2.11.1"
 hilt = "2.60.1"
@@ -28,6 +29,7 @@ junit = "4.13.2"
 androidxTestCore = "1.7.0"
 
 [libraries]
+a2ui-model = { module = "androidx.a2ui:a2ui-model", version.ref = "a2ui" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

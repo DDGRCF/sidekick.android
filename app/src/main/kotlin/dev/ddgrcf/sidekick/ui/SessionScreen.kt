@@ -875,13 +875,24 @@ fun SessionContent(
         }
         wasRunningForHaptic = isRunning
     }
-    var jumpToPendingSignal by remember { mutableIntStateOf(0) }
+    var jumpToPendingSignal by remember(sessionId) { mutableIntStateOf(0) }
     var jumpToLatest by remember(sessionId) { mutableIntStateOf(0) }
-    val topPendingReqId = pendingRuntimeRequests.firstOrNull()?.requestId
+    val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
+        ?: pendingRuntimeRequests.firstOrNull()
+    val topPendingReqId = topPendingReq?.requestId
+    val form = if (live && isRpcSession && !isShellOnly && viewMode != SessionViewMode.TERMINAL &&
+        topPendingReq?.kind == RuntimeRequestKindUi.USER_INPUT
+    ) {
+        val labels = A2uiForm.Labels(
+            tr(R.string.docklet_submit_answer), tr(R.string.docklet_cancel),
+            tr(R.string.docklet_enter_an_answer), tr(R.string.docklet_other_answer),
+        )
+        remember(sessionId, topPendingReq, labels) { A2uiForm.create(topPendingReq, labels) }
+    } else null
     LaunchedEffect(topPendingReqId) {
         if (!topPendingReqId.isNullOrBlank()) {
             SidekickHaptics.click(view)
-            jumpToPendingSignal++
+            if (form == null) jumpToPendingSignal++
         }
     }
 
@@ -1177,6 +1188,7 @@ fun SessionContent(
                 recoveredAnswer = recoveredAnswer,
                 onConsumeRecoveredAnswer = onConsumeRecoveredAnswer,
                 expandRequestSignal = jumpToPendingSignal,
+                questionInTimeline = form != null,
                 workspaceContext = workspaceContext,
                 turnStartedMs = turnStartedMs,
                 pendingInsertSnippet = pendingInsertSnippet,
@@ -1277,8 +1289,6 @@ fun SessionContent(
                     }
                 }
             }
-            val topPendingReq = pendingRuntimeRequests.firstOrNull { it.kind == RuntimeRequestKindUi.APPROVAL }
-                ?: pendingRuntimeRequests.firstOrNull()
             if (topPendingReq != null) {
                 val approval = topPendingReq.kind == RuntimeRequestKindUi.APPROVAL
                 val status = when {
@@ -1430,7 +1440,27 @@ fun SessionContent(
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
                     onExpandTranscript = onExpandTranscript,
-                    // A live runtime request is answered by the docked card above the composer;
+                    pendingForm = if (form == null) null else {
+                        { bounds ->
+                            androidx.compose.runtime.key(sessionId, form.request.requestId) {
+                                DockedUserInputCard(
+                                    request = form.request,
+                                    form = form,
+                                    modifier = bounds,
+                                    expandSignal = jumpToPendingSignal,
+                                    onSubmit = { answers, cancelled ->
+                                        onRespondUserInput(form.request.requestId, answers, cancelled)
+                                        dismissChatIme()
+                                    },
+                                    onOpenBtw = {
+                                        val excerpt = form.request.questions.joinToString("\n") { it.question }.take(240)
+                                        onOpenBtw(QuotedMessage(tr(R.string.docklet_agent_question), excerpt), null)
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    // A live runtime request has one active form or fallback card;
                     // the transcript must not draw a second, unreachable copy of the same question.
                     // A request answered locally stays hidden too, until its tool result arrives or
                     // the optimistic window runs out: otherwise it reappears as unanswered and a

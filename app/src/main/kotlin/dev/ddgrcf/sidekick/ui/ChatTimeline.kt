@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -387,6 +388,7 @@ internal fun ChatView(
     onOpenFile: (UiPart.Media) -> Unit = {},
     onCancelFileDownload: (String) -> Unit = {},
     onSelectQuestionOption: ((optionIndex: Int, optionLabel: String, isSingleSelect: Boolean) -> Unit)? = null,
+    pendingForm: (@Composable (Modifier) -> Unit)? = null,
     answeredByDock: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
@@ -431,7 +433,7 @@ internal fun ChatView(
     val hasAgentStatus = resolvedDraft.status.isNotBlank()
     val liveStreaming = resolvedDraft.active && (draftHasContent || hasAgentStatus)
 
-    if (turns.isEmpty() && optimisticUserMessages.isEmpty() && !resolvedDraft.active) {
+    if (pendingForm == null && turns.isEmpty() && optimisticUserMessages.isEmpty() && !resolvedDraft.active) {
         Box(modifier = modifier.fillMaxSize()) {
             when (transcriptLoadState) {
                 TranscriptLoadState.LOADING_CACHE -> {
@@ -530,7 +532,7 @@ internal fun ChatView(
     // Nothing but a status is available and no existing turn can host it, so the wait would render
     // as literally nothing. This line is the only thing on screen until the first token arrives.
     val isWaitingForFirstToken = resolvedDraft.active && !draftHasContent && !mergeStreamingIntoLastTurn
-    val showAwaitingLine = isWaitingForFirstToken && !showStandaloneStreaming
+    val showAwaitingLine = pendingForm == null && isWaitingForFirstToken && !showStandaloneStreaming
     // One ordered list for turns and optimistic prompts. They used to be two separate `items()`
     // blocks, so anything the bridge committed while the prompt was still bouncing through the
     // relay landed above the bubble the user just sent. Optimistic prompts anchor on the seq they
@@ -539,7 +541,7 @@ internal fun ChatView(
     val chatItems = remember(turns, optimisticUserMessages, standalone) {
         buildChatItems(turns, optimisticUserMessages, standalone)
     }
-    val totalItems = chatItems.size
+    val totalItems = chatItems.size + if (pendingForm != null) 1 else 0
 
     // Restore before measurement. A saved LazyColumn index would point at another turn
     // after history was prepended or optimistic bubbles were replaced.
@@ -759,13 +761,12 @@ internal fun ChatView(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // Account for both list insets and the actual space left by the IME/composer.
+            val formHeight = (maxHeight - 28.dp).coerceAtLeast(196.dp)
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("chat_list"),
+                modifier = Modifier.fillMaxSize().testTag("chat_list"),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
@@ -939,7 +940,11 @@ internal fun ChatView(
                         )
                     }
                 }
-
+                if (pendingForm != null) {
+                    item(key = "pending-form", contentType = "pending-form") {
+                        pendingForm(Modifier.heightIn(max = formHeight))
+                    }
+                }
             }
         }
 

@@ -2,4 +2,5 @@
 <resources>
     <string name="chat_quota_loading">Checking quota</string>
     <string name="chat_quota_unavailable">No quota data</string>
+    <string name="chat_open_form">Open form · %1$d total</string>
 </resources>
