@@ -765,7 +765,7 @@ private fun QuestionRecordRow(
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (picked) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surface
                             },

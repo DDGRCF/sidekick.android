@@ -684,8 +684,20 @@ internal fun SessionAttachmentsSheet(
 
                 if (session != null) {
                     PrimaryTabRow(selectedTabIndex = if (downloads) 1 else 0) {
-                        Tab(selected = !downloads, onClick = { downloads = false }, text = { Text(tr(R.string.docklet_this_session)) })
-                        Tab(selected = downloads, onClick = { downloads = true }, text = { Text(tr(R.string.docklet_downloads)) })
+                        Tab(
+                            selected = !downloads,
+                            onClick = { downloads = false },
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = { Text(tr(R.string.docklet_this_session)) },
+                        )
+                        Tab(
+                            selected = downloads,
+                            onClick = { downloads = true },
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = { Text(tr(R.string.docklet_downloads)) },
+                        )
                     }
                 }
                 val showDownloads = session != null && downloads
@@ -1458,7 +1470,7 @@ private fun HandoverContextChip(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },

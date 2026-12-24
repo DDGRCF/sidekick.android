@@ -64,14 +64,20 @@ data class SidekickExtendedColors(
     val keycapDangerText: Color,
 )
 
-// 墨玉：黑白主按钮，靛蓝用于选中状态、任务与次要操作。
+// 主操作和选中项共用靛蓝，正文与普通图标保持中性。
+private val IndigoOnDark = Color(0xFFB8C6FF)
+private val IndigoOnLight = Color(0xFF404D83)
+private val IndigoContainerDark = Color(0xFF292E43)
+private val IndigoContainerLight = Color(0xFFE9EBF5)
+private val OnIndigoDark = Color(0xFF192044)
+
 private val DarkExtendedColors = SidekickExtendedColors(
     isDark = true,
     hairline = Color(0xFF303136),
     runningDot = Color(0xFF72CDA1),
-    success = Color(0xFFB8C6FF),
-    successContainer = Color(0xFF292E43),
-    onSuccessContainer = Color(0xFFB8C6FF),
+    success = IndigoOnDark,
+    successContainer = IndigoContainerDark,
+    onSuccessContainer = IndigoOnDark,
     warning = Color(0xFFF3BE78),
     warningContainer = Color(0xFF412D18),
     onWarningContainer = Color(0xFFFFDCAC),
@@ -96,9 +102,9 @@ private val LightExtendedColors = SidekickExtendedColors(
     isDark = false,
     hairline = Color(0xFFE6E4DE),
     runningDot = Color(0xFF388464),
-    success = Color(0xFF404D83),
-    successContainer = Color(0xFFE9EBF5),
-    onSuccessContainer = Color(0xFF404D83),
+    success = IndigoOnLight,
+    successContainer = IndigoContainerLight,
+    onSuccessContainer = IndigoOnLight,
     warning = Color(0xFF94520B),
     warningContainer = Color(0xFFFFF0D8),
     onWarningContainer = Color(0xFF754008),
@@ -126,22 +132,23 @@ object SidekickThemeExtras {
         @Composable get() = LocalSidekickColors.current
 }
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFECEBE5),
-    onPrimary = Color(0xFF191A1C),
-    primaryContainer = Color(0xFF292E43),
-    onPrimaryContainer = Color(0xFFB8C6FF),
-    secondary = Color(0xFFB8C6FF),
-    onSecondary = Color(0xFF192044),
-    secondaryContainer = Color(0xFF292E43),
-    onSecondaryContainer = Color(0xFFB8C6FF),
+// 终端和投屏工具栏始终使用深色背景。
+internal val DarkColorScheme = darkColorScheme(
+    primary = IndigoOnDark,
+    onPrimary = OnIndigoDark,
+    primaryContainer = IndigoContainerDark,
+    onPrimaryContainer = IndigoOnDark,
+    secondary = IndigoOnDark,
+    onSecondary = OnIndigoDark,
+    secondaryContainer = IndigoContainerDark,
+    onSecondaryContainer = IndigoOnDark,
     tertiary = Color(0xFFE6BB89),
     onTertiary = Color(0xFF40270C),
     tertiaryContainer = Color(0xFF50371B),
     onTertiaryContainer = Color(0xFFFFE1BC),
     inverseSurface = Color(0xFFF0F0EE),
     inverseOnSurface = Color(0xFF1D1E22),
-    inversePrimary = Color(0xFF202126),
+    inversePrimary = IndigoOnLight,
     background = Color(0xFF131416),
     onBackground = Color(0xFFF0F0EE),
     surface = Color(0xFF1C1D21),
@@ -162,21 +169,21 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF202126),
+    primary = IndigoOnLight,
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE9EBF5),
-    onPrimaryContainer = Color(0xFF404D83),
-    secondary = Color(0xFF404D83),
+    primaryContainer = IndigoContainerLight,
+    onPrimaryContainer = IndigoOnLight,
+    secondary = IndigoOnLight,
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE9EBF5),
-    onSecondaryContainer = Color(0xFF404D83),
+    secondaryContainer = IndigoContainerLight,
+    onSecondaryContainer = IndigoOnLight,
     tertiary = Color(0xFF805523),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFFEDD8),
     onTertiaryContainer = Color(0xFF583710),
     inverseSurface = Color(0xFF252629),
     inverseOnSurface = Color(0xFFF0F0EE),
-    inversePrimary = Color(0xFFECEBE5),
+    inversePrimary = IndigoOnDark,
     background = Color(0xFFFBFAF7),
     onBackground = Color(0xFF1D1E22),
     surface = Color(0xFFFFFFFF),

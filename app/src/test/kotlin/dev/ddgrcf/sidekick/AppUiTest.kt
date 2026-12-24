@@ -147,10 +147,14 @@ class AppUiTest {
         val dark = androidx.compose.runtime.mutableStateOf(false)
         lateinit var colors: androidx.compose.material3.ColorScheme
         lateinit var extras: dev.ddgrcf.sidekick.ui.theme.SidekickExtendedColors
+        var button = androidx.compose.ui.graphics.Color.Unspecified
+        var switchTrack = androidx.compose.ui.graphics.Color.Unspecified
         composeRule.setContent {
             SidekickTheme(darkTheme = dark.value) {
                 colors = androidx.compose.material3.MaterialTheme.colorScheme
                 extras = dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras.colors
+                button = androidx.compose.material3.ButtonDefaults.buttonColors().containerColor
+                switchTrack = androidx.compose.material3.SwitchDefaults.colors().checkedTrackColor
             }
         }
         for (night in listOf(false, true)) {
@@ -158,15 +162,25 @@ class AppUiTest {
             composeRule.runOnIdle {
                 assertEquals(night, extras.isDark)
                 assertEquals(androidx.compose.ui.graphics.Color(if (night) 0xFF131416 else 0xFFFBFAF7), colors.background)
-                assertEquals(colors.secondary, colors.sendButtonBackground(true))
+                assertEquals(androidx.compose.ui.graphics.Color(if (night) 0xFFB8C6FF else 0xFF404D83), colors.primary)
+                assertEquals(androidx.compose.ui.graphics.Color(if (night) 0xFF404D83 else 0xFFB8C6FF), colors.inversePrimary)
+                assertEquals(colors.primary, colors.secondary)
+                assertEquals(colors.primary, button)
+                assertEquals(colors.primary, switchTrack)
+                assertEquals(colors.primary, colors.sendButtonBackground(true))
                 val idle = colors.sendButtonBackground(false)
+                assertEquals(colors.primaryContainer, idle)
                 assertEquals(colors.secondaryContainer, idle)
                 val pairs = listOf(
                     colors.sendButtonForeground(true) to colors.sendButtonBackground(true),
                     colors.sendButtonForeground(false).compositeOver(idle) to idle,
                     colors.onBackground to colors.background,
                     colors.onPrimary to colors.primary,
-                    colors.secondary to colors.background,
+                    colors.primary to colors.surface,
+                    colors.primary to colors.background,
+                    colors.onPrimaryContainer to colors.primaryContainer,
+                    colors.onSurfaceVariant to colors.primaryContainer,
+                    colors.inversePrimary to colors.inverseSurface,
                     colors.secondary to colors.surfaceContainerLow,
                     colors.secondary to colors.surfaceContainerHigh,
                     colors.secondary to colors.secondaryContainer,

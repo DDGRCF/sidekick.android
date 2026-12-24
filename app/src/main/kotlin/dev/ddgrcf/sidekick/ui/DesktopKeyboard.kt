@@ -12,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -183,9 +184,14 @@ internal fun DesktopKeyboard(receiver: DesktopReceiver, clipboard: Boolean, clos
                     onDoubleClick = { keys.modifier(bit, true) },
                     onLongClick = { keys.modifier(bit, true) },
                 )
-                Box(modifier.fillMaxHeight().widthIn(min = 42.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier.fillMaxHeight().widthIn(min = 42.dp)
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(if (keys.locked and bit != 0) "$label •" else label,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.labelLarge)
                 }
             }

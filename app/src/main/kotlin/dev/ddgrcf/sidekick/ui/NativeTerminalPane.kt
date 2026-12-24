@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
+import dev.ddgrcf.sidekick.ui.theme.DarkColorScheme
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
@@ -109,7 +110,8 @@ internal val TerminalChromeBg = Color(0xFF141920)
 internal val TerminalChromeBorder = Color(0xFF232B36)
 private val TerminalSurfaceElevated = Color(0xFF1B222C)
 private val TerminalKeyBg = Color(0xFF1D2430)
-private val TerminalKeyActiveBg = Color(0xFF2563EB)
+private val TerminalKeyActiveBg = DarkColorScheme.primaryContainer
+private val TerminalKeyActiveFg = DarkColorScheme.onPrimaryContainer
 internal val TerminalKeyFg = Color(0xFFE6EDF3)
 private val TerminalMutedFg = Color(0xFF8B949E)
 private val TerminalConnectedGreen = Color(0xFF3FB950)
@@ -188,7 +190,7 @@ internal fun NativeTerminalPane(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = DarkColorScheme.primary,
                 )
                 Text(
                     text = tr(R.string.docklet_switching_terminal),
@@ -524,8 +526,8 @@ internal fun NativeTerminalPane(
                             maxFontSize = 22.sp,
                             backgroundColor = TerminalCanvasBg,
                             foregroundColor = TerminalCanvasFg,
-                            selectionBackgroundColor = TerminalKeyActiveBg,
-                            selectionForegroundColor = Color.White,
+                            selectionBackgroundColor = DarkColorScheme.primary,
+                            selectionForegroundColor = DarkColorScheme.onPrimary,
                             keyboardEnabled = true,
                             showSoftKeyboard = showSoftKeyboard,
                             focusRequester = focusRequester,
@@ -590,7 +592,7 @@ internal fun NativeTerminalPane(
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = DarkColorScheme.primary,
                         )
                         Text(
                             text = tr(R.string.docklet_connecting_terminal),
@@ -701,13 +703,13 @@ private fun TerminalStatusStrip(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (terminalState.forceFitPhone) {
-                            TerminalKeyActiveBg.copy(alpha = 0.24f)
+                            TerminalKeyActiveBg
                         } else {
                             TerminalSurfaceElevated
                         },
                         border = BorderStroke(
                             0.5.dp,
-                            if (terminalState.forceFitPhone) TerminalKeyActiveBg else TerminalChromeBorder,
+                            if (terminalState.forceFitPhone) TerminalKeyActiveFg else TerminalChromeBorder,
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -722,13 +724,13 @@ private fun TerminalStatusStrip(
                             Icon(
                                 imageVector = if (terminalState.forceFitPhone) Icons.Rounded.FitScreen else Icons.Rounded.Monitor,
                                 contentDescription = null,
-                                tint = TerminalKeyFg,
+                                tint = if (terminalState.forceFitPhone) TerminalKeyActiveFg else TerminalKeyFg,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
                                 text = if (terminalState.forceFitPhone) tr(R.string.docklet_phone_width) else tr(R.string.docklet_desktop_width),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TerminalKeyFg,
+                                color = if (terminalState.forceFitPhone) TerminalKeyActiveFg else TerminalKeyFg,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -910,7 +912,7 @@ private fun TerminalKeyCap(
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (active) TerminalKeyActiveBg else TerminalKeyBg,
-        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveBg else TerminalChromeBorder),
+        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveFg else TerminalChromeBorder),
         modifier = Modifier
             .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
             .clip(RoundedCornerShape(8.dp))
@@ -926,7 +928,7 @@ private fun TerminalKeyCap(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
                 ),
-                color = TerminalKeyFg,
+                color = if (active) TerminalKeyActiveFg else TerminalKeyFg,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -943,8 +945,8 @@ private fun TerminalKeyIconCap(
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (active) TerminalKeyActiveBg.copy(alpha = 0.28f) else TerminalKeyBg,
-        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveBg else TerminalChromeBorder),
+        color = if (active) TerminalKeyActiveBg else TerminalKeyBg,
+        border = BorderStroke(0.5.dp, if (active) TerminalKeyActiveFg else TerminalChromeBorder),
         modifier = Modifier
             .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
             .clip(RoundedCornerShape(8.dp))
@@ -957,7 +959,7 @@ private fun TerminalKeyIconCap(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = TerminalKeyFg,
+                tint = if (active) TerminalKeyActiveFg else TerminalKeyFg,
                 modifier = Modifier.size(17.dp),
             )
         }

@@ -1905,7 +1905,7 @@ internal fun InteractiveDialogOverlay(
                             .defaultMinSize(minHeight = 48.dp),
                         shape = RoundedCornerShape(10.dp),
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             MaterialTheme.colorScheme.surface
                         },

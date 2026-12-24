@@ -1251,7 +1251,7 @@ fun SessionSettingsBottomSheet(
                                     }
                                     .testTag("settings_sheet_model_item"),
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
                                     Color.Transparent
                                 },
@@ -1269,7 +1269,7 @@ fun SessionSettingsBottomSheet(
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1443,7 +1443,7 @@ fun SessionSettingsBottomSheet(
                                 scaleY = modeScale
                             },
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             Color.Transparent
                         },
@@ -1462,7 +1462,7 @@ fun SessionSettingsBottomSheet(
                                         else -> mode.label
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = when {
@@ -2468,7 +2468,7 @@ private fun WorkspaceDiffContent(
                                     }
                                     .testTag("diff_file_row_${f.path}"),
                                 color = if (isExpanded) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
                                     Color.Transparent
                                 },
@@ -2796,7 +2796,8 @@ private fun WorkspaceSegmentTab(
                 this.role = Role.Tab
             },
         shape = RoundedCornerShape(9.dp),
-        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         shadowElevation = if (selected) 1.dp else 0.dp,
         border = if (selected) BorderStroke(0.5.dp, extras.hairline) else null,
     ) {
@@ -2810,7 +2811,6 @@ private fun WorkspaceSegmentTab(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(6.dp))
@@ -2819,7 +2819,6 @@ private fun WorkspaceSegmentTab(
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -339,10 +339,10 @@ fun ErrorBanner(
 }
 
 internal fun ColorScheme.sendButtonBackground(enabled: Boolean) =
-    if (enabled) secondary else secondaryContainer
+    if (enabled) primary else primaryContainer
 
 internal fun ColorScheme.sendButtonForeground(enabled: Boolean) =
-    if (enabled) onSecondary else onSecondaryContainer.copy(alpha = 0.86f)
+    if (enabled) onPrimary else onPrimaryContainer.copy(alpha = 0.86f)
 
 internal object SessionStopStyle {
     val icon get() = Icons.Rounded.Stop

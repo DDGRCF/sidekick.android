@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
+import dev.ddgrcf.sidekick.ui.theme.DarkColorScheme
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -368,7 +369,7 @@ private fun PreviewControls(
                 @Composable fun button(icon: ImageVector, label: String, active: Boolean? = null, action: () -> Unit) {
                     val source = remember { MutableInteractionSource() }
                     val tint by animateColorAsState(
-                        if (active == true) Color(0xFF66F0C3) else Color.White,
+                        if (active == true) DarkColorScheme.onPrimaryContainer else Color.White,
                         animationSpec = tween(110), label = "inputTint",
                     )
                     Box(
@@ -381,6 +382,7 @@ private fun PreviewControls(
                     ) {
                         Box(
                             Modifier.size(32.dp).clip(shape)
+                                .background(if (active == true) DarkColorScheme.primaryContainer else Color.Transparent)
                                 .indication(source, ripple(color = Color.White)),
                             contentAlignment = Alignment.Center,
                         ) {

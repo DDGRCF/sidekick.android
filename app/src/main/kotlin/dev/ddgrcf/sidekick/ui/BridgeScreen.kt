@@ -1727,7 +1727,7 @@ private fun StartSessionSheet(
                         SidekickHaptics.tick(view)
                         selectedTool = t.name
                     },
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 ) {
                     Row(
                         modifier = Modifier
@@ -1814,7 +1814,7 @@ private fun StartSessionSheet(
                         SidekickHaptics.tick(view)
                         selectedCwd = ws.cwd
                     },
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 ) {
                     Row(
                         modifier = Modifier
@@ -1860,7 +1860,7 @@ private fun StartSessionSheet(
                     Surface(
                         onClick = onOpenWorkspacePicker,
                         color = if (workspaces.isEmpty()) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
