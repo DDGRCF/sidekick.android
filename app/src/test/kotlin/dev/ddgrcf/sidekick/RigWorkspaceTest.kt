@@ -1,0 +1,65 @@
+package dev.ddgrcf.sidekick
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import dev.ddgrcf.sidekick.proto.v1.RigCall
+import dev.ddgrcf.sidekick.proto.v1.RigLine
+import dev.ddgrcf.sidekick.proto.v1.RigRequest
+import dev.ddgrcf.sidekick.proto.v1.RigResponse
+import dev.ddgrcf.sidekick.ui.RigWorkspace
+import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], qualifiers = "zh-rCN-w411dp-h880dp")
+class RigWorkspaceTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun suggestionsAreOptInAndPromotionKeepsBothIds() {
+        val requests = mutableListOf<RigRequest>()
+        val call = RigCall(turn_id = "turn-123", tool = "pi", session_id = "sid",
+            conversation_id = "conv", status = "done", instruction = "核对")
+        val snapshot = RigResponse(turn_id = call.turn_id, phase = "idle", calls = listOf(call),
+            lines = listOf(RigLine(turn_id = call.turn_id, role = "assistant", text = "已派发"),
+                RigLine(turn_id = call.turn_id, role = "memory_candidate", text = "偏好中文")))
+        var opened: RigCall? = null
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("test", listOf("/test"), { _, req ->
+                    requests.add(req)
+                    when (req.action) {
+                        "suggest" -> snapshot.copy(suggestions = listOf("模型返回的问题"))
+                        "promote" -> snapshot.copy(calls = listOf(call.copy(status = "independent")))
+                        else -> snapshot
+                    }
+                }, {}) { opened = it }
+            }
+        }
+        ui.onNodeWithText("已派发").assertExists()
+        ui.onNodeWithText("自动协作").assertDoesNotExist()
+        ui.onNodeWithText("模型返回的问题").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(requests.none { it.action == "suggest" }) }
+        ui.runOnIdle { assertTrue(requests.none { it.action == "remember" }) }
+        ui.onNodeWithText("记住").performClick()
+        ui.runOnIdle { assertEquals("偏好中文", requests.single { it.action == "remember" }.text) }
+        ui.onNodeWithContentDescription("AI 推荐").performClick()
+        ui.onNodeWithText("模型返回的问题").assertExists()
+        ui.onNode(hasSetTextAction()).performClick()
+        ui.onNodeWithText("自动协作").assertExists()
+        ui.onNodeWithText("转为独立会话").performClick()
+        ui.onAllNodesWithText("转为独立会话").onLast().performClick()
+        ui.runOnIdle {
+            val sent = requests.single { it.action == "promote" }
+            assertEquals("sid", sent.session_id)
+            assertEquals("conv", sent.conversation_id)
+            assertEquals(call.turn_id, sent.turn_id)
+            assertEquals(call.copy(status = "independent"), opened)
+        }
+    }
+}

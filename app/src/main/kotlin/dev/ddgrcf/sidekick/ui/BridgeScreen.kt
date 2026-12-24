@@ -173,7 +173,20 @@ fun BridgeScreen(
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
+    val rigAvailable by vm.rigAvailable.collectAsStateWithLifecycle()
+    var showRig by rememberSaveable(bridgeId) { mutableStateOf(false) }
+    if (showRig && rigAvailable && workspaces.isNotEmpty()) {
+        RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
+            showRig = false
+            vm.refreshSessionsQuietly(bridgeId)
+        }) { call ->
+            vm.refreshSessionsQuietly(bridgeId)
+            onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
+        }
+        return
+    }
     BridgeContent(
+        onRig = if (rigAvailable && workspaces.isNotEmpty()) ({ showRig = true }) else null,
         bridgeName = bridgeName,
         bridgeId = bridgeId,
         sessions = sessions,
@@ -283,6 +296,7 @@ internal fun BridgeContent(
     onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
     bridgeId: String = "",
+    onRig: (() -> Unit)? = null,
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
@@ -692,6 +706,7 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
+                            if (onRig != null) TextButton(onClick = onRig) { Text("Rig") }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))

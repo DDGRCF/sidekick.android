@@ -1020,7 +1020,7 @@ internal fun SessionComposer(
 }
 
 @Composable
-private fun ComposerTrailingControls(
+internal fun ComposerTrailingControls(
     isRunning: Boolean,
     interrupting: Boolean = false,
     hasPayload: Boolean,
