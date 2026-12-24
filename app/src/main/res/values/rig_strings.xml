@@ -55,4 +55,7 @@
     <string name="rig_rive">Rive bunny</string>
     <string name="rig_blink">Blink</string>
     <string name="rig_pixel">Pixel bot</string>
+    <string name="rig_sending">Sending</string>
+    <string name="rig_interrupt_confirm">Interrupt this agent’s current task?</string>
+    <string name="rig_progress">%1$d/%2$d completed</string>
 </resources>

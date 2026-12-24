@@ -9,6 +9,7 @@ import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
 import dev.ddgrcf.sidekick.ui.RigWorkspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -93,5 +94,70 @@ class RigWorkspaceTest {
         ui.onNodeWithText("小禾 · pi").performClick()
         ui.onNodeWithTag("composer_send_button").performClick()
         ui.runOnIdle { assertEquals("@pi ", sent) }
+    }
+
+    @Test fun keepsDraftWhenSwitchingFolders() {
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("folders", listOf("/one", "/two"), { _, _ -> RigResponse(phase = "idle") }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("只属于第一个目录")
+        ui.onNodeWithText("自动协作").performClick()
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("/two").performClick()
+        ui.onNodeWithText("只属于第一个目录").assertDoesNotExist()
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("/one").performClick()
+        ui.onNodeWithText("只属于第一个目录").assertExists()
+        ui.onNodeWithText("独立回答").assertExists()
+    }
+
+    @Test fun scrollingBackPausesFollowingUntilReturnToLatest() {
+        var reads = 0
+        val updated = CompletableDeferred<RigResponse>()
+        val lines = (1..25).map { RigLine(turn_id = "t$it", role = "user", text = "示例消息 $it") }
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("reading", listOf("/test"), { _, _ ->
+                    if (reads++ == 0) RigResponse(phase = "working", lines = lines) else updated.await()
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithText("示例消息 25").assertIsDisplayed()
+        ui.onNodeWithTag("rig_transcript").performTouchInput { swipeDown() }
+        ui.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed()
+        updated.complete(RigResponse(phase = "idle", lines = lines + RigLine(turn_id = "t26", role = "user", text = "新的消息")))
+        ui.mainClock.advanceTimeBy(1200)
+        ui.onNodeWithText("新的消息").assertIsNotDisplayed()
+        ui.onNodeWithTag("scroll_to_bottom_button").assertIsDisplayed().performClick()
+        ui.onNodeWithText("新的消息").assertIsDisplayed()
+        ui.onNodeWithTag("scroll_to_bottom_button").assertDoesNotExist()
+    }
+
+    @Test fun interruptRequiresConfirmationAndKeepsSession() {
+        val call = RigCall(turn_id = "turn-a", tool = "pi", session_id = "sid", conversation_id = "conv",
+            status = "working", instruction = "检查")
+        val snapshot = RigResponse(phase = "idle", calls = listOf(call),
+            lines = listOf(RigLine(turn_id = call.turn_id, role = "assistant", text = "已派发")))
+        val sent = mutableListOf<RigRequest>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("interrupt", listOf("/test"), { _, request ->
+                    if (request.action == "interrupt") sent.add(request)
+                    snapshot
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithContentDescription("中断执行").performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { assertTrue(sent.isEmpty()) }
+        ui.onNodeWithContentDescription("中断执行").performClick()
+        ui.onNodeWithText("中断执行").performClick()
+        ui.runOnIdle {
+            assertEquals(call.turn_id, sent.single().turn_id)
+            assertEquals(call.session_id, sent.single().session_id)
+            assertEquals(call.conversation_id, sent.single().conversation_id)
+        }
     }
 }

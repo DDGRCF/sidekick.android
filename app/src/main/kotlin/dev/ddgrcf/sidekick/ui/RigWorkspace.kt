@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick.ui
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -11,7 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -29,6 +32,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -46,12 +52,18 @@ import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.proto.v1.RigCall
+import dev.ddgrcf.sidekick.proto.v1.RigLine
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private class RigDraft {
+    val field = mutableStateOf(TextFieldValue())
+    val solo = mutableStateOf(false)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +76,7 @@ internal fun RigWorkspace(
 ) {
     var selected by rememberSaveable(bridge) { mutableStateOf(workspaces.first()) }
     val cwd = workspaces.firstOrNull { it == selected } ?: workspaces.first()
+    val drafts = remember(bridge) { mutableMapOf<String, RigDraft>() }
     val people = rememberRigIdentities(bridge)
     val host = people["Rig"]
     var editing by rememberSaveable(bridge) { mutableStateOf<String?>(null) }
@@ -80,8 +93,13 @@ internal fun RigWorkspace(
         var menu by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf("") }
         var promote by remember { mutableStateOf<RigCall?>(null) }
-        var solo by rememberSaveable { mutableStateOf(false) }
-        var draft by remember { mutableStateOf(TextFieldValue()) }
+        val input = drafts.getOrPut(cwd) { RigDraft() }
+        var solo by input.solo
+        var draft by input.field
+        var sending by remember { mutableStateOf(false) }
+        var interrupt by remember { mutableStateOf<RigCall?>(null) }
+        var follow by remember { mutableStateOf(true) }
+        var scrollRequest by remember { mutableIntStateOf(0) }
         var show by remember { mutableStateOf(false) }
         var suggestions by remember { mutableStateOf<List<String>?>(null) }
         var suggestFailed by remember { mutableStateOf(false) }
@@ -110,6 +128,7 @@ internal fun RigWorkspace(
         fun act(action: String, text: String = "", call: RigCall? = null) {
             if (busy) return
             busy = true
+            sending = action == "send"
             show = false
             error = false
             val req = RigRequest(cwd = cwd, action = action, text = text,
@@ -119,7 +138,10 @@ internal fun RigWorkspace(
             scope.launch {
                 try {
                     data = request(bridge, req)
-                    if (action == "send" && draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
+                    if (action == "send") {
+                        scrollRequest++
+                        if (draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
+                    }
                     if (action == "promote" && call != null) {
                         val independent = data.calls.single { it.turn_id == call.turn_id &&
                             it.session_id == call.session_id && it.conversation_id == call.conversation_id &&
@@ -128,7 +150,7 @@ internal fun RigWorkspace(
                     }
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { error = true }
-                finally { busy = false }
+                finally { busy = false; sending = false }
             }
         }
         LaunchedEffect(lifecycle, busy) {
@@ -157,20 +179,42 @@ internal fun RigWorkspace(
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { suggestFailed = true }
         }
-        LaunchedEffect(data.lines.size, data.calls.size, data.phase) {
-            if (data.lines.isNotEmpty()) list.scrollToItem(data.lines.lastIndex)
+        val rows = remember(data.lines, data.calls) { rigTranscript(data) }
+        // 只有读者滚动才解除跟随。键盘、长回复和调用预览改变高度时，末尾标记仍对齐视口。
+        LaunchedEffect(list) {
+            snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.layoutInfo.totalItemsCount) }
+                .collect { (moving, more, count) ->
+                    if (!more) follow = true
+                    else if (moving) follow = false
+                    else if (follow && count > 1) list.scrollToItem(count - 1)
+                }
+        }
+        LaunchedEffect(scrollRequest) {
+            if (scrollRequest > 0) {
+                follow = true
+                list.scrollToItem(rows.size)
+            }
         }
         Scaffold(
             topBar = {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     title = {
                         Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = tr(R.string.rig_edit)) {
                             editing = "Rig"
                         }, verticalAlignment = Alignment.CenterVertically) {
                             RigPortrait(host, 36.dp, hostPhase)
                             Column(Modifier.padding(start = 9.dp)) {
-                                Text(host.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(cwd, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(host.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if ((!idle || busy) && !error && !sending) {
+                                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                                        if (!busy && data.phase.isNotEmpty()) Text(rigStatus(data.phase),
+                                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                                Text(cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -198,71 +242,93 @@ internal fun RigWorkspace(
             },
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 12.dp)) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (data.lines.isEmpty()) item {
-                        RigWelcome(host, data.tools, people) { editing = it }
-                    }
-                    itemsIndexed(data.lines) { index, line ->
-                        if (line.role == "memory_candidate") {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Psychology, null, tint = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                    Text(tr(R.string.rig_candidate), style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary)
-                                    Text(line.text, style = MaterialTheme.typography.bodyMedium)
-                                }
-                                TextButton(enabled = canSend, onClick = { act("remember", line.text) }) {
-                                    Text(tr(R.string.rig_save))
-                                }
-                            }
-                            return@itemsIndexed
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("rig_transcript"), state = list,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                        if (rows.isEmpty() && data.phase.isNotEmpty()) item("welcome") {
+                            RigWelcome(host, data.tools, people) { editing = it }
                         }
-                        when (line.role) {
-                            "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                                    Text(line.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                        items(rows, key = { it.key }) { row ->
+                            val line = row.line
+                            if (line.role == "memory_candidate") {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Psychology, null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                        Text(tr(R.string.rig_candidate), style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary)
+                                        Text(line.text, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    TextButton(enabled = canSend, onClick = { act("remember", line.text) }) {
+                                        Text(tr(R.string.rig_save))
+                                    }
                                 }
+                                return@items
                             }
-                            "assistant" -> {
-                                Row(Modifier.clickable { editing = "Rig" }.padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    RigPortrait(host, 26.dp)
-                                    Text(host.name, Modifier.padding(start = 7.dp), style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary)
-                                }
-                                MarkdownContent(
-                                    md = line.text, textColor = MaterialTheme.colorScheme.onSurface,
-                                    onCopyCode = { code ->
-                                        scope.launch {
-                                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(tr(R.string.docklet_code), code)))
+                            when (line.role) {
+                                "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    val colors = SidekickThemeExtras.colors
+                                    Surface(Modifier.padding(start = 36.dp).widthIn(max = 320.dp), shape = RoundedCornerShape(22.dp),
+                                        color = colors.userBubble, border = BorderStroke(.5.dp, colors.userBubbleBorder)) {
+                                        SelectionContainer {
+                                            Text(line.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                                color = colors.onUserBubble, style = MaterialTheme.typography.bodyLarge)
                                         }
-                                    },
-                                    cacheDocument = false,
-                                )
+                                    }
+                                }
+                                "assistant" -> {
+                                    Row(Modifier.clickable { editing = "Rig" }.padding(bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        RigPortrait(host, 26.dp)
+                                        Text(host.name, Modifier.padding(start = 7.dp), style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    MarkdownContent(
+                                        md = line.text, textColor = MaterialTheme.colorScheme.onSurface,
+                                        onCopyCode = { code ->
+                                            scope.launch {
+                                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(tr(R.string.docklet_code), code)))
+                                            }
+                                        },
+                                        cacheDocument = false,
+                                    )
+                                }
+                                "transfer" -> Text(line.text.substringBefore(" · ") + " · " + tr(R.string.rig_independent),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            "transfer" -> Text(line.text.substringBefore(" · ") + " · " + tr(R.string.rig_independent),
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (row.calls.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                RigCalls(row.calls, people, { editing = it }, !busy, onOpen, { promote = it }, { interrupt = it })
+                            }
                         }
-                        if (line.role == "assistant" && data.lines.take(index).none { it.turn_id == line.turn_id && it.role == "assistant" }) {
-                            val calls = data.calls.filter { it.turn_id == line.turn_id }
-                            if (calls.isNotEmpty()) RigCalls(calls, people, { editing = it }, !busy, onOpen, { promote = it }, { act("interrupt", call = it) })
-                        }
+                        if (rows.isNotEmpty()) item("tail") { Spacer(Modifier.height(1.dp)) }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(visible = !follow && rows.isNotEmpty(),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)) {
+                        ScrollToBottomButton(onClick = {
+                            scope.launch { list.animateScrollToItem(rows.size) }
+                        }, hasLiveActivity = !idle)
                     }
                 }
                 if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(if (error) R.string.rig_error else R.string.rig_model), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
                 }
-                if ((!idle || busy) && !error) Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                    Text(rigStatus(data.phase), Modifier.padding(start = 9.dp), style = MaterialTheme.typography.labelMedium)
-                }
-                RigComposer(draft, canSend, solo, show, suggestions, suggestFailed, data.tools, people,
-                    onEdit = { draft = it; show = false }, onToggle = { show = !show }, onMode = { solo = !solo },
+                RigComposer(draft, canSend, sending, solo, show, suggestions, suggestFailed, data.tools, people,
+                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo },
                     onSend = { if (canSend && it.isNotBlank()) act("send", it) })
             }
         }
         if (dialog == "memory") RigMemory(data.memories, canSend, { dialog = "" }) { action, fact -> act(action, fact) }
+        interrupt?.let { target ->
+            AlertDialog(onDismissRequest = { interrupt = null },
+                text = { Text(tr(R.string.rig_interrupt_confirm)) },
+                dismissButton = { TextButton(onClick = { interrupt = null }) { Text(tr(R.string.rig_cancel)) } },
+                confirmButton = { TextButton(enabled = !busy, onClick = {
+                    interrupt = null
+                    act("interrupt", call = target)
+                }) { Text(tr(R.string.rig_interrupt), color = MaterialTheme.colorScheme.error) } })
+        }
         if (dialog == "clear" || promote != null) {
             val call = promote
             AlertDialog(onDismissRequest = { promote = null; dialog = "" },
@@ -273,6 +339,20 @@ internal fun RigWorkspace(
                     if (call == null) act("clear") else act("promote", call = call)
                 }) { Text(tr(if (call == null) R.string.rig_new else R.string.rig_promote)) } })
         }
+    }
+}
+
+internal data class RigTranscriptRow(val key: String, val line: RigLine, val calls: List<RigCall>)
+
+internal fun rigTranscript(snapshot: RigResponse): List<RigTranscriptRow> {
+    val calls = snapshot.calls.groupBy { it.turn_id }.toMutableMap()
+    val counts = mutableMapOf<String, Int>()
+    return snapshot.lines.map { line ->
+        val prefix = "${line.turn_id}:${line.role}"
+        val index = counts.getOrDefault(prefix, 0)
+        counts[prefix] = index + 1
+        val attached = if (line.role == "assistant") calls.remove(line.turn_id).orEmpty() else emptyList()
+        RigTranscriptRow("$prefix:$index", line, attached)
     }
 }
 
@@ -296,42 +376,89 @@ internal fun rigStatus(value: String) = tr(when (value) {
 private fun RigCalls(calls: List<RigCall>, people: RigIdentities, edit: (String) -> Unit,
                      enabled: Boolean, open: (RigCall) -> Unit,
                      promote: (RigCall) -> Unit, interrupt: (RigCall) -> Unit) {
-    var folded by remember(calls.first().turn_id) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable { folded = !folded }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(tr(R.string.rig_agent) + " · " + calls.count { it.status == "done" } + "/" + calls.size, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
-        Icon(if (folded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, null)
-    }
-    if (!folded) calls.forEach { call ->
-        val linked = call.session_id.isNotBlank() && call.conversation_id.isNotBlank() && call.status != "closed"
-        val independent = call.status == "independent"
-        Surface(Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 6.dp), shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val person = people[call.tool]
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { edit(call.tool) },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RigPortrait(person, 36.dp, call.status)
-                        Column(Modifier.padding(horizontal = 8.dp)) {
-                            Text(person.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (person.bio.isNotBlank()) Text(person.bio, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var expanded by rememberSaveable(calls.first().turn_id) { mutableStateOf(true) }
+    val palette = MaterialTheme.colorScheme
+    val colors = SidekickThemeExtras.colors
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        color = palette.surface, border = BorderStroke(1.dp, colors.hairline)) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(17.dp), tint = palette.primary)
+                Text(tr(R.string.rig_agent), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Text(tr(R.string.rig_progress, calls.count { it.status == "done" }, calls.size),
+                    color = palette.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null,
+                    Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+            }
+            AnimatedVisibility(expanded) {
+                Column(Modifier.padding(horizontal = 14.dp)) {
+                    calls.forEach { call ->
+                        HorizontalDivider(color = colors.hairline, thickness = .5.dp)
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Top) {
+                            val person = people[call.tool]
+                            Box(Modifier.size(44.dp).clickable(onClickLabel = tr(R.string.rig_edit)) { edit(call.tool) }) {
+                                RigPortrait(person, 34.dp, call.status)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(person.label, Modifier.weight(1f).clickable { edit(call.tool) },
+                                        style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    RigCallStatus(call.status)
+                                }
+                                if (person.bio.isNotBlank()) Text(person.bio, style = MaterialTheme.typography.bodySmall,
+                                    color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(call.instruction, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
+                                if (call.preview.isNotBlank()) Text(call.preview, Modifier.padding(top = 4.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
+                                    maxLines = 5, overflow = TextOverflow.Ellipsis)
+                                if (call.session_id.isNotBlank() && call.conversation_id.isNotBlank() && call.status != "closed") {
+                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { open(call) }, contentPadding = PaddingValues(end = 12.dp)) {
+                                            Text(tr(R.string.rig_open), style = MaterialTheme.typography.labelLarge)
+                                            Icon(Icons.Rounded.NorthEast, null, Modifier.padding(start = 3.dp).size(14.dp))
+                                        }
+                                        if (call.status != "independent") {
+                                            TextButton(enabled = enabled, onClick = { promote(call) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                                Text(tr(R.string.rig_promote), style = MaterialTheme.typography.labelLarge)
+                                            }
+                                            if (call.status in listOf("starting", "working", "approval", "question")) {
+                                                IconButton(enabled = enabled, onClick = { interrupt(call) }) {
+                                                    Icon(Icons.Rounded.StopCircle, tr(R.string.rig_interrupt),
+                                                        Modifier.size(19.dp), tint = palette.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else Spacer(Modifier.height(14.dp))
+                            }
                         }
-                    }
-                    Text(rigStatus(call.status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Text(call.instruction, style = MaterialTheme.typography.bodyMedium)
-                if (call.preview.isNotBlank()) Text(call.preview, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                if (linked) Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = { open(call) }) { Text(tr(R.string.rig_open)) }
-                    if (!independent) {
-                        TextButton(enabled = enabled, onClick = { promote(call) }) { Text(tr(R.string.rig_promote)) }
-                        if (call.status in listOf("starting", "working", "approval", "question"))
-                            TextButton(enabled = enabled, onClick = { interrupt(call) }) { Text(tr(R.string.rig_interrupt)) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RigCallStatus(status: String) {
+    val palette = MaterialTheme.colorScheme
+    val colors = SidekickThemeExtras.colors
+    val (tint, icon) = when (status) {
+        "done" -> colors.runningDot to Icons.Rounded.Check
+        "approval", "question" -> colors.warning to Icons.AutoMirrored.Rounded.HelpOutline
+        "failed", "timeout" -> palette.error to Icons.Rounded.ErrorOutline
+        "starting", "working" -> palette.primary to Icons.Rounded.Schedule
+        "independent" -> palette.primary to Icons.Rounded.NorthEast
+        else -> palette.onSurfaceVariant to Icons.Rounded.Info
+    }
+    Surface(shape = RoundedCornerShape(50), color = tint.copy(alpha = .09f), contentColor = tint) {
+        Row(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(icon, null, Modifier.size(13.dp))
+            Text(rigStatus(status), style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -359,7 +486,7 @@ private fun RigMemory(memories: List<String>, enabled: Boolean, dismiss: () -> U
 
 @Composable
 private fun RigComposer(
-    draft: TextFieldValue, enabled: Boolean, solo: Boolean, show: Boolean, suggestions: List<String>?,
+    draft: TextFieldValue, enabled: Boolean, sending: Boolean, solo: Boolean, show: Boolean, suggestions: List<String>?,
     failed: Boolean, tools: List<String>, people: RigIdentities, onEdit: (TextFieldValue) -> Unit, onToggle: () -> Unit,
     onMode: () -> Unit, onSend: (String) -> Unit,
 ) {
@@ -371,7 +498,11 @@ private fun RigComposer(
         tween(SidekickMotion.Control), label = "rigFocus",
     )
     val send: @Composable () -> Unit = {
-        ComposerTrailingControls(isRunning = false, hasPayload = enabled && draft.text.isNotBlank(),
+        if (sending) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(19.dp).semantics { contentDescription = tr(R.string.rig_sending) }, strokeWidth = 2.dp)
+            }
+        } else ComposerTrailingControls(isRunning = false, hasPayload = enabled && draft.text.isNotBlank(),
             onSend = { onSend(draft.text) }, onInterrupt = {})
     }
     val toggle: @Composable () -> Unit = {
@@ -381,7 +512,7 @@ private fun RigComposer(
                 Modifier.size(23.dp), tint = palette.secondary)
         }
     }
-    val mention = if (solo || draft.composition != null) null else rigMention(draft.text, draft.selection.end, tools) { people[it].name }
+    val mention = if (solo || show || draft.composition != null) null else rigMention(draft.text, draft.selection.end, tools) { people[it].name }
     if (mention != null) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             mention.tools.forEach { tool ->
@@ -416,13 +547,13 @@ private fun RigComposer(
     Surface(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(24.dp),
         color = palette.surfaceContainerLow,
         border = BorderStroke(1.dp, border)) {
-        Column {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!expanded) toggle()
+        val inset by animateDpAsState(if (expanded) 4.dp else 48.dp, tween(SidekickMotion.Control), label = "rigInset")
+        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            Column(Modifier.fillMaxWidth()) {
                 TextField(
                     value = draft, onValueChange = { if (it.text.toByteArray().size <= 8192) onEdit(it) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 112.dp)
-                        .padding(horizontal = if (expanded) 4.dp else 0.dp).onFocusChanged { focused = it.isFocused },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 112.dp)
+                        .padding(horizontal = inset).onFocusChanged { focused = it.isFocused },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
                     maxLines = if (expanded) 4 else 1,
                     placeholder = { Text(tr(if (solo) R.string.docklet_enter_a_prompt else R.string.rig_hint),
@@ -430,19 +561,19 @@ private fun RigComposer(
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 )
-                if (!expanded) send()
-            }
-            AnimatedVisibility(visible = expanded) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    toggle()
-                    TextButton(onClick = onMode) {
-                        Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
-                        Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
+                AnimatedVisibility(visible = expanded) {
+                    Row(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onMode) {
+                            Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    send()
                 }
             }
+            Box(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp)) { toggle() }
+            Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)) { send() }
         }
     }
 }

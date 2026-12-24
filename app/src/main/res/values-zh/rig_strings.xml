@@ -55,4 +55,7 @@
     <string name="rig_rive">Rive 机器兔</string>
     <string name="rig_blink">眨眼</string>
     <string name="rig_pixel">像素机器人</string>
+    <string name="rig_sending">正在发送</string>
+    <string name="rig_interrupt_confirm">确认中断这个 Agent 正在执行的任务？</string>
+    <string name="rig_progress">已完成 %1$d/%2$d</string>
 </resources>
