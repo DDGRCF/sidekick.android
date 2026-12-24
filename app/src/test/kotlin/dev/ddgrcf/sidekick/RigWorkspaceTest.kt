@@ -7,6 +7,7 @@ import dev.ddgrcf.sidekick.proto.v1.RigCall
 import dev.ddgrcf.sidekick.proto.v1.RigLine
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
+import dev.ddgrcf.sidekick.proto.v1.RigSkill
 import dev.ddgrcf.sidekick.ui.RigWorkspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,43 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30], qualifiers = "zh-rCN-w411dp-h880dp")
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun selectedSkillBelongsOnlyToOneSuccessfulAutoSend() {
+        val sends = mutableListOf<RigRequest>()
+        val state = RigResponse(phase = "idle", tool_policy = "review",
+            skills = listOf(RigSkill(name = "example", description = "检查示例")))
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("test", listOf("/test"), { _, req ->
+                    if (req.action == "send") {
+                        sends.add(req)
+                        if (sends.size == 1) error("synthetic failure")
+                    }
+                    state
+                }, {}) {}
+            }
+        }
+        ui.onNodeWithContentDescription("本轮技能").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).performTextInput("帮我核对")
+        ui.onNodeWithContentDescription("本轮技能").performClick()
+        ui.onNodeWithText("检查示例").performClick()
+        repeat(2) {
+            ui.onNodeWithText("example").assertExists()
+            ui.onNodeWithTag("composer_send_button").performClick()
+            ui.waitForIdle()
+        }
+        ui.onNodeWithText("example").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).performClick()
+        ui.onNodeWithText("自动协作").performClick()
+        ui.onNodeWithContentDescription("本轮技能").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).performTextInput("再来一次")
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("example", "example", ""), sends.map { it.skill })
+            assertEquals("帮我核对", sends.first().text)
+            assertEquals("solo", sends.last().mode)
+        }
+    }
 
     @Test fun approvalShowsExactChangeAndReturnsItsTurnAndToken() {
         val requests = mutableListOf<RigRequest>()

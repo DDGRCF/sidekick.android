@@ -67,6 +67,10 @@
     <string name="rig_tool_read_artifact">Read text artifact</string>
     <string name="rig_tool_unavailable">Unavailable</string>
     <string name="rig_tool_other">Inspect task</string>
+    <string name="rig_skill">Skill for this turn</string>
+    <string name="rig_skill_auto">Choose automatically</string>
+    <string name="rig_skill_note">Applies to the next message with the current permissions.</string>
+    <string name="rig_skill_clear">Clear selection</string>
     <string name="rig_policy_read">Read only</string>
     <string name="rig_policy_edit">Auto-edit</string>
     <string name="rig_policy_review">Ask first</string>

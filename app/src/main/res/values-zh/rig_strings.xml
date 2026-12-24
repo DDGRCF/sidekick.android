@@ -67,6 +67,10 @@
     <string name="rig_tool_read_artifact">读取文本产物</string>
     <string name="rig_tool_unavailable">暂不可用</string>
     <string name="rig_tool_other">查询任务信息</string>
+    <string name="rig_skill">本轮技能</string>
+    <string name="rig_skill_auto">自动选择</string>
+    <string name="rig_skill_note">仅用于下一条消息，沿用当前权限。</string>
+    <string name="rig_skill_clear">取消选择</string>
     <string name="rig_policy_read">只读</string>
     <string name="rig_policy_edit">自动编辑</string>
     <string name="rig_policy_review">逐次确认</string>

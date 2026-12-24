@@ -55,6 +55,7 @@ import dev.ddgrcf.sidekick.proto.v1.RigCall
 import dev.ddgrcf.sidekick.proto.v1.RigLine
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
+import dev.ddgrcf.sidekick.proto.v1.RigSkill
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -64,6 +65,7 @@ private class RigDraft {
     val field = mutableStateOf(TextFieldValue())
     val solo = mutableStateOf(false)
     val policy = mutableStateOf("review")
+    val skill = mutableStateOf("")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,6 +99,7 @@ internal fun RigWorkspace(
         val input = drafts.getOrPut(cwd) { RigDraft() }
         var solo by input.solo
         var policy by input.policy
+        var skill by input.skill
         var draft by input.field
         var sending by remember { mutableStateOf(false) }
         var interrupt by remember { mutableStateOf<RigCall?>(null) }
@@ -140,12 +143,14 @@ internal fun RigWorkspace(
                 turn_id = if (action == "send") UUID.randomUUID().toString() else call?.turn_id ?: data.turn_id,
                 session_id = call?.session_id.orEmpty(), conversation_id = call?.conversation_id.orEmpty(),
                 approval_id = approval,
+                skill = if (action == "send" && !solo) skill else "",
                 tool_policy = if (action == "send" && data.tool_policy.isNotEmpty()) policy else "",
                 mode = if (solo) "solo" else "auto")
             if (action == "send" && policy == "edit") policy = "review"
             scope.launch {
                 try {
                     data = request(bridge, req)
+                    if (action == "send" && skill == req.skill) skill = ""
                     if (action == "send" || action == "steer") {
                         scrollRequest++
                         if (draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
@@ -169,6 +174,7 @@ internal fun RigWorkspace(
                         val current = request(bridge, RigRequest(cwd = cwd, action = "state"))
                         if (busy) break
                         data = current
+                        if (current.phase == "idle" && current.skills.none { it.name == skill }) skill = ""
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { error = true; break }
                     if (data.phase == "idle") break
@@ -337,7 +343,8 @@ internal fun RigWorkspace(
                 }
                 RigComposer(draft, canSend || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
                     policy = if (data.tool_policy.isNotEmpty()) policy else "", onPolicy = { policy = it }, running = running,
-                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo },
+                    skills = data.skills, skill = skill, onSkill = { skill = it },
+                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = "" },
                     onSend = { if ((canSend || canSteer) && it.isNotBlank()) act(if (idle) "send" else "steer", it) })
             }
         }
@@ -562,15 +569,48 @@ private fun RigMemory(memories: List<String>, enabled: Boolean, dismiss: () -> U
         confirmButton = { TextButton(enabled = enabled && fact.isNotBlank(), onClick = { edit("remember", fact); fact = "" }) { Text(tr(R.string.rig_save)) } })
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RigSkillPicker(skills: List<RigSkill>, selected: String, onDismiss: () -> Unit, choose: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(tr(R.string.rig_skill), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
+        Text(tr(R.string.rig_skill_note), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn {
+            item {
+                ListItem(headlineContent = { Text(tr(R.string.rig_skill_auto)) },
+                    trailingContent = { if (selected.isEmpty()) Icon(Icons.Rounded.Check, null) },
+                    modifier = Modifier.clickable { choose("") })
+            }
+            items(skills, key = { it.name }) { entry ->
+                ListItem(headlineContent = { Text(entry.name) },
+                    supportingContent = if (entry.description.isBlank()) null else {
+                        { Text(entry.description, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    },
+                    trailingContent = { if (entry.name == selected) Icon(Icons.Rounded.Check, null) },
+                    modifier = Modifier.clickable { choose(entry.name) })
+            }
+        }
+    }
+}
+
 @Composable
 private fun RigComposer(
     draft: TextFieldValue, enabled: Boolean, sending: Boolean, solo: Boolean, show: Boolean, suggestions: List<String>?,
     failed: Boolean, tools: List<String>, people: RigIdentities, onEdit: (TextFieldValue) -> Unit, onToggle: () -> Unit,
     policy: String, onPolicy: (String) -> Unit, running: Boolean,
+    skills: List<RigSkill>, skill: String, onSkill: (String) -> Unit,
     onMode: () -> Unit, onSend: (String) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val expanded = focused || draft.text.isNotEmpty()
+    val expanded = focused || draft.text.isNotEmpty() || skill.isNotEmpty()
+    var picking by remember { mutableStateOf(false) }
+    if (picking && !running && !solo && skills.isNotEmpty()) {
+        RigSkillPicker(skills, skill, onDismiss = { picking = false }) {
+            onSkill(it)
+            picking = false
+        }
+    }
     val palette = MaterialTheme.colorScheme
     val border by animateColorAsState(
         if (focused) palette.secondary.copy(alpha = .55f) else SidekickThemeExtras.colors.hairline,
@@ -640,8 +680,14 @@ private fun RigComposer(
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 )
+                if (!running && !solo && skill.isNotEmpty()) {
+                    InputChip(selected = true, enabled = !sending, onClick = { onSkill("") },
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp),
+                        label = { Text(skill, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { Icon(Icons.Rounded.Close, tr(R.string.rig_skill_clear), Modifier.size(16.dp)) })
+                }
                 AnimatedVisibility(visible = expanded && !running) {
-                    Row(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp).heightIn(min = 48.dp),
+                    Row(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp).horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onMode) {
                             Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
@@ -649,6 +695,12 @@ private fun RigComposer(
                             Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
                         }
                         if (!solo && policy.isNotEmpty()) {
+                            if (skills.isNotEmpty()) {
+                                IconButton(enabled = !sending, onClick = { picking = true }) {
+                                    Icon(Icons.Rounded.Extension, tr(R.string.rig_skill), Modifier.size(19.dp),
+                                        tint = if (skill.isEmpty()) palette.onSurfaceVariant else palette.primary)
+                                }
+                            }
                             val options = mapOf("read" to R.string.rig_policy_read, "review" to R.string.rig_policy_review, "edit" to R.string.rig_policy_edit)
                             var menu by remember { mutableStateOf(false) }
                             Box {
