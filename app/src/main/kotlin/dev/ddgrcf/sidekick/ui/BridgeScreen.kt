@@ -177,12 +177,14 @@ fun BridgeScreen(
     val rigAvailable by vm.rigAvailable.collectAsStateWithLifecycle()
     var showRig by rememberSaveable(bridgeId) { mutableStateOf(false) }
     if (showRig && rigAvailable && workspaces.isNotEmpty()) {
-        RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
-            showRig = false
-            vm.refreshSessionsQuietly(bridgeId)
-        }) { call ->
-            vm.refreshSessionsQuietly(bridgeId)
-            onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
+        RigRiveProvider {
+            RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
+                showRig = false
+                vm.refreshSessionsQuietly(bridgeId)
+            }) { call ->
+                vm.refreshSessionsQuietly(bridgeId)
+                onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
+            }
         }
         return
     }

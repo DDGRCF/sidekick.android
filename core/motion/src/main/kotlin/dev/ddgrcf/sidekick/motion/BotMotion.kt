@@ -48,8 +48,11 @@ object BotMotion {
     private val aliases = data.getValue("aliases").jsonObject.mapValues { it.value.jsonPrimitive.content }
     val actions get() = clips.keys - "still"
 
+    fun action(phase: String): String =
+        (aliases[phase] ?: phase).takeIf { it in clips } ?: "still"
+
     fun sample(phase: String, elapsedMs: Long, reduced: Boolean = false): MotionFrame {
-        val clip = clips[aliases[phase] ?: phase] ?: clips.getValue("still")
+        val clip = clips.getValue(action(phase))
         val end = clip.frames.last()[0]
         val loop = clip.loop && end > 0
         val ms = elapsedMs.coerceAtLeast(0)

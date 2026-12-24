@@ -5,6 +5,9 @@ import kotlin.test.*
 class BotMotionTest {
     @Test fun actionsAreBoundedAndRespectReducedMotion() {
         assertEquals(12, BotMotion.actions.size)
+        assertEquals("dispatch", BotMotion.action("starting"))
+        assertEquals("done", BotMotion.action("finished"))
+        assertEquals("still", BotMotion.action("unknown"))
         for (action in BotMotion.actions) {
             for (time in 0L..4400L step 40) {
                 val frame = BotMotion.sample(action, time)

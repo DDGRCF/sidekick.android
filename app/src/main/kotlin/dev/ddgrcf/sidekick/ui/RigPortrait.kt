@@ -79,8 +79,10 @@ private fun PixelBot(frame: MotionFrame) {
 internal fun RigPortrait(person: RigIdentity, size: Dp, phase: String = "still", modifier: Modifier = Modifier) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reduced = lifecycle != Lifecycle.State.RESUMED || !ValueAnimator.areAnimatorsEnabled()
-    var frame by remember(phase, reduced) { mutableStateOf(BotMotion.sample(phase, 0, reduced)) }
-    LaunchedEffect(phase, reduced) {
+    val bunny = person.portrait == RIVE_BUNNY
+    val frozen = reduced || bunny
+    var frame by remember(phase, frozen) { mutableStateOf(BotMotion.sample(phase, 0, frozen)) }
+    LaunchedEffect(phase, frozen) {
         val start = SystemClock.uptimeMillis()
         while (!frame.finished) {
             delay(if (phase == "idle") 110L else 60L)
@@ -89,7 +91,13 @@ internal fun RigPortrait(person: RigIdentity, size: Dp, phase: String = "still",
     }
     Box(modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            if (person.portrait == 9) {
+            if (bunny) {
+                RiveBunny(when {
+                    reduced -> "still"
+                    phase == "blink" -> "blink"
+                    else -> BotMotion.action(phase)
+                })
+            } else if (person.portrait == 9) {
                 Box(Modifier.fillMaxSize().background(Color(0xffccece7)).graphicsLayer {
                     translationX = this.size.width * frame.x / 100
                     translationY = this.size.height * frame.y / 100

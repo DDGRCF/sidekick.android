@@ -28,7 +28,7 @@ internal data class RigIdentity(val tool: String, val portrait: Int, val name: S
 
 internal fun defaultRigIdentity(tool: String): RigIdentity {
     val slot = when (tool.lowercase()) {
-        "rig" -> 0
+        "rig" -> RIVE_BUNNY
         "pi" -> 1
         "codex" -> 2
         "claude" -> 3
@@ -54,7 +54,7 @@ internal class RigIdentities(context: Context, private val bridge: String) {
         val fallback = defaultRigIdentity(tool)
         val k = key(tool)
         return RigIdentity(tool,
-            prefs.getInt("$k/avatar", fallback.portrait).takeIf { it in 0..9 } ?: fallback.portrait,
+            prefs.getInt("$k/avatar", fallback.portrait).takeIf { it in 0..RIVE_BUNNY } ?: fallback.portrait,
             prefs.getString("$k/name", null)?.takeIf { it.isNotBlank() } ?: fallback.name,
             prefs.getString("$k/bio", null).orEmpty())
     }
@@ -80,7 +80,14 @@ internal fun RigWelcome(host: RigIdentity, tools: List<String>, people: RigIdent
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.clip(CircleShape).clickable(onClickLabel = tr(R.string.rig_edit)) { edit(host.tool) }
             .background(palette.primary.copy(alpha = .07f)).padding(9.dp)) {
-            RigPortrait(host, 86.dp, "idle")
+            var greeting by remember(host.portrait) { mutableStateOf(host.portrait == RIVE_BUNNY) }
+            LaunchedEffect(host.portrait) {
+                if (greeting) {
+                    kotlinx.coroutines.delay(1250)
+                    greeting = false
+                }
+            }
+            RigPortrait(host, 86.dp, if (greeting) "wave" else "idle")
             Surface(Modifier.align(Alignment.BottomEnd), shape = CircleShape, color = palette.primary) {
                 Icon(Icons.Rounded.Edit, tr(R.string.rig_edit), Modifier.padding(6.dp).size(14.dp))
             }
@@ -132,7 +139,8 @@ internal fun RigIdentityEditor(original: RigIdentity, dismiss: () -> Unit, save:
                     Text(" ⌄")
                 }
                 DropdownMenu(menu, { menu = false }) {
-                    dev.ddgrcf.sidekick.motion.BotMotion.actions.forEach { action ->
+                    val actions = dev.ddgrcf.sidekick.motion.BotMotion.actions
+                    (if (slot == RIVE_BUNNY) listOf("blink") + actions else actions).forEach { action ->
                         DropdownMenuItem(text = { Text(rigMotionLabel(action)) }, onClick = {
                             preview = action; play++; menu = false
                         })
@@ -140,10 +148,17 @@ internal fun RigIdentityEditor(original: RigIdentity, dismiss: () -> Unit, save:
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 9, 1, 2, 3, 4, 5, 6, 7, 8).forEach { index ->
-                    val label = if (index == 9) tr(R.string.rig_pixel) else tr(R.string.rig_avatar, index + 1)
+                listOf(RIVE_BUNNY, 0, 9, 1, 2, 3, 4, 5, 6, 7, 8).forEach { index ->
+                    val label = when (index) {
+                        RIVE_BUNNY -> tr(R.string.rig_rive)
+                        9 -> tr(R.string.rig_pixel)
+                        else -> tr(R.string.rig_avatar, index + 1)
+                    }
                     Box(Modifier.size(54.dp).semantics { contentDescription = label; selected = slot == index }
-                        .clip(CircleShape).clickable { slot = index; play++ }.padding(2.dp)) {
+                        .clip(CircleShape).clickable {
+                            if (index != RIVE_BUNNY && preview == "blink") preview = "idle"
+                            slot = index; play++
+                        }.padding(2.dp)) {
                         RigPortrait(original.copy(portrait = index), 50.dp)
                         if (slot == index) Surface(Modifier.align(Alignment.BottomEnd), shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary) {
@@ -166,6 +181,7 @@ internal fun RigIdentityEditor(original: RigIdentity, dismiss: () -> Unit, save:
 }
 
 private fun rigMotionLabel(action: String): String = when (action) {
+    "blink" -> tr(R.string.rig_blink)
     "idle" -> tr(R.string.rig_idle)
     "wave" -> tr(R.string.rig_wave)
     "dispatch" -> tr(R.string.rig_dispatch)

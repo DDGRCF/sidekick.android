@@ -52,5 +52,7 @@
     <string name="rig_idle">待机</string>
     <string name="rig_wave">招手</string>
     <string name="rig_dispatch">派工</string>
+    <string name="rig_rive">Rive 机器兔</string>
+    <string name="rig_blink">眨眼</string>
     <string name="rig_pixel">像素机器人</string>
 </resources>

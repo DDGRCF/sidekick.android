@@ -91,11 +91,18 @@ internal fun RigWorkspace(
         val clipboard = LocalClipboard.current
         val language = LocalConfiguration.current.locales[0].language
         val canSend = idle && !busy
+        var settled by remember(idle, data.turn_id) { mutableStateOf(false) }
+        LaunchedEffect(idle, data.turn_id) {
+            if (idle) {
+                delay(1250)
+                settled = true
+            }
+        }
         val hostPhase = when {
             error || data.notice.isNotEmpty() -> "still"
             data.phase == "working" && data.calls.none { it.turn_id == data.turn_id && it.status != "starting" } -> "dispatch"
             !idle -> data.phase
-            data.lines.lastOrNull()?.role == "assistant" -> "done"
+            data.lines.lastOrNull()?.role == "assistant" && (host.portrait != RIVE_BUNNY || !settled) -> "done"
             else -> "idle"
         }
 
