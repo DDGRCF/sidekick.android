@@ -10,6 +10,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ddgrcf.sidekick.proto.v1.RigCall
 import dev.ddgrcf.sidekick.proto.v1.RigLine
+import dev.ddgrcf.sidekick.proto.v1.RigModelCatalog
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
 import dev.ddgrcf.sidekick.proto.v1.RigSkill
@@ -36,6 +37,40 @@ import org.robolectric.annotation.Config
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun discoveredProfilesNeedPhoneImportAndCanBeRemovedWithoutSending() {
+        val actions = mutableListOf<RigRequest>()
+        val option = dev.ddgrcf.sidekick.proto.v1.ModelOption(id = "pi:test/vendor/flash", provider = "test", name = "vendor/flash", current = true)
+        var imported = false
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("import", listOf("/project"), { _, req ->
+                    actions += req
+                    if (req.action == "import_model") imported = true
+                    if (req.action == "remove_model") imported = false
+                    RigResponse(phase = "idle", tool_policy = "read", model_catalog = RigModelCatalog(
+                        models = if (imported) listOf(option) else emptyList(),
+                        importable_models = if (imported) emptyList() else listOf(option)),
+                        model_id = if (imported) option.id else "")
+                }, {}, {})
+            }
+        }
+        ui.onNodeWithText("从工作站导入").performClick()
+        ui.onNodeWithContentDescription("重新识别").performClick()
+        ui.onNodeWithText("vendor/flash").performClick()
+        ui.runOnIdle { assertTrue(actions.all { it.action == "state" }) }
+        ui.onNodeWithText("导入并使用").performClick()
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("选择模型").performClick()
+        ui.onNodeWithContentDescription("移除配置").performClick()
+        ui.onNodeWithText("移除配置").performClick()
+        ui.onNodeWithText("从工作站导入").assertExists()
+        ui.runOnIdle {
+            val writes = actions.filter { it.action != "state" }
+            assertEquals(listOf("import_model", "remove_model"), writes.map { it.action })
+            assertTrue(writes.all { it.model_id == option.id && it.text.isEmpty() })
+        }
+    }
+
     @Test fun pickingAWorkstationModelRequiresConfirmationAndKeepsDraft() {
         val actions = mutableListOf<RigRequest>()
         val models = listOf("local", "flash").map { name ->
@@ -47,7 +82,7 @@ class RigWorkspaceTest {
                 RigWorkspace("picker", listOf("/project"), { _, req ->
                     actions += req
                     if (req.action == "select_model") current = req.model_id
-                    RigResponse(phase = "idle", turn_id = "turn-0001", tool_policy = "read", models = models, model_id = current)
+                    RigResponse(phase = "idle", turn_id = "turn-0001", tool_policy = "read", model_catalog = RigModelCatalog(models = models), model_id = current)
                 }, {}, {})
             }
         }

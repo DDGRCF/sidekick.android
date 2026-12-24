@@ -153,7 +153,8 @@ internal fun RigWorkspace(
         val language = LocalConfiguration.current.locales[0].language
         val canSend = idle && !busy
         val missingSkill = idle && skill.isNotEmpty() && skills?.none { it.name == skill } == true
-        val modelMissing = idle && data.models.isNotEmpty() && data.models.none { it.id == data.model_id }
+        val catalog = data.model_catalog
+        val modelMissing = idle && catalog != null && catalog.models.none { it.id == data.model_id }
         val canSubmit = canSend && !modelMissing && !missingSkill && (skill.isEmpty() || skills != null)
         val running = data.tool_policy.isNotEmpty() && data.phase !in listOf("", "idle", "stopping")
         val canSteer = running && !busy && data.approval_id.isEmpty() && draft.text.toByteArray().size <= 4096
@@ -307,11 +308,11 @@ internal fun RigWorkspace(
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.rig_actions)) }
                             DropdownMenu(menu, { menu = false }) {
-                                if (data.models.isNotEmpty() || data.model_id.isNotEmpty()) DropdownMenuItem(
+                                if (catalog != null) DropdownMenuItem(
                                     text = {
                                         Column {
                                             Text(tr(R.string.rig_models))
-                                            data.models.firstOrNull { it.id == data.model_id }?.let { selected ->
+                                            catalog.models.firstOrNull { it.id == data.model_id }?.let { selected ->
                                                 Text(selected.name, style = MaterialTheme.typography.labelSmall,
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -404,8 +405,10 @@ internal fun RigWorkspace(
                         }, hasLiveActivity = !idle)
                     }
                 }
-                if (modelMissing && !error) {
-                    TextButton(onClick = { dialog = "models"; taskRefresh++ }) { Text(tr(R.string.rig_models)) }
+                if (modelMissing && catalog != null && !error) {
+                    TextButton(onClick = { dialog = "models"; taskRefresh++ }) {
+                        Text(tr(if (catalog.models.isEmpty() && catalog.unavailable_model_ids.isEmpty()) R.string.rig_models_import else R.string.rig_models))
+                    }
                 } else if (missingSkill) {
                     Text(tr(R.string.rig_skill_missing), color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall)
@@ -478,10 +481,10 @@ internal fun RigWorkspace(
                     act("reject", approval = proposal.approval_id)
                 }) { Text(tr(R.string.rig_reject_once)) } })
         }
-        if (dialog == "models" && canSend) {
-            RigModels(data.models, data.model_id, onDismiss = { dialog = "" }) { model ->
+        if (dialog == "models" && canSend && catalog != null) {
+            RigModels(catalog, data.model_id, onRefresh = { taskRefresh++ }, onDismiss = { dialog = "" }) { action, model ->
                 dialog = ""
-                act("select_model", selectedModel = model)
+                act(action, selectedModel = model)
             }
         }
         if (dialog == "tasks") {

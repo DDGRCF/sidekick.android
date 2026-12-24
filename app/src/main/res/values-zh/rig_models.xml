@@ -6,4 +6,13 @@
     <string name="rig_models_info">来自工作站的本地配置。实际访问权限和额度以服务商为准。</string>
     <string name="rig_models_confirm">此工作目录之后的对话、推荐和计划任务将使用该模型。相关历史消息、记忆和工具结果可能会发送给它的服务商。</string>
     <string name="rig_models_switch">切换模型</string>
+    <string name="rig_models_import">从工作站导入</string>
+    <string name="rig_models_discovered">可导入的配置</string>
+    <string name="rig_models_imported">已导入</string>
+    <string name="rig_models_import_use">导入并使用</string>
+    <string name="rig_models_scan">重新识别</string>
+    <string name="rig_models_remove">移除配置</string>
+    <string name="rig_models_remove_confirm">仅移除本工作目录的授权记录，工作站的原始配置不变。移除当前模型后需重新选择才能继续使用。</string>
+    <string name="rig_models_unavailable">工作站上的配置已失效</string>
+    <string name="rig_models_none">未发现可导入的配置，请检查工作站授权。</string>
 </resources>
