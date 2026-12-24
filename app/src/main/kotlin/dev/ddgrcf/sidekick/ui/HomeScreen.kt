@@ -183,6 +183,7 @@ fun HomeContent(
                             Text(
                                 text = tr(R.string.docklet_my_computers),
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
@@ -229,7 +230,7 @@ fun HomeContent(
                     hoveredElevation = 2.dp,
                 ),
                 icon = {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = tr(R.string.docklet_add_computer))
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
                 },
                 text = { Text(tr(R.string.docklet_add_computer)) },
             )
@@ -351,7 +352,7 @@ fun HomeContent(
                                         EmptyStateView(
                                             icon = Icons.Rounded.Computer,
                                             title = tr(R.string.docklet_no_paired_computers),
-                                            subtitle = tr(R.string.docklet_signed_in_workstations_on_your_account, unpairedBridges.size),
+                                            subtitle = quantity(R.plurals.docklet_signed_in_workstations_on_your_account, unpairedBridges.size),
                                             actionLabel = tr(R.string.docklet_scan_to_add_a_computer),
                                             onAction = onOpenPair,
                                         )

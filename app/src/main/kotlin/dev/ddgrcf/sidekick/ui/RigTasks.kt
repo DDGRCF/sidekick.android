@@ -2,12 +2,14 @@ package dev.ddgrcf.sidekick.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,7 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
@@ -26,6 +31,7 @@ import dev.ddgrcf.sidekick.proto.v1.RigPlan
 import dev.ddgrcf.sidekick.proto.v1.RigRequest
 import dev.ddgrcf.sidekick.proto.v1.RigResponse
 import dev.ddgrcf.sidekick.proto.v1.RigTask
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
@@ -166,21 +172,42 @@ internal fun RigTasks(
                     item { Text(tr(R.string.rig_plans), style = MaterialTheme.typography.titleSmall) }
                     if (data.plans.isEmpty()) item { Note(tr(R.string.rig_no_plans)) }
                     items(data.plans.sortedBy { it.next_at }, key = { "p" + it.id }) { plan ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp)) {
+                        val localZone = ZoneId.systemDefault().id
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, SidekickThemeExtras.colors.hairline),
+                        ) {
+                            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(plan.goal, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                Note(listOf(calendars[plan.cadence]?.let { tr(it) } ?: plan.cadence,
-                                    stamp.format(instant(plan.next_at, zone(plan.zone))), plan.zone,
-                                    tr(if (plan.policy == "read") R.string.rig_policy_read else R.string.rig_policy_review)
-                                ).joinToString(" · "))
+                                val meta = buildList {
+                                    add(calendars[plan.cadence]?.let { tr(it) } ?: plan.cadence)
+                                    add(stamp.format(instant(plan.next_at, zone(plan.zone))))
+                                    if (plan.zone != localZone) add(plan.zone)
+                                    add(tr(if (plan.policy == "read") R.string.rig_policy_read else R.string.rig_policy_review))
+                                }.joinToString(" · ")
+                                Text(
+                                    meta,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 if (plan.skill.isNotEmpty()) Note(plan.skill)
-                                if (plan.paused) Text(tr(R.string.rig_paused), color = MaterialTheme.colorScheme.primary)
-                                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(enabled = !saving, onClick = { editing = plan }) { Text(tr(R.string.rig_plan_edit)) }
-                                    TextButton(enabled = !saving, onClick = { commit(if (plan.paused) "resume" else "pause", plan) }) {
+                                if (plan.paused) Text(tr(R.string.rig_paused), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary)
+                                Row(Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(enabled = !saving, onClick = { editing = plan },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                                        Text(tr(R.string.rig_plan_edit))
+                                    }
+                                    TextButton(enabled = !saving, onClick = { commit(if (plan.paused) "resume" else "pause", plan) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                                         Text(tr(if (plan.paused) R.string.rig_plan_resume else R.string.rig_plan_pause))
                                     }
-                                    TextButton(enabled = !saving, onClick = { cancelling = plan }) {
+                                    TextButton(enabled = !saving, onClick = { cancelling = plan },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                                         Text(tr(R.string.rig_plan_delete), color = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -221,11 +248,30 @@ private fun TaskCard(task: RigTask, expanded: Boolean, inspect: ((RigTask) -> Un
         "stopped" -> R.string.rig_stopped
         else -> R.string.rig_unknown
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, SidekickThemeExtras.colors.hairline),
+    ) {
+        Column {
         Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Note(tr(status) + " · " + stamp.format(instant(task.started_at)))
+                val statusColor = when (task.status) {
+                    "running" -> MaterialTheme.colorScheme.primary
+                    "failed", "unknown" -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = statusColor)) { append(tr(status)) }
+                        append(" · ")
+                        append(stamp.format(instant(task.started_at)))
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(task.goal, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             }
             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
@@ -241,6 +287,7 @@ private fun TaskCard(task: RigTask, expanded: Boolean, inspect: ((RigTask) -> Un
                     }
                 }
             }
+        }
         }
     }
 }

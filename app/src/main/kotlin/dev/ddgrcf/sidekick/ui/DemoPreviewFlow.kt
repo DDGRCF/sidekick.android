@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
 import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import android.graphics.Bitmap
@@ -435,7 +436,7 @@ fun DemoPreviewFlow(
                         }
                         if (atts.isNotEmpty()) {
                             val tier = if (atts.any { it.usesBlobTier }) tr(R.string.docklet_encrypted_blob_2_mib) else tr(R.string.docklet_noise_direct_transfer_2_mib)
-                            demoToast = tr(R.string.docklet_demo_sending_media_attachments, atts.size, tier)
+                            demoToast = quantity(R.plurals.docklet_demo_sending_media_attachments, atts.size, tier)
                         }
                     }
                 },

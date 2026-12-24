@@ -1,18 +1,31 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.animation.ValueAnimator
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.outlined.Bolt
@@ -32,6 +46,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -132,6 +148,8 @@ internal fun RigWorkspace(
             }
         }
         var promote by remember { mutableStateOf<RigCall?>(null) }
+        val dismissedCandidates = remember { mutableStateListOf<String>() }
+        var folderMenu by remember { mutableStateOf(false) }
         val input = drafts.getOrPut(cwd) { RigDraft() }
         var solo by input.solo
         var policy by input.policy
@@ -273,109 +291,236 @@ internal fun RigWorkspace(
         }
         Scaffold(
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    title = {
-                        Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = tr(R.string.rig_edit)) {
-                            editing = "Rig"
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                            RigPortrait(host, 36.dp, hostPhase)
-                            Column(Modifier.padding(start = 9.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    Text(host.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if ((!idle || busy) && !error && !sending) {
-                                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                                        if (!busy && data.phase.isNotEmpty()) Text(rigStatus(data.phase),
-                                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                                    }
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                        title = {
+                            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.clickable(onClickLabel = tr(R.string.rig_edit)) { editing = "Rig" }) {
+                                    RigPortrait(host, 36.dp, hostPhase)
                                 }
-                                Text(cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    },
-                    navigationIcon = { IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.rig_back))
-                    } },
-                    actions = {
-                        if (data.tasks_supported) {
-                            IconButton(onClick = { taskTarget = ""; dialog = "tasks" }) {
-                                Icon(Icons.AutoMirrored.Rounded.EventNote, tr(R.string.rig_tasks))
-                            }
-                        }
-                        IconButton(onClick = { dialog = "memory" }) { Icon(Icons.Rounded.Psychology, tr(R.string.rig_memory)) }
-                        Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.rig_actions)) }
-                            DropdownMenu(menu, { menu = false }) {
-                                if (catalog != null) DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(tr(R.string.rig_models))
-                                            catalog.models.firstOrNull { it.id == data.model_id }?.let { selected ->
-                                                Text(selected.name, style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.padding(start = 9.dp)) {
+                                    Row(
+                                        Modifier.clickable(onClickLabel = tr(R.string.rig_edit)) { editing = "Rig" },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Text(host.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if ((!idle || busy) && !error && !sending) {
+                                            RigPulseDot(MaterialTheme.colorScheme.primary, size = 6.dp)
+                                            if (!busy && data.phase.isNotEmpty()) {
+                                                AnimatedContent(
+                                                    targetState = rigStatus(data.phase),
+                                                    transitionSpec = {
+                                                        fadeIn(tween(SidekickMotion.Control)) togetherWith fadeOut(tween(120))
+                                                    },
+                                                    label = "rigPhase",
+                                                ) { label ->
+                                                    Text(label, color = MaterialTheme.colorScheme.primary,
+                                                        style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                                }
                                             }
                                         }
-                                    },
-                                    enabled = canSend, onClick = { menu = false; dialog = "models"; taskRefresh++ },
-                                )
-                                DropdownMenuItem(text = { Text(tr(R.string.rig_edit)) },
-                                    onClick = { menu = false; editing = "Rig" })
-                                DropdownMenuItem(text = { Text(tr(R.string.rig_new)) }, enabled = canSend,
-                                    onClick = { menu = false; dialog = "clear" })
-                                workspaces.forEach { path ->
-                                    DropdownMenuItem(text = { Text(path) }, enabled = !busy && path != cwd,
-                                        onClick = { menu = false; selected = path })
+                                    }
+                                    Box {
+                                        val dirLabel = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
+                                        Row(
+                                            Modifier.then(
+                                                if (workspaces.size > 1) Modifier.clickable(enabled = !busy) { folderMenu = true }
+                                                else Modifier
+                                            ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(dirLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.labelSmall)
+                                            if (workspaces.size > 1) {
+                                                Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(15.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = folderMenu,
+                                            onDismissRequest = { folderMenu = false },
+                                            shape = RoundedCornerShape(16.dp),
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                                            modifier = Modifier.widthIn(min = 216.dp, max = 280.dp),
+                                        ) {
+                                            RigWorkspaceMenuItems(
+                                                workspaces = workspaces,
+                                                current = cwd,
+                                                enabled = !busy,
+                                                onSelect = { path ->
+                                                    folderMenu = false
+                                                    if (path != cwd) selected = path
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    },
-                )
+                        },
+                        navigationIcon = { IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.rig_back))
+                        } },
+                        actions = {
+                            if (data.tasks_supported) {
+                                IconButton(onClick = { taskTarget = ""; dialog = "tasks" }) {
+                                    Icon(Icons.AutoMirrored.Rounded.EventNote, tr(R.string.rig_tasks))
+                                }
+                            }
+                            IconButton(onClick = { dialog = "memory" }) { Icon(Icons.Rounded.Psychology, tr(R.string.rig_memory)) }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.rig_actions)) }
+                                DropdownMenu(
+                                    expanded = menu,
+                                    onDismissRequest = { menu = false },
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                                    modifier = Modifier.widthIn(min = 216.dp, max = 280.dp),
+                                ) {
+                                    val menuColors = MenuDefaults.itemColors(
+                                        leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (catalog != null) DropdownMenuItem(
+                                        colors = menuColors,
+                                        leadingIcon = { Icon(Icons.Rounded.Tune, null, Modifier.size(20.dp)) },
+                                        text = {
+                                            Column {
+                                                Text(tr(R.string.rig_models), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                catalog.models.firstOrNull { it.id == data.model_id }?.let { selected ->
+                                                    Text(selected.name, style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        },
+                                        enabled = canSend,
+                                        onClick = { menu = false; dialog = "models"; taskRefresh++ },
+                                    )
+                                    DropdownMenuItem(
+                                        colors = menuColors,
+                                        leadingIcon = { Icon(Icons.Rounded.Face, null, Modifier.size(20.dp)) },
+                                        text = { Text(tr(R.string.rig_edit)) },
+                                        onClick = { menu = false; editing = "Rig" },
+                                    )
+                                    DropdownMenuItem(
+                                        colors = menuColors,
+                                        leadingIcon = { Icon(Icons.Rounded.AddComment, null, Modifier.size(20.dp)) },
+                                        text = { Text(tr(R.string.rig_new)) },
+                                        enabled = canSend,
+                                        onClick = { menu = false; dialog = "clear" },
+                                    )
+                                    if (workspaces.isNotEmpty()) {
+                                        HorizontalDivider(
+                                            Modifier.padding(vertical = 4.dp),
+                                            thickness = 0.5.dp,
+                                            color = SidekickThemeExtras.colors.hairline,
+                                        )
+                                        Text(
+                                            tr(R.string.docklet_workspace),
+                                            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        RigWorkspaceMenuItems(
+                                            workspaces = workspaces,
+                                            current = cwd,
+                                            enabled = !busy,
+                                            onSelect = { path ->
+                                                menu = false
+                                                if (path != cwd) selected = path
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    HairlineDivider()
+                }
             },
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 12.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(Modifier.fillMaxSize().testTag("rig_transcript"), state = list,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                        if (rows.isEmpty() && data.phase.isNotEmpty()) item("welcome") {
-                            RigWelcome(host, data.tools, people) { editing = it }
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (rows.isEmpty() && data.phase.isEmpty() && !error) item("loading") {
+                            Box(Modifier.fillParentMaxHeight(0.75f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            }
+                        } else if (rows.isEmpty() && data.phase.isNotEmpty()) item("welcome") {
+                            RigWelcome(
+                                host = host,
+                                tools = data.tools,
+                                people = people,
+                                showSuggestButton = canSend && !show && !running,
+                                onSuggest = { show = true },
+                            ) { editing = it }
                         }
-                        items(rows, key = { it.key }) { row ->
+                        itemsIndexed(rows, key = { _, it -> it.key }) { index, row ->
                             val line = row.line
+                            val prevRole = rows.getOrNull(index - 1)?.line?.role
                             if (line.role == "memory_candidate") {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Psychology, null, tint = MaterialTheme.colorScheme.primary)
-                                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                        Text(tr(R.string.rig_candidate), style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary)
-                                        Text(line.text, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    TextButton(enabled = canSend, onClick = { act("remember", line.text) }) {
-                                        Text(tr(R.string.rig_save))
+                                if (line.text in dismissedCandidates) return@itemsIndexed
+                                Surface(
+                                    Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.Psychology, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(tr(R.string.rig_candidate), style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary)
+                                            Text(line.text, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        FilledTonalButton(
+                                            enabled = canSend,
+                                            onClick = { act("remember", line.text) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp),
+                                        ) {
+                                            Text(tr(R.string.rig_save), style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        IconButton(
+                                            onClick = { dismissedCandidates.add(line.text) },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Close, tr(R.string.rig_dismiss),
+                                                Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
-                                return@items
+                                return@itemsIndexed
                             }
                             when (line.role) {
                                 "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     val colors = SidekickThemeExtras.colors
-                                    Surface(Modifier.padding(start = 36.dp).widthIn(max = 320.dp), shape = RoundedCornerShape(22.dp),
+                                    Surface(Modifier.padding(start = 40.dp).widthIn(max = 310.dp), shape = RoundedCornerShape(20.dp),
                                         color = colors.userBubble, border = BorderStroke(.5.dp, colors.userBubbleBorder)) {
                                         SelectionContainer {
-                                            Text(line.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                            Text(line.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                                                 color = colors.onUserBubble, style = MaterialTheme.typography.bodyLarge)
                                         }
                                     }
                                 }
                                 "assistant" -> {
-                                    Row(Modifier.clickable { editing = "Rig" }.padding(bottom = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        RigPortrait(host, 26.dp)
-                                        Text(host.name, Modifier.padding(start = 7.dp), style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface)
+                                    if (prevRole != "assistant") {
+                                        Row(Modifier.clickable { editing = "Rig" }.padding(bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            RigPortrait(host, 24.dp)
+                                            Text(host.name, Modifier.padding(start = 7.dp), style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface)
+                                        }
                                     }
                                     MarkdownContent(
                                         md = line.text, textColor = MaterialTheme.colorScheme.onSurface,
@@ -388,8 +533,15 @@ internal fun RigWorkspace(
                                     )
                                 }
                                 "tool", "tool_error" -> RigToolTrace(line.text, line.role == "tool_error")
-                                "transfer" -> Text(line.text.substringBefore(" · ") + " · " + tr(R.string.rig_independent),
-                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                "transfer" -> Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.Rounded.NorthEast, null, Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(line.text.substringBefore(" · ") + " · " + tr(R.string.rig_independent),
+                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                             if (row.calls.isNotEmpty()) {
                                 Spacer(Modifier.height(12.dp))
@@ -433,13 +585,49 @@ internal fun RigWorkspace(
                     TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
                 }
                 if (running) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (data.active_tool.isNotEmpty()) RigToolTrace(data.active_tool, false)
-                        Spacer(Modifier.weight(1f))
-                        if (data.approval_id.isNotEmpty()) {
-                            TextButton(enabled = !busy, onClick = { reviewing = true }) { Text(tr(R.string.rig_review_step)) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RigPulseDot(MaterialTheme.colorScheme.primary, size = 7.dp)
+                        AnimatedContent(
+                            targetState = data.active_tool,
+                            transitionSpec = {
+                                fadeIn(tween(SidekickMotion.Control)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "rigActiveTool",
+                            modifier = Modifier.weight(1f),
+                        ) { tool ->
+                            if (tool.isNotEmpty()) {
+                                RigToolTrace(tool, false)
+                            } else {
+                                Text(rigStatus(data.phase), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                         }
-                        TextButton(enabled = !busy, onClick = { act("stop") }) { Text(tr(R.string.rig_stop_turn)) }
+                        if (data.approval_id.isNotEmpty()) {
+                            FilledTonalButton(
+                                enabled = !busy,
+                                onClick = { reviewing = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 34.dp),
+                            ) { Text(tr(R.string.rig_review_step), style = MaterialTheme.typography.labelMedium) }
+                        }
+                        Surface(
+                            onClick = { act("stop") },
+                            enabled = !busy,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+                        ) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Stop, null, Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.error)
+                                Text(tr(R.string.rig_stop_turn), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
                     }
                 }
                 RigComposer(draft, canSubmit || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
@@ -565,37 +753,111 @@ internal fun rigStatus(value: String) = tr(when (value) {
 })
 
 @Composable
+private fun RigWorkspaceMenuItems(
+    workspaces: List<String>,
+    current: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val palette = MaterialTheme.colorScheme
+    workspaces.forEach { path ->
+        val active = path == current
+        val trimmed = path.trimEnd('/')
+        val leaf = trimmed.substringAfterLast('/').ifBlank { path }
+        val showSub = trimmed.indexOf('/', startIndex = if (trimmed.startsWith("/")) 1 else 0) >= 0 && leaf != path
+        DropdownMenuItem(
+            enabled = enabled,
+            leadingIcon = {
+                Icon(
+                    if (active) Icons.Rounded.Folder else Icons.Rounded.FolderOpen,
+                    null,
+                    Modifier.size(19.dp),
+                    tint = if (active) palette.primary else palette.onSurfaceVariant,
+                )
+            },
+            text = {
+                if (showSub) {
+                    Column {
+                        Text(
+                            leaf,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (active) palette.primary else palette.onSurface,
+                        )
+                        Text(
+                            path,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Text(
+                        path,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (active) palette.primary else palette.onSurface,
+                    )
+                }
+            },
+            trailingIcon = if (active) {
+                { Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = palette.primary) }
+            } else null,
+            onClick = { onSelect(path) },
+        )
+    }
+}
+
+@Composable
+private fun RigPulseDot(color: Color, size: androidx.compose.ui.unit.Dp = 6.dp) {
+    val animated = remember { ValueAnimator.areAnimatorsEnabled() }
+    val alpha = if (animated) {
+        val transition = rememberInfiniteTransition(label = "rigPulse")
+        val value by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+            label = "rigPulseAlpha",
+        )
+        value
+    } else 1f
+    Box(Modifier.size(size).alpha(alpha).background(color, CircleShape))
+}
+
+@Composable
 private fun RigToolTrace(tool: String, unavailable: Boolean) {
-    val label = when (tool) {
-        "list_agents" -> R.string.rig_tool_list_agents
-        "recall_memory" -> R.string.rig_tool_recall_memory
-        "reflect_memory" -> R.string.rig_tool_reflect_memory
-        "read_conversation" -> R.string.rig_tool_read_conversation
-        "read_message" -> R.string.rig_tool_read_message
-        "list_artifacts" -> R.string.rig_tool_list_artifacts
-        "read_artifact" -> R.string.rig_tool_read_artifact
-        "list_dir" -> R.string.rig_tool_list_dir
-        "find" -> R.string.rig_tool_find
-        "grep" -> R.string.rig_tool_grep
-        "read" -> R.string.rig_tool_read
-        "write" -> R.string.rig_tool_write
-        "edit" -> R.string.rig_tool_edit
-        "git_diff" -> R.string.rig_tool_git_diff
-        "git_status" -> R.string.rig_tool_git_status
-        "shell" -> R.string.rig_tool_shell
-        "list_skills" -> R.string.rig_tool_list_skills
-        "read_skill" -> R.string.rig_tool_read_skill
-        "parallel" -> R.string.rig_tool_parallel
-        "send_agent" -> R.string.rig_tool_send_agent
-        "mcp_list" -> R.string.rig_tool_mcp_list
-        "mcp_call" -> R.string.rig_tool_mcp_call
-        else -> R.string.rig_tool_other
+    val (label, symbol) = when (tool) {
+        "list_agents" -> R.string.rig_tool_list_agents to Icons.Rounded.Groups
+        "recall_memory" -> R.string.rig_tool_recall_memory to Icons.Rounded.Psychology
+        "reflect_memory" -> R.string.rig_tool_reflect_memory to Icons.Rounded.AutoAwesome
+        "read_conversation" -> R.string.rig_tool_read_conversation to Icons.Rounded.Forum
+        "read_message" -> R.string.rig_tool_read_message to Icons.Rounded.Description
+        "list_artifacts" -> R.string.rig_tool_list_artifacts to Icons.Rounded.FolderOpen
+        "read_artifact" -> R.string.rig_tool_read_artifact to Icons.Rounded.Description
+        "list_dir" -> R.string.rig_tool_list_dir to Icons.Rounded.FolderOpen
+        "find" -> R.string.rig_tool_find to Icons.Rounded.Search
+        "grep" -> R.string.rig_tool_grep to Icons.Rounded.Search
+        "read" -> R.string.rig_tool_read to Icons.Rounded.Description
+        "write" -> R.string.rig_tool_write to Icons.Rounded.EditNote
+        "edit" -> R.string.rig_tool_edit to Icons.Rounded.EditNote
+        "git_diff" -> R.string.rig_tool_git_diff to Icons.AutoMirrored.Rounded.CompareArrows
+        "git_status" -> R.string.rig_tool_git_status to Icons.AutoMirrored.Rounded.CompareArrows
+        "shell" -> R.string.rig_tool_shell to Icons.Rounded.Terminal
+        "list_skills" -> R.string.rig_tool_list_skills to Icons.Rounded.Extension
+        "read_skill" -> R.string.rig_tool_read_skill to Icons.Rounded.Extension
+        "parallel" -> R.string.rig_tool_parallel to Icons.Rounded.Layers
+        "send_agent" -> R.string.rig_tool_send_agent to Icons.Rounded.Forum
+        "mcp_list" -> R.string.rig_tool_mcp_list to Icons.Rounded.Extension
+        "mcp_call" -> R.string.rig_tool_mcp_call to Icons.Rounded.Extension
+        else -> R.string.rig_tool_other to Icons.Rounded.Build
     }
     val tint = if (unavailable) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Icon(if (unavailable) Icons.Rounded.ErrorOutline else Icons.Rounded.ManageSearch,
-            null, Modifier.size(17.dp), tint = tint)
-        Text(tr(label), style = MaterialTheme.typography.bodySmall, color = tint)
+        Icon(if (unavailable) Icons.Rounded.ErrorOutline else symbol,
+            null, Modifier.size(16.dp), tint = tint)
+        Text(tr(label), style = MaterialTheme.typography.bodySmall, color = tint,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (unavailable) Text(tr(R.string.rig_tool_unavailable), style = MaterialTheme.typography.labelSmall, color = tint)
     }
 }
@@ -607,23 +869,54 @@ private fun RigCalls(calls: List<RigCall>, people: RigIdentities, edit: (String)
     var expanded by rememberSaveable(calls.first().turn_id) { mutableStateOf(true) }
     val palette = MaterialTheme.colorScheme
     val colors = SidekickThemeExtras.colors
+    val doneCount = calls.count { it.status == "done" }
+    val progress by animateFloatAsState(
+        targetValue = doneCount.toFloat() / calls.size.coerceAtLeast(1),
+        animationSpec = tween(SidekickMotion.Control),
+        label = "rigCallProgress",
+    )
+    val members = remember(calls) { calls.map { it.tool }.distinct().take(3) }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         color = palette.surface, border = BorderStroke(1.dp, colors.hairline)) {
         Column {
-            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp)
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 50.dp)
                 .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(17.dp), tint = palette.primary)
+                Box(Modifier.width((20 + (members.size - 1).coerceAtLeast(0) * 13).dp).height(22.dp),
+                    contentAlignment = Alignment.CenterStart) {
+                    members.forEachIndexed { idx, tool ->
+                        Surface(
+                            Modifier.offset(x = (idx * 13).dp).size(22.dp),
+                            shape = CircleShape,
+                            color = palette.surface,
+                            border = BorderStroke(1.5.dp, palette.surface),
+                        ) {
+                            RigPortrait(people[tool], 19.dp)
+                        }
+                    }
+                }
                 Text(tr(R.string.rig_agent), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text(tr(R.string.rig_progress, calls.count { it.status == "done" }, calls.size),
-                    color = palette.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                Text(tr(R.string.rig_progress, doneCount, calls.size),
+                    color = palette.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null,
                     Modifier.size(18.dp), tint = palette.onSurfaceVariant)
             }
+            if (calls.size > 1 || doneCount > 0) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = if (doneCount == calls.size) colors.runningDot else palette.primary,
+                    trackColor = colors.hairline.copy(alpha = 0.6f),
+                    drawStopIndicator = {},
+                )
+            }
             AnimatedVisibility(expanded) {
                 Column(Modifier.padding(horizontal = 14.dp)) {
-                    calls.forEach { call ->
-                        HorizontalDivider(color = colors.hairline, thickness = .5.dp)
+                    calls.forEachIndexed { idx, call ->
+                        if (idx > 0 || (calls.size == 1 && doneCount == 0)) {
+                            HorizontalDivider(color = colors.hairline, thickness = .5.dp)
+                        }
                         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Top) {
                             val person = people[call.tool]
                             Box(Modifier.size(44.dp).clickable(onClickLabel = tr(R.string.rig_edit)) { edit(call.tool) }) {
@@ -635,12 +928,16 @@ private fun RigCalls(calls: List<RigCall>, people: RigIdentities, edit: (String)
                                         style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     RigCallStatus(call.status)
                                 }
-                                if (person.bio.isNotBlank()) Text(person.bio, style = MaterialTheme.typography.bodySmall,
-                                    color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(call.instruction, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
-                                if (call.preview.isNotBlank()) Text(call.preview, Modifier.padding(top = 4.dp),
-                                    style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
-                                    maxLines = 5, overflow = TextOverflow.Ellipsis)
+                                if (call.preview.isNotBlank()) Surface(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = palette.surfaceContainerLow,
+                                ) {
+                                    Text(call.preview, Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
+                                        maxLines = 5, overflow = TextOverflow.Ellipsis)
+                                }
                                 if (call.session_id.isNotBlank() && call.conversation_id.isNotBlank() && call.status != "closed") {
                                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -674,42 +971,126 @@ private fun RigCalls(calls: List<RigCall>, people: RigIdentities, edit: (String)
 private fun RigCallStatus(status: String) {
     val palette = MaterialTheme.colorScheme
     val colors = SidekickThemeExtras.colors
-    val (tint, icon) = when (status) {
-        "done" -> colors.runningDot to Icons.Rounded.Check
-        "approval", "question" -> colors.warning to Icons.AutoMirrored.Rounded.HelpOutline
-        "failed", "timeout" -> palette.error to Icons.Rounded.ErrorOutline
-        "starting", "working" -> palette.primary to Icons.Rounded.Schedule
-        "independent" -> palette.primary to Icons.Rounded.NorthEast
-        else -> palette.onSurfaceVariant to Icons.Rounded.Info
+    val tint = when (status) {
+        "done" -> colors.runningDot
+        "approval", "question" -> colors.warning
+        "failed", "timeout" -> palette.error
+        "starting", "working", "independent" -> palette.primary
+        else -> palette.onSurfaceVariant
     }
-    Surface(shape = RoundedCornerShape(50), color = tint.copy(alpha = .09f), contentColor = tint) {
-        Row(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Icon(icon, null, Modifier.size(13.dp))
+    Surface(shape = RoundedCornerShape(50), color = tint.copy(alpha = .10f), contentColor = tint) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.size(5.dp).background(tint, CircleShape))
             Text(rigStatus(status), style = MaterialTheme.typography.labelMedium)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RigMemory(memories: List<String>, enabled: Boolean, dismiss: () -> Unit, edit: (String, String) -> Unit) {
     var fact by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(tr(R.string.rig_memory)) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(tr(R.string.rig_memory_note), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(value = fact, onValueChange = { if (it.toByteArray().size <= 768) fact = it },
-                placeholder = { Text(tr(R.string.rig_fact)) })
-            memories.forEach { value ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(value, Modifier.weight(1f))
-                    IconButton(enabled = enabled, onClick = { edit("forget", value) }) {
-                        Icon(Icons.Rounded.DeleteOutline, tr(R.string.rig_forget))
+    var search by remember { mutableStateOf("") }
+    val trimmed = fact.trim()
+    val query = search.trim()
+    val visible = if (query.isEmpty()) memories else memories.filter { it.contains(query, ignoreCase = true) }
+    val palette = MaterialTheme.colorScheme
+    val extras = SidekickThemeExtras.colors
+    val capacity = 64
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr(R.string.rig_memory), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "${memories.size} / $capacity",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = palette.onSurfaceVariant,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { (memories.size.toFloat() / capacity).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(50)),
+                color = palette.primary,
+                trackColor = extras.hairline,
+                drawStopIndicator = {},
+            )
+            Text(tr(R.string.rig_memory_note), style = MaterialTheme.typography.bodySmall,
+                color = palette.onSurfaceVariant)
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = palette.surface,
+                border = BorderStroke(0.5.dp, extras.hairline),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextField(
+                        value = fact,
+                        onValueChange = { if (it.toByteArray().size <= 768) fact = it },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 3,
+                        placeholder = { Text(tr(R.string.rig_fact)) },
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                    FilledTonalButton(
+                        enabled = enabled && trimmed.isNotEmpty(),
+                        onClick = { edit("remember", trimmed); fact = "" },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 38.dp),
+                    ) { Text(tr(R.string.rig_save)) }
+                }
+            }
+            if (memories.size > 4 || query.isNotEmpty()) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = {
+                        if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                            Icon(Icons.Rounded.Close, tr(R.string.rig_skill_reset))
+                        }
+                    },
+                    placeholder = { Text(tr(R.string.rig_memory_search)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (visible.isEmpty()) {
+                Text(
+                    tr(if (memories.isEmpty()) R.string.rig_memory_empty else R.string.rig_memory_no_match),
+                    Modifier.padding(vertical = 20.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    itemsIndexed(visible) { idx, value ->
+                        if (idx > 0) HorizontalDivider(color = extras.hairline, thickness = 0.5.dp)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            IconButton(enabled = enabled, onClick = { edit("forget", value) }) {
+                                Icon(Icons.Rounded.DeleteOutline, tr(R.string.rig_forget),
+                                    Modifier.size(20.dp), tint = palette.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(10.dp))
         }
-    }, dismissButton = { TextButton(onClick = dismiss) { Text(tr(R.string.rig_close)) } },
-        confirmButton = { TextButton(enabled = enabled && fact.isNotBlank(), onClick = { edit("remember", fact); fact = "" }) { Text(tr(R.string.rig_save)) } })
+    }
 }
 
 @Composable
@@ -805,28 +1186,77 @@ private fun RigComposer(
                         trailingIcon = { Icon(Icons.Rounded.Close, tr(R.string.rig_skill_clear), Modifier.size(16.dp)) })
                 }
                 AnimatedVisibility(visible = expanded && !running) {
-                    BoxWithConstraints(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp)) {
+                    BoxWithConstraints(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 6.dp)) {
                         val compact = maxWidth < 232.dp && !solo && skills.isNotEmpty()
-                        Row(Modifier.horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (compact) IconButton(onClick = onMode) {
-                                Icon(Icons.AutoMirrored.Rounded.CallSplit, tr(R.string.rig_auto), Modifier.size(19.dp))
-                            } else TextButton(onClick = onMode) {
-                                Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
+                        val extras = SidekickThemeExtras.colors
+                        Row(Modifier.horizontalScroll(rememberScrollState()).heightIn(min = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                onClick = onMode,
+                                shape = RoundedCornerShape(50),
+                                color = if (solo) palette.primaryContainer else palette.surface,
+                                border = BorderStroke(0.5.dp, if (solo) palette.primary.copy(alpha = 0.35f) else extras.hairline),
+                            ) {
+                                Row(
+                                    Modifier.heightIn(min = 34.dp).padding(horizontal = if (compact) 9.dp else 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.CallSplit, if (compact) tr(R.string.rig_auto) else null,
+                                        Modifier.size(15.dp), tint = if (solo) palette.primary else palette.onSurfaceVariant)
+                                    if (!compact) Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (solo) palette.primary else palette.onSurface)
+                                }
                             }
                             if (!solo && policy.isNotEmpty()) {
                                 if (skills.isNotEmpty()) {
-                                    IconButton(enabled = !sending, onClick = { picking = true }) {
-                                        Icon(Icons.Rounded.Extension, tr(R.string.rig_skill), Modifier.size(19.dp),
-                                            tint = if (skill.isEmpty()) palette.onSurfaceVariant else palette.primary)
+                                    val hasSkill = skill.isNotEmpty()
+                                    Surface(
+                                        onClick = { picking = true },
+                                        enabled = !sending,
+                                        shape = RoundedCornerShape(50),
+                                        color = if (hasSkill) palette.primaryContainer else palette.surface,
+                                        border = BorderStroke(0.5.dp, if (hasSkill) palette.primary.copy(alpha = 0.35f) else extras.hairline),
+                                    ) {
+                                        Box(
+                                            Modifier.size(34.dp).semantics { contentDescription = tr(R.string.rig_skill) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Extension, null, Modifier.size(16.dp),
+                                                tint = if (hasSkill) palette.primary else palette.onSurfaceVariant)
+                                        }
                                     }
                                 }
                                 val options = mapOf("read" to R.string.rig_policy_read, "review" to R.string.rig_policy_review, "edit" to R.string.rig_policy_edit)
+                                val policyIcon = when (policy) {
+                                    "read" -> Icons.Rounded.Visibility
+                                    "edit" -> Icons.Rounded.EditNote
+                                    else -> Icons.Rounded.Shield
+                                }
+                                val policyActive = policy != "review"
                                 var menu by remember { mutableStateOf(false) }
                                 Box {
-                                    TextButton(onClick = { menu = true }) { Text(tr(options.getValue(policy))) }
+                                    Surface(
+                                        onClick = { menu = true },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (policyActive) palette.primaryContainer else palette.surface,
+                                        border = BorderStroke(0.5.dp, if (policyActive) palette.primary.copy(alpha = 0.35f) else extras.hairline),
+                                    ) {
+                                        Row(
+                                            Modifier.heightIn(min = 34.dp).padding(start = 10.dp, end = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(policyIcon, null, Modifier.size(15.dp),
+                                                tint = if (policyActive) palette.primary else palette.onSurfaceVariant)
+                                            Text(tr(options.getValue(policy)), style = MaterialTheme.typography.labelMedium,
+                                                color = if (policyActive) palette.primary else palette.onSurface)
+                                            Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(16.dp),
+                                                tint = if (policyActive) palette.primary else palette.onSurfaceVariant)
+                                        }
+                                    }
                                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                         options.forEach { (value, label) ->
                                             DropdownMenuItem(text = { Text(tr(label)) }, onClick = { onPolicy(value); menu = false })

@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -90,7 +91,12 @@ internal fun RigPortrait(person: RigIdentity, size: Dp, phase: String = "still",
         }
     }
     Box(modifier.size(size)) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Box(
+            Modifier.fillMaxSize()
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), CircleShape),
+        ) {
             if (bunny) {
                 RiveBunny(when {
                     reduced -> "still"

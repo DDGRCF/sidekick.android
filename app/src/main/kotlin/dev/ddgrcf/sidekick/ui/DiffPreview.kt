@@ -1,6 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.i18n.quantity
 import dev.ddgrcf.sidekick.i18n.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -325,10 +326,10 @@ fun DiffCodeBlock(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = tr(R.string.docklet_showing_first_lines_total, maxLines, lines.size),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = quantity(R.plurals.docklet_showing_first_lines_total, maxLines, lines.size),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = extras.codeText.copy(alpha = 0.65f),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     if (onOpenFullscreen != null) {
                         TextButton(

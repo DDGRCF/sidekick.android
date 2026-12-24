@@ -195,7 +195,9 @@
     <string name="docklet_clear_aside_quote">清除旁白引用</string>
     <string name="docklet_clear_attachment_cache">清理附件缓存</string>
     <string name="docklet_clear_attachment_cache_2">清理附件缓存？</string>
-    <string name="docklet_clear_completed_records">清除 %1$s 条完成记录</string>
+    <plurals name="docklet_clear_completed_records">
+        <item quantity="other">清除 %1$s 条完成记录</item>
+    </plurals>
     <string name="docklet_clear_current_session_context">清空当前会话上下文</string>
     <string name="docklet_clear_default">取消默认</string>
     <string name="docklet_clear_default_2">取消默认？</string>
@@ -407,7 +409,9 @@
     <string name="docklet_delete_workstation_3">删除工作站？</string>
     <string name="docklet_deleted">已删除：%1$s</string>
     <string name="docklet_demo_key">演示按键: %1$s</string>
-    <string name="docklet_demo_sending_media_attachments">演示发送 %1$s 个媒体附件（%2$s）</string>
+    <plurals name="docklet_demo_sending_media_attachments">
+        <item quantity="other">演示发送 %1$s 个媒体附件（%2$s）</item>
+    </plurals>
     <string name="docklet_demo_verification_passed_pairing_code">演示校验通过：配对码 %1$s</string>
     <string name="docklet_demo_video_preview">演示视频预览</string>
     <string name="docklet_denied_awaiting_response">已拒绝，等待回应…</string>
@@ -844,7 +848,9 @@
     <string name="docklet_no_recently_viewed_conversations">暂无最近查看的对话</string>
     <string name="docklet_no_records">暂无记录</string>
     <string name="docklet_no_registered_devices">暂无已注册设备</string>
-    <string name="docklet_no_results_in_this_tab_but">当前标签无结果，但在「%1$s」中找到 %2$s 条匹配</string>
+    <plurals name="docklet_no_results_in_this_tab_but">
+        <item quantity="other">当前标签无结果，但在「%2$s」中找到 %1$s 条匹配</item>
+    </plurals>
     <string name="docklet_no_running_sessions">暂无运行中会话</string>
     <string name="docklet_no_running_sessions_detected">当前未检测到运行中的会话</string>
     <string name="docklet_no_session_diagnostics_yet">暂无会话诊断记录</string>
@@ -924,7 +930,7 @@
     <string name="docklet_page">第 %1$s 页</string>
     <string name="docklet_page_paused_during_file_selection">选文件期间页面暂停</string>
     <string name="docklet_page_resumed_file_selection_callback_not">页面已恢复，尚未收到选文件回调</string>
-    <string name="docklet_paired_workstations">已配对工作站</string>
+    <string name="docklet_paired_workstations">已配对电脑</string>
     <string name="docklet_pairing">正在配对…</string>
     <string name="docklet_pairing_failed">配对失败</string>
     <string name="docklet_pairing_qr_code_recognized_eid_connect">已成功识别配对二维码（eid=%1$s），请连接真实 Relay 后完成加密绑定</string>
@@ -1257,7 +1263,9 @@
     <string name="docklet_show_performance_data">显示性能数据</string>
     <string name="docklet_show_progress_and_reply_summaries_in">通知内显示进度与回复摘要</string>
     <string name="docklet_show_the_current_task_tap_to">显示当前任务，点按优先进入待审批或待回答的会话</string>
-    <string name="docklet_showing_first_lines_total">仅显示前 %1$s 行（共 %2$s 行）</string>
+    <plurals name="docklet_showing_first_lines_total">
+        <item quantity="other">仅显示前 %1$s 行（共 %2$s 行）</item>
+    </plurals>
     <string name="docklet_showing_only_the_first_1000_items">仅显示前 1000 项</string>
     <string name="docklet_shown_only_once_store_them_safely">仅显示这一次，请离线妥善保存：</string>
     <string name="docklet_sign_in_failed">登录失败</string>
@@ -1266,7 +1274,9 @@
     <string name="docklet_sign_out">退出登录？</string>
     <string name="docklet_sign_out_2">退出登录</string>
     <string name="docklet_signal_signaled">信号退出 (SIGNALED)</string>
-    <string name="docklet_signed_in_workstations_on_your_account">检测到账号下有 %1$s 台已登录工作站尚未与本机建立加密配对，点击即可扫码配对</string>
+    <plurals name="docklet_signed_in_workstations_on_your_account">
+        <item quantity="other">检测到账号下有 %1$s 台已登录电脑尚未与本机建立加密配对，点击即可扫码配对</item>
+    </plurals>
     <string name="docklet_signing_out_clears_local_access_tokens">退出后将清除本机访问令牌与设备 pin 记录（主题偏好保留）。</string>
     <string name="docklet_silent_completion_alerts">完成提醒静默</string>
     <string name="docklet_skip_standard_permission_prompts_allow_file">跳过常规权限确认，可修改文件和执行命令</string>
@@ -1544,7 +1554,9 @@
     <string name="docklet_view_quoted_message">查看引用原文</string>
     <string name="docklet_view_record">查看记录</string>
     <string name="docklet_view_record_2">" · 查看记录"</string>
-    <string name="docklet_view_related_sessions">查看 %1$s 条关联会话</string>
+    <plurals name="docklet_view_related_sessions">
+        <item quantity="other">查看 %1$s 条关联会话</item>
+    </plurals>
     <string name="docklet_view_session_details">查看会话详情</string>
     <string name="docklet_view_session_status">查看会话状态</string>
     <string name="docklet_view_source">查看来源</string>

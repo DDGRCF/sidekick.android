@@ -4,7 +4,7 @@
     <string name="rig_auto">Auto</string>
     <string name="rig_solo">Solo</string>
     <string name="rig_new">New topic</string>
-    <string name="rig_clear">Clear this chat, calls and run history? Schedules, independent sessions and long-term memory will be kept.</string>
+    <string name="rig_clear">Clear this chat, calls, and run history? Schedules, independent sessions, and long-term memory will be kept.</string>
     <string name="rig_memory">Memory</string>
     <string name="rig_memory_note">Only facts you add are saved. Rig recalls relevant facts in this workspace.</string>
     <string name="rig_fact">Preference or project convention</string>
@@ -44,7 +44,7 @@
     <string name="rig_nickname">Name</string>
     <string name="rig_bio">Short bio</string>
     <string name="rig_avatar">Portrait %1$d</string>
-    <string name="rig_local">Only on this device. Model settings, permissions and assignments stay the same.</string>
+    <string name="rig_local">Only on this device. Model settings, permissions, and assignments stay the same.</string>
     <string name="rig_team">Team</string>
     <string name="rig_reset">Reset</string>
     <string name="rig_apply">Save profile</string>
@@ -122,14 +122,14 @@
     <string name="rig_task_checked">Checked</string>
     <string name="rig_task_executed">Executed</string>
     <string name="rig_task_running">Running</string>
-    <string name="rig_unknown">Check result</string>
+    <string name="rig_unknown">Needs check</string>
     <string name="rig_unknown_note">The workstation restarted before the result was saved. Check the session or output before retrying.</string>
-    <string name="rig_task_error">Could not sync. Go back and refresh to check the time, skill and latest status.</string>
+    <string name="rig_task_error">Could not sync. Go back and refresh to check the time, skill, and latest status.</string>
     <string name="rig_task_expired">This task is no longer available.</string>
     <string name="rig_invalid_date">Choose a future time. Weekday schedules must start Monday through Friday.</string>
-    <string name="rig_schedule_read">Read projects and memory only. No edits, commands or delegation.</string>
+    <string name="rig_schedule_read">Read projects and memory only. No edits, commands, or delegation.</string>
     <string name="rig_schedule_review">Allows automatic delegation under each agent’s own permissions. Rig still needs approval for edits and commands.</string>
-    <string name="rig_storage">The workstation saves goals, assignments and results. Schedules run even when your phone is offline.</string>
+    <string name="rig_storage">The workstation saves goals, assignments, and results. Schedules run even when your phone is offline.</string>
     <string name="rig_no_plans">Write a task in the composer, then tap New schedule to set the time.</string>
     <string name="rig_no_runs">No runs yet</string>
     <string name="rig_task_storage_error">Could not save the result. Check this task before retrying.</string>
@@ -137,4 +137,8 @@
     <string name="rig_inspect">Check results in read-only mode</string>
     <string name="rig_send_instead">Send original message without scheduling</string>
     <string name="rig_inspect_prompt">Check this previous task using read-only evidence. Report what is verified and what remains unknown. Do not rerun the task.</string>
+    <string name="rig_memory_search">Search memories</string>
+    <string name="rig_memory_empty">No saved memories yet</string>
+    <string name="rig_memory_no_match">No matching memories</string>
+    <string name="rig_dismiss">Dismiss</string>
 </resources>

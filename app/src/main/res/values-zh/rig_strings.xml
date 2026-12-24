@@ -137,4 +137,8 @@
     <string name="rig_inspect">只读核对结果</string>
     <string name="rig_send_instead">直接发送原消息，不创建计划</string>
     <string name="rig_inspect_prompt">只读核对以下历史任务的执行结果，列出可验证的依据和仍不确定的步骤。不要重新执行任务。</string>
+    <string name="rig_memory_search">搜索记忆</string>
+    <string name="rig_memory_empty">还没有保存的记忆</string>
+    <string name="rig_memory_no_match">没有匹配的记忆</string>
+    <string name="rig_dismiss">忽略</string>
 </resources>

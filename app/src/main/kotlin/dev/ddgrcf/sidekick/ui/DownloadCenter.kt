@@ -242,16 +242,25 @@ internal fun ColumnScope.DownloadList() {
     val resumable = visible.filter { !it.record.outsideWorkspace && !it.progress.active && it.record.uri.isEmpty() && it.progress.localPath.isBlank() }
     val completed = visible.filter { it.record.uri.isNotEmpty() }
     if (pausable.size > 1 || resumable.size > 1 || completed.isNotEmpty()) {
-        LazyRow {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (pausable.size > 1) item {
-                TextButton({ pausable.forEach(store::pause) }) { Text(quantity(R.plurals.docklet_pause_items, pausable.size)) }
+                TextButton(
+                    onClick = { pausable.forEach(store::pause) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text(quantity(R.plurals.docklet_pause_items, pausable.size)) }
             }
             if (resumable.size > 1) item {
-                TextButton({ resumable.forEach { store.start(it.request) } }) { Text(quantity(R.plurals.docklet_resume_items, resumable.size)) }
+                TextButton(
+                    onClick = { resumable.forEach { store.start(it.request) } },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text(quantity(R.plurals.docklet_resume_items, resumable.size)) }
             }
             if (completed.isNotEmpty()) item {
-                TextButton({ store.clearCompleted(completed.map { it.key }.toSet()) }) {
-                    Text(tr(R.string.docklet_clear_completed_records, completed.size))
+                TextButton(
+                    onClick = { store.clearCompleted(completed.map { it.key }.toSet()) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text(quantity(R.plurals.docklet_clear_completed_records, completed.size))
                 }
             }
         }

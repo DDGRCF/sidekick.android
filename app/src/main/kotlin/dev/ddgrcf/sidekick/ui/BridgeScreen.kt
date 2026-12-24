@@ -827,7 +827,8 @@ internal fun BridgeContent(
                         pending -> tr(R.string.docklet_searching_synced_content)
                         failed -> tr(R.string.docklet_content_search_failed_showing_title_and)
                         else -> tr(R.string.docklet_local_matches, groups.size, groups.count { it.main.convId in hits })
-                    }, Modifier.padding(start = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.labelMedium,
+                    }, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -843,7 +844,7 @@ internal fun BridgeContent(
                         icon = ActionIcons.Search,
                         title = tr(R.string.docklet_no_matching_sessions),
                         subtitle = if (otherCount > 0) {
-                            tr(R.string.docklet_no_results_in_this_tab_but, otherLabel, otherCount)
+                            quantity(R.plurals.docklet_no_results_in_this_tab_but, otherCount, otherLabel)
                         } else {
                             tr(R.string.docklet_try_different_keywords_or_clear_the)
                         },
@@ -1591,7 +1592,7 @@ private fun SessionItemRow(
 @Composable
 private fun RelatedCount(count: Int, running: Int, iconSize: Dp = 16.dp) {
     val tint = if (running > 0) SidekickThemeExtras.colors.runningDot else MaterialTheme.colorScheme.secondary
-    val description = tr(R.string.docklet_view_related_sessions, count)
+    val description = quantity(R.plurals.docklet_view_related_sessions, count)
     val status = if (running > 0) tr(R.string.docklet_running_5, running) else null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(WorkspaceIcons.Tasks, description, Modifier.size(iconSize).semantics {
