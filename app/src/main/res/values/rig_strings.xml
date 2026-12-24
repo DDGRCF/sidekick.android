@@ -59,6 +59,7 @@
     <string name="rig_interrupt_confirm">Interrupt this agent’s current task?</string>
     <string name="rig_progress">%1$d/%2$d completed</string>
     <string name="rig_tool_list_agents">Check assignments</string>
+    <string name="rig_tool_reflect_memory">Review project memories</string>
     <string name="rig_tool_recall_memory">Search project memory</string>
     <string name="rig_tool_read_conversation">Review agent conversation</string>
     <string name="rig_tool_read_message">Read full message</string>

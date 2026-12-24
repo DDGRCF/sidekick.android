@@ -59,6 +59,7 @@
     <string name="rig_interrupt_confirm">确认中断这个 Agent 正在执行的任务？</string>
     <string name="rig_progress">已完成 %1$d/%2$d</string>
     <string name="rig_tool_list_agents">查询协作任务</string>
+    <string name="rig_tool_reflect_memory">综合项目记忆</string>
     <string name="rig_tool_recall_memory">检索项目记忆</string>
     <string name="rig_tool_read_conversation">查阅 Agent 对话</string>
     <string name="rig_tool_read_message">展开消息详情</string>

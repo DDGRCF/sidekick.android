@@ -68,6 +68,7 @@ class RigWorkspaceTest {
         val snapshot = RigResponse(turn_id = call.turn_id, phase = "idle", calls = listOf(call),
             lines = listOf(RigLine(turn_id = call.turn_id, role = "assistant", text = "已派发"),
                 RigLine(turn_id = call.turn_id, role = "tool", text = "read_conversation"),
+                RigLine(turn_id = call.turn_id, role = "tool", text = "reflect_memory"),
                 RigLine(turn_id = call.turn_id, role = "tool_error", text = "read_artifact"),
                 RigLine(turn_id = call.turn_id, role = "memory_candidate", text = "偏好中文")))
         var opened: RigCall? = null
@@ -85,6 +86,7 @@ class RigWorkspaceTest {
         }
         ui.onNodeWithText("已派发").assertExists()
         ui.onNodeWithText("查阅 Agent 对话").assertExists()
+        ui.onNodeWithText("综合项目记忆").assertExists()
         ui.onNodeWithText("读取文本产物").assertExists()
         ui.onNodeWithText("暂不可用").assertExists()
         ui.onNodeWithText("自动协作").assertDoesNotExist()

@@ -419,6 +419,7 @@ private fun RigToolTrace(tool: String, unavailable: Boolean) {
     val label = when (tool) {
         "list_agents" -> R.string.rig_tool_list_agents
         "recall_memory" -> R.string.rig_tool_recall_memory
+        "reflect_memory" -> R.string.rig_tool_reflect_memory
         "read_conversation" -> R.string.rig_tool_read_conversation
         "read_message" -> R.string.rig_tool_read_message
         "list_artifacts" -> R.string.rig_tool_list_artifacts
