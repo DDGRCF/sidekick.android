@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 private class RigDraft {
     val field = mutableStateOf(TextFieldValue())
     val solo = mutableStateOf(false)
+    val policy = mutableStateOf("review")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +96,7 @@ internal fun RigWorkspace(
         var promote by remember { mutableStateOf<RigCall?>(null) }
         val input = drafts.getOrPut(cwd) { RigDraft() }
         var solo by input.solo
+        var policy by input.policy
         var draft by input.field
         var sending by remember { mutableStateOf(false) }
         var interrupt by remember { mutableStateOf<RigCall?>(null) }
@@ -109,6 +111,9 @@ internal fun RigWorkspace(
         val clipboard = LocalClipboard.current
         val language = LocalConfiguration.current.locales[0].language
         val canSend = idle && !busy
+        val running = data.tool_policy.isNotEmpty() && data.phase !in listOf("", "idle", "stopping")
+        val canSteer = running && !busy && data.approval_id.isEmpty() && draft.text.toByteArray().size <= 4096
+        var reviewing by remember(data.approval_id) { mutableStateOf(false) }
         var settled by remember(idle, data.turn_id) { mutableStateOf(false) }
         LaunchedEffect(idle, data.turn_id) {
             if (idle) {
@@ -125,20 +130,23 @@ internal fun RigWorkspace(
         }
 
         // 写入不重放。切换目录时整个作用域取消，旧轮次的快照不能覆盖写入结果。
-        fun act(action: String, text: String = "", call: RigCall? = null) {
+        fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "") {
             if (busy) return
             busy = true
-            sending = action == "send"
+            sending = action == "send" || action == "steer"
             show = false
             error = false
             val req = RigRequest(cwd = cwd, action = action, text = text,
                 turn_id = if (action == "send") UUID.randomUUID().toString() else call?.turn_id ?: data.turn_id,
                 session_id = call?.session_id.orEmpty(), conversation_id = call?.conversation_id.orEmpty(),
+                approval_id = approval,
+                tool_policy = if (action == "send" && data.tool_policy.isNotEmpty()) policy else "",
                 mode = if (solo) "solo" else "auto")
+            if (action == "send" && policy == "edit") policy = "review"
             scope.launch {
                 try {
                     data = request(bridge, req)
-                    if (action == "send") {
+                    if (action == "send" || action == "steer") {
                         scrollRequest++
                         if (draft.text == text) { draft = TextFieldValue(); focus.clearFocus() }
                     }
@@ -311,14 +319,47 @@ internal fun RigWorkspace(
                         }, hasLiveActivity = !idle)
                     }
                 }
-                if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!error && data.notice == "stopped") {
+                    Text(tr(R.string.rig_turn_stopped), style = MaterialTheme.typography.bodySmall)
+                } else if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(if (error) R.string.rig_error else R.string.rig_model), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
                 }
-                RigComposer(draft, canSend, sending, solo, show, suggestions, suggestFailed, data.tools, people,
+                if (running) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (data.active_tool.isNotEmpty()) RigToolTrace(data.active_tool, false)
+                        Spacer(Modifier.weight(1f))
+                        if (data.approval_id.isNotEmpty()) {
+                            TextButton(enabled = !busy, onClick = { reviewing = true }) { Text(tr(R.string.rig_review_step)) }
+                        }
+                        TextButton(enabled = !busy, onClick = { act("stop") }) { Text(tr(R.string.rig_stop_turn)) }
+                    }
+                }
+                RigComposer(draft, canSend || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
+                    policy = if (data.tool_policy.isNotEmpty()) policy else "", onPolicy = { policy = it }, running = running,
                     onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo },
-                    onSend = { if (canSend && it.isNotBlank()) act("send", it) })
+                    onSend = { if ((canSend || canSteer) && it.isNotBlank()) act(if (idle) "send" else "steer", it) })
             }
+        }
+        if (reviewing && data.approval_id.isNotEmpty()) {
+            val proposal = data
+            AlertDialog(onDismissRequest = { reviewing = false },
+                title = { RigToolTrace(proposal.active_tool, false) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(tr(R.string.rig_approval_hint), style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(12.dp))
+                        SelectionContainer { Text(proposal.approval_preview, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+                    }
+                },
+                confirmButton = { TextButton(enabled = !busy, onClick = {
+                    reviewing = false
+                    act("approve", approval = proposal.approval_id)
+                }) { Text(tr(R.string.rig_accept_once)) } },
+                dismissButton = { TextButton(enabled = !busy, onClick = {
+                    reviewing = false
+                    act("reject", approval = proposal.approval_id)
+                }) { Text(tr(R.string.rig_reject_once)) } })
         }
         if (dialog == "memory") RigMemory(data.memories, canSend, { dialog = "" }) { action, fact -> act(action, fact) }
         interrupt?.let { target ->
@@ -382,6 +423,21 @@ private fun RigToolTrace(tool: String, unavailable: Boolean) {
         "read_message" -> R.string.rig_tool_read_message
         "list_artifacts" -> R.string.rig_tool_list_artifacts
         "read_artifact" -> R.string.rig_tool_read_artifact
+        "list_dir" -> R.string.rig_tool_list_dir
+        "find" -> R.string.rig_tool_find
+        "grep" -> R.string.rig_tool_grep
+        "read" -> R.string.rig_tool_read
+        "write" -> R.string.rig_tool_write
+        "edit" -> R.string.rig_tool_edit
+        "git_diff" -> R.string.rig_tool_git_diff
+        "git_status" -> R.string.rig_tool_git_status
+        "shell" -> R.string.rig_tool_shell
+        "list_skills" -> R.string.rig_tool_list_skills
+        "read_skill" -> R.string.rig_tool_read_skill
+        "parallel" -> R.string.rig_tool_parallel
+        "send_agent" -> R.string.rig_tool_send_agent
+        "mcp_list" -> R.string.rig_tool_mcp_list
+        "mcp_call" -> R.string.rig_tool_mcp_call
         else -> R.string.rig_tool_other
     }
     val tint = if (unavailable) SidekickThemeExtras.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
@@ -509,6 +565,7 @@ private fun RigMemory(memories: List<String>, enabled: Boolean, dismiss: () -> U
 private fun RigComposer(
     draft: TextFieldValue, enabled: Boolean, sending: Boolean, solo: Boolean, show: Boolean, suggestions: List<String>?,
     failed: Boolean, tools: List<String>, people: RigIdentities, onEdit: (TextFieldValue) -> Unit, onToggle: () -> Unit,
+    policy: String, onPolicy: (String) -> Unit, running: Boolean,
     onMode: () -> Unit, onSend: (String) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -527,7 +584,7 @@ private fun RigComposer(
             onSend = { onSend(draft.text) }, onInterrupt = {})
     }
     val toggle: @Composable () -> Unit = {
-        IconButton(enabled = enabled || show, onClick = onToggle) {
+        IconButton(enabled = !running && (enabled || show), onClick = onToggle) {
             Icon(if (show) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.Bolt,
                 tr(if (show) R.string.docklet_hide_quick_questions else R.string.rig_suggest),
                 Modifier.size(23.dp), tint = palette.secondary)
@@ -577,18 +634,30 @@ private fun RigComposer(
                         .padding(horizontal = inset).onFocusChanged { focused = it.isFocused },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
                     maxLines = if (expanded) 4 else 1,
-                    placeholder = { Text(tr(if (solo) R.string.docklet_enter_a_prompt else R.string.rig_hint),
+                    placeholder = { Text(tr(if (running) R.string.rig_steer_hint else if (solo) R.string.docklet_enter_a_prompt else R.string.rig_hint),
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp), maxLines = if (expanded) 2 else 1, overflow = TextOverflow.Ellipsis) },
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 )
-                AnimatedVisibility(visible = expanded) {
+                AnimatedVisibility(visible = expanded && !running) {
                     Row(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp).heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onMode) {
                             Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
+                        }
+                        if (!solo && policy.isNotEmpty()) {
+                            val options = mapOf("read" to R.string.rig_policy_read, "review" to R.string.rig_policy_review, "edit" to R.string.rig_policy_edit)
+                            var menu by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { menu = true }) { Text(tr(options.getValue(policy))) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    options.forEach { (value, label) ->
+                                        DropdownMenuItem(text = { Text(tr(label)) }, onClick = { onPolicy(value); menu = false })
+                                    }
+                                }
+                            }
                         }
                     }
                 }

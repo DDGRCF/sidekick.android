@@ -23,6 +23,44 @@ import org.robolectric.annotation.Config
 class RigWorkspaceTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun approvalShowsExactChangeAndReturnsItsTurnAndToken() {
+        val requests = mutableListOf<RigRequest>()
+        var snapshot = RigResponse(turn_id = "turn-test", phase = "approval", tool_policy = "review",
+            active_tool = "edit", approval_id = "proposal-1", approval_preview = "note.md\n- old\n+ new")
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("test", listOf("/test"), { _, req ->
+                    requests.add(req)
+                    if (req.action == "approve") snapshot = RigResponse(phase = "idle", tool_policy = "review")
+                    snapshot
+                }, {}) {}
+            }
+        }
+        ui.onNodeWithText("查看请求").performClick()
+        ui.onNodeWithText(snapshot.approval_preview).assertExists()
+        ui.onNodeWithText("仅允许这次").performClick()
+        ui.runOnIdle {
+            val approval = requests.single { it.action == "approve" }
+            assertEquals("turn-test", approval.turn_id)
+            assertEquals("proposal-1", approval.approval_id)
+        }
+        ui.onNode(hasSetTextAction()).performClick()
+        ui.onNodeWithText("逐次确认").performClick()
+        ui.onNodeWithText("只读").performClick()
+        ui.onNodeWithText("只读").assertExists()
+        ui.onNode(hasSetTextAction()).performTextInput("查找文件")
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle { assertEquals("read", requests.single { it.action == "send" }.tool_policy) }
+        ui.onNode(hasSetTextAction()).performClick()
+        ui.onNodeWithText("只读").performClick()
+        ui.onNodeWithText("自动编辑").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("编辑文件")
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle { assertEquals("edit", requests.last { it.action == "send" }.tool_policy) }
+        ui.onNode(hasSetTextAction()).performClick()
+        ui.onNodeWithText("逐次确认").assertExists()
+    }
+
     @Test fun suggestionsAreOptInAndPromotionKeepsBothIds() {
         val requests = mutableListOf<RigRequest>()
         val call = RigCall(turn_id = "turn-123", tool = "pi", session_id = "sid",
