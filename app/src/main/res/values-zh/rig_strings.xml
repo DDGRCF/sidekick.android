@@ -71,6 +71,10 @@
     <string name="rig_skill_auto">自动选择</string>
     <string name="rig_skill_note">仅用于下一条消息，沿用当前权限。</string>
     <string name="rig_skill_clear">取消选择</string>
+    <string name="rig_skill_search">搜索技能名或说明</string>
+    <string name="rig_skill_reset">清空搜索</string>
+    <string name="rig_skill_empty">没有匹配的技能</string>
+    <string name="rig_skill_missing">所选技能已不可用，请取消或重新选择。</string>
     <string name="rig_policy_read">只读</string>
     <string name="rig_policy_edit">自动编辑</string>
     <string name="rig_policy_review">逐次确认</string>

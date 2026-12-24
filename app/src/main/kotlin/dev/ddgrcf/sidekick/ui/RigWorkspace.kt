@@ -92,6 +92,7 @@ internal fun RigWorkspace(
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         var data by remember { mutableStateOf(RigResponse()) }
         var busy by remember { mutableStateOf(false) }
+        var revision by remember { mutableIntStateOf(0) }
         var error by remember { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf("") }
@@ -100,6 +101,8 @@ internal fun RigWorkspace(
         var solo by input.solo
         var policy by input.policy
         var skill by input.skill
+        // 只有空闲 state 提供目录。审批、记忆和运行中快照不覆盖上次拿到的列表。
+        var skills by remember { mutableStateOf<List<RigSkill>?>(null) }
         var draft by input.field
         var sending by remember { mutableStateOf(false) }
         var interrupt by remember { mutableStateOf<RigCall?>(null) }
@@ -114,6 +117,8 @@ internal fun RigWorkspace(
         val clipboard = LocalClipboard.current
         val language = LocalConfiguration.current.locales[0].language
         val canSend = idle && !busy
+        val missingSkill = idle && skill.isNotEmpty() && skills?.none { it.name == skill } == true
+        val canSubmit = canSend && !missingSkill && (skill.isEmpty() || skills != null)
         val running = data.tool_policy.isNotEmpty() && data.phase !in listOf("", "idle", "stopping")
         val canSteer = running && !busy && data.approval_id.isEmpty() && draft.text.toByteArray().size <= 4096
         var reviewing by remember(data.approval_id) { mutableStateOf(false) }
@@ -135,6 +140,7 @@ internal fun RigWorkspace(
         // 写入不重放。切换目录时整个作用域取消，旧轮次的快照不能覆盖写入结果。
         fun act(action: String, text: String = "", call: RigCall? = null, approval: String = "") {
             if (busy) return
+            revision++
             busy = true
             sending = action == "send" || action == "steer"
             show = false
@@ -166,17 +172,19 @@ internal fun RigWorkspace(
                 finally { busy = false; sending = false }
             }
         }
-        LaunchedEffect(lifecycle, busy) {
+        // 同一帧完成的发送也要重新获取技能列表，且不能被较早的 state 回包覆盖。
+        LaunchedEffect(lifecycle, busy, revision) {
             if (busy) return@LaunchedEffect
+            val stamp = revision
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 do {
                     try {
                         val current = request(bridge, RigRequest(cwd = cwd, action = "state"))
-                        if (busy) break
+                        if (busy || stamp != revision) break
                         data = current
-                        if (current.phase == "idle" && current.skills.none { it.name == skill }) skill = ""
+                        if (current.phase == "idle") skills = current.skills
                     } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { error = true; break }
+                    catch (_: Exception) { if (stamp == revision) error = true; break }
                     if (data.phase == "idle") break
                     delay(1100)
                 } while (!busy)
@@ -325,7 +333,10 @@ internal fun RigWorkspace(
                         }, hasLiveActivity = !idle)
                     }
                 }
-                if (!error && data.notice == "stopped") {
+                if (missingSkill) {
+                    Text(tr(R.string.rig_skill_missing), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                } else if (!error && data.notice == "stopped") {
                     Text(tr(R.string.rig_turn_stopped), style = MaterialTheme.typography.bodySmall)
                 } else if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(if (error) R.string.rig_error else R.string.rig_model), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
@@ -341,11 +352,11 @@ internal fun RigWorkspace(
                         TextButton(enabled = !busy, onClick = { act("stop") }) { Text(tr(R.string.rig_stop_turn)) }
                     }
                 }
-                RigComposer(draft, canSend || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
+                RigComposer(draft, canSubmit || canSteer, sending, solo, show, suggestions, suggestFailed, data.tools, people,
                     policy = if (data.tool_policy.isNotEmpty()) policy else "", onPolicy = { policy = it }, running = running,
-                    skills = data.skills, skill = skill, onSkill = { skill = it },
-                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = "" },
-                    onSend = { if ((canSend || canSteer) && it.isNotBlank()) act(if (idle) "send" else "steer", it) })
+                    skills = skills.orEmpty(), skill = skill, onSkill = { skill = it; if (missingSkill) error = false },
+                    onEdit = { if (it.text != draft.text) show = false; draft = it }, onToggle = { show = !show }, onMode = { solo = !solo; skill = ""; if (missingSkill) error = false },
+                    onSend = { if ((canSubmit || canSteer) && it.isNotBlank()) act(if (idle) "send" else "steer", it) })
             }
         }
         if (reviewing && data.approval_id.isNotEmpty()) {
@@ -569,31 +580,6 @@ private fun RigMemory(memories: List<String>, enabled: Boolean, dismiss: () -> U
         confirmButton = { TextButton(enabled = enabled && fact.isNotBlank(), onClick = { edit("remember", fact); fact = "" }) { Text(tr(R.string.rig_save)) } })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RigSkillPicker(skills: List<RigSkill>, selected: String, onDismiss: () -> Unit, choose: (String) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text(tr(R.string.rig_skill), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
-        Text(tr(R.string.rig_skill_note), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn {
-            item {
-                ListItem(headlineContent = { Text(tr(R.string.rig_skill_auto)) },
-                    trailingContent = { if (selected.isEmpty()) Icon(Icons.Rounded.Check, null) },
-                    modifier = Modifier.clickable { choose("") })
-            }
-            items(skills, key = { it.name }) { entry ->
-                ListItem(headlineContent = { Text(entry.name) },
-                    supportingContent = if (entry.description.isBlank()) null else {
-                        { Text(entry.description, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                    },
-                    trailingContent = { if (entry.name == selected) Icon(Icons.Rounded.Check, null) },
-                    modifier = Modifier.clickable { choose(entry.name) })
-            }
-        }
-    }
-}
-
 @Composable
 private fun RigComposer(
     draft: TextFieldValue, enabled: Boolean, sending: Boolean, solo: Boolean, show: Boolean, suggestions: List<String>?,
@@ -604,7 +590,7 @@ private fun RigComposer(
 ) {
     var focused by remember { mutableStateOf(false) }
     val expanded = focused || draft.text.isNotEmpty() || skill.isNotEmpty()
-    var picking by remember { mutableStateOf(false) }
+    var picking by remember(running, solo) { mutableStateOf(false) }
     if (picking && !running && !solo && skills.isNotEmpty()) {
         RigSkillPicker(skills, skill, onDismiss = { picking = false }) {
             onSkill(it)
@@ -687,27 +673,32 @@ private fun RigComposer(
                         trailingIcon = { Icon(Icons.Rounded.Close, tr(R.string.rig_skill_clear), Modifier.size(16.dp)) })
                 }
                 AnimatedVisibility(visible = expanded && !running) {
-                    Row(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp).horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onMode) {
-                            Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
-                        }
-                        if (!solo && policy.isNotEmpty()) {
-                            if (skills.isNotEmpty()) {
-                                IconButton(enabled = !sending, onClick = { picking = true }) {
-                                    Icon(Icons.Rounded.Extension, tr(R.string.rig_skill), Modifier.size(19.dp),
-                                        tint = if (skill.isEmpty()) palette.onSurfaceVariant else palette.primary)
-                                }
+                    BoxWithConstraints(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 4.dp)) {
+                        val compact = maxWidth < 232.dp && !solo && skills.isNotEmpty()
+                        Row(Modifier.horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (compact) IconButton(onClick = onMode) {
+                                Icon(Icons.AutoMirrored.Rounded.CallSplit, tr(R.string.rig_auto), Modifier.size(19.dp))
+                            } else TextButton(onClick = onMode) {
+                                Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(tr(if (solo) R.string.rig_solo else R.string.rig_auto))
                             }
-                            val options = mapOf("read" to R.string.rig_policy_read, "review" to R.string.rig_policy_review, "edit" to R.string.rig_policy_edit)
-                            var menu by remember { mutableStateOf(false) }
-                            Box {
-                                TextButton(onClick = { menu = true }) { Text(tr(options.getValue(policy))) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    options.forEach { (value, label) ->
-                                        DropdownMenuItem(text = { Text(tr(label)) }, onClick = { onPolicy(value); menu = false })
+                            if (!solo && policy.isNotEmpty()) {
+                                if (skills.isNotEmpty()) {
+                                    IconButton(enabled = !sending, onClick = { picking = true }) {
+                                        Icon(Icons.Rounded.Extension, tr(R.string.rig_skill), Modifier.size(19.dp),
+                                            tint = if (skill.isEmpty()) palette.onSurfaceVariant else palette.primary)
+                                    }
+                                }
+                                val options = mapOf("read" to R.string.rig_policy_read, "review" to R.string.rig_policy_review, "edit" to R.string.rig_policy_edit)
+                                var menu by remember { mutableStateOf(false) }
+                                Box {
+                                    TextButton(onClick = { menu = true }) { Text(tr(options.getValue(policy))) }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        options.forEach { (value, label) ->
+                                            DropdownMenuItem(text = { Text(tr(label)) }, onClick = { onPolicy(value); menu = false })
+                                        }
                                     }
                                 }
                             }

@@ -61,6 +61,70 @@ class RigWorkspaceTest {
         }
     }
 
+    @Test
+    @Config(sdk = [30], qualifiers = "zh-rCN-w320dp-h640dp")
+    fun compactSkillPickerSearchAndDraftStayInTheirWorkspace() {
+        val skills = (1..9).map { RigSkill(name = "check-$it", description = "检查模块 $it") }
+        val sent = mutableListOf<RigRequest>()
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("skill-folders", listOf("/one", "/two"), { _, req ->
+                    if (req.action == "send") sent.add(req)
+                    RigResponse(phase = "idle", tool_policy = "review", skills = skills)
+                }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("检查一下")
+        ui.onNodeWithText("逐次确认").assertIsDisplayed()
+        ui.onNodeWithContentDescription("本轮技能").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("rig_skill_search").performTextInput("不存在")
+        ui.onNodeWithText("没有匹配的技能").assertExists()
+        ui.onNodeWithContentDescription("清空搜索").performClick()
+        ui.onNodeWithTag("rig_skill_search").performTextInput("模块 9")
+        ui.onNodeWithText("check-9").performClick()
+        ui.onNodeWithText("check-9").assertIsDisplayed()
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("/two").performClick()
+        ui.onNodeWithText("check-9").assertDoesNotExist()
+        ui.onNodeWithContentDescription("更多操作").performClick()
+        ui.onNodeWithText("/one").performClick()
+        ui.onNodeWithText("check-9").assertIsDisplayed()
+        ui.onNodeWithContentDescription("取消选择").performClick()
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle {
+            assertEquals("", sent.single().skill)
+            assertEquals("检查一下", sent.single().text)
+        }
+    }
+
+    @Test fun deletedSkillDoesNotSilentlyBecomeAnAutomaticSend() {
+        val sent = mutableListOf<RigRequest>()
+        var skills = listOf(RigSkill(name = "deleted"))
+        ui.setContent {
+            SidekickTheme(darkTheme = false) {
+                RigWorkspace("missing-skill", listOf("/test"), { _, req ->
+                    if (req.action == "send") {
+                        sent.add(req)
+                        if (sent.size == 1) {
+                            skills = emptyList()
+                            error("synthetic missing skill")
+                        }
+                    }
+                    RigResponse(phase = "idle", tool_policy = "read", skills = skills)
+                }, {}, {})
+            }
+        }
+        ui.onNode(hasSetTextAction()).performTextInput("保留我的问题")
+        ui.onNodeWithContentDescription("本轮技能").performClick()
+        ui.onNodeWithText("deleted").performClick()
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.onNodeWithText("所选技能已不可用，请取消或重新选择。").assertExists()
+        ui.onNodeWithText("保留我的问题").assertExists()
+        ui.onNodeWithText("deleted").performClick()
+        ui.onNodeWithTag("composer_send_button").performClick()
+        ui.runOnIdle { assertEquals(listOf("deleted", ""), sent.map { it.skill }) }
+    }
+
     @Test fun approvalShowsExactChangeAndReturnsItsTurnAndToken() {
         val requests = mutableListOf<RigRequest>()
         var snapshot = RigResponse(turn_id = "turn-test", phase = "approval", tool_policy = "review",
