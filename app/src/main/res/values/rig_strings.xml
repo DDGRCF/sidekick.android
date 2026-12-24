@@ -94,8 +94,8 @@
     <string name="rig_tool_git_diff">Check Git diff</string>
     <string name="rig_tool_git_status">Check Git status</string>
     <string name="rig_tool_shell">Run host command</string>
-    <string name="rig_tool_list_skills">List project skills</string>
-    <string name="rig_tool_read_skill">Read project skill</string>
+    <string name="rig_tool_list_skills">List skills</string>
+    <string name="rig_tool_read_skill">Read skill</string>
     <string name="rig_tool_parallel">Parallel reads</string>
     <string name="rig_tool_send_agent">Follow up with agent</string>
     <string name="rig_tool_mcp_list">List MCP tools</string>

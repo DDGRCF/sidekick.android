@@ -566,32 +566,95 @@ internal fun RigWorkspace(
                         }, hasLiveActivity = !idle)
                     }
                 }
+                val extras = SidekickThemeExtras.colors
                 if (modelMissing && catalog != null && !error) {
-                    TextButton(onClick = { dialog = "models"; taskRefresh++ }) {
-                        Text(tr(if (catalog.models.isEmpty() && catalog.unavailable_model_ids.isEmpty()) R.string.rig_models_import else R.string.rig_models))
+                    Surface(
+                        onClick = { dialog = "models"; taskRefresh++ },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, extras.hairline),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Tune, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                tr(if (catalog.models.isEmpty() && catalog.unavailable_model_ids.isEmpty()) R.string.rig_models_import else R.string.rig_models),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 } else if (missingSkill) {
-                    Text(tr(R.string.rig_skill_missing), color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall)
+                    Surface(
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.error)
+                            Text(tr(R.string.rig_skill_missing), color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 } else if (!error && data.notice == "stopped") {
-                    Text(tr(R.string.rig_turn_stopped), style = MaterialTheme.typography.bodySmall)
-                } else if (error || data.notice.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(when {
-                        error -> R.string.rig_error
-                        data.notice == "task_save_failed" -> R.string.rig_task_storage_error
-                        data.notice == "skill_unavailable" -> R.string.rig_task_skill_error
-                        data.notice == "model_config" -> R.string.rig_model_config
-                        data.notice == "model_auth" -> R.string.rig_model_auth
-                        data.notice == "model_timeout" -> R.string.rig_model_timeout
-                        data.notice == "model_rate_limit" -> R.string.rig_model_rate_limit
-                        data.notice == "model_request" -> R.string.rig_model_request
-                        data.notice == "model_unavailable" -> R.string.rig_model_unavailable
-                        data.notice == "model_network" -> R.string.rig_model_network
-                        data.notice == "model_refused" -> R.string.rig_model_refused
-                        data.notice == "inference_failed" -> R.string.rig_model_invalid
-                        else -> R.string.rig_model
-                    }), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
+                    Surface(
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, extras.hairline),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Info, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tr(R.string.rig_turn_stopped), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else if (error || data.notice.isNotEmpty()) Surface(
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.error)
+                        Text(tr(when {
+                            error -> R.string.rig_error
+                            data.notice == "task_save_failed" -> R.string.rig_task_storage_error
+                            data.notice == "skill_unavailable" -> R.string.rig_task_skill_error
+                            data.notice == "model_config" -> R.string.rig_model_config
+                            data.notice == "model_auth" -> R.string.rig_model_auth
+                            data.notice == "model_timeout" -> R.string.rig_model_timeout
+                            data.notice == "model_rate_limit" -> R.string.rig_model_rate_limit
+                            data.notice == "model_request" -> R.string.rig_model_request
+                            data.notice == "model_unavailable" -> R.string.rig_model_unavailable
+                            data.notice == "model_network" -> R.string.rig_model_network
+                            data.notice == "model_refused" -> R.string.rig_model_refused
+                            data.notice == "inference_failed" -> R.string.rig_model_invalid
+                            else -> R.string.rig_model
+                        }), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { act("state") }) { Text(tr(R.string.rig_retry)) }
+                    }
                 }
                 if (running) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
@@ -660,23 +723,46 @@ internal fun RigWorkspace(
         }
         if (reviewing && data.approval_id.isNotEmpty()) {
             val proposal = data
+            val extras = SidekickThemeExtras.colors
             AlertDialog(onDismissRequest = { reviewing = false },
                 title = { RigToolTrace(proposal.active_tool, false) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text(tr(R.string.rig_approval_hint), style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(12.dp))
-                        SelectionContainer { Text(proposal.approval_preview, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(tr(R.string.rig_approval_hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = extras.codeBg,
+                            border = BorderStroke(0.5.dp, extras.codeBorder),
+                        ) {
+                            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
+                                SelectionContainer {
+                                    Text(
+                                        proposal.approval_preview,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            lineHeight = 18.sp,
+                                        ),
+                                        color = extras.codeText,
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
-                confirmButton = { TextButton(enabled = !busy, onClick = {
-                    reviewing = false
-                    act("approve", approval = proposal.approval_id)
-                }) { Text(tr(R.string.rig_accept_once)) } },
-                dismissButton = { TextButton(enabled = !busy, onClick = {
-                    reviewing = false
-                    act("reject", approval = proposal.approval_id)
-                }) { Text(tr(R.string.rig_reject_once)) } })
+                confirmButton = {
+                    FilledTonalButton(enabled = !busy, onClick = {
+                        reviewing = false
+                        act("approve", approval = proposal.approval_id)
+                    }) { Text(tr(R.string.rig_accept_once)) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        reviewing = false
+                        act("reject", approval = proposal.approval_id)
+                    }) { Text(tr(R.string.rig_reject_once), color = MaterialTheme.colorScheme.error) }
+                })
         }
         if (dialog == "models" && canSend && catalog != null) {
             RigModels(catalog, data.model_id, onRefresh = { taskRefresh++ }, onDismiss = { dialog = "" }) { action, model ->

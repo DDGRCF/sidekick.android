@@ -94,8 +94,8 @@
     <string name="rig_tool_git_diff">查看文件差异</string>
     <string name="rig_tool_git_status">查看 Git 状态</string>
     <string name="rig_tool_shell">执行主机命令</string>
-    <string name="rig_tool_list_skills">查找项目技能</string>
-    <string name="rig_tool_read_skill">读取项目技能</string>
+    <string name="rig_tool_list_skills">查找技能</string>
+    <string name="rig_tool_read_skill">读取技能</string>
     <string name="rig_tool_parallel">并行查询</string>
     <string name="rig_tool_send_agent">继续派发任务</string>
     <string name="rig_tool_mcp_list">查询 MCP 工具</string>

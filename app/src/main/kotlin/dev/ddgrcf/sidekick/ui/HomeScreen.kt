@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick.ui
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.quantity
 import dev.ddgrcf.sidekick.i18n.tr
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -638,19 +640,26 @@ private fun BridgeDeviceRow(
             }
 
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = when {
-                    !paired -> tr(R.string.docklet_awaiting_pairing)
-                    dev.online -> tr(R.string.docklet_online)
-                    else -> tr(R.string.docklet_offline)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = when {
-                    !paired -> MaterialTheme.colorScheme.secondary
-                    dev.online -> extras.success
-                    else -> mutedVariant.copy(alpha = 0.78f)
-                },
-            )
+            val statusColor = when {
+                !paired -> MaterialTheme.colorScheme.secondary
+                dev.online -> extras.runningDot
+                else -> mutedVariant.copy(alpha = 0.78f)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                Text(
+                    text = when {
+                        !paired -> tr(R.string.docklet_awaiting_pairing)
+                        dev.online -> tr(R.string.docklet_online)
+                        else -> tr(R.string.docklet_offline)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = statusColor,
+                )
+            }
 
             if (enabled) {
                 Spacer(Modifier.width(6.dp))
