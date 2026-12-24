@@ -355,6 +355,7 @@ class SessionViewModel @Inject constructor(
     private var selectionJob: Job? = null
     private var selectionBackfill: Job? = null
     private var selectionGeneration = 0L
+    private val configReads = SessionConfigReads()
     private val writer = MessageWriter(
         viewModelScope,
         write = { key, batch ->
@@ -512,9 +513,13 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private suspend fun readCurrentConfig(bridge: String, target: String) =
+        configReads.read { repo.getSessionConfig(bridge, target) }
+
     private fun applyServerConfig(received: SessionConfigUi) {
         if (_sessionClosed.value) return
         if (received.sessionId.isNotBlank() && received.sessionId != sid) return
+        configReads.invalidate()
         val verified = repo.supportsNativeAccess(bridgeId)
         pendingAccess = if (verified) null else received.runtimeMode to received.supportedRuntimeModes
         val incoming = if (verified) received else received.copy(
@@ -938,6 +943,7 @@ class SessionViewModel @Inject constructor(
         _nativeTerminal.value = NativeTerminalState()
         lastSentPtyResize = null
         selectionGeneration++
+        configReads.invalidate()
         selectionJob?.cancel()
         selectionBackfill?.cancel()
         val freshSession = !historyOnly && !pendingResume && repo.consumeFreshSession(bridgeId, sid)
@@ -1118,7 +1124,7 @@ class SessionViewModel @Inject constructor(
                 )
                 launch { refreshCommands() }
                 refreshWorkspaceContext(includeDiff = false)
-                runCatchingNonCancel { repo.getSessionConfig(bridgeId, sess.id) }.getOrNull()?.let { cfg ->
+                runCatchingNonCancel { readCurrentConfig(bridgeId, sess.id) }.getOrNull()?.let { cfg ->
                     applyServerConfig(cfg.toUi())
                 }
             }
@@ -1190,7 +1196,7 @@ class SessionViewModel @Inject constructor(
                         }
                         if ((hadConnectedOnce || repo.knownIsRpcSession(bridgeId, activeSid) == null) &&
                             repo.knownIsRpcSession(bridgeId, activeSid) != false
-                        ) runCatchingNonCancel { repo.getSessionConfig(bridgeId, activeSid) }.onFailure { checkMissingSession(activeSid, it) }.getOrNull()?.let { cfg ->
+                        ) runCatchingNonCancel { readCurrentConfig(bridgeId, activeSid) }.onFailure { checkMissingSession(activeSid, it) }.getOrNull()?.let { cfg ->
                             applyServerConfig(cfg.toUi())
                         }
                         if (hadConnectedOnce) {
@@ -2083,11 +2089,14 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    fun refreshSessionConfig(userInitiated: Boolean = true) {
+    fun refreshSessionConfig(userInitiated: Boolean = true) =
+        requestSessionConfig(userInitiated, replacePending = false)
+
+    private fun requestSessionConfig(userInitiated: Boolean, replacePending: Boolean) {
         val currentBridgeId = bridgeId
         val currentSid = sid
         if (currentBridgeId.isBlank() || currentSid.isBlank()) return
-        if (_sessionConfigRefreshing.value) return
+        if (_sessionConfigRefreshing.value && !replacePending) return
         val gen = ++configRefreshGen
         configRefreshJob?.cancel()
         configRefreshJob = viewModelScope.launch {
@@ -2097,7 +2106,7 @@ class SessionViewModel @Inject constructor(
             pendingConfigRefreshSignal = signal
             try {
                 val startedSelection = selectionGeneration
-                runCatchingNonCancel { repo.getSessionConfig(currentBridgeId, currentSid) }
+                runCatchingNonCancel { readCurrentConfig(currentBridgeId, currentSid) }
                     .onFailure { if (bridgeId == currentBridgeId) checkMissingSession(currentSid, it) }
                     .onSuccess { cfg ->
                         if (cfg != null && startedSelection == selectionGeneration &&
@@ -2294,8 +2303,9 @@ class SessionViewModel @Inject constructor(
             return
         }
         val gen = ++selectionGeneration
+        configReads.invalidate()
         selectionJob = viewModelScope.launch {
-            val target = awaitResumeReady() ?: return@launch
+            val target = selectionTarget(sid) { awaitResumeReady() } ?: return@launch
             fun stillCurrent() = selectionGeneration == gen && bridgeId == bid && sid == target && !_sessionClosed.value
             if (!stillCurrent()) return@launch
             val prior = _sessionConfig.value
@@ -2303,19 +2313,21 @@ class SessionViewModel @Inject constructor(
                 repo.setSessionConfig(bid, target, model = model, thinkingLevel = level)?.toUi()
             }
             if (!stillCurrent()) return@launch
+            configReads.invalidate()
             val confirmed = response.getOrNull()
             if (confirmed == null || !confirmed.confirmsSelection(target, model, level)) {
                 val fallback = if (model.isNotBlank()) tr(R.string.docklet_model_switch_not_confirmed) else tr(R.string.docklet_reasoning_effort_switch_not_confirmed)
                 _toast.value = response.exceptionOrNull()?.let { formatUserFacingError(it, fallback) } ?: fallback
-                refreshSessionConfig(userInitiated = false)
+                requestSessionConfig(userInitiated = false, replacePending = true)
                 return@launch
             }
             val latest = _sessionConfig.value
-            if (latest === prior || latest == null) {
-                applyServerConfig(confirmed)
-            } else if (!latest.confirmsSelection(target, model, level)) {
+            val accepted = confirmed.afterSelection(prior, latest, tool.usesModelQuota())
+            if (accepted != null) {
+                applyServerConfig(accepted)
+            } else if (latest == null || !latest.confirmsSelection(target, model, level)) {
                 // 并发推送可能已经包含更新的用量或运行态，重新读取，不回放旧响应。
-                refreshSessionConfig(userInitiated = false)
+                requestSessionConfig(userInitiated = false, replacePending = true)
             }
             if (model.isNotBlank()) {
                 selectionBackfill?.cancel()
@@ -2359,7 +2371,7 @@ class SessionViewModel @Inject constructor(
                 if (confirmed?.runtimeMode != mode) {
                     _toast.value = result.exceptionOrNull()?.let { formatUserFacingError(it, tr(R.string.docklet_failed_to_change_permissions)) }
                         ?: tr(R.string.docklet_agent_did_not_confirm_the_selected)
-                    val fresh = runCatchingNonCancel { repo.getSessionConfig(bid, target) }.getOrNull()
+                    val fresh = runCatchingNonCancel { readCurrentConfig(bid, target) }.getOrNull()
                     if (stillCurrent() && fresh?.session_id == target) applyServerConfig(fresh.toUi())
                 }
             } finally {
