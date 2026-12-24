@@ -48,6 +48,9 @@
     <string name="rig_team">Team</string>
     <string name="rig_reset">Reset</string>
     <string name="rig_apply">Save profile</string>
-    <string name="rig_preview">Preview working</string>
-    <string name="rig_rest">Preview idle</string>
+    <string name="rig_motion">Preview</string>
+    <string name="rig_idle">Idle</string>
+    <string name="rig_wave">Wave</string>
+    <string name="rig_dispatch">Delegate</string>
+    <string name="rig_pixel">Pixel bot</string>
 </resources>

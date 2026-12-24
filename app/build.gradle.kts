@@ -147,6 +147,7 @@ dependencies {
     implementation(project(":core:protocol"))
     implementation(project(":core:noise"))
     implementation(project(":core:ansi"))
+    implementation(project(":core:motion"))
     implementation(project(":core:store"))
     implementation(project(":core:relay"))
 

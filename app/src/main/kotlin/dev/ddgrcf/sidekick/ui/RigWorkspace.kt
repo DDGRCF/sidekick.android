@@ -93,6 +93,7 @@ internal fun RigWorkspace(
         val canSend = idle && !busy
         val hostPhase = when {
             error || data.notice.isNotEmpty() -> "still"
+            data.phase == "working" && data.calls.none { it.turn_id == data.turn_id && it.status != "starting" } -> "dispatch"
             !idle -> data.phase
             data.lines.lastOrNull()?.role == "assistant" -> "done"
             else -> "idle"
@@ -268,7 +269,7 @@ internal fun RigWorkspace(
     }
 }
 
-private fun rigStatus(value: String) = tr(when (value) {
+internal fun rigStatus(value: String) = tr(when (value) {
     "approval" -> R.string.rig_approval
     "question" -> R.string.rig_question
     "working" -> R.string.rig_working

@@ -48,6 +48,9 @@
     <string name="rig_team">协作成员</string>
     <string name="rig_reset">恢复默认</string>
     <string name="rig_apply">保存形象</string>
-    <string name="rig_preview">预览工作状态</string>
-    <string name="rig_rest">预览待机状态</string>
+    <string name="rig_motion">预览动作</string>
+    <string name="rig_idle">待机</string>
+    <string name="rig_wave">招手</string>
+    <string name="rig_dispatch">派工</string>
+    <string name="rig_pixel">像素机器人</string>
 </resources>

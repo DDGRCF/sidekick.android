@@ -77,6 +77,10 @@ class RigWorkspaceTest {
             }
         }
         ui.onNodeWithText("Pi").performClick()
+        ui.onNodeWithContentDescription("像素机器人").performClick()
+        ui.onNodeWithText("预览动作 · 待机").performClick()
+        ui.onNodeWithText("招手").performClick()
+        ui.onNodeWithText("预览动作 · 招手").assertExists()
         ui.onNodeWithContentDescription("形象 3").performClick()
         ui.onNodeWithText("昵称").performTextReplacement("小禾")
         ui.onNodeWithText("保存形象").performClick()

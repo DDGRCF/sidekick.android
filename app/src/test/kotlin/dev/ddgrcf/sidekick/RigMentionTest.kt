@@ -1,7 +1,7 @@
 package dev.ddgrcf.sidekick
 
 import dev.ddgrcf.sidekick.ui.rigMention
-import dev.ddgrcf.sidekick.ui.rigPose
+import dev.ddgrcf.sidekick.motion.BotMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -17,12 +17,12 @@ class RigMentionTest {
     }
 
     @Test fun portraitsFollowTheActualRunState() {
-        assertEquals(0, rigPose("idle", 0))
-        assertEquals(1, rigPose("idle", 32))
-        assertEquals(2, rigPose("thinking", 20))
-        assertEquals(2, rigPose("working", 0))
-        assertEquals(0, rigPose("approval", 0))
-        assertEquals(1, rigPose("done", 0))
-        assertEquals(0, rigPose("independent", 0))
+        assertEquals(0, BotMotion.sample("idle", 0).pose)
+        assertEquals(1, BotMotion.sample("idle", 3060).pose)
+        assertEquals(2, BotMotion.sample("thinking", 1250).pose)
+        assertEquals(2, BotMotion.sample("working", 0).pose)
+        assertEquals(0, BotMotion.sample("approval", 0).pose)
+        assertEquals(1, BotMotion.sample("done", 0).pose)
+        assertEquals(0, BotMotion.sample("independent", 0).pose)
     }
 }

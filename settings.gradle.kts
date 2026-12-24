@@ -25,6 +25,7 @@ rootProject.name = "sidekick"
 include(":core:protocol")
 include(":core:noise")
 include(":core:ansi")
+include(":core:motion")
 include(":core:store")
 include(":core:relay")
 include(":app")
