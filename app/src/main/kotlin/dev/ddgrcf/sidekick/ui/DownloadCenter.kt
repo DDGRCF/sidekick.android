@@ -9,10 +9,12 @@ import androidx.compose.material.icons.rounded.Check
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.data.UiPart
+import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 
 @Composable
 internal fun DownloadAction(media: UiPart.Media) {
@@ -154,9 +157,11 @@ private fun DownloadControls(store: Downloads, item: DownloadRow, expanded: Bool
         }
     }
     Column(Modifier.fillMaxWidth()) {
-        Text(if (item.phase == DownloadPhase.DOWNLOADING) transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (p.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        Text(
+            if (item.phase == DownloadPhase.DOWNLOADING) transferProgressLabel(p.bytes, p.total, p.bytesPerSec) else item.status,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = if (p.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
         if (p.active) TransferProgressBar(p.bytes, p.total, modifier = Modifier.fillMaxWidth())
         if (expanded && item.record.uri.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
@@ -268,7 +273,12 @@ internal fun ColumnScope.DownloadList() {
     if (visible.isEmpty()) Text(if (rows.isEmpty()) tr(R.string.docklet_no_download_history) else tr(R.string.docklet_no_matching_downloads), Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn(Modifier.weight(1f, false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(visible, key = { it.key }) { item ->
-            Card(Modifier.fillMaxWidth()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, SidekickThemeExtras.colors.hairline),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(item.request.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -29,6 +29,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.TimeUnit
 import com.google.zxing.common.GlobalHistogramBinarizer
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
@@ -88,8 +90,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -106,6 +112,7 @@ import com.google.zxing.common.HybridBinarizer
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import dev.ddgrcf.sidekick.vm.PairViewModel
 import java.util.concurrent.Executors
+import kotlinx.coroutines.delay
 
 @Composable
 fun PairScreen(
@@ -269,13 +276,14 @@ fun PairContent(
                         color = Color.Black.copy(alpha = 0.6f),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 14.dp),
+                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     ) {
                         Text(
                             text = tr(R.string.docklet_point_at_the_pairing_qr_code),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -284,11 +292,21 @@ fun PairContent(
                     ErrorBanner(cameraError!!)
                 }
 
+                val extras = SidekickThemeExtras.colors
+                val clipboard = LocalClipboardManager.current
+                val view = LocalView.current
+                var copiedCmd by remember { mutableStateOf(false) }
+                LaunchedEffect(copiedCmd) {
+                    if (copiedCmd) {
+                        delay(1500)
+                        copiedCmd = false
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(tr(R.string.docklet_how_do_i_generate_a_qr), style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -296,6 +314,42 @@ fun PairContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = extras.codeBg,
+                        border = BorderStroke(0.5.dp, extras.codeBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "sidekick-bridge enroll",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = extras.codeText,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 10.dp),
+                            )
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("sidekick-bridge enroll"))
+                                    SidekickHaptics.tick(view)
+                                    copiedCmd = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedCmd) Icons.Rounded.Check else ActionIcons.Copy,
+                                    contentDescription = tr(if (copiedCmd) R.string.docklet_copied else R.string.docklet_copy),
+                                    modifier = Modifier.size(17.dp),
+                                    tint = if (copiedCmd) extras.runningDot else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 Column(

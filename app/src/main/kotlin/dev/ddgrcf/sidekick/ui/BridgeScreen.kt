@@ -133,7 +133,6 @@ import androidx.compose.foundation.clickable
 @Composable
 fun BridgeScreen(
     bridgeId: String,
-    bridgeName: String,
     vm: BridgeViewModel,
     onBack: () -> Unit,
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
@@ -141,6 +140,8 @@ fun BridgeScreen(
     onOpenHit: (HistoryEntity, Long, String) -> Unit,
     rigKey: String = "",
 ) {
+    val bridgeName by remember(vm, bridgeId) { vm.workstationName(bridgeId) }
+        .collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(bridgeId) { vm.onScreenVisible(bridgeId) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, bridgeId) {
@@ -193,7 +194,7 @@ fun BridgeScreen(
     }
     BridgeContent(
         onRig = if (rigAvailable && workspaces.isNotEmpty()) ({ showRig = true }) else null,
-        bridgeName = bridgeName,
+        bridgeName = bridgeName ?: tr(R.string.docklet_workstation),
         bridgeId = bridgeId,
         sessions = sessions,
         sessionsReady = current != null,

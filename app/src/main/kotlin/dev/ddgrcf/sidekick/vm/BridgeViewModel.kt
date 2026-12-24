@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
+import dev.ddgrcf.sidekick.core.store.SecretPrefs
+import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
@@ -18,6 +20,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,12 +38,20 @@ import javax.inject.Inject
 /** null 表示本机还未返回首批数据，空列表表示确实没有当前会话。 */
 internal data class BridgeSessions(val bridgeId: String, val rows: List<SessionEntity>)
 
+// 名称可能晚于通知或恢复的路由到达，路由只保存工作站编号。
+internal fun Flow<SecretPrefs>.workstationName(id: String): Flow<String?> =
+    map { prefs -> prefs.bridgeNames[id]?.trim()?.takeUnless { it.isEmpty() || it == id } }
+        .distinctUntilChanged()
+
 @HiltViewModel
 class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
+    private val secretStore: SecretStore,
     private val notifier: AgentEventNotifier,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
+    internal fun workstationName(id: String) = secretStore.prefs.workstationName(id)
+
     private val _bridgeId = MutableStateFlow("")
     private val _sessionSnapshot = MutableStateFlow<BridgeSessions?>(null)
     internal val sessionSnapshot = _sessionSnapshot.asStateFlow()

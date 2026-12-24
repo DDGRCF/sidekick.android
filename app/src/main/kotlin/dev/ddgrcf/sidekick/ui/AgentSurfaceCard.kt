@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -24,8 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
@@ -49,8 +52,8 @@ internal fun AgentSurfaceCard(
         border = BorderStroke(1.dp, SidekickThemeExtras.colors.hairline),
     ) {
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -113,31 +116,48 @@ private fun AgentField(request: RuntimeRequestUi, question: RuntimeQuestionUi) {
         )
         return
     }
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(question.question, style = MaterialTheme.typography.titleSmall)
         val picked = request.selections[id].orEmpty()
+        val extras = SidekickThemeExtras.colors
         question.options.forEach { option ->
             val selected = option.id in picked
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
-                    selected = selected,
-                    role = if (question.multiSelect) Role.Checkbox else Role.RadioButton,
-                    onClick = {
-                        request.selections[id] = when {
-                            !question.multiSelect -> setOf(option.id)
-                            selected -> picked - option.id
-                            else -> picked + option.id
-                        }
-                    },
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f),
+                border = BorderStroke(
+                    width = if (selected) 1.dp else 0.5.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extras.hairline,
                 ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .selectable(
+                        selected = selected,
+                        role = if (question.multiSelect) Role.Checkbox else Role.RadioButton,
+                        onClick = {
+                            request.selections[id] = when {
+                                !question.multiSelect -> setOf(option.id)
+                                selected -> picked - option.id
+                                else -> picked + option.id
+                            }
+                        },
+                    ),
             ) {
-                if (question.multiSelect) Checkbox(selected, null) else RadioButton(selected, null)
-                Text(
-                    option.label,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (question.multiSelect) Checkbox(selected, null) else RadioButton(selected, null)
+                    Text(
+                        option.label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }

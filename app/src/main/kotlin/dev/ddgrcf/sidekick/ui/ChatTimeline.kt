@@ -1523,7 +1523,11 @@ private fun InteractiveQuestionCard(
                                 },
                             ),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isPicked) extras.successContainer else Color.Transparent,
+                        color = if (isPicked) extras.successContainer else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = if (isPicked) 1.dp else 0.5.dp,
+                            color = if (isPicked) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extras.hairline,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier
@@ -1540,9 +1544,7 @@ private fun InteractiveQuestionCard(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                 },
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(18.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -1586,14 +1588,18 @@ private fun InteractiveQuestionCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .testTag("interactive_question_option_custom")
                         .clickable {
                             pickedCustom = true
                             selectedIdx = -1
                         },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (customActive) extras.successContainer else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (customActive) extras.successContainer else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        width = if (customActive) 1.dp else 0.5.dp,
+                        color = if (customActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extras.hairline,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier

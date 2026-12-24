@@ -1,8 +1,6 @@
 // 2026-12-22 历史查找支持返回定位和已同步正文跳转。
 package dev.ddgrcf.sidekick.nav
 
-import dev.ddgrcf.sidekick.R
-import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.SidekickMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -160,7 +158,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
         if (top is AppRoute.SessionRoute && top.bridgeId == route.bridgeId && top.convId == route.convId) {
             backStack[backStack.lastIndex] = route
         } else if (top == AppRoute.HomeRoute) {
-            backStack.add(AppRoute.BridgeRoute(route.bridgeId, tr(R.string.docklet_workstation)))
+            backStack.add(AppRoute.BridgeRoute(route.bridgeId))
             backStack.add(route)
         }
     }
@@ -170,8 +168,11 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
         PendingNavIntents.consume()
         if (target.sid.matches(Regex("rig:[a-f0-9]{32}"))) {
             // 同一任务的审批和完成会先后到达。每次点击都重新定位，避免恢复到旧弹窗。
-            val route = AppRoute.BridgeRoute(target.bridgeId, tr(R.string.docklet_workstation),
-                target.sid.removePrefix("rig:"), android.os.SystemClock.elapsedRealtimeNanos())
+            val route = AppRoute.BridgeRoute(
+                bridgeId = target.bridgeId,
+                rigKey = target.sid.removePrefix("rig:"),
+                rigVisit = android.os.SystemClock.elapsedRealtimeNanos(),
+            )
             val current = backStack.lastOrNull() as? AppRoute.BridgeRoute
             if (current?.bridgeId == target.bridgeId && current.rigKey.isNotEmpty()) {
                 backStack[backStack.lastIndex] = route
@@ -196,7 +197,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                 ),
             )
         } else {
-            backStack.add(AppRoute.BridgeRoute(target.bridgeId, target.bridgeId))
+            backStack.add(AppRoute.BridgeRoute(target.bridgeId))
         }
     }
 
@@ -234,7 +235,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                 HomeScreen(
                     vm = hiltViewModel(),
                     onOpenBridge = { dev ->
-                        backStack.add(AppRoute.BridgeRoute(dev.id, dev.name))
+                        backStack.add(AppRoute.BridgeRoute(dev.id))
                     },
                     onOpenPair = {
                         backStack.add(AppRoute.PairRoute)
@@ -248,7 +249,6 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                 RouteViewModelScope(route) {
                     BridgeScreen(
                         bridgeId = route.bridgeId,
-                        bridgeName = route.bridgeName,
                         rigKey = route.rigKey,
                         vm = hiltViewModel(),
                         onBack = popBack,

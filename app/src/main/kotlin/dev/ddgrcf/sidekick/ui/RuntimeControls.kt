@@ -48,13 +48,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
@@ -1505,6 +1510,13 @@ fun DockedApprovalCard(
     val view = LocalView.current
     val title = request.title.ifBlank { tr(R.string.docklet_tool_execution_requested) }
     var detailExpanded by rememberSaveable(request.requestId) { mutableStateOf(false) }
+    var copiedDetail by remember(request.requestId) { mutableStateOf(false) }
+    LaunchedEffect(copiedDetail) {
+        if (copiedDetail) {
+            delay(1500)
+            copiedDetail = false
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val actions = request.approvalOptions.associate { it.id to it.label }
     val scopes = listOf("acceptForSession", "acceptAlways").filter { it in actions }
@@ -1522,9 +1534,29 @@ fun DockedApprovalCard(
             onDismissRequest = { confirmAlways = false },
             title = { Text(tr(R.string.docklet_always_allow)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(title)
-                    if (request.detail.isNotBlank()) Text(request.detail, fontFamily = FontFamily.Monospace)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(title, style = MaterialTheme.typography.bodyMedium)
+                    if (request.detail.isNotBlank()) {
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = extras.codeBg,
+                            border = BorderStroke(0.5.dp, extras.codeBorder),
+                        ) {
+                            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
+                                SelectionContainer {
+                                    Text(
+                                        request.detail,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 18.sp,
+                                        ),
+                                        color = extras.codeText,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1542,14 +1574,19 @@ fun DockedApprovalCard(
         border = BorderStroke(1.dp, extras.hairline),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Shield, null, Modifier.size(18.dp), tint = extras.warning)
+                Box(
+                    Modifier.size(26.dp).background(extras.warningContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = extras.warning)
+                }
                 Text(
                     text = request.toolName.takeUnless { it.isBlank() || title.contains(it, ignoreCase = true) }
                         ?: tr(R.string.docklet_permission_confirmation),
@@ -1572,35 +1609,55 @@ fun DockedApprovalCard(
             if (request.detail.isNotBlank()) {
                 val scrollModifier = if (detailExpanded) {
                     Modifier
-                        .heightIn(max = 120.dp)
+                        .heightIn(max = 140.dp)
                         .verticalScroll(rememberScrollState())
                 } else {
                     Modifier
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(extras.codeBg)
-                        .clickable(onClickLabel = if (detailExpanded) tr(R.string.docklet_collapse_details) else tr(R.string.docklet_expand_details)) {
-                            SidekickHaptics.tick(view)
-                            detailExpanded = !detailExpanded
-                        }
-                        .padding(start = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                val likelyLong = request.detail.contains('\n') || request.detail.length > 72
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = extras.codeBg,
+                    border = BorderStroke(0.5.dp, extras.codeBorder),
                 ) {
-                    Text(
-                        text = request.detail,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp),
-                        color = extras.codeText,
-                        maxLines = if (detailExpanded) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(vertical = 9.dp).then(scrollModifier),
-                    )
-                    IconButton(onClick = {
-                        clipboard.setText(AnnotatedString(request.detail))
-                        SidekickHaptics.tick(view)
-                    }) {
-                        Icon(ActionIcons.Copy, tr(R.string.docklet_copy_approval_details), Modifier.size(17.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable(onClickLabel = if (detailExpanded) tr(R.string.docklet_collapse_details) else tr(R.string.docklet_expand_details)) {
+                                SidekickHaptics.tick(view)
+                                detailExpanded = !detailExpanded
+                            }
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = request.detail,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 18.sp),
+                            color = extras.codeText,
+                            maxLines = if (detailExpanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(vertical = 9.dp).then(scrollModifier),
+                        )
+                        if (likelyLong) {
+                            Icon(
+                                if (detailExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp).size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = {
+                            clipboard.setText(AnnotatedString(request.detail))
+                            SidekickHaptics.tick(view)
+                            copiedDetail = true
+                        }) {
+                            Icon(
+                                if (copiedDetail) Icons.Rounded.Check else ActionIcons.Copy,
+                                tr(R.string.docklet_copy_approval_details),
+                                Modifier.size(17.dp),
+                                tint = if (copiedDetail) extras.runningDot else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -1611,40 +1668,81 @@ fun DockedApprovalCard(
             ) {
                 val shape = RoundedCornerShape(12.dp)
                 if ("decline" in actions) {
-                    TextButton(
+                    Surface(
                         onClick = { decide("decline") },
                         shape = shape,
-                        modifier = Modifier.weight(0.55f).background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) { Text(label("decline", tr(R.string.docklet_deny)), color = MaterialTheme.colorScheme.error) }
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, extras.hairline),
+                        modifier = Modifier.weight(0.55f).heightIn(min = 48.dp),
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label("decline", tr(R.string.docklet_deny)),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 if ("accept" in actions) {
                     Button(
                         onClick = { decide("accept") },
                         shape = shape,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(label("accept", tr(R.string.docklet_allow_once)))
+                        Text(label("accept", tr(R.string.docklet_allow_once)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (scopes.isNotEmpty()) {
                     Box {
-                        IconButton(
+                        Surface(
                             onClick = { showScopes = true },
-                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, shape),
+                            shape = shape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, extras.hairline),
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            Icon(Icons.Rounded.MoreHoriz, tr(R.string.docklet_more_authorization_options))
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.MoreHoriz,
+                                    tr(R.string.docklet_more_authorization_options),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        DropdownMenu(expanded = showScopes, onDismissRequest = { showScopes = false }) {
+                        DropdownMenu(
+                            expanded = showScopes,
+                            onDismissRequest = { showScopes = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.5.dp, extras.hairline),
+                        ) {
+                            val menuColors = MenuDefaults.itemColors(
+                                leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             scopes.forEach { id ->
+                                val isAlways = id == "acceptAlways"
                                 DropdownMenuItem(
-                                    text = { Text(label(id, if (id == "acceptAlways") tr(R.string.docklet_always_allow_2) else tr(R.string.docklet_allow_for_this_session))) },
+                                    colors = menuColors,
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isAlways) Icons.Rounded.AllInclusive else Icons.Rounded.VerifiedUser,
+                                            null,
+                                            Modifier.size(19.dp),
+                                        )
+                                    },
+                                    text = { Text(label(id, if (isAlways) tr(R.string.docklet_always_allow_2) else tr(R.string.docklet_allow_for_this_session))) },
                                     onClick = {
                                         showScopes = false
-                                        if (id == "acceptAlways") confirmAlways = true else decide(id)
+                                        if (isAlways) confirmAlways = true else decide(id)
                                     },
                                 )
                             }
@@ -1903,11 +2001,21 @@ internal fun RequestCountdown(deadlineMs: Long?) {
         }
     }
     val seconds = (left.coerceAtLeast(0) + 999) / 1000
-    Text(
-        if (seconds == 0L) tr(R.string.docklet_ended) else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
-        style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-        color = if (seconds <= 10) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-    )
+    val urgent = seconds <= 10
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+    ) {
+        Text(
+            if (seconds == 0L) tr(R.string.docklet_ended) else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum",
+            ),
+            color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -2066,7 +2174,11 @@ internal fun DockedUserInputCard(
                                     },
                                 ),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = if (isPicked) 1.dp else 0.5.dp,
+                                color = if (isPicked) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extras.hairline,
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -2088,9 +2200,7 @@ internal fun DockedUserInputCard(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     },
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .size(18.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -2227,7 +2337,7 @@ internal fun DockedUserInputCard(
                     if (request.questions.size > 1) {
                         Text(
                             text = "$answeredCount / ${request.questions.size}",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -2310,8 +2420,8 @@ internal fun DockedUserInputCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2331,7 +2441,7 @@ internal fun DockedUserInputCard(
                 if (request.questions.size > 1) {
                     Text(
                         text = "${index + 1} / ${request.questions.size}",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2368,6 +2478,20 @@ internal fun DockedUserInputCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            if (request.questions.size > 1) {
+                val questionProgress by animateFloatAsState(
+                    targetValue = (index + 1).toFloat() / request.questions.size,
+                    animationSpec = tween(SidekickMotion.Control),
+                    label = "questionProgress",
+                )
+                LinearProgressIndicator(
+                    progress = { questionProgress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(50)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = extras.hairline,
+                    drawStopIndicator = {},
+                )
             }
 
             androidx.compose.runtime.key(request.requestId, index) {
