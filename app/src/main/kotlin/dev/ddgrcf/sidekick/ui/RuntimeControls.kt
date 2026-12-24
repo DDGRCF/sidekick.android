@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -412,7 +413,7 @@ fun ComposerConfigIcon(
                     }
                 }
                 Icon(
-                    imageVector = ActionIcons.ModelSettings,
+                    imageVector = Icons.Rounded.Psychology,
                     contentDescription = if (showRing) tr(R.string.docklet_model_and_reasoning_settings_context, ctxPercent) else tr(R.string.docklet_model_and_reasoning_settings),
                     tint = when {
                         isThinkingActive -> thinkingAccent
