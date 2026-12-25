@@ -298,7 +298,7 @@ private fun ConversationLoadingSkeleton(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AgentIconOrAvatar(tool = tool, defaultSize = 18.dp, avatarSize = 20.dp, phase = "thinking")
+                AgentIconOrAvatar(tool = tool, defaultSize = 18.dp, avatarSize = 26.dp, phase = "thinking")
                 Box(
                     modifier = Modifier
                         .width(88.dp)
@@ -458,10 +458,10 @@ internal fun ChatView(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 44.dp, phase = "dispatch")
+                        AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 52.dp, phase = "dispatch")
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = tr(R.string.docklet_connecting_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name ?: ToolVisuals.label(tool)),
+                            text = tr(R.string.docklet_connecting_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name ?: ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -500,10 +500,10 @@ internal fun ChatView(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 44.dp, phase = "wave")
+                        AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 52.dp, phase = "wave")
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = tr(R.string.docklet_connected_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name ?: ToolVisuals.label(tool)),
+                            text = tr(R.string.docklet_connected_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name ?: ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1231,7 +1231,7 @@ private fun ModernAssistantTurn(
             AgentIconOrAvatar(
                 tool = tool,
                 defaultSize = 22.dp,
-                avatarSize = 24.dp,
+                avatarSize = 30.dp,
                 phase = if (activeDraft?.active == true) "working" else "still",
             )
             Text(
@@ -1756,7 +1756,7 @@ private fun StreamingAssistantTurn(
     onCopyText: (String, String) -> Unit,
 ) {
     val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() }
-        ?: LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name
+        ?: LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name
         ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
@@ -1771,7 +1771,7 @@ private fun StreamingAssistantTurn(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AgentIconOrAvatar(tool = tool, defaultSize = 22.dp, avatarSize = 24.dp, phase = "working")
+            AgentIconOrAvatar(tool = tool, defaultSize = 22.dp, avatarSize = 30.dp, phase = "working")
             Text(
                 text = authorLabel,
                 style = MaterialTheme.typography.titleSmall.copy(

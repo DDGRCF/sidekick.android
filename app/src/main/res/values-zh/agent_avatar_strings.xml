@@ -4,6 +4,9 @@
     <string name="agent_avatar_reset">恢复默认</string>
     <string name="agent_avatar_apply">保存头像</string>
     <string name="agent_avatar_drag_hint">左右拖动可 360° 旋转预览</string>
+    <string name="agent_avatar_demo_script">演练剧本</string>
+    <string name="agent_avatar_poke">戳一戳</string>
+    <string name="agent_avatar_gesture_hint">单击戳玩偶，双击演出，长按换形象</string>
     <string name="agent_avatar_motion">预览动作</string>
     <string name="agent_avatar_nickname">昵称</string>
     <string name="agent_avatar_bio">一句话简介</string>
@@ -32,6 +35,10 @@
     <string name="agent_avatar_dance">摇摆舞</string>
     <string name="agent_avatar_spin">原地转圈</string>
     <string name="agent_avatar_jump">欢呼蹦跳</string>
+    <string name="agent_avatar_run">小跑冲刺</string>
+    <string name="agent_avatar_squat">深蹲运动</string>
+    <string name="agent_avatar_cartwheel">侧手翻 360°</string>
+    <string name="agent_avatar_bounce">弹性连跳</string>
     <string name="agent_avatar_peek">害羞偷看</string>
     <string name="agent_avatar_shy">脸红害羞</string>
     <string name="agent_avatar_laugh">哈哈大笑</string>
@@ -57,4 +64,14 @@
     <string name="agent_avatar_read">认真看书</string>
     <string name="agent_avatar_search">放大镜找</string>
     <string name="agent_avatar_celebrate">撒花庆祝</string>
+    <string name="agent_avatar_signature">专属招牌</string>
+    <string name="agent_avatar_sig_roar">咆哮跺脚</string>
+    <string name="agent_avatar_sig_fire_breath">腾云喷火</string>
+    <string name="agent_avatar_sig_pounce">猛虎扑跃</string>
+    <string name="agent_avatar_sig_king_roar">王者低吼</string>
+    <string name="agent_avatar_sig_laser_scan">激光扫描</string>
+    <string name="agent_avatar_sig_purr_knead">踩奶呼噜</string>
+    <string name="agent_avatar_sig_tail_wag">高速摇尾</string>
+    <string name="agent_avatar_sig_hyper_hop">能量连跳</string>
+    <string name="agent_avatar_sig_foxfire">狐火幻舞</string>
 </resources>

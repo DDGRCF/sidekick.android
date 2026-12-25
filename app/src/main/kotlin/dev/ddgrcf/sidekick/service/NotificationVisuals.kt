@@ -91,7 +91,7 @@ internal object NotificationVisuals {
 
     fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
-    /** 渲染 192×192 锐利圆形像素头像（96×2 整数倍最近邻缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
+    /** 渲染 256×256 锐利圆形像素头像（128×2 整数倍最近邻缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
     internal fun pixelAvatarBitmap(slot: Int, mood: String = "idle"): Bitmap {
         val safeSlot = slot.coerceIn(0, PixelStack.characters.lastIndex)
         val cacheKey = "$safeSlot:$mood"
@@ -116,7 +116,7 @@ internal object NotificationVisuals {
             )
             PixelStack.render(ch, pose, pixels, mask)
             val raw = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
-            val size = 192
+            val size = 256
             val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             val clipPath = android.graphics.Path().apply {

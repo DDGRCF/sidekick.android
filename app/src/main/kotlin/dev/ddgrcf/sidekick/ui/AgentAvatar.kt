@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +24,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -66,37 +70,63 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
     private fun key(sessionKey: String): String =
         "${bridge.length}:$bridge:conv:${sessionKey.length}:$sessionKey"
 
-    /** 仅在用户显式为该会话设置过头像时返回对象；否则返回 null，界面保持原来的 ToolIcon。 */
-    fun getOrNull(sessionKey: String, tool: String = ""): AgentIdentity? {
+    /**
+     * 仅在用户显式为该会话设置过头像时返回对象；否则返回 null，界面保持原来的 ToolIcon。
+     * 同时读取 `globalRevision`，保证会话详情页修改/清除后，会话管理列表实例立即同步刷新。
+     * 优先匹配 `sessionKey`（convId），未命中时可选回退匹配 `fallbackKey`（sid）。
+     */
+    fun getOrNull(sessionKey: String, tool: String = "", fallbackKey: String = ""): AgentIdentity? {
         revision
-        return readFromPrefs(prefs, bridge, sessionKey, tool)
+        globalRevision
+        if (sessionKey.isNotBlank()) {
+            readFromPrefs(prefs, bridge, sessionKey, tool)?.let { return it }
+        }
+        if (fallbackKey.isNotBlank() && fallbackKey != sessionKey) {
+            readFromPrefs(prefs, bridge, fallbackKey, tool)?.let { return it }
+        }
+        return null
     }
 
-    fun save(sessionKey: String, item: AgentIdentity) {
-        if (sessionKey.isBlank()) return
-        val k = key(sessionKey)
-        prefs.edit()
+    fun save(sessionKey: String, item: AgentIdentity, aliasKey: String = "") {
+        val target = sessionKey.ifBlank { aliasKey }
+        if (target.isBlank()) return
+        val k = key(target)
+        val editor = prefs.edit()
             .putInt("$k/avatar", item.portrait.coerceIn(0, PixelStack.characters.lastIndex))
             .putString("$k/name", item.name.trim())
             .putString("$k/bio", item.bio.trim())
-            .apply()
+        // 若主键已从 sid 升级为 convId，顺手清理旧 sid 别名，防止后续清除 convId 后被旧数据复活。
+        if (aliasKey.isNotBlank() && aliasKey != target) {
+            val ak = key(aliasKey)
+            editor.remove("$ak/avatar").remove("$ak/name").remove("$ak/bio")
+        }
+        editor.apply()
         revision++
+        globalRevision++
     }
 
-    /** 恢复默认：清除该会话的自定义头像，回到原来的 ToolIcon 与通知图标。 */
-    fun clear(sessionKey: String) {
-        if (sessionKey.isBlank()) return
-        val k = key(sessionKey)
-        prefs.edit()
-            .remove("$k/avatar")
-            .remove("$k/name")
-            .remove("$k/bio")
-            .apply()
+    /** 恢复默认：清除该会话的自定义头像（含可选别名键），回到原来的 ToolIcon 与通知图标。 */
+    fun clear(sessionKey: String, aliasKey: String = "") {
+        if (sessionKey.isBlank() && aliasKey.isBlank()) return
+        val editor = prefs.edit()
+        if (sessionKey.isNotBlank()) {
+            val k = key(sessionKey)
+            editor.remove("$k/avatar").remove("$k/name").remove("$k/bio")
+        }
+        if (aliasKey.isNotBlank() && aliasKey != sessionKey) {
+            val ak = key(aliasKey)
+            editor.remove("$ak/avatar").remove("$ak/name").remove("$ak/bio")
+        }
+        editor.apply()
         revision++
+        globalRevision++
     }
 
     companion object {
         const val PREFS_NAME = "conversation-avatars"
+
+        /** 跨页面共享的版本号：任何页面 save/clear 都会触发所有组合中的列表与详情页实时重组。 */
+        private var globalRevision by mutableIntStateOf(0)
 
         private fun key(bridge: String, sessionKey: String): String =
             "${bridge.length}:$bridge:conv:${sessionKey.length}:$sessionKey"
@@ -164,9 +194,38 @@ internal class AgentAvatarController {
     private var earLag = 0f
     private var prevLookX = 0f
     private val enterMs = SystemClock.uptimeMillis()
+    val birthMs: Long = enterMs
+
+    /** 持久化挂在控制器上的会话事件游标，防止每次重进会话重新触发入场/重连/消息反应。 */
+    var lastSeenMsgKey: String = ""
+    var prevRunningState: Boolean = false
+    var turnStartMs: Long = 0L
+    var prevConnState: dev.ddgrcf.sidekick.core.relay.ConnectionState? = null
+
+    /** 渲染过渡与弹簧状态挂在控制器上，保证列表 <-> 详情页切换时 1 帧不跳。 */
+    internal class RenderState {
+        var lastPose: StackPose? = null
+        var blendFrom: StackPose? = null
+        var lastSeq: Long = -1L
+        var lastActionNoDir: String = ""
+        var blendStartMs: Long = 0L
+        var lastFrameMs: Long = 0L
+        val spring = PixelStack.StackPoseSpring()
+    }
+    internal val renderState = RenderState()
+
+    val director = AvatarDirector()
+    val physics = AvatarPhysics()
 
     var wakeTick by mutableIntStateOf(0)
         private set
+
+    init {
+        director.onEnter(enterMs)
+    }
+
+    fun globalElapsedMs(nowMs: Long = SystemClock.uptimeMillis()): Long =
+        (nowMs - birthMs).coerceAtLeast(0L)
 
     private fun isLateNight(): Boolean {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -209,9 +268,19 @@ internal class AgentAvatarController {
     }
 
     fun onSend() {
-        lastSendMs = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        lastSendMs = now
         targetLookX = 0f
         targetLookY = 0.25f
+        director.touch(now)
+        director.enqueue(
+            listOf(
+                AvatarReactionStep("dispatch", 750L, burst = "plane", burstCount = 1),
+                AvatarReactionStep("salute", 650L, burst = "spark", burstCount = 3),
+            ),
+            priority = AvatarPriority.USER,
+            nowMs = now,
+        )
         wakeTick++
     }
 
@@ -226,22 +295,45 @@ internal class AgentAvatarController {
 
     fun tap(): Boolean {
         val now = SystemClock.uptimeMillis()
+        director.touch(now)
         comboCount = if (now - lastTapMs <= 650L) comboCount + 1 else 1
         lastTapMs = now
         isDizzy = comboCount >= 3
         if (isDizzy) {
             comboCount = 0
+            director.emitBurst("dizzy", 6, now)
         } else {
-            val kinds = arrayOf("heart", "star", "note")
+            val sigBurst = PixelStack.signatureBurst(director.speciesId)
+            val kinds = arrayOf(sigBurst, "heart", "star", sigBurst)
             burstKind = kinds[((now / 13L) % kinds.size).toInt()]
+            director.emitBurst(burstKind, 7, now)
         }
         wakeTick++
         return isDizzy
     }
 
+    fun doubleTap() {
+        val now = SystemClock.uptimeMillis()
+        comboCount = 0
+        isDizzy = false
+        director.onDoubleTap(now)
+        wakeTick++
+    }
+
+    fun onDemoScript() {
+        director.onPlayDemoScript(SystemClock.uptimeMillis())
+        wakeTick++
+    }
+
+    fun touchWake() {
+        wakeTick++
+    }
+
     fun isActiveNow(nowMs: Long = SystemClock.uptimeMillis()): Boolean {
         val tapDur = if (isDizzy) 1350L else 680L
-        return (nowMs - enterMs < 560L) ||
+        return director.hasParticles() ||
+            director.hasRunningSequence() ||
+            (nowMs - enterMs < 560L) ||
             (nowMs - lastTapMs < tapDur) ||
             (nowMs - lastSendMs < 700L) ||
             (nowMs - lastTypeMs < 1700L) ||
@@ -302,8 +394,62 @@ internal class AgentAvatarController {
     }
 }
 
+/**
+ * 全局单会话玩偶控制器中心：
+ * - 按 (bridgeId, convId/sid) 复用同一个 `AgentAvatarController`，避免每次进出会话都重建重播入场
+ * - 自动把早期用 `sid` 创建的控制器无缝升级关联到 `convId`
+ * - 让外面会话管理列表和里面会话详情页真正共享同一套动作、时钟、过渡和粒子状态
+ */
+internal object AgentAvatarHub {
+    private const val MAX_ENTRIES = 64
+    private val map = object : LinkedHashMap<String, AgentAvatarController>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AgentAvatarController>?): Boolean =
+            size > MAX_ENTRIES
+    }
+    val processEpochMs: Long = SystemClock.uptimeMillis()
+
+    private fun key(bridgeId: String, sessionKey: String): String =
+        "${bridgeId.length}:$bridgeId:conv:${sessionKey.length}:$sessionKey"
+
+    @Synchronized
+    fun peek(bridgeId: String, convId: String, sid: String = ""): AgentAvatarController? {
+        if (bridgeId.isBlank()) return null
+        if (convId.isNotBlank()) map[key(bridgeId, convId)]?.let { return it }
+        if (sid.isNotBlank() && sid != convId) map[key(bridgeId, sid)]?.let { return it }
+        return null
+    }
+
+    @Synchronized
+    fun controller(bridgeId: String, convId: String, sid: String = ""): AgentAvatarController {
+        val normConv = convId.trim()
+        val normSid = sid.trim()
+        val primary = normConv.ifBlank { normSid }
+        if (bridgeId.isBlank() || primary.isBlank()) return AgentAvatarController()
+
+        val pk = key(bridgeId, primary)
+        map[pk]?.let { return it }
+
+        if (normSid.isNotBlank() && normSid != primary) {
+            val sk = key(bridgeId, normSid)
+            val existing = map.remove(sk)
+            if (existing != null) {
+                map[pk] = existing
+                return existing
+            }
+        }
+        return AgentAvatarController().also { map[pk] = it }
+    }
+
+    @Synchronized
+    fun clearForTest() {
+        map.clear()
+    }
+}
+
 internal val LocalAgentIdentities = compositionLocalOf<AgentIdentities?> { null }
+internal val LocalAvatarBridgeId = compositionLocalOf { "" }
 internal val LocalSessionAvatarKey = compositionLocalOf { "" }
+internal val LocalSessionAvatarFallbackKey = compositionLocalOf { "" }
 internal val LocalAgentAvatarController = compositionLocalOf<AgentAvatarController?> { null }
 
 @Composable
@@ -324,7 +470,10 @@ internal fun AgentIconOrAvatar(
 ) {
     val identities = LocalAgentIdentities.current
     val sessionKey = LocalSessionAvatarKey.current
-    val custom = if (identities != null && sessionKey.isNotBlank()) identities.getOrNull(sessionKey, tool) else null
+    val fallbackKey = LocalSessionAvatarFallbackKey.current
+    val custom = if (identities != null && (sessionKey.isNotBlank() || fallbackKey.isNotBlank())) {
+        identities.getOrNull(sessionKey, tool, fallbackKey)
+    } else null
     if (custom != null) {
         AgentAvatar(
             identity = custom,
@@ -380,52 +529,241 @@ internal fun AgentAvatar(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reduced = lifecycle != Lifecycle.State.RESUMED || !ValueAnimator.areAnimatorsEnabled()
     val character = remember(identity.portrait) { PixelStack.character(identity.portrait) }
-    val bgColor = remember(character) { Color(character.bgArgb) }
-    val action = remember(phase) { PixelStack.resolveAction(phase) }
+    val baseAction = remember(phase, character.id) {
+        val raw = PixelStack.resolveAction(phase)
+        if (raw == "signature") PixelStack.signatureAction(character.id) else raw
+    }
+    LaunchedEffect(controller, character) {
+        if (controller != null) {
+            controller.director.speciesId = character.id
+            controller.director.speciesBodyColor = androidx.compose.ui.graphics.Color(character.bodyHiArgb)
+            controller.director.speciesAccentColor = androidx.compose.ui.graphics.Color(character.paletteArgb.getOrElse(7) { 0xFFFFE56B.toInt() })
+        }
+    }
+    if (controller != null) {
+        controller.director.speciesId = character.id
+        controller.director.speciesBodyColor = androidx.compose.ui.graphics.Color(character.bodyHiArgb)
+        controller.director.speciesAccentColor = androidx.compose.ui.graphics.Color(character.paletteArgb.getOrElse(7) { 0xFFFFE56B.toInt() })
+    }
     val wake = controller?.wakeTick ?: 0
     val staticOnly = (reduced && yawOverride == null) ||
-        (action == "still" && yawOverride == null && controller?.isActiveNow() != true)
+        (baseAction == "still" && yawOverride == null && controller?.isActiveNow() != true)
+    val sensorActive = rememberAvatarSensorEnabled(active = !staticOnly)
+    val sensorTiltX = if (sensorActive) AvatarSensorHub.tiltX else 0f
+    val sensorTiltY = if (sensorActive) AvatarSensorHub.tiltY else 0f
+    val sensorGravX = if (sensorActive) AvatarSensorHub.gravityX else 0f
+    val sensorGravY = if (sensorActive) AvatarSensorHub.gravityY else 1f
+    val sensorJerkX = if (sensorActive) AvatarSensorHub.jerkX else 0f
+    val sensorJerkY = if (sensorActive) AvatarSensorHub.jerkY else 0f
+    val shakeTick = if (sensorActive && controller != null) AvatarSensorHub.shakeTick else 0
+    val upsideDownTick = if (sensorActive && controller != null) AvatarSensorHub.upsideDownTick else 0
+    var lastHandledShake by remember(controller) { mutableIntStateOf(shakeTick) }
+    var lastHandledUpside by remember(controller) { mutableIntStateOf(upsideDownTick) }
+    LaunchedEffect(shakeTick, controller) {
+        if (controller != null && shakeTick != lastHandledShake) {
+            lastHandledShake = shakeTick
+            controller.director.onShake()
+            controller.touchWake()
+        }
+    }
+    LaunchedEffect(upsideDownTick, controller) {
+        if (controller != null && upsideDownTick != lastHandledUpside) {
+            lastHandledUpside = upsideDownTick
+            controller.director.onUpsideDown()
+            controller.touchWake()
+        }
+    }
     val phaseOffset = remember(identity.tool) { PixelStack.phaseOffsetMs(identity.tool) }
+    val latestBaseAction by rememberUpdatedState(baseAction)
+    val latestController by rememberUpdatedState(controller)
 
-    var frameTick by remember(identity.portrait, action, staticOnly) { mutableIntStateOf(0) }
-    var elapsedMs by remember(identity.portrait, action, staticOnly) { mutableLongStateOf(0L) }
+    var frameTick by remember(identity.portrait, staticOnly) { mutableIntStateOf(0) }
+    var nowUptimeMs by remember(identity.portrait, staticOnly) { mutableLongStateOf(SystemClock.uptimeMillis()) }
     val buffer = remember(identity.portrait) { PixelFrameBuffer() }
+    val fallbackRenderState = remember(identity.portrait) { AgentAvatarController.RenderState() }
+    val animState = controller?.renderState ?: fallbackRenderState
 
-    LaunchedEffect(identity.portrait, action, staticOnly, wake) {
+    // 全局单调连续时钟：共享控制器使用 birthMs（进程级连续），永不因进出会话或切状态归零重播！
+    LaunchedEffect(identity.portrait, staticOnly) {
         if (staticOnly) return@LaunchedEffect
-        val start = SystemClock.uptimeMillis()
         while (true) {
-            val activeFx = controller?.isActiveNow() == true
+            val activeFx = latestController?.isActiveNow() == true
+            val curBase = latestBaseAction
             val intervalMs = when {
-                activeFx -> 36L
-                action == "idle" || action == "stopped" -> 66L
-                else -> 42L
+                activeFx -> 32L
+                curBase == "idle" || curBase == "stopped" -> 64L
+                else -> 40L
             }
             delay(intervalMs)
-            elapsedMs = SystemClock.uptimeMillis() - start
+            nowUptimeMs = SystemClock.uptimeMillis()
             frameTick++
         }
     }
 
+    val elapsedMs = controller?.globalElapsedMs(nowUptimeMs)
+        ?: (nowUptimeMs - AgentAvatarHub.processEpochMs).coerceAtLeast(0L)
+
+    val renderPose: StackPose
+    var currentAction = baseAction
+    var physicsOut = AvatarPhysicsOutput()
     val liveImage = if (staticOnly) {
+        renderPose = StackPose(yaw = 0f, mood = "idle")
         PixelStackCache.still(identity.portrait)
     } else {
         val _tick = frameTick + wake
-        val interaction = controller?.sample() ?: StackInteraction()
-        val basePose = PixelStack.pose(action, elapsedMs + (_tick and 0), reduced = reduced, phaseOffsetMs = phaseOffset, interaction = interaction)
-        val pose = if (yawOverride != null) basePose.copy(yaw = yawOverride) else basePose
-        buffer.render(character, pose)
+        val dtSec = if (animState.lastFrameMs == 0L) 0.032f else ((nowUptimeMs - animState.lastFrameMs).coerceIn(1L, 100L) / 1000f)
+        animState.lastFrameMs = nowUptimeMs
+
+        if (controller != null && sensorActive) {
+            physicsOut = controller.physics.step(
+                gravityX = sensorGravX,
+                gravityY = sensorGravY,
+                tiltX = sensorTiltX,
+                jerkX = sensorJerkX,
+                jerkY = sensorJerkY,
+                nowMs = nowUptimeMs,
+                onSlideDust = { controller.director.emitBurst("dust", 3, nowUptimeMs) },
+                onClingStart = {
+                    controller.director.emitBurst("exclaim", 1, nowUptimeMs)
+                    controller.director.emitBurst("sweat", 1, nowUptimeMs)
+                },
+                onStruggle = { controller.director.emitBurst("sweat", 1, nowUptimeMs) },
+                onLand = {
+                    controller.director.emitBurst("dust", 5, nowUptimeMs)
+                    controller.director.enqueue(
+                        listOf(AvatarReactionStep("bow", PixelStack.clipDurationMs("bow"))),
+                        priority = AvatarPriority.EVENT - 1,
+                        nowMs = nowUptimeMs,
+                    )
+                },
+            )
+        } else if (controller != null) {
+            physicsOut = controller.physics.lastOutput
+        }
+
+        val interaction = (controller?.sample(nowUptimeMs) ?: StackInteraction()).copy(
+            tiltX = sensorTiltX,
+            tiltY = sensorTiltY,
+            clingPaws = physicsOut.clingPaws,
+            physicsSquash = physicsOut.squashMod,
+            physicsScared = physicsOut.scared,
+            physicsYawBoost = physicsOut.yawRad,
+            physicsEarLag = physicsOut.earLagBoost,
+        )
+        val rawEffective = if (controller != null) {
+            controller.director.resolveAndStep(
+                baseAction,
+                nowUptimeMs,
+                gravityX = sensorGravX,
+                gravityY = sensorGravY,
+            )
+        } else {
+            baseAction
+        }
+        val effectiveAction = if (rawEffective == "signature") PixelStack.signatureAction(character.id) else rawEffective
+        currentAction = effectiveAction
+        val localMs = controller?.director?.stepElapsedMs(nowUptimeMs) ?: elapsedMs
+        val rawPose = PixelStack.pose(
+            effectiveAction,
+            elapsedMs + (_tick and 0),
+            reduced = reduced,
+            phaseOffsetMs = phaseOffset,
+            interaction = interaction,
+            localElapsedMs = localMs,
+        )
+
+        // 切换瞬间冻结上一帧真实姿态为 blendFrom，避免“自己混自己”造成的假平滑与跳帧
+        val seq = controller?.director?.transitionSeq ?: -1L
+        val switched = if (controller != null) {
+            seq != animState.lastSeq
+        } else {
+            effectiveAction != animState.lastActionNoDir
+        }
+        if (switched) {
+            animState.blendFrom = animState.lastPose
+            animState.blendStartMs = nowUptimeMs
+            animState.lastSeq = seq
+            animState.lastActionNoDir = effectiveAction
+        }
+        val blendT = ((nowUptimeMs - animState.blendStartMs).toFloat() / 240f).coerceIn(0f, 1f)
+        val crossFaded = if (animState.blendFrom != null && blendT < 0.99f) {
+            PixelStack.lerpPose(animState.blendFrom!!, rawPose, blendT)
+        } else {
+            rawPose
+        }
+        val isFullTurn = effectiveAction in setOf("spin", "flip", "cartwheel", "foxfire")
+        val sprung = animState.spring.step(crossFaded, dtSec, stiffness = 18f)
+        val smoothed = if (isFullTurn) {
+            // 整圈旋转保留精确整数圈进度，同时同步弹簧角度避免退出时出现角度跳变
+            animState.spring.syncAngles(crossFaded.yaw, crossFaded.roll)
+            sprung.copy(yaw = crossFaded.yaw, roll = crossFaded.roll)
+        } else {
+            sprung
+        }
+        val finalPose = if (yawOverride != null) smoothed.copy(yaw = yawOverride) else smoothed
+        // 有外部破界粒子层时隐藏内部小爆发粒子，避免重复绘制
+        val framePose = if (controller != null && controller.director.hasParticles()) {
+            finalPose.copy(burstProgress = 0f)
+        } else finalPose
+        animState.lastPose = finalPose
+        renderPose = finalPose
+        buffer.render(character, framePose)
         buffer.image
     }
 
+    val shadowTint = if (MaterialTheme.colorScheme.background.red < 0.5f) {
+        Color.Black.copy(alpha = 0.42f)
+    } else {
+        Color(0xFF21234E).copy(alpha = 0.20f)
+    }
+    val liftRatio = ((-renderPose.bobY) / 7f).coerceIn(0f, 0.65f)
+    val shadowWidthScale = (1f - liftRatio * 0.42f).coerceIn(0.45f, 1.15f)
+    val shadowAlphaScale = (1f - liftRatio * 0.55f).coerceIn(0.28f, 1f)
+    val rollDeg = Math.toDegrees(renderPose.roll.toDouble()).toFloat()
+
+    // 透明底悬浮玩偶：无圆形背景底盘、无边界裁剪，脚底带动态接触投影（贴合脚底），特效可突破边界自由飞散。
     Box(
-        modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), CircleShape),
+        modifier = modifier.size(size).zIndex(if (controller?.hasActiveFxSafe() == true) 30f else 4f),
+        contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            val sw = this.size.width * 0.56f * shadowWidthScale
+            val sh = this.size.height * 0.11f * shadowWidthScale
+            // 抓边悬空时阴影自然变淡；站立/打滑时随真实重心与重力偏移
+            val clingFade = if (physicsOut.state == AvatarPhysicsState.CLINGING) 0.22f else 1f
+            val shiftX = (if (controller != null) physicsOut.offsetXdp * 0.72f else sensorTiltX * 4f).dp.toPx()
+            val shiftY = sensorTiltY * 1.5.dp.toPx()
+            val footY = this.size.height * 0.875f + shiftY
+            drawOval(
+                color = shadowTint.copy(alpha = shadowTint.alpha * shadowAlphaScale * clingFade),
+                topLeft = androidx.compose.ui.geometry.Offset((this.size.width - sw) / 2f + shiftX, footY - sh * 0.5f),
+                size = androidx.compose.ui.geometry.Size(sw, sh),
+            )
+        }
+        val hopOffsetPx = if (renderPose.bobY < -2.2f) (renderPose.bobY + 2.2f) * 2.2f else 0f
+        val physActive = controller != null && physicsOut.state != AvatarPhysicsState.GROUNDED
+        val physRollDeg = Math.toDegrees(physicsOut.rollRad.toDouble()).toFloat()
+        val combinedRollDeg = if (currentAction == "cartwheel") rollDeg else rollDeg + physRollDeg
+        val fullSpin = currentAction == "cartwheel"
+        val pivotOrigin = when {
+            fullSpin -> TransformOrigin(0.5f, 0.5f)
+            physicsOut.clingMode != AvatarClingMode.NONE -> TransformOrigin(physicsOut.pivotX, physicsOut.pivotY)
+            else -> TransformOrigin(0.5f, 0.88f)
+        }
+        val activeZ = if (controller?.hasActiveFxSafe() == true || physActive) 30f else 4f
+        val drawShiftX = if (controller != null) physicsOut.offsetXdp else 0f
+        val drawShiftY = if (controller != null) physicsOut.offsetYdp else 0f
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .zIndex(activeZ)
+                .graphicsLayer {
+                    translationX = drawShiftX.dp.toPx()
+                    translationY = hopOffsetPx + drawShiftY.dp.toPx()
+                    rotationZ = combinedRollDeg
+                    transformOrigin = pivotOrigin
+                },
+        ) {
             drawImage(
                 image = liveImage,
                 dstOffset = IntOffset.Zero,
@@ -433,8 +771,48 @@ internal fun AgentAvatar(
                 filterQuality = FilterQuality.None,
             )
         }
+        // 抓紧无形“围栏”时在支点处轻闪两颗同源像素小爪扣，强化真的扒住了界面边的真实感！
+        if (controller != null && (physicsOut.clingMode == AvatarClingMode.TOP || physicsOut.clingMode == AvatarClingMode.LEFT || physicsOut.clingMode == AvatarClingMode.RIGHT)) {
+            val gripColor = Color(PixelStack.OUTLINE_COLOR)
+            val pawColor = Color(character.pawArgb)
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = drawShiftX.dp.toPx()
+                        translationY = drawShiftY.dp.toPx()
+                    },
+            ) {
+                val u = (this.size.width / 24f).coerceAtLeast(2f)
+                val gx = this.size.width * physicsOut.pivotX
+                val gy = this.size.height * physicsOut.pivotY
+                for (side in intArrayOf(-1, 1)) {
+                    val ox = if (physicsOut.clingMode == AvatarClingMode.TOP) side * u * 3.2f else 0f
+                    val oy = if (physicsOut.clingMode == AvatarClingMode.TOP) 0f else side * u * 2.6f
+                    drawRect(gripColor, topLeft = androidx.compose.ui.geometry.Offset(gx + ox - u * 0.9f, gy + oy - u * 0.9f), size = androidx.compose.ui.geometry.Size(u * 1.8f, u * 1.8f))
+                    drawRect(pawColor, topLeft = androidx.compose.ui.geometry.Offset(gx + ox - u * 0.5f, gy + oy - u * 0.5f), size = androidx.compose.ui.geometry.Size(u, u))
+                }
+            }
+        }
+        if (controller != null && !staticOnly) {
+            OverflowParticlesOverlay(
+                director = controller.director,
+                nowMs = nowUptimeMs,
+                avatarSize = size,
+                character = character,
+                yaw = renderPose.yaw,
+                bobYPx = renderPose.bobY,
+                modifier = Modifier.graphicsLayer {
+                    translationX = drawShiftX.dp.toPx()
+                    translationY = drawShiftY.dp.toPx()
+                },
+            )
+        }
     }
 }
+
+private fun AgentAvatarController.hasActiveFxSafe(): Boolean =
+    director.hasParticles() || director.hasRunningSequence()
 
 private fun avatarCharacterLabel(id: String): String = when (id) {
     "dino" -> tr(R.string.agent_avatar_dino)
@@ -450,6 +828,16 @@ private fun avatarCharacterLabel(id: String): String = when (id) {
 }
 
 private fun avatarMotionLabel(action: String): String = when (action) {
+    "signature" -> tr(R.string.agent_avatar_signature)
+    "roar" -> tr(R.string.agent_avatar_sig_roar)
+    "fire_breath" -> tr(R.string.agent_avatar_sig_fire_breath)
+    "pounce" -> tr(R.string.agent_avatar_sig_pounce)
+    "king_roar" -> tr(R.string.agent_avatar_sig_king_roar)
+    "laser_scan" -> tr(R.string.agent_avatar_sig_laser_scan)
+    "purr_knead" -> tr(R.string.agent_avatar_sig_purr_knead)
+    "tail_wag" -> tr(R.string.agent_avatar_sig_tail_wag)
+    "hyper_hop" -> tr(R.string.agent_avatar_sig_hyper_hop)
+    "foxfire" -> tr(R.string.agent_avatar_sig_foxfire)
     "idle" -> tr(R.string.agent_avatar_idle)
     "wave" -> tr(R.string.agent_avatar_wave)
     "thinking" -> tr(R.string.agent_avatar_thinking)
@@ -465,6 +853,10 @@ private fun avatarMotionLabel(action: String): String = when (action) {
     "dance" -> tr(R.string.agent_avatar_dance)
     "spin" -> tr(R.string.agent_avatar_spin)
     "jump" -> tr(R.string.agent_avatar_jump)
+    "run" -> tr(R.string.agent_avatar_run)
+    "squat" -> tr(R.string.agent_avatar_squat)
+    "cartwheel" -> tr(R.string.agent_avatar_cartwheel)
+    "bounce" -> tr(R.string.agent_avatar_bounce)
     "peek" -> tr(R.string.agent_avatar_peek)
     "shy" -> tr(R.string.agent_avatar_shy)
     "laugh" -> tr(R.string.agent_avatar_laugh)
@@ -543,7 +935,7 @@ internal fun AgentAvatarEditor(
             }
             Box(
                 Modifier
-                    .size(136.dp)
+                    .size(160.dp)
                     .background(
                         Brush.radialGradient(listOf(palette.primary.copy(alpha = haloAlpha), Color.Transparent)),
                         CircleShape,
@@ -553,8 +945,11 @@ internal fun AgentAvatarEditor(
                             dragYaw = (dragYaw ?: 0f) + dragAmount * 0.022f
                         }
                     }
-                    .clip(CircleShape)
-                    .clickable {
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        previewFx.director.speciesId = PixelStack.character(slot).id
                         val dizzy = previewFx.tap()
                         if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
                     },
@@ -563,7 +958,7 @@ internal fun AgentAvatarEditor(
                 key(play, slot) {
                     AgentAvatar(
                         identity = original.copy(portrait = slot),
-                        size = 100.dp,
+                        size = 128.dp,
                         phase = preview,
                         yawOverride = dragYaw,
                         controller = previewFx,
@@ -575,20 +970,30 @@ internal fun AgentAvatarEditor(
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.onSurfaceVariant,
             )
-            Box {
-                TextButton(onClick = { menu = true }) {
-                    Text(tr(R.string.agent_avatar_motion) + " · " + avatarMotionLabel(preview))
-                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.padding(start = 2.dp).size(18.dp))
-                }
-                DropdownMenu(menu, { menu = false }) {
-                    PixelStack.actions.forEach { action ->
-                        DropdownMenuItem(
-                            text = { Text(avatarMotionLabel(action)) },
-                            onClick = {
-                                preview = action; dragYaw = null; play++; menu = false
-                            },
-                        )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    TextButton(onClick = { menu = true }) {
+                        Text(tr(R.string.agent_avatar_motion) + " · " + avatarMotionLabel(preview))
+                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.padding(start = 2.dp).size(18.dp))
                     }
+                    DropdownMenu(menu, { menu = false }) {
+                        PixelStack.actions.forEach { action ->
+                            DropdownMenuItem(
+                                text = { Text(avatarMotionLabel(action)) },
+                                onClick = {
+                                    preview = action; dragYaw = null; play++; menu = false
+                                },
+                            )
+                        }
+                    }
+                }
+                TextButton(onClick = {
+                    dragYaw = null
+                    previewFx.director.speciesId = PixelStack.character(slot).id
+                    previewFx.onDemoScript()
+                    SidekickHaptics.click(view)
+                }) {
+                    Text(tr(R.string.agent_avatar_demo_script))
                 }
             }
             Column(
@@ -603,18 +1008,20 @@ internal fun AgentAvatarEditor(
                             val selectedAvatar = slot == index
                             Box(
                                 Modifier
-                                    .size(54.dp)
+                                    .size(58.dp)
                                     .semantics { contentDescription = label; selected = selectedAvatar }
                                     .clip(CircleShape)
                                     .then(if (selectedAvatar) Modifier.border(2.dp, palette.primary, CircleShape) else Modifier)
                                     .clickable {
                                         slot = index; dragYaw = null; play++
+                                        previewFx.director.speciesId = PixelStack.character(index).id
                                         previewFx.tap()
                                         SidekickHaptics.tick(view)
                                     }
                                     .padding(3.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                AgentAvatar(original.copy(portrait = index), 48.dp)
+                                AgentAvatar(original.copy(portrait = index), 52.dp)
                                 if (selectedAvatar) Surface(
                                     Modifier.align(Alignment.BottomEnd),
                                     shape = CircleShape,

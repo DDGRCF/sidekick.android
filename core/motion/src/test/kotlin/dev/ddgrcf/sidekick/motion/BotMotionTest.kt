@@ -29,7 +29,7 @@ class BotMotionTest {
     }
 
     @Test fun pixelStackCharactersRenderCrispFrames() {
-        assertEquals(96, PixelStack.RESOLUTION)
+        assertEquals(128, PixelStack.RESOLUTION)
         assertEquals(9, PixelStack.characters.size)
         assertEquals(5, PixelStack.defaultSlot("pi"))      // cat
         assertEquals(4, PixelStack.defaultSlot("codex"))   // robot
@@ -42,13 +42,13 @@ class BotMotionTest {
             for (angle in floatArrayOf(0f, 0.78f, 1.92f, 3.14f)) {
                 PixelStack.render(character, StackPose(yaw = angle, mood = "idle"), out, mask)
                 val lit = out.count { it != 0 }
-                assertTrue(lit > 1200, "${character.id} at $angle rendered too few pixels: $lit")
+                assertTrue(lit > 2000, "${character.id} at $angle rendered too few pixels: $lit")
             }
             val working = PixelStack.pose("working", 500, reduced = false)
             assertTrue(working.laptop)
             assertEquals("keys", working.badge)
             PixelStack.render(character, working, out, mask)
-            assertTrue(out.count { it != 0 } > 1400)
+            assertTrue(out.count { it != 0 } > 2200)
         }
         val reduced = PixelStack.pose("working", 500, reduced = true)
         assertEquals(0f, reduced.yaw)
@@ -85,13 +85,118 @@ class BotMotionTest {
         val enterStart = PixelStack.pose("idle", 0, interaction = StackInteraction(enterProgress = 0f))
         assertTrue(kotlin.math.abs(enterStart.yaw) > 2.5f)
 
-        // 40 个动作全部可安全采样与渲染
-        assertEquals(40, PixelStack.actions.size)
+        // 45 个入口（44 个通用动作 + 1 个专属招牌入口）及 9 种独立物种招牌动作全部可安全渲染
+        assertEquals(45, PixelStack.actions.size)
         for (act in PixelStack.actions) {
             assertEquals(act, PixelStack.resolveAction(act))
             val p = PixelStack.pose(act, 450)
             PixelStack.render(PixelStack.character(0), p, out, mask)
-            assertTrue(out.count { it != 0 } > 1100, "$act rendered too few pixels")
+            assertTrue(out.count { it != 0 } > 2000, "$act rendered too few pixels")
+        }
+        val sigActions = mutableSetOf<String>()
+        for (ch in PixelStack.characters) {
+            val sig = PixelStack.signatureAction(ch.id)
+            val burst = PixelStack.signatureBurst(ch.id)
+            assertTrue(sigActions.add(sig), "duplicate signature action $sig for ${ch.id}")
+            assertTrue(burst.isNotBlank())
+            val p = PixelStack.pose(sig, 450)
+            PixelStack.render(ch, p, out, mask)
+            assertTrue(out.count { it != 0 } > 2000, "${ch.id}:$sig rendered too few pixels")
+        }
+        assertEquals(9, sigActions.size)
+        // 重力倾斜视差：向右倾应产生正向 yaw / roll 与配饰垂摆，且受安全限幅
+        val neutral = PixelStack.pose("idle", 0L, localElapsedMs = 0L)
+        val tilted = PixelStack.pose("idle", 0L, interaction = StackInteraction(tiltX = 1f, tiltY = 1f), localElapsedMs = 0L)
+        assertTrue(tilted.yaw > neutral.yaw + 0.15f)
+        assertTrue(tilted.roll > neutral.roll + 0.10f)
+        assertTrue(tilted.earLag > 0.4f)
+        assertTrue(tilted.pitch in 0.14f..0.52f)
+        // 物理抓边/打滑姿态渲染无异常
+        val clingPose = PixelStack.pose("idle", 0L, interaction = StackInteraction(clingPaws = 1, physicsSquash = 1.14f, physicsScared = true), localElapsedMs = 0L)
+        assertTrue(clingPose.surprisedMouth)
+        assertTrue(clingPose.pawL >= 5f && clingPose.pawR >= 5f)
+        PixelStack.render(PixelStack.character(0), clingPose, out, mask)
+        assertTrue(out.count { it != 0 } > 2000)
+        // 所有破界粒子精灵与器官发射锚点均同源于 PixelStack
+        for (kind in listOf("heart", "star", "note", "spark", "mini_star", "exclaim", "qmark", "zzz", "tear", "fire", "claw", "bolt", "bone", "foxfire", "plane", "dust", "pixel")) {
+            val rows = PixelStack.fxSpriteRows(kind)
+            assertNotNull(rows, "missing pixel sprite $kind")
+            assertTrue(rows.isNotEmpty())
+        }
+        val head = PixelStack.emitAnchorPx("bunny", "head")
+        val mouth = PixelStack.emitAnchorPx("dragon", "mouth")
+        val eyeL = PixelStack.emitAnchorPx("robot", "eyeL")
+        val eyeR = PixelStack.emitAnchorPx("robot", "eyeR")
+        val feet = PixelStack.emitAnchorPx("dino", "feet")
+        assertTrue(head.second < mouth.second)
+        assertTrue(eyeL.first < eyeR.first)
+        assertTrue(feet.second > 30f)
+        // 侧手翻允许 360° 大旋转 roll，小跑/深蹲/弹跳均可产生大幅度运动
+        assertTrue(kotlin.math.abs(PixelStack.pose("cartwheel", 800, localElapsedMs = 300L).roll) > 0.5f)
+        assertTrue(PixelStack.pose("run", 200, localElapsedMs = 160L).bobY < -0.5f)
+        assertTrue(PixelStack.pose("bounce", 200, localElapsedMs = 280L).bobY < -2f)
+        assertTrue(PixelStack.pose("squat", 500, localElapsedMs = 450L).squash != 1f)
+
+        // 最短圆弧插值：从 +3.0 到 -3.0 应当跨过 ±π，绝不倒转回 0
+        val midAngle = PixelStack.lerpAngle(3.0f, -3.0f, 0.5f)
+        assertTrue(kotlin.math.abs(kotlin.math.abs(midAngle) - kotlin.math.PI.toFloat()) < 0.05f, "midAngle=$midAngle")
+
+        // 所有一次性闭环 Clip 在 u=0 和 u=1 严格收敛回中性站姿（零首尾硬切）
+        for (act in PixelStack.actions + PixelStack.characters.map { PixelStack.signatureAction(it.id) }) {
+            if (PixelStack.isLoopingAction(act)) continue
+            val dur = PixelStack.clipDurationMs(act)
+            val startP = PixelStack.pose(act, 0L, localElapsedMs = 0L)
+            val endP = PixelStack.pose(act, dur, localElapsedMs = dur)
+            assertTrue(kotlin.math.abs(PixelStack.wrapAngle(startP.yaw)) < 0.08f, "$act start yaw=${startP.yaw}")
+            assertTrue(kotlin.math.abs(PixelStack.wrapAngle(endP.yaw)) < 0.08f, "$act end yaw=${endP.yaw}")
+            assertTrue(kotlin.math.abs(PixelStack.wrapAngle(startP.roll)) < 0.08f, "$act start roll=${startP.roll}")
+            assertTrue(kotlin.math.abs(PixelStack.wrapAngle(endP.roll)) < 0.08f, "$act end roll=${endP.roll}")
+            assertTrue(kotlin.math.abs(startP.bobY) < 0.25f, "$act start bobY=${startP.bobY}")
+            assertTrue(kotlin.math.abs(endP.bobY) < 0.25f, "$act end bobY=${endP.bobY}")
+            assertTrue(kotlin.math.abs(startP.squash - 1f) < 0.04f, "$act start squash=${startP.squash}")
+            assertTrue(kotlin.math.abs(endP.squash - 1f) < 0.04f, "$act end squash=${endP.squash}")
+        }
+
+        // 逐帧连贯性验证（33ms 步长）：连续播放完整运动剧本时无任何疯转或瞬移跳变
+        val spring = PixelStack.StackPoseSpring()
+        val sequence = listOf("idle", "search", "spin", "cartwheel", "run", "bounce", "squat", "flip", "roar", "done", "idle")
+        var prev: StackPose? = null
+        var globalMs = 0L
+        var lastSeq = ""
+        var blendFrom: StackPose? = null
+        var blendStartMs = 0L
+        for (act in sequence) {
+            val dur = if (PixelStack.isLoopingAction(act)) 700L else PixelStack.clipDurationMs(act)
+            var local = 0L
+            while (local <= dur) {
+                val raw = PixelStack.pose(act, globalMs, localElapsedMs = local)
+                if (act != lastSeq) {
+                    blendFrom = prev
+                    blendStartMs = globalMs
+                    lastSeq = act
+                }
+                val bt = ((globalMs - blendStartMs).toFloat() / 240f).coerceIn(0f, 1f)
+                val mixed = if (blendFrom != null && bt < 0.99f) PixelStack.lerpPose(blendFrom, raw, bt) else raw
+                val cur = if (act in setOf("spin", "flip", "cartwheel", "foxfire")) {
+                    spring.syncAngles(mixed.yaw, mixed.roll)
+                    spring.step(mixed, 0.033f, stiffness = 18f).copy(yaw = mixed.yaw, roll = mixed.roll)
+                } else {
+                    spring.step(mixed, 0.033f, stiffness = 18f)
+                }
+                prev?.let { p ->
+                    val dyaw = kotlin.math.abs(PixelStack.wrapAngle(cur.yaw - p.yaw))
+                    val droll = kotlin.math.abs(PixelStack.wrapAngle(cur.roll - p.roll))
+                    val dbob = kotlin.math.abs(cur.bobY - p.bobY)
+                    val dsq = kotlin.math.abs(cur.squash - p.squash)
+                    assertTrue(dyaw < 0.65f, "yaw jump $dyaw during $act@$local")
+                    assertTrue(droll < 0.65f, "roll jump $droll during $act@$local")
+                    assertTrue(dbob < 3.2f, "bobY jump $dbob during $act@$local")
+                    assertTrue(dsq < 0.16f, "squash jump $dsq during $act@$local")
+                }
+                prev = cur
+                local += 33L
+                globalMs += 33L
+            }
         }
         assertEquals("anger", PixelStack.pose("angry", 200).fxMark)
         assertTrue(PixelStack.pose("angry", 200).angryEyes)

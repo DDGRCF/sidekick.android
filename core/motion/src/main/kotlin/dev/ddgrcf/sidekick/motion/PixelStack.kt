@@ -36,12 +36,20 @@ data class StackInteraction(
     val earLag: Float = 0f,
     val enterProgress: Float = 1f,
     val sleepy: Boolean = false,
+    val tiltX: Float = 0f,
+    val tiltY: Float = 0f,
+    val clingPaws: Int = 0, // 0 无 1 抓顶 2 抓左 3 抓右 4 打滑张开
+    val physicsSquash: Float = 1f,
+    val physicsScared: Boolean = false,
+    val physicsYawBoost: Float = 0f,
+    val physicsEarLag: Float = 0f,
 )
 
 /** 单帧实时驱动参数，时间由调用方提供。 */
 data class StackPose(
     val yaw: Float = 0f,
-    val pitch: Float = 0.39f,
+    val pitch: Float = 0.28f,
+    val roll: Float = 0f,
     val bobY: Float = 0f,
     val shakeX: Float = 0f,
     val squash: Float = 1f,
@@ -78,7 +86,7 @@ data class StackPose(
  * 恐龙、神龙、老虎、狮子、机器人、小猫、小狗、机器兔、小狐。
  */
 object PixelStack {
-    const val RESOLUTION = 96
+    const val RESOLUTION = 128
 
     private const val GX = 30
     private const val GY = 28
@@ -262,6 +270,65 @@ object PixelStack {
             ".ksk.",
             "..k..",
         ),
+        "fire" to arrayOf(
+            "...k...",
+            "..kyk..",
+            ".kryrk.",
+            "krywyk.",
+            "krwywrk",
+            ".rryrk.",
+            "..kkk..",
+        ),
+        "claw" to arrayOf(
+            "ky...k.",
+            ".ry.y.k",
+            "..ry.r.",
+            "k..ry..",
+            ".r..ry.",
+            "..k..r.",
+        ),
+        "bolt" to arrayOf(
+            "..kkk..",
+            ".kyyk..",
+            "kyywk..",
+            "kyyyyk.",
+            "..kywk.",
+            ".kyyk..",
+            ".kkk...",
+        ),
+        "bone" to arrayOf(
+            ".kk.kk.",
+            "kwwkwwk",
+            ".kwwwk.",
+            "kwwkwwk",
+            ".kk.kk.",
+        ),
+        "foxfire" to arrayOf(
+            "...s...",
+            "..sgs..",
+            ".kggsk.",
+            "kggwgsk",
+            "ksgwgsk",
+            ".ksgsk.",
+            "..kkk..",
+        ),
+        "plane" to arrayOf(
+            "....kk.",
+            "..kkwk.",
+            "kkwwswk",
+            ".kswwk.",
+            "..kssk.",
+            "...kk..",
+        ),
+        "dust" to arrayOf(
+            ".w..",
+            "wwc.",
+            ".ccc",
+            "..c.",
+        ),
+        "pixel" to arrayOf(
+            "k",
+        ),
     )
 
     private val fxColors: Map<Char, Int> = mapOf(
@@ -275,18 +342,194 @@ object PixelStack {
         'c' to 0xFFF2B66D.toInt(),
     )
 
-    /** 全部 40 个动作名，涵盖状态反馈、舞蹈、情绪与可爱日常。 */
+    /** 供外部破界粒子层复用同一套像素点阵精灵，确保特效与玩偶本体画风 100% 同源。 */
+    fun fxSpriteRows(kind: String): Array<String>? = fxSprites[kind]
+
+    /** 供外部破界粒子层复用同一套受光调色板与描边色。 */
+    fun fxColor(ch: Char): Int? = fxColors[ch]
+
+    /** 玩偶本体描边色（#21234E）。 */
+    const val OUTLINE_COLOR: Int = OUTLINE_ARGB
+
+    /**
+     * 返回指定物种各器官相对于 128×128 画布中心的发射锚点偏移（单位：画布像素 px）。
+     * 用于让喷火、泪珠、激光、爪痕、纸飞机、叹号等特效真正从玩偶身体部位发出。
+     */
+    fun emitAnchorPx(speciesId: String, anchor: String, yaw: Float = 0f): Pair<Float, Float> {
+        val turnX = sin(yaw) * 14f
+        val headY = when (speciesId) {
+            "bunny" -> -40f
+            "robot" -> -38f
+            "dragon" -> -35f
+            "fox" -> -34f
+            "cat" -> -32f
+            "dino", "lion" -> -28f
+            "tiger" -> -24f
+            "dog" -> -19f
+            else -> -30f
+        }
+        val mouthY = when (speciesId) {
+            "dog", "tiger" -> 8f
+            "lion", "dino" -> 6f
+            "dragon" -> 3f
+            "robot" -> 2f
+            else -> 5f
+        }
+        val eyeY = mouthY - 12f
+        return when (anchor) {
+            "head" -> Pair(turnX * 0.6f, headY)
+            "mouth" -> Pair(turnX, mouthY)
+            "eyeL" -> Pair(-11f + turnX * 0.7f, eyeY)
+            "eyeR" -> Pair(11f + turnX * 0.7f, eyeY)
+            "pawL" -> Pair(-24f + turnX * 0.4f, 28f)
+            "pawR" -> Pair(24f + turnX * 0.4f, 28f)
+            "feet" -> Pair(0f, 44f)
+            else -> Pair(turnX * 0.3f, 0f)
+        }
+    }
+
+    /** 全部 44 个通用动作 + 1 个物种专属招牌入口（按角色自动映射为 9 种独立招牌动作）。 */
     val actions: List<String> = listOf(
+        "signature",
         "idle", "wave", "thinking", "dispatch", "working", "summarizing",
         "approval", "question", "done", "failed", "stopped", "independent",
-        "dance", "spin", "jump", "peek", "shy", "laugh",
+        "dance", "spin", "jump", "run", "squat", "cartwheel", "bounce",
+        "peek", "shy", "laugh",
         "angry", "eat", "sleep_yawn", "bow", "nod", "stretch",
         "cry", "love", "surprised", "proud", "confused", "scared",
         "clap", "salute", "peek_right", "sing", "flip", "party",
         "coffee", "read", "search", "celebrate",
     )
 
-    private val actionSet: Set<String> = actions.toSet()
+    private val speciesSignatures = setOf(
+        "roar", "fire_breath", "pounce", "king_roar", "laser_scan",
+        "purr_knead", "tail_wag", "hyper_hop", "foxfire",
+    )
+
+    private val actionSet: Set<String> = actions.toSet() + speciesSignatures
+
+    /** 动作闭环元数据：每个一次性动作都有标准闭环时长，首尾收敛到中性站姿，杜绝中途硬切。 */
+    data class MotionClip(val durationMs: Long, val looping: Boolean = false)
+
+    private val clips: Map<String, MotionClip> = mapOf(
+        // 持续循环状态
+        "idle" to MotionClip(2800L, looping = true),
+        "still" to MotionClip(1000L, looping = true),
+        "working" to MotionClip(2000L, looping = true),
+        "thinking" to MotionClip(2400L, looping = true),
+        "summarizing" to MotionClip(2200L, looping = true),
+        "approval" to MotionClip(2000L, looping = true),
+        "question" to MotionClip(2000L, looping = true),
+        "stopped" to MotionClip(2800L, looping = true),
+        "independent" to MotionClip(2400L, looping = true),
+        "read" to MotionClip(2000L, looping = true),
+        "coffee" to MotionClip(2200L, looping = true),
+        // 一次性闭环动作（严格首尾回正 / 整数圈旋转）
+        "spin" to MotionClip(1020L),
+        "flip" to MotionClip(960L),
+        "cartwheel" to MotionClip(1080L),
+        "jump" to MotionClip(840L),
+        "bounce" to MotionClip(1120L),
+        "squat" to MotionClip(1200L),
+        "run" to MotionClip(1160L),
+        "search" to MotionClip(1520L),
+        "wave" to MotionClip(1120L),
+        "bow" to MotionClip(980L),
+        "nod" to MotionClip(820L),
+        "stretch" to MotionClip(1280L),
+        "dance" to MotionClip(1360L),
+        "party" to MotionClip(1440L),
+        "celebrate" to MotionClip(1360L),
+        "clap" to MotionClip(1080L),
+        "salute" to MotionClip(1020L),
+        "sing" to MotionClip(1320L),
+        "laugh" to MotionClip(1060L),
+        "shy" to MotionClip(1180L),
+        "love" to MotionClip(1160L),
+        "peek" to MotionClip(1220L),
+        "peek_right" to MotionClip(1220L),
+        "eat" to MotionClip(1280L),
+        "sleep_yawn" to MotionClip(1480L),
+        "angry" to MotionClip(1120L),
+        "cry" to MotionClip(1380L),
+        "surprised" to MotionClip(760L),
+        "proud" to MotionClip(1160L),
+        "confused" to MotionClip(1180L),
+        "scared" to MotionClip(1060L),
+        "done" to MotionClip(1180L),
+        "failed" to MotionClip(1120L),
+        "dispatch" to MotionClip(920L),
+        // 9 个物种专属招牌闭环动作
+        "roar" to MotionClip(1160L),
+        "fire_breath" to MotionClip(1280L),
+        "pounce" to MotionClip(1180L),
+        "king_roar" to MotionClip(1180L),
+        "laser_scan" to MotionClip(1260L),
+        "purr_knead" to MotionClip(1320L),
+        "tail_wag" to MotionClip(1120L),
+        "hyper_hop" to MotionClip(1160L),
+        "foxfire" to MotionClip(1260L),
+    )
+
+    fun clipDurationMs(action: String): Long = clips[resolveAction(action)]?.durationMs ?: 1200L
+
+    fun isLoopingAction(action: String): Boolean = clips[resolveAction(action)]?.looping == true
+
+    /** 将弧度严格归一化到 [-π, π]，确保任何角度插值都走最短圆弧。 */
+    fun wrapAngle(rad: Float): Float {
+        val twoPi = (PI * 2.0).toFloat()
+        var a = rad % twoPi
+        if (a > PI.toFloat()) a -= twoPi
+        if (a < -PI.toFloat()) a += twoPi
+        return a
+    }
+
+    /** 最短圆弧角度插值：彻底消除从 2π 倒转 6 整圈回 0 的问题。 */
+    fun lerpAngle(from: Float, to: Float, t: Float): Float {
+        val f = t.coerceIn(0f, 1f)
+        val delta = wrapAngle(to - from)
+        return from + delta * f
+    }
+
+    private fun smooth01(x: Float): Float {
+        val c = x.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
+    }
+
+    /** 三段闭环包络：0..14% 起势渐入 -> 14..82% 动作保持 -> 82..100% 缓冲回正到 0。 */
+    private fun clipEnvelope(u: Float): Float = when {
+        u < 0.14f -> smooth01(u / 0.14f)
+        u > 0.82f -> smooth01((1f - u) / 0.18f)
+        else -> 1f
+    }
+
+    /** 每个物种独一无二的专属招牌动作！ */
+    fun signatureAction(speciesId: String): String = when (speciesId) {
+        "dino" -> "roar"           // 恐龙咆哮跺脚
+        "dragon" -> "fire_breath"  // 神龙腾云喷火
+        "tiger" -> "pounce"        // 猛虎扑跃爪痕
+        "lion" -> "king_roar"      // 王者低吼震波
+        "robot" -> "laser_scan"    // 机器人激光扫描
+        "cat" -> "purr_knead"      // 猫咪踩奶呼噜
+        "dog" -> "tail_wag"        // 狗狗高速摇尾
+        "bunny" -> "hyper_hop"     // 机器兔能量连跳
+        "fox" -> "foxfire"         // 小狐狸狐火幻舞
+        else -> "dance"
+    }
+
+    /** 每个物种对应的专属破界粒子特效！ */
+    fun signatureBurst(speciesId: String): String = when (speciesId) {
+        "dino" -> "fire"
+        "dragon" -> "fire"
+        "tiger" -> "claw"
+        "lion" -> "star"
+        "robot" -> "bolt"
+        "cat" -> "heart"
+        "dog" -> "bone"
+        "bunny" -> "bolt"
+        "fox" -> "foxfire"
+        else -> "star"
+    }
 
     fun resolveAction(phase: String): String {
         val norm = BotMotion.action(phase)
@@ -735,6 +978,7 @@ object PixelStack {
         reduced: Boolean = false,
         phaseOffsetMs: Long = 0L,
         interaction: StackInteraction = StackInteraction(),
+        localElapsedMs: Long = elapsedMs,
     ): StackPose {
         val action = resolveAction(phase)
         if (reduced || action == "still") {
@@ -745,143 +989,197 @@ object PixelStack {
                 badge = badgeFor(action),
             )
         }
-        val t = (elapsedMs.coerceAtLeast(0L) + phaseOffsetMs) * 0.001f
+        val tGlobal = (elapsedMs.coerceAtLeast(0L) + phaseOffsetMs) * 0.001f
+        val clip = clips[action]
+        val isOneShot = clip != null && !clip.looping
+        val t = if (isOneShot) localElapsedMs.coerceAtLeast(0L) * 0.001f else tGlobal
+        val u = if (isOneShot) (localElapsedMs.coerceAtLeast(0L).toFloat() / clip.durationMs).coerceIn(0f, 1f) else 0f
+        val env = if (isOneShot) clipEnvelope(u) else 1f
+        val easeU = smooth01(u)
         val energy = interaction.typingEnergy.coerceIn(0f, 1f)
         val stream = interaction.streamRate.coerceIn(0f, 1f)
         val tap = interaction.tapProgress.coerceIn(0f, 1f)
         val send = interaction.sendProgress.coerceIn(0f, 1f)
 
-        // 待机时每 ~28s 自然穿插小动作，让头像像活着的宠物一样不呆板
-        val idleAmbient = if (action == "idle" && energy < 0.05f && tap == 0f && send == 0f) {
-            when ((t % 28f).toInt()) {
-                in 5..6 -> "nod"
-                in 10..11 -> "peek"
-                in 16..17 -> "stretch"
-                in 21..22 -> "peek_right"
-                in 25..26 -> "coffee"
-                else -> "idle"
-            }
-        } else action
-
+        // 待机仅在纯空闲状态下保持轻柔呼吸（动作穿插统一由 AvatarDirector 的闭环剧场编排）
         val effectiveAction = when {
             interaction.sleepy && action == "idle" && energy < 0.05f && tap == 0f && send == 0f -> "stopped"
-            else -> idleAmbient
+            else -> action
         }
 
         val blinkWindow = if (energy > 0.35f) 4.8f else 3.7f
         val blink = effectiveAction !in setOf(
             "done", "failed", "laugh", "angry", "stretch", "eat",
             "cry", "love", "surprised", "scared", "celebrate", "party",
+            "roar", "fire_breath", "pounce", "king_roar", "laser_scan", "hyper_hop",
         ) &&
             !interaction.dizzy && tap == 0f && !interaction.surprised &&
-            (effectiveAction == "stopped" || (effectiveAction == "sleep_yawn" && (t % 2.8f) > 1.0f) || (t % blinkWindow) > blinkWindow - 0.16f)
+            (effectiveAction == "stopped" || (effectiveAction == "sleep_yawn" && (t % 2.8f) > 1.0f) || (tGlobal % blinkWindow) > blinkWindow - 0.16f)
 
+        val fullSpinYaw = effectiveAction in setOf("spin", "flip", "foxfire")
         var yaw = when (effectiveAction) {
-            "idle" -> sin(t * 1.1f) * (0.26f * (1f - energy * 0.7f))
+            "idle" -> sin(t * 1.1f) * (0.24f * (1f - energy * 0.7f))
             "wave" -> sin(t * 3.0f) * 0.22f
-            "thinking" -> -0.28f + sin(t * 1.3f) * 0.16f
-            "dispatch" -> sin(t * 2.8f) * 0.42f
-            "working" -> sin(t * (2.4f + stream * 1.4f)) * 0.18f
-            "summarizing" -> sin(t * 1.9f) * 0.24f
+            "thinking" -> -0.24f + sin(t * 1.3f) * 0.14f
+            "dispatch" -> sin(u * 2f * PI.toFloat()) * 0.34f
+            "working" -> sin(t * (2.2f + stream * 1.2f)) * 0.16f
+            "summarizing" -> sin(t * 1.9f) * 0.22f
             "approval" -> sin(t * 2.2f) * 0.12f
-            "question" -> 0.22f + sin(t * 1.8f) * 0.10f
-            "done" -> sin(t * 3.6f) * 0.42f
-            "failed" -> sin(t * 9.0f) * 0.16f
+            "question" -> 0.20f + sin(t * 1.8f) * 0.10f
+            "done" -> sin(u * 2f * PI.toFloat()) * 0.32f
+            "failed" -> sin(u * 6f * PI.toFloat()) * 0.18f
             "stopped" -> sin(t * 0.8f) * 0.08f
-            "independent" -> sin(t * 2.0f) * 0.36f
-            "dance" -> sin(t * 5.2f) * 0.56f
-            "spin" -> t * 3.2f
-            "jump" -> sin(t * 3.0f) * 0.16f
-            "peek" -> 0.42f + sin(t * 1.4f) * 0.14f
-            "peek_right" -> -0.42f + sin(t * 1.4f) * 0.14f
-            "shy" -> sin(t * 4.4f) * 0.32f
-            "laugh" -> sin(t * 7.5f) * 0.16f
-            "angry" -> sin(t * 12.0f) * 0.12f
-            "eat" -> sin(t * 3.2f) * 0.15f
-            "sleep_yawn" -> sin(t * 1.1f) * 0.10f
-            "bow" -> sin(t * 2.0f) * 0.06f
+            "independent" -> sin(t * 2.0f) * 0.32f
+            "dance" -> sin(u * 4f * PI.toFloat()) * 0.48f
+            "spin" -> easeU * (2f * PI.toFloat())
+            "jump" -> sin(u * 2f * PI.toFloat()) * 0.14f
+            "peek" -> 0.42f + sin(u * 2f * PI.toFloat()) * 0.10f
+            "peek_right" -> -0.42f + sin(u * 2f * PI.toFloat()) * 0.10f
+            "shy" -> sin(u * 4f * PI.toFloat()) * 0.28f
+            "laugh" -> sin(u * 4f * PI.toFloat()) * 0.15f
+            "angry" -> sin(u * 6f * PI.toFloat()) * 0.14f
+            "eat" -> sin(u * 3f * PI.toFloat()) * 0.14f
+            "sleep_yawn" -> sin(u * PI.toFloat()) * 0.10f
+            "bow" -> sin(u * PI.toFloat()) * 0.08f
             "nod" -> 0f
-            "stretch" -> sin(t * 1.8f) * 0.12f
-            "cry" -> sin(t * 4.0f) * 0.14f
-            "love" -> sin(t * 3.0f) * 0.28f
-            "surprised" -> sin(t * 10.0f) * 0.08f
-            "proud" -> -0.18f + sin(t * 2.0f) * 0.18f
-            "confused" -> sin(t * 2.4f) * 0.38f
-            "scared" -> sin(t * 24.0f) * 0.09f
-            "clap" -> sin(t * 3.5f) * 0.14f
+            "stretch" -> sin(u * 2f * PI.toFloat()) * 0.12f
+            "cry" -> sin(u * 4f * PI.toFloat()) * 0.14f
+            "love" -> sin(u * 2f * PI.toFloat()) * 0.24f
+            "surprised" -> sin(u * 4f * PI.toFloat()) * 0.08f
+            "proud" -> -0.14f + sin(u * 2f * PI.toFloat()) * 0.14f
+            "confused" -> sin(u * 2f * PI.toFloat()) * 0.36f
+            "scared" -> sin(u * 10f * PI.toFloat()) * 0.10f
+            "clap" -> sin(u * 2f * PI.toFloat()) * 0.14f
             "salute" -> -0.08f
-            "sing" -> sin(t * 4.2f) * 0.26f
-            "flip" -> t * 7.2f
-            "party" -> sin(t * 7.8f) * 0.62f
-            "coffee" -> sin(t * 1.6f) * 0.12f
-            "read" -> sin(t * 1.8f) * 0.14f
-            "search" -> sin(t * 2.2f) * 0.48f
-            "celebrate" -> sin(t * 4.5f) * 0.34f
+            "sing" -> sin(u * 4f * PI.toFloat()) * 0.24f
+            "flip" -> easeU * (2f * PI.toFloat())
+            "party" -> sin(u * 4f * PI.toFloat()) * 0.52f
+            "coffee" -> sin(t * 1.5f) * 0.12f
+            "read" -> sin(t * 1.6f) * 0.12f
+            "search" -> sin(u * 2f * PI.toFloat()) * 0.48f
+            "celebrate" -> sin(u * 4f * PI.toFloat()) * 0.30f
+            "roar" -> sin(u * 6f * PI.toFloat()) * 0.14f
+            "fire_breath" -> -0.26f + sin(u * 3f * PI.toFloat()) * 0.16f
+            "pounce" -> sin(u * 2f * PI.toFloat()) * 0.22f
+            "king_roar" -> sin(u * 4f * PI.toFloat()) * 0.20f
+            "laser_scan" -> sin(u * 2f * PI.toFloat()) * 0.50f
+            "purr_knead" -> sin(u * 3f * PI.toFloat()) * 0.20f
+            "tail_wag" -> sin(u * 8f * PI.toFloat()) * 0.34f
+            "hyper_hop" -> sin(u * 2f * PI.toFloat()) * 0.20f
+            "foxfire" -> easeU * (2f * PI.toFloat())
+            "run" -> sin(u * 4f * PI.toFloat()) * 0.22f
+            "squat" -> sin(u * 2f * PI.toFloat()) * 0.10f
+            "cartwheel" -> sin(u * 2f * PI.toFloat()) * 0.18f
+            "bounce" -> sin(u * 2f * PI.toFloat()) * 0.26f
             else -> 0f
         }
+        if (isOneShot && !fullSpinYaw) yaw *= env
         if (interaction.enterProgress in 0f..0.99f) {
             val e = 1f - (1f - interaction.enterProgress) * (1f - interaction.enterProgress)
             yaw += (1f - e) * PI.toFloat()
         }
         yaw += interaction.lookX.coerceIn(-1f, 1f) * 0.46f
+        yaw += interaction.tiltX.coerceIn(-1f, 1f) * 0.34f
+        yaw += interaction.physicsYawBoost.coerceIn(-0.48f, 0.48f)
 
         var bobY = when (effectiveAction) {
-            "done" -> sin(t * 9.0f) * 2.1f
-            "wave" -> sin(t * 7.0f) * 1.4f
+            "done" -> -abs(sin(u * 2f * PI.toFloat())) * 3.0f
+            "wave" -> sin(u * 3f * PI.toFloat()) * 1.2f
             "stopped" -> sin(t * 1.5f) * 0.7f
-            "working" -> sin(t * (8.0f + stream * 6.0f)) * 0.65f
-            "dance" -> -abs(sin(t * 5.2f)) * 2.4f
-            "spin" -> -abs(sin(t * 3.2f)) * 1.6f
-            "jump", "celebrate" -> -max(0f, sin(t * 5.4f)) * 5.2f
-            "flip" -> -abs(sin(t * 3.6f)) * 6.2f
-            "party" -> -abs(sin(t * 7.8f)) * 3.2f
-            "laugh" -> sin(t * 16.0f) * 1.6f
-            "angry" -> sin(t * 22.0f) * 0.55f
-            "eat" -> sin(t * 10.0f) * 0.65f
-            "bow" -> abs(sin(t * 2.6f)) * 2.8f
-            "nod" -> abs(sin(t * 7.0f)) * 1.9f
-            "stretch" -> -1.4f * abs(sin(t * 2.0f))
-            "cry" -> abs(sin(t * 5.0f)) * 1.2f
-            "love" -> -abs(sin(t * 4.5f)) * 1.8f
-            "surprised" -> -max(0f, sin(t * 6.0f)) * 3.8f
-            "proud" -> -0.9f + sin(t * 4.0f) * 0.9f
-            "scared" -> 0.8f + sin(t * 28.0f) * 0.5f
-            "clap" -> -abs(sin(t * 10.0f)) * 1.4f
-            "sing" -> sin(t * 8.4f) * 1.3f
+            "working" -> sin(t * (7.2f + stream * 5.0f)) * 0.65f
+            "dance" -> -abs(sin(u * 4f * PI.toFloat())) * 2.6f
+            "spin" -> -sin(u * PI.toFloat()) * 2.8f
+            "jump" -> if (u < 0.16f) smooth01(u / 0.16f) * 1.8f else if (u < 0.84f) -sin(((u - 0.16f) / 0.68f) * PI.toFloat()) * 6.4f else smooth01((1f - u) / 0.16f) * 1.4f
+            "celebrate" -> -abs(sin(u * 2f * PI.toFloat())) * 5.2f
+            "flip" -> -sin(u * PI.toFloat()) * 6.6f
+            "party" -> -abs(sin(u * 4f * PI.toFloat())) * 3.4f
+            "laugh" -> -abs(sin(u * 5f * PI.toFloat())) * 1.8f
+            "angry" -> sin(u * 8f * PI.toFloat()) * 0.6f
+            "eat" -> sin(u * 4f * PI.toFloat()) * 0.7f
+            "bow" -> sin(u * PI.toFloat()) * 2.8f
+            "nod" -> abs(sin(u * 2f * PI.toFloat())) * 1.9f
+            "stretch" -> -sin(u * PI.toFloat()) * 2.0f
+            "cry" -> abs(sin(u * 3f * PI.toFloat())) * 1.2f
+            "love" -> -abs(sin(u * 2f * PI.toFloat())) * 2.0f
+            "surprised" -> -sin(u * PI.toFloat()) * 4.0f
+            "proud" -> -sin(u * PI.toFloat()) * 1.4f
+            "scared" -> 0.7f + sin(u * 12f * PI.toFloat()) * 0.5f
+            "clap" -> -abs(sin(u * 4f * PI.toFloat())) * 1.4f
+            "sing" -> sin(u * 4f * PI.toFloat()) * 1.4f
             "coffee" -> sin(t * 2.2f) * 0.6f
+            "roar" -> -sin(u * PI.toFloat()) * 4.6f
+            "fire_breath" -> -sin(u * PI.toFloat()) * 3.4f
+            "pounce" -> {
+                if (u < 0.28f) smooth01(u / 0.28f) * 2.2f
+                else if (u < 0.86f) -sin(((u - 0.28f) / 0.58f) * PI.toFloat()) * 6.8f
+                else smooth01((1f - u) / 0.14f) * 1.2f
+            }
+            "king_roar" -> -sin(u * PI.toFloat()) * 2.8f
+            "laser_scan" -> sin(u * 2f * PI.toFloat()) * 0.5f
+            "purr_knead" -> sin(u * 4f * PI.toFloat()) * 0.9f
+            "tail_wag" -> -abs(sin(u * 4f * PI.toFloat())) * 2.4f
+            "hyper_hop" -> -abs(sin(u * 2f * PI.toFloat())) * 7.2f
+            "foxfire" -> -sin(u * PI.toFloat()) * 3.8f
+            "run" -> -abs(sin(u * 4f * PI.toFloat())) * 4.2f
+            "squat" -> {
+                val ph = sin(u * 4f * PI.toFloat())
+                if (ph < 0f) -ph * 3.0f else -ph * 4.6f
+            }
+            "cartwheel" -> -sin(u * PI.toFloat()) * 7.0f
+            "bounce" -> -abs(sin(u * 2f * PI.toFloat())) * 7.4f
             else -> sin(t * 2.6f) * 0.9f
         }
-        if (energy > 0.05f) bobY += sin(t * 14f) * energy * 0.85f
+        if (isOneShot && effectiveAction !in setOf("jump", "pounce")) bobY *= env
+        if (energy > 0.05f) bobY += sin(tGlobal * 14f) * energy * 0.85f
 
         var shakeX = when (effectiveAction) {
-            "failed" -> sin(t * 38.0f) * 1.6f
-            "angry" -> sin(t * 34.0f) * 0.9f
-            "scared" -> sin(t * 46.0f) * 1.3f
-            "cry" -> sin(t * 18.0f) * 0.45f
-            "dance" -> sin(t * 5.2f) * 1.5f
-            "party" -> sin(t * 7.8f) * 1.8f
+            "failed" -> sin(u * 10f * PI.toFloat()) * 1.6f
+            "angry" -> sin(u * 10f * PI.toFloat()) * 0.9f
+            "scared" -> sin(u * 14f * PI.toFloat()) * 1.3f
+            "cry" -> sin(u * 6f * PI.toFloat()) * 0.45f
+            "dance" -> sin(u * 4f * PI.toFloat()) * 1.5f
+            "party" -> sin(u * 4f * PI.toFloat()) * 1.8f
+            "roar", "king_roar" -> sin(u * 12f * PI.toFloat()) * 1.8f
+            "fire_breath" -> sin(u * 8f * PI.toFloat()) * 1.0f
+            "tail_wag" -> sin(u * 8f * PI.toFloat()) * 1.9f
+            "pounce" -> if (u in 0.28f..0.86f) sin(u * 6f * PI.toFloat()) * 1.4f else 0f
+            "run" -> sin(u * 4f * PI.toFloat()) * 2.6f
+            "cartwheel" -> sin(u * 2f * PI.toFloat()) * 3.8f * sin(u * PI.toFloat())
             else -> 0f
         }
-        var squash = when (effectiveAction) {
-            "dance" -> 1f + cos(t * 10.4f) * 0.09f
-            "party" -> 1f + cos(t * 15.6f) * 0.11f
-            "jump", "celebrate" -> {
-                val s = sin(t * 5.4f)
-                if (s > 0.2f) 1.13f else 0.87f
+        if (isOneShot) shakeX *= env
+
+        var squash = 1f + (when (effectiveAction) {
+            "dance" -> cos(u * 8f * PI.toFloat()) * 0.08f
+            "party" -> cos(u * 8f * PI.toFloat()) * 0.10f
+            "jump" -> if (u < 0.16f) -0.16f else if (u < 0.84f) 0.14f else -0.12f
+            "celebrate" -> sin(u * 4f * PI.toFloat()) * 0.11f
+            "flip" -> sin(u * 2f * PI.toFloat()) * 0.13f
+            "laugh" -> sin(u * 6f * PI.toFloat()) * 0.07f
+            "angry", "scared" -> -0.07f
+            "bow", "cry" -> -0.08f
+            "surprised" -> 0.12f
+            "proud" -> 0.06f
+            "stretch" -> sin(u * PI.toFloat()) * 0.15f
+            "sleep_yawn" -> sin(u * PI.toFloat()) * 0.07f
+            "roar", "king_roar" -> 0.13f * sin(u * PI.toFloat())
+            "fire_breath" -> 0.08f * sin(u * PI.toFloat())
+            "pounce" -> if (u < 0.28f) -0.18f else if (u < 0.86f) 0.16f else -0.12f
+            "hyper_hop" -> cos(u * 4f * PI.toFloat()) * 0.13f
+            "purr_knead" -> sin(u * 4f * PI.toFloat()) * 0.06f
+            "tail_wag" -> 0.04f
+            "run" -> cos(u * 8f * PI.toFloat()) * 0.08f
+            "squat" -> {
+                val ph = sin(u * 4f * PI.toFloat())
+                if (ph < 0f) ph * 0.20f else ph * 0.14f
             }
-            "flip" -> 1f + sin(t * 7.2f) * 0.15f
-            "laugh" -> 1f + sin(t * 16.0f) * 0.08f
-            "angry", "scared" -> 0.93f
-            "bow", "cry" -> 0.92f
-            "surprised" -> 1.12f
-            "proud" -> 1.06f
-            "stretch" -> 1f + abs(sin(t * 2.0f)) * 0.16f
-            "sleep_yawn" -> 1f + sin(t * 2.2f) * 0.07f
-            else -> 1f
-        }
-        var blushBoost = effectiveAction in setOf("shy", "peek", "peek_right", "laugh", "love", "sing", "celebrate")
-        val surprisedMouth = interaction.surprised || effectiveAction in setOf("sleep_yawn", "eat", "surprised", "sing")
-        val angryEyes = effectiveAction == "angry"
+            "cartwheel" -> 0.02f
+            "bounce" -> cos(u * 4f * PI.toFloat()) * 0.14f
+            else -> 0f
+        }) * env
+        var blushBoost = effectiveAction in setOf("shy", "peek", "peek_right", "laugh", "love", "sing", "celebrate", "purr_knead", "tail_wag")
+        val surprisedMouth = interaction.surprised || interaction.physicsScared || effectiveAction in setOf("sleep_yawn", "eat", "surprised", "sing", "roar", "fire_breath", "king_roar")
+        val angryEyes = effectiveAction in setOf("angry", "roar", "pounce", "king_roar")
         val cryEyes = effectiveAction == "cry"
         val loveEyes = effectiveAction == "love"
         val pawIn = if (effectiveAction == "clap") (abs(sin(t * 10.0f)) * 2.8f) else 0f
@@ -921,6 +1219,21 @@ object PixelStack {
             "angry" -> { pawL = 1.8f; pawR = 1.8f }
             "eat" -> { pawL = 2.4f + sin(t * 10f) * 0.8f; pawR = 2.4f - sin(t * 10f) * 0.8f }
             "bow" -> { pawL = 0.3f; pawR = 0.3f }
+            "roar", "king_roar" -> { pawL = 3.8f + sin(t * 16f) * 0.8f; pawR = 3.8f + sin(t * 16f) * 0.8f }
+            "fire_breath" -> { pawL = 3.0f; pawR = 3.8f }
+            "pounce" -> { val up = (t % 1.4f) >= 0.4f; pawL = if (up) 4.4f else 0.2f; pawR = if (up) 4.4f else 0.2f }
+            "laser_scan" -> { pawL = 1.6f; pawR = 3.4f }
+            "purr_knead" -> { val f = sin(t * 10f) > 0f; pawL = if (f) 2.9f else 0.9f; pawR = if (f) 0.9f else 2.9f }
+            "tail_wag" -> { pawL = 2.6f; pawR = 2.6f }
+            "hyper_hop" -> { pawL = 4.2f; pawR = 4.2f }
+            "foxfire" -> { pawL = 2.4f + sin(t * 8f) * 1.2f; pawR = 2.4f + cos(t * 8f) * 1.2f }
+            "run" -> { pawL = 2.2f + sin(t * 13f) * 2.2f; pawR = 2.2f - sin(t * 13f) * 2.2f }
+            "squat" -> {
+                val up = sin(t * 4.6f) > 0f
+                pawL = if (up) 3.8f else 0.5f; pawR = if (up) 3.8f else 0.5f
+            }
+            "cartwheel" -> { pawL = 4.4f; pawR = 4.4f }
+            "bounce" -> { val l = 2.0f + abs(sin(t * 8.2f)) * 2.4f; pawL = l; pawR = l }
             else -> {
                 pawL = max(0f, sin(t * (2.2f + energy * 9f))) * (0.8f + energy * 0.9f)
                 pawR = max(0f, -sin(t * (2.2f + energy * 9f))) * (0.8f + energy * 0.9f)
@@ -1000,6 +1313,16 @@ object PixelStack {
             "coffee" -> "cup"
             "read" -> "book"
             "search" -> "magnifier"
+            "roar", "fire_breath" -> "fire"
+            "pounce" -> "claw"
+            "king_roar" -> "crown"
+            "laser_scan", "hyper_hop" -> "bolt"
+            "purr_knead" -> "heart"
+            "tail_wag" -> "bone"
+            "foxfire" -> "foxfire"
+            "run" -> "dust"
+            "cartwheel" -> "star"
+            "bounce" -> "spark"
             else -> null
         }
 
@@ -1018,11 +1341,77 @@ object PixelStack {
             else -> effectiveAction
         }
 
+        val dynamicPitch = when (effectiveAction) {
+            "bow" -> 0.38f + abs(sin(t * 2.6f)) * 0.10f
+            "read", "working", "summarizing", "eat" -> 0.32f + sin(t * 2.4f) * 0.02f
+            "nod" -> 0.28f + abs(sin(t * 7.0f)) * 0.10f
+            "proud", "celebrate", "surprised", "jump" -> 0.21f + sin(t * 4.0f) * 0.02f
+            "sleep_yawn" -> 0.33f + sin(t * 1.4f) * 0.04f
+            "cry" -> 0.35f
+            "stretch" -> 0.22f
+            "roar", "king_roar", "fire_breath" -> 0.20f + sin(t * 14f) * 0.02f
+            "pounce" -> if ((t % 1.4f) < 0.4f) 0.36f else 0.21f
+            "purr_knead" -> 0.31f + sin(t * 6f) * 0.02f
+            "tail_wag" -> 0.25f
+            "hyper_hop" -> 0.22f
+            else -> 0.28f
+        } + (if (tap > 0f && !interaction.dizzy) -0.05f * sin(tap * PI.toFloat()) else 0f)
+
+        val dynamicRoll = when (effectiveAction) {
+            "dance" -> sin(t * 5.2f) * 0.14f
+            "party" -> sin(t * 7.8f) * 0.18f
+            "sing" -> sin(t * 4.2f) * 0.09f
+            "confused" -> sin(t * 2.4f) * 0.16f
+            "peek" -> -0.10f
+            "peek_right" -> 0.10f
+            "shy" -> sin(t * 4.4f) * 0.08f
+            "wave" -> sin(t * 3.0f) * 0.07f
+            "love" -> sin(t * 3.0f) * 0.10f
+            "proud" -> -0.07f
+            "question" -> 0.11f
+            "thinking" -> -0.08f
+            "sleep_yawn" -> sin(t * 1.1f) * 0.08f
+            "cry" -> sin(t * 5.0f) * 0.06f
+            "tail_wag" -> sin(t * 14.0f) * 0.16f
+            "roar", "king_roar" -> sin(t * 18.0f) * 0.09f
+            "purr_knead" -> sin(t * 4.5f) * 0.10f
+            "foxfire" -> sin(t * 5.5f) * 0.12f
+            "run" -> sin(t * 13.0f) * 0.14f
+            "cartwheel" -> easeU * (2f * PI.toFloat())
+            "bounce" -> sin(u * 2f * PI.toFloat()) * 0.14f
+            else -> 0f
+        } + (if (interaction.dizzy && tap > 0f) sin(tap * 18f) * 0.16f * (1f - tap) else 0f)
+
+        val tiltXClamped = interaction.tiltX.coerceIn(-1f, 1f)
+        val tiltYClamped = interaction.tiltY.coerceIn(-1f, 1f)
+        val finalRoll = if (effectiveAction == "cartwheel") {
+            dynamicRoll
+        } else {
+            (dynamicRoll.coerceIn(-0.26f, 0.26f) * env + tiltXClamped * 0.26f).coerceIn(-0.62f, 0.62f)
+        }
+        val basePitch = if (isOneShot) 0.28f + (dynamicPitch - 0.28f) * env else dynamicPitch
+        val finalPitch = basePitch + tiltYClamped * 0.10f
+        val combinedEarLag = (interaction.earLag + tiltXClamped * 0.85f + interaction.physicsEarLag).coerceIn(-1f, 1f)
+        if (isOneShot) {
+            pawL *= env
+            pawR *= env
+        }
+        // 物理抓边/打滑爪势覆盖
+        when (interaction.clingPaws) {
+            1 -> { pawL = 5.2f; pawR = 5.2f }              // 抓顶边：双爪高举死死扣住
+            2 -> { pawL = 5.0f; pawR = 1.6f + abs(sin(tGlobal * 14f)) * 1.4f } // 抓左边
+            3 -> { pawL = 1.6f + abs(sin(tGlobal * 14f)) * 1.4f; pawR = 5.0f } // 抓右边
+            4 -> { pawL = 3.8f; pawR = 3.8f }              // 打滑张开维持平衡
+        }
+        val finalSquash = (squash * interaction.physicsSquash).coerceIn(0.74f, 1.24f)
+
         return StackPose(
             yaw = yaw,
+            pitch = finalPitch.coerceIn(0.14f, 0.52f),
+            roll = finalRoll,
             bobY = bobY,
             shakeX = shakeX,
-            squash = squash,
+            squash = finalSquash,
             blink = blink,
             mood = renderMood,
             pawL = pawL,
@@ -1042,9 +1431,100 @@ object PixelStack {
             burstKind = burstKind,
             fxMark = fxMark,
             codeSpeed = 1f + stream * 2.2f,
-            earLag = interaction.earLag.coerceIn(-1f, 1f),
+            earLag = combinedEarLag,
             elapsedSec = t,
         )
+    }
+
+    /** 平滑混合两个姿态（角度走最短圆弧，绝不倒转多圈）。 */
+    fun lerpPose(from: StackPose, to: StackPose, factor: Float): StackPose {
+        val f = factor.coerceIn(0f, 1f)
+        val e = f * f * (3f - 2f * f)
+        fun mixF(a: Float, b: Float) = a + (b - a) * e
+        return to.copy(
+            yaw = lerpAngle(from.yaw, to.yaw, e),
+            pitch = mixF(from.pitch, to.pitch),
+            roll = lerpAngle(from.roll, to.roll, e),
+            bobY = mixF(from.bobY, to.bobY),
+            shakeX = mixF(from.shakeX, to.shakeX),
+            squash = mixF(from.squash, to.squash),
+            pawL = mixF(from.pawL, to.pawL),
+            pawR = mixF(from.pawR, to.pawR),
+            pawIn = mixF(from.pawIn, to.pawIn),
+            gazeX = mixF(from.gazeX, to.gazeX),
+            gazeZ = mixF(from.gazeZ, to.gazeZ),
+            earLag = mixF(from.earLag, to.earLag),
+        )
+    }
+
+    /** 连续阻尼弹簧姿态滤波器：动作切换时自然延续动量，角度误差始终走最短圆弧。 */
+    class StackPoseSpring {
+        private var initialized = false
+        private var yaw = 0f
+        private var pitch = 0.28f
+        private var roll = 0f
+        private var bobY = 0f
+        private var shakeX = 0f
+        private var squash = 1f
+        private var pawL = 0f
+        private var pawR = 0f
+        private var gazeX = 0f
+        private var gazeZ = 0f
+        private var earLag = 0f
+
+        fun reset(pose: StackPose) {
+            initialized = true
+            yaw = pose.yaw
+            pitch = pose.pitch
+            roll = pose.roll
+            bobY = pose.bobY
+            shakeX = pose.shakeX
+            squash = pose.squash
+            pawL = pose.pawL
+            pawR = pose.pawR
+            gazeX = pose.gazeX
+            gazeZ = pose.gazeZ
+            earLag = pose.earLag
+        }
+
+        fun syncAngles(yawRad: Float, rollRad: Float) {
+            yaw = wrapAngle(yawRad)
+            roll = wrapAngle(rollRad)
+        }
+
+        fun step(target: StackPose, dtSec: Float, stiffness: Float = 16f): StackPose {
+            if (!initialized) {
+                reset(target)
+                return target
+            }
+            val dt = dtSec.coerceIn(0.001f, 0.08f)
+            val k = 1f - exp(-stiffness * dt)
+            // 角度直接走最短圆弧，且当目标正在执行整圈 spin/flip/cartwheel 时保留原进度方向。
+            yaw = wrapAngle(yaw + wrapAngle(target.yaw - yaw) * k)
+            roll = wrapAngle(roll + wrapAngle(target.roll - roll) * k)
+            pitch += (target.pitch - pitch) * k
+            bobY += (target.bobY - bobY) * k
+            shakeX += (target.shakeX - shakeX) * k
+            squash += (target.squash - squash) * k
+            pawL += (target.pawL - pawL) * k
+            pawR += (target.pawR - pawR) * k
+            gazeX += (target.gazeX - gazeX) * k
+            gazeZ += (target.gazeZ - gazeZ) * k
+            earLag += (target.earLag - earLag) * k
+            return target.copy(
+                yaw = yaw,
+                pitch = pitch,
+                roll = roll,
+                bobY = bobY,
+                shakeX = shakeX,
+                squash = squash,
+                pawL = pawL,
+                pawR = pawR,
+                gazeX = gazeX,
+                gazeZ = gazeZ,
+                earLag = earLag,
+            )
+        }
     }
 
     private fun badgeFor(action: String): String? = when (action) {
@@ -1077,7 +1557,7 @@ object PixelStack {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
     }
 
-    private fun blitFx(out: IntArray, n: Int, key: String, cx: Int, cy: Int, scale: Int = 2) {
+    private fun blitFx(out: IntArray, n: Int, key: String, cx: Int, cy: Int, scale: Int = 3) {
         val rows = fxSprites[key] ?: return
         val w = rows[0].length
         val h = rows.size
@@ -1099,7 +1579,7 @@ object PixelStack {
         }
     }
 
-    private fun blitScaled(out: IntArray, n: Int, sprite: Sprite, cx: Int, cy: Int, scale: Int = 2) {
+    private fun blitScaled(out: IntArray, n: Int, sprite: Sprite, cx: Int, cy: Int, scale: Int = 3) {
         val x0 = cx - (sprite.width * scale) / 2
         val y0 = cy - (sprite.height * scale) / 2
         for (sy in 0 until sprite.height) for (sx in 0 until sprite.width) {
@@ -1137,87 +1617,104 @@ object PixelStack {
         val grid = modelFor(character.id)
         val cosY = cos(pose.yaw)
         val sinY = sin(pose.yaw)
-        val scx = 47.5f + pose.shakeX * 1.5f
-        val baseY = 80.5f + pose.bobY * 1.5f
+        val scx = 63.5f + pose.shakeX * 2.0f
+        val baseY = 109.0f + pose.bobY * 2.0f
         val squash = pose.squash.coerceIn(0.76f, 1.24f)
-        val scaleX = 2.52f / sqrt(squash)
-        val zStep = 1.68f * squash
+        // 近等比例 3D 体素比例（zStep/scaleX ≈ 0.905）：挺拔饱满不压扁，配合正交射线采样彻底消除层间横纹。
+        val scaleX = 3.16f / sqrt(squash)
+        val zStep = 2.86f * squash
         val pitch = pose.pitch
         val pal = character.paletteArgb
         val organic = if (character.id == "robot") 0.10f else 0.42f
 
-        val xMin = (scx - 38f).toInt().coerceIn(1, n - 2)
-        val xMax = (scx + 38f).toInt().coerceIn(1, n - 2)
+        val xMin = (scx - 50f).toInt().coerceIn(1, n - 2)
+        val xMax = (scx + 50f).toInt().coerceIn(1, n - 2)
         val yMin = (baseY - GZ * zStep - 16f).toInt().coerceIn(1, n - 2)
-        val yMax = (baseY + 13f).toInt().coerceIn(1, n - 2)
+        val yMax = (baseY + 16f).toInt().coerceIn(1, n - 2)
 
         fun occ(vx: Int, vy: Int, vz: Int): Float =
             if (vx in 0 until GX && vy in 0 until GY && vz in 0 until GZ && grid[(vz * GY + vy) * GX + vx] != EMPTY) 1f else 0f
 
-        // Pass 1: 深度/法线 G-buffer 射线采样 + 冷暖色相偏移 3 阶 Cel 光照
+        // Pass 1: 正交体素射线采样（沿视线 ry 由前向后连续步进）+ G-buffer + 冷暖 3 阶 Cel 光照。
+        // 避免离散层堆叠在低 pitch / 高 zStep 下出现透明缝隙与百叶窗横条纹。
+        val ryStep = 0.28f
+        val rySlope = pitch * scaleX / zStep
+        val ryMax = 19.5f
+        val ryMin = -19.5f
+        val vzBaseOffset = baseY / zStep
+        val ryShiftBase = ryMax * rySlope
+        val zStepInv = 1f / zStep
+        val earLagFactor = pose.earLag * (2.1f / 9f)
         for (sx in xMin..xMax) {
             val rx = (sx - scx) / scaleX
             for (sy in yMin..yMax) {
-                for (z in GZ - 1 downTo 0) {
-                    val dy = sy - (baseY - z * zStep)
-                    if (dy > 26f || dy < -26f) continue
-                    val ry = dy / (pitch * scaleX)
-                    val lagOffset = if (z >= 21) pose.earLag * ((z - 20).toFloat() / 9f) * 2.1f else 0f
-                    val rxAdj = rx - lagOffset
-                    val vx = (rxAdj * cosY + ry * sinY + CX).roundToInt()
-                    val vy = (-rxAdj * sinY + ry * cosY + CY).roundToInt()
-                    if (vx in 0 until GX && vy in 0 until GY) {
-                        val mat = grid[(z * GY + vy) * GX + vx].toInt() and 0xFF
-                        if (mat != 0) {
-                            var gx = (occ(vx - 1, vy, z) - occ(vx + 1, vy, z)) + (vx - CX) * organic
-                            var gy = (occ(vx, vy - 1, z) - occ(vx, vy + 1, z)) + (vy - CY) * organic
-                            var gz = (occ(vx, vy, z - 1) - occ(vx, vy, z + 1)) + (z - 14.0f) * (organic * 0.6f)
-                            val invLen = 1f / (sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1e-4f))
-                            gx *= invLen; gy *= invLen; gz *= invLen
+                val wzAtZero = vzBaseOffset - sy * zStepInv
+                // 快速剔除完全不可能命中 [0, GZ) 的像素行
+                if (wzAtZero + ryShiftBase < -0.5f || wzAtZero - ryShiftBase > GZ - 0.5f) continue
+                var ry = ryMax
+                while (ry >= ryMin) {
+                    val wz = wzAtZero + ry * rySlope
+                    val z = wz.roundToInt()
+                    if (z in 0 until GZ) {
+                        val lagOffset = if (z >= 21) (z - 20) * earLagFactor else 0f
+                        val rxAdj = rx - lagOffset
+                        val vx = (rxAdj * cosY + ry * sinY + CX).roundToInt()
+                        val vy = (-rxAdj * sinY + ry * cosY + CY).roundToInt()
+                        if (vx in 0 until GX && vy in 0 until GY) {
+                            val mat = grid[(z * GY + vy) * GX + vx].toInt() and 0xFF
+                            if (mat != 0) {
+                                var gx = (occ(vx - 1, vy, z) - occ(vx + 1, vy, z)) + (vx - CX) * organic
+                                var gy = (occ(vx, vy - 1, z) - occ(vx, vy + 1, z)) + (vy - CY) * organic
+                                var gz = (occ(vx, vy, z - 1) - occ(vx, vy, z + 1)) + (z - 14.0f) * (organic * 0.6f)
+                                val invLen = 1f / (sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1e-4f))
+                                gx *= invLen; gy *= invLen; gz *= invLen
 
-                            val rnx = gx * cosY - gy * sinY
-                            val rny = gx * sinY + gy * cosY
-                            val rnz = gz
+                                val rnx = gx * cosY - gy * sinY
+                                val rny = gx * sinY + gy * cosY
+                                val rnz = gz
 
-                            val idx = sy * n + sx
-                            maskScratch[idx] = true
-                            val baseCol = pal[mat]
-                            raw[idx] = baseCol
-                            depth[idx] = z * 0.9f + ry * 0.65f
-                            nxBuf[idx] = rnx
-                            nyBuf[idx] = rny
-                            nzBuf[idx] = rnz
+                                val idx = sy * n + sx
+                                maskScratch[idx] = true
+                                val baseCol = pal[mat]
+                                raw[idx] = baseCol
+                                depth[idx] = z * 0.9f + ry * 0.65f
+                                nxBuf[idx] = rnx
+                                nyBuf[idx] = rny
+                                nzBuf[idx] = rnz
 
-                            var c = baseCol
-                            if (pose.ao) {
-                                val topEmpty = z + 1 >= GZ || grid[((z + 1) * GY + vy) * GX + vx] == EMPTY
-                                val ndotl = rnx * LIGHT_X + rny * LIGHT_Y + rnz * LIGHT_Z
-                                val hAo = 0.85f + 0.15f * (z.toFloat() / (GZ - 1))
-                                c = when {
-                                    topEmpty && ndotl > 0.30f -> {
-                                        lit[idx] = 2
-                                        mix(shade(c, 1.14f), WARM_HI_ARGB, 0.10f)
+                                var c = baseCol
+                                if (pose.ao) {
+                                    val topEmpty = z + 1 >= GZ || grid[((z + 1) * GY + vy) * GX + vx] == EMPTY
+                                    val hitTop = topEmpty && wz > z + 0.12f
+                                    val ndotl = rnx * LIGHT_X + rny * LIGHT_Y + rnz * LIGHT_Z
+                                    val hAo = 0.85f + 0.15f * (z.toFloat() / (GZ - 1))
+                                    c = when {
+                                        hitTop && ndotl > 0.24f -> {
+                                            lit[idx] = 2
+                                            mix(shade(c, 1.14f), WARM_HI_ARGB, 0.10f)
+                                        }
+                                        ndotl > 0.42f -> {
+                                            lit[idx] = 2
+                                            mix(shade(c, 1.09f), WARM_HI_ARGB, 0.08f)
+                                        }
+                                        ndotl < -0.10f || hAo < 0.88f -> {
+                                            lit[idx] = 0
+                                            shade(mix(c, COOL_SH_ARGB, 0.28f), 0.90f)
+                                        }
+                                        else -> {
+                                            lit[idx] = 1
+                                            c
+                                        }
                                     }
-                                    ndotl > 0.44f -> {
-                                        lit[idx] = 2
-                                        mix(shade(c, 1.09f), WARM_HI_ARGB, 0.08f)
-                                    }
-                                    ndotl < -0.10f || hAo < 0.88f -> {
-                                        lit[idx] = 0
-                                        shade(mix(c, COOL_SH_ARGB, 0.28f), 0.90f)
-                                    }
-                                    else -> {
-                                        lit[idx] = 1
-                                        c
-                                    }
+                                } else {
+                                    lit[idx] = 1
                                 }
-                            } else {
-                                lit[idx] = 1
+                                out[idx] = c
+                                break
                             }
-                            out[idx] = c
-                            break
                         }
                     }
+                    ry -= ryStep
                 }
             }
         }
@@ -1302,15 +1799,15 @@ object PixelStack {
             val darker = shade(mix(character.pawArgb, COOL_SH_ARGB, 0.26f), 0.90f)
             val hi = mix(shade(character.pawArgb, 1.08f), WARM_HI_ARGB, 0.22f)
             val outC = shade(mix(character.pawArgb, OUTLINE_ARGB, 0.68f), 0.58f)
-            for (dy in -5..5) for (dx in -5..5) {
+            for (dy in -6..6) for (dx in -6..6) {
                 if (character.id == "robot") {
-                    val edge = abs(dx) == 5 || abs(dy) == 5
-                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2) hi else if (dy <= 2) character.pawArgb else darker)
+                    val edge = abs(dx) == 6 || abs(dy) == 6
+                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2) hi else if (dy <= 3) character.pawArgb else darker)
                 } else {
                     val dist = sqrt((dx * dx + dy * dy).toFloat())
-                    if (dist > 5.1f) continue
-                    val edge = dist > 4.1f
-                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2 && dx <= 2) hi else if (dy <= 1) character.pawArgb else darker)
+                    if (dist > 6.3f) continue
+                    val edge = dist > 5.1f
+                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2 && dx <= 2) hi else if (dy <= 2) character.pawArgb else darker)
                 }
             }
         }
@@ -1441,10 +1938,10 @@ object PixelStack {
         if (rDep >= 0f) drawPaw(1f, pose.pawR)
 
         if (pose.laptop) {
-            val lx0 = 35
-            val ly0 = 71
-            val lw = 26
-            val lh = 13
+            val lx0 = 47
+            val ly0 = 94
+            val lw = 34
+            val lh = 17
             for (y in ly0 until ly0 + lh) for (x in lx0 until lx0 + lw) {
                 val corner = (x == lx0 || x == lx0 + lw - 1) && (y == ly0 || y == ly0 + lh - 1)
                 if (corner) continue
@@ -1459,11 +1956,11 @@ object PixelStack {
             }
             val pulse = (pose.elapsedSec * 7f * pose.codeSpeed).toInt().coerceAtLeast(0) % 3
             for (row in 0..2) {
-                val w = 9 + ((row + pulse) % 7)
+                val w = 12 + ((row + pulse) % 9)
                 val col = if (row == pulse) character.eyeArgb else CODE_DIM_ARGB
                 for (dx in 0 until w) {
-                    out[(ly0 + 3 + row * 3) * n + (lx0 + 4 + dx)] = col
-                    out[(ly0 + 4 + row * 3) * n + (lx0 + 4 + dx)] = col
+                    out[(ly0 + 4 + row * 4) * n + (lx0 + 5 + dx)] = col
+                    out[(ly0 + 5 + row * 4) * n + (lx0 + 5 + dx)] = col
                 }
             }
         }
@@ -1474,35 +1971,34 @@ object PixelStack {
             if (pose.dizzy) {
                 for (i in 0..2) {
                     val ang = p * 10f + i * (2f * PI.toFloat() / 3f)
-                    val sx = (48f + cos(ang) * 24f).roundToInt()
-                    val sy = (19f + sin(ang) * 6.5f).roundToInt()
-                    blitFx(out, n, if (i == 0) "star" else "mini_star", sx, sy, scale = 2)
+                    val sx = (64f + cos(ang) * 32f).roundToInt()
+                    val sy = (25f + sin(ang) * 8.5f).roundToInt()
+                    blitFx(out, n, if (i == 0) "star" else "mini_star", sx, sy, scale = 3)
                 }
             } else if (pose.burstKind == "send") {
                 val sprite = BotMotion.sprites["send"]
                 if (sprite != null) {
-                    val sx = (54f + easeOut * 24f).roundToInt()
-                    val sy = (36f - easeOut * 22f).roundToInt()
-                    blitScaled(out, n, sprite, sx, sy, scale = 2)
+                    val sx = (72f + easeOut * 32f).roundToInt()
+                    val sy = (48f - easeOut * 29f).roundToInt()
+                    blitScaled(out, n, sprite, sx, sy, scale = 3)
                 }
             } else {
-                val mainY = (30f - easeOut * 18f + p * p * 6f).roundToInt()
-                val mainX = (48f + sin(p * 6f) * 3.8f).roundToInt()
-                if (p < 0.88f) blitFx(out, n, pose.burstKind, mainX, mainY, scale = 2)
-                val spread = easeOut * 28f
-                val drop = p * p * 13f
+                val mainY = (40f - easeOut * 24f + p * p * 8f).roundToInt()
+                val mainX = (64f + sin(p * 6f) * 5.0f).roundToInt()
+                if (p < 0.88f) blitFx(out, n, pose.burstKind, mainX, mainY, scale = 3)
+                val spread = easeOut * 38f
+                val drop = p * p * 17f
                 val angles = floatArrayOf(-2.5f, -1.9f, -1.2f, -0.6f, 0.2f, 2.9f)
                 for (i in angles.indices) {
                     if (p > 0.78f && i % 2 == 0) continue
                     val ang = angles[i]
-                    val px = (48f + cos(ang) * spread).roundToInt()
-                    val py = (42f + sin(ang) * spread + drop).roundToInt()
+                    val px = (64f + cos(ang) * spread).roundToInt()
+                    val py = (56f + sin(ang) * spread + drop).roundToInt()
                     if (i % 3 == 0 && p < 0.65f) {
-                        blitFx(out, n, "mini_star", px, py, scale = 2)
-                    } else if (px in 2 until n - 2 && py in 2 until n - 2) {
+                        blitFx(out, n, "mini_star", px, py, scale = 3)
+                    } else if (px in 3 until n - 3 && py in 3 until n - 3) {
                         val dotCol = when (i % 3) { 0 -> YELLOW_ARGB; 1 -> HEART_ARGB; else -> MINT_ARGB }
-                        setPx(px, py, dotCol); setPx(px + 1, py, dotCol)
-                        setPx(px, py + 1, dotCol); setPx(px + 1, py + 1, dotCol)
+                        for (dy in 0..1) for (dx in 0..1) setPx(px + dx, py + dy, dotCol)
                     }
                 }
             }
@@ -1513,37 +2009,53 @@ object PixelStack {
             val fy: Int
             when (key) {
                 "snack", "book" -> {
-                    fx = (48f + sin(pose.elapsedSec * 6f) * 1.5f).roundToInt()
-                    fy = 70
+                    fx = (64f + sin(pose.elapsedSec * 6f) * 2.0f).roundToInt()
+                    fy = 93
                 }
                 "cup" -> {
-                    fx = 60
-                    fy = (62f + sin(pose.elapsedSec * 2.2f) * 2.8f).roundToInt()
+                    fx = 80
+                    fy = (82f + sin(pose.elapsedSec * 2.2f) * 3.8f).roundToInt()
                 }
                 "magnifier" -> {
-                    fx = (48f + sin(pose.elapsedSec * 3.8f) * 18f).roundToInt()
-                    fy = 56
+                    fx = (64f + sin(pose.elapsedSec * 3.8f) * 24f).roundToInt()
+                    fy = 74
                 }
                 "crown" -> {
-                    fx = 48
-                    fy = (16f + sin(pose.elapsedSec * 4.0f) * 1.6f).roundToInt()
+                    fx = 64
+                    fy = (13f + sin(pose.elapsedSec * 4.0f) * 1.8f).roundToInt()
                 }
                 "confetti" -> {
-                    fx = 48
-                    fy = (18f + sin(pose.elapsedSec * 5.0f) * 3.0f).roundToInt()
+                    fx = 64
+                    fy = (14f + sin(pose.elapsedSec * 5.0f) * 2.6f).roundToInt()
+                }
+                "fire" -> {
+                    fx = (96f + sin(pose.elapsedSec * 14f) * 5f).roundToInt()
+                    fy = (42f - abs(sin(pose.elapsedSec * 10f)) * 8f).roundToInt()
+                }
+                "claw" -> {
+                    fx = (88f + sin(pose.elapsedSec * 8f) * 6f).roundToInt()
+                    fy = (50f + cos(pose.elapsedSec * 8f) * 6f).roundToInt()
+                }
+                "bolt" -> {
+                    fx = (98f + sin(pose.elapsedSec * 16f) * 4f).roundToInt()
+                    fy = (38f + cos(pose.elapsedSec * 12f) * 4f).roundToInt()
+                }
+                "foxfire" -> {
+                    fx = (64f + cos(pose.elapsedSec * 4.5f) * 36f).roundToInt()
+                    fy = (40f + sin(pose.elapsedSec * 4.5f) * 14f).roundToInt()
                 }
                 else -> {
-                    fx = 78
-                    fy = (16f + sin(pose.elapsedSec * 5.2f) * 3.0f).roundToInt()
+                    fx = 104
+                    fy = (22f + sin(pose.elapsedSec * 5.2f) * 4.0f).roundToInt()
                 }
             }
-            blitFx(out, n, key, fx, fy, scale = 2)
+            blitFx(out, n, key, fx, fy, scale = 3)
         }
 
         pose.badge?.let { key ->
             val sprite = BotMotion.sprites[key] ?: return@let
-            val fy = (18f + sin(pose.elapsedSec * 4.8f) * 2.1f).roundToInt()
-            blitScaled(out, n, sprite, 77, fy, scale = 2)
+            val fy = (24f + sin(pose.elapsedSec * 4.8f) * 2.8f).roundToInt()
+            blitScaled(out, n, sprite, 102, fy, scale = 3)
         }
     }
 }

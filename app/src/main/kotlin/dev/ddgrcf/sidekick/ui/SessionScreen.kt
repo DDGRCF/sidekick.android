@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -376,7 +377,9 @@ fun SessionScreen(
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
     val agentIdentities = rememberAgentIdentities(bridgeId)
-    val avatarController = remember(bridgeId, sid) { AgentAvatarController() }
+    val avatarController = remember(bridgeId, activeConvId, sid) {
+        AgentAvatarHub.controller(bridgeId, activeConvId, sid)
+    }
     val chat: @Composable (Modifier) -> Unit = { canvas ->
         SessionContent(
             terminalFontId = terminalFontId,
@@ -576,6 +579,7 @@ fun SessionScreen(
     CompositionLocalProvider(
         LocalAgentIdentities provides agentIdentities,
         LocalSessionAvatarKey provides activeConvId.ifBlank { sid },
+        LocalSessionAvatarFallbackKey provides sid,
         LocalAgentAvatarController provides avatarController,
         LocalDownloads provides sessionDownloads,
         LocalSessionNotices provides notices,
@@ -857,6 +861,57 @@ fun SessionContent(
         if (delta > 0) liveAvatarController?.onStreamChunk(delta)
         prevStreamLen = len
     }
+    // 监听真实代码进展：事件游标持久化在共享控制器上，避免重新进入会话时重复触发
+    var avatarWentBg by remember(sessionId) { mutableStateOf(false) }
+
+    LaunchedEffect(messages.lastOrNull()?.seq, messages.lastOrNull()?.partsJson, liveAvatarController) {
+        val last = messages.lastOrNull() ?: return@LaunchedEffect
+        val ctrl = liveAvatarController ?: return@LaunchedEffect
+        val key = "${last.seq}:${last.partsJson.length}"
+        if (ctrl.lastSeenMsgKey.isEmpty()) {
+            ctrl.lastSeenMsgKey = key
+            return@LaunchedEffect
+        }
+        if (key == ctrl.lastSeenMsgKey) return@LaunchedEffect
+        ctrl.lastSeenMsgKey = key
+        val dir = ctrl.director
+        val parts = runCatching { decodeParts(last.partsJson) }.getOrNull().orEmpty()
+        val lastResult = parts.lastOrNull { it is UiPart.ToolResult } as? UiPart.ToolResult
+        val lastCall = parts.lastOrNull { it is UiPart.ToolCall } as? UiPart.ToolCall
+        when {
+            lastResult != null -> {
+                dir.onToolResult(lastResult.isError)
+                ctrl.touchWake()
+            }
+            lastCall != null -> {
+                dir.onToolCall(lastCall.name)
+                ctrl.touchWake()
+            }
+        }
+    }
+
+    LaunchedEffect(isRunning, liveAvatarController) {
+        val ctrl = liveAvatarController ?: return@LaunchedEffect
+        val now = android.os.SystemClock.uptimeMillis()
+        if (isRunning && !ctrl.prevRunningState) {
+            ctrl.turnStartMs = now
+        } else if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
+            ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
+            ctrl.touchWake()
+            ctrl.turnStartMs = 0L
+        }
+        ctrl.prevRunningState = isRunning
+    }
+
+    LaunchedEffect(connectionState, liveAvatarController) {
+        val ctrl = liveAvatarController ?: return@LaunchedEffect
+        val prev = ctrl.prevConnState
+        if (prev != null && connectionState == ConnectionState.CONNECTED && prev != ConnectionState.CONNECTED) {
+            ctrl.director.onReconnected()
+            ctrl.touchWake()
+        }
+        ctrl.prevConnState = connectionState
+    }
     val connected = live && connectionState == ConnectionState.CONNECTED
     val tasks = remember(turns, childTasks, isRunning, connected) {
         taskOverview(turns, childTasks, isRunning && connected, connected)
@@ -924,9 +979,16 @@ fun SessionContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_STOP) {
+                avatarWentBg = true
+            } else if (event == Lifecycle.Event.ON_RESUME) {
                 headerExpanded = true
                 peekTrigger++
+                if (avatarWentBg) {
+                    avatarWentBg = false
+                    liveAvatarController?.director?.onForegroundReturn()
+                    liveAvatarController?.touchWake()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

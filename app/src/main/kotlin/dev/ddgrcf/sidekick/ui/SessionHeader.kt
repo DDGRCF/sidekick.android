@@ -18,9 +18,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -86,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -144,6 +148,7 @@ private fun SessionOverflowMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SessionAdaptiveHeader(
     tool: String,
@@ -196,7 +201,7 @@ internal fun SessionAdaptiveHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp)
+                    .defaultMinSize(minHeight = 56.dp)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -209,6 +214,95 @@ internal fun SessionAdaptiveHeader(
                         contentDescription = tr(R.string.docklet_back),
                         tint = headerFg,
                     )
+                }
+
+                val identities = LocalAgentIdentities.current
+                val sessionKey = LocalSessionAvatarKey.current
+                val fallbackSessionKey = LocalSessionAvatarFallbackKey.current
+                val customAvatar = if (viewMode == SessionViewMode.CHAT && tool.isNotBlank() && identities != null && (sessionKey.isNotBlank() || fallbackSessionKey.isNotBlank())) {
+                    identities.getOrNull(sessionKey, tool, fallbackSessionKey)
+                } else null
+                var editingAvatar by remember(sessionKey, fallbackSessionKey) { mutableStateOf(false) }
+
+                // 玩偶独立于标题 Row 的圆角 clip 之外，确保粒子特效可以突破边界自由飞出顶栏！
+                if (viewMode == SessionViewMode.CHAT && tool.isNotBlank()) {
+                    if (identities != null && sessionKey.isNotBlank()) {
+                        val avatarController = LocalAgentAvatarController.current
+                        if (customAvatar != null) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 2.dp, end = 2.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .zIndex(20f)
+                                    .testTag("session_agent_icon")
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClickLabel = tr(R.string.agent_avatar_poke),
+                                        onLongClickLabel = tr(R.string.agent_avatar_edit),
+                                        onClick = {
+                                            val dizzy = avatarController?.tap() == true
+                                            if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
+                                        },
+                                        onDoubleClick = {
+                                            avatarController?.doubleTap()
+                                            SidekickHaptics.click(view)
+                                        },
+                                        onLongClick = {
+                                            SidekickHaptics.tick(view)
+                                            editingAvatar = true
+                                        },
+                                    )
+                                    .semantics {
+                                        contentDescription = customAvatar.name + " · " + tr(R.string.agent_avatar_gesture_hint)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AgentAvatar(
+                                    identity = customAvatar,
+                                    size = 44.dp,
+                                    phase = avatarPhase,
+                                    controller = avatarController,
+                                )
+                            }
+                        } else {
+                            ToolIcon(
+                                tool = tool,
+                                size = 23.dp,
+                                contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("session_agent_icon")
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) {
+                                        SidekickHaptics.tick(view)
+                                        editingAvatar = true
+                                    },
+                            )
+                        }
+                        if (editingAvatar) {
+                            AgentAvatarEditor(
+                                original = customAvatar ?: defaultAgentIdentity(tool),
+                                hasCustom = customAvatar != null,
+                                dismiss = { editingAvatar = false },
+                                save = { updated ->
+                                    identities.save(sessionKey, updated, aliasKey = fallbackSessionKey)
+                                    editingAvatar = false
+                                },
+                                clear = {
+                                    identities.clear(sessionKey, aliasKey = fallbackSessionKey)
+                                    editingAvatar = false
+                                },
+                            )
+                        }
+                    } else {
+                        ToolIcon(
+                            tool = tool,
+                            size = 23.dp,
+                            contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
+                            modifier = Modifier.padding(horizontal = 4.dp).testTag("session_agent_icon"),
+                        )
+                    }
                 }
 
                 Row(
@@ -226,75 +320,10 @@ internal fun SessionAdaptiveHeader(
                         .semantics(mergeDescendants = true) {
                             stateDescription = if (expanded) tr(R.string.docklet_session_information_expanded) else tr(R.string.docklet_session_information_collapsed)
                         }
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (viewMode == SessionViewMode.CHAT && tool.isNotBlank()) {
-                        val identities = LocalAgentIdentities.current
-                        val sessionKey = LocalSessionAvatarKey.current
-                        val custom = if (identities != null && sessionKey.isNotBlank()) {
-                            identities.getOrNull(sessionKey, tool)
-                        } else null
-                        var editingAvatar by remember(sessionKey) { mutableStateOf(false) }
-                        if (identities != null && sessionKey.isNotBlank()) {
-                            val avatarController = LocalAgentAvatarController.current
-                            if (custom != null) {
-                                AgentAvatar(
-                                    identity = custom,
-                                    size = 28.dp,
-                                    phase = avatarPhase,
-                                    controller = avatarController,
-                                    modifier = Modifier
-                                        .testTag("session_agent_icon")
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) {
-                                            val dizzy = avatarController?.tap() == true
-                                            if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
-                                            editingAvatar = true
-                                        }
-                                        .semantics {
-                                            contentDescription = tr(R.string.agent_avatar_edit) + " · " + custom.name
-                                        },
-                                )
-                            } else {
-                                ToolIcon(
-                                    tool = tool,
-                                    size = 23.dp,
-                                    contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
-                                    modifier = Modifier
-                                        .testTag("session_agent_icon")
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) {
-                                            SidekickHaptics.tick(view)
-                                            editingAvatar = true
-                                        },
-                                )
-                            }
-                            if (editingAvatar) {
-                                AgentAvatarEditor(
-                                    original = custom ?: defaultAgentIdentity(tool),
-                                    hasCustom = custom != null,
-                                    dismiss = { editingAvatar = false },
-                                    save = { updated ->
-                                        identities.save(sessionKey, updated)
-                                        editingAvatar = false
-                                    },
-                                    clear = {
-                                        identities.clear(sessionKey)
-                                        editingAvatar = false
-                                    },
-                                )
-                            }
-                        } else {
-                            ToolIcon(
-                                tool = tool,
-                                size = 23.dp,
-                                contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
-                                modifier = Modifier.testTag("session_agent_icon"),
-                            )
-                        }
-                    }
                     Text(
                         text = sessionTitle.ifBlank { ToolVisuals.label(tool) },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -433,6 +462,18 @@ internal fun SessionAdaptiveHeader(
                                     SidekickHaptics.tick(view)
                                     onDismissOverflow()
                                     onOpenModelPicker()
+                                },
+                            )
+                        }
+                        if (viewMode == SessionViewMode.CHAT && tool.isNotBlank() && identities != null && sessionKey.isNotBlank()) {
+                            DropdownMenuItem(
+                                colors = menuColors,
+                                text = { Text(tr(R.string.agent_avatar_edit)) },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                onClick = {
+                                    SidekickHaptics.tick(view)
+                                    onDismissOverflow()
+                                    editingAvatar = true
                                 },
                             )
                         }

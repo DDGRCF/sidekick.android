@@ -177,7 +177,10 @@ fun BridgeScreen(
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
     val agentIdentities = rememberAgentIdentities(bridgeId)
-    CompositionLocalProvider(LocalAgentIdentities provides agentIdentities) {
+    CompositionLocalProvider(
+        LocalAgentIdentities provides agentIdentities,
+        LocalAvatarBridgeId provides bridgeId,
+    ) {
     BridgeContent(
         bridgeName = bridgeName ?: tr(R.string.docklet_workstation),
         bridgeId = bridgeId,
@@ -646,6 +649,7 @@ internal fun BridgeContent(
                 today = today,
                 count = family?.related?.size ?: 0,
                 running = family?.let(::runningChildren) ?: 0,
+                avatarFallbackKey = liveByKey[h.historyKey()]?.sid.orEmpty(),
                 onOpenRelated = {
                     SidekickHaptics.tick(view)
                     revealedKey = null
@@ -1467,6 +1471,7 @@ private fun SessionListRow(
     relatedCount: Int = 0,
     running: Int = 0,
     sessionKey: String = "",
+    avatarFallbackKey: String = "",
     onOpenRelated: () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
@@ -1475,20 +1480,45 @@ private fun SessionListRow(
             .padding(start = SessionRowInset, end = endPadding, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(ProjectIconSlot).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
-            ProjectTileShape), contentAlignment = Alignment.Center) {
-            val identities = LocalAgentIdentities.current
-            val custom = if (identities != null && sessionKey.isNotBlank()) {
-                identities.getOrNull(sessionKey, tool)
+        val identities = LocalAgentIdentities.current
+        val custom = if (identities != null && (sessionKey.isNotBlank() || avatarFallbackKey.isNotBlank())) {
+            identities.getOrNull(sessionKey, tool, avatarFallbackKey)
+        } else null
+        if (custom != null) {
+            // 与会话内完全共享同一个控制器、动作时钟、过渡状态与弹簧惯性，进出零重播、内外 100% 同步！
+            val bridgeForHub = LocalAvatarBridgeId.current
+            val sharedController = if (bridgeForHub.isNotBlank() && (activity != null || running > 0)) {
+                remember(bridgeForHub, sessionKey, avatarFallbackKey) {
+                    AgentAvatarHub.controller(bridgeForHub, sessionKey, avatarFallbackKey)
+                }
+            } else if (bridgeForHub.isNotBlank()) {
+                AgentAvatarHub.peek(bridgeForHub, sessionKey, avatarFallbackKey)
             } else null
-            if (custom != null) {
+            val listPhase = when (activity?.state) {
+                SessionActivityState.APPROVAL -> "approval"
+                SessionActivityState.INPUT -> "question"
+                SessionActivityState.WORKING -> "working"
+                SessionActivityState.ERROR -> "failed"
+                SessionActivityState.IDLE -> if (running > 0) "working" else "idle"
+                null -> if (running > 0) "working" else "still"
+            }
+            Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
                 AgentAvatar(
                     identity = custom,
-                    size = 30.dp,
-                    phase = if (running > 0) "working" else "still",
-                    modifier = Modifier.semantics { contentDescription = toolDescription },
+                    size = 42.dp,
+                    phase = listPhase,
+                    controller = sharedController,
+                    modifier = Modifier.semantics { contentDescription = custom.name },
                 )
-            } else {
+            }
+        } else {
+            Box(
+                Modifier.size(ProjectIconSlot).background(
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
+                    ProjectTileShape,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
                 ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
             }
         }
@@ -1577,6 +1607,7 @@ private fun SessionItemRow(
             relatedCount = relatedCount,
             running = running,
             sessionKey = session.convId.orEmpty().ifBlank { session.sid },
+            avatarFallbackKey = session.sid,
             onOpenRelated = onOpenRelated,
         )
     }
@@ -1611,6 +1642,7 @@ private fun HistoryRowContent(
     today: LocalDate,
     count: Int,
     running: Int,
+    avatarFallbackKey: String = "",
     onOpenRelated: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1637,6 +1669,7 @@ private fun HistoryRowContent(
         restoreStatus = restoreStatus,
         relation = entry.relation.takeIf { showRelation },
         sessionKey = entry.convId,
+        avatarFallbackKey = avatarFallbackKey,
     ) {
         if (activity != null || restoreStatus != null) Spacer(Modifier.width(8.dp))
         val metaStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
