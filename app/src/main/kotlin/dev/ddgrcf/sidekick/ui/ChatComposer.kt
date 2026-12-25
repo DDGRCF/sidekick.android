@@ -227,6 +227,7 @@ internal fun SessionComposer(
     val composerFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val avatarController = LocalAgentAvatarController.current
 
     var lastFocusedQuote by remember { mutableStateOf(quotedMessage) }
     LaunchedEffect(quotedMessage) {
@@ -467,10 +468,12 @@ internal fun SessionComposer(
                 clearComposer()
             }
             pendingAttachments.isNotEmpty() && onSendAttachments != null -> {
+                avatarController?.onSend()
                 livePtySlashMode = false
                 onSendAttachments(payload)
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
+                avatarController?.onSend()
                 onSendInput(if (isRpcSession) rpcPrompt(tool, payload, slashCommands) else payload, true)
                 livePtySlashMode = false
                 onClearQuote()
@@ -775,6 +778,8 @@ internal fun SessionComposer(
                     TextField(
                         value = fieldState,
                         onValueChange = { next ->
+                            val delta = next.text.length - fieldState.text.length
+                            avatarController?.onType(delta, next.text, next.selection.end)
                             autocompleteDismissed = false
                             SessionDraftCache.put(draftKey, next.text)
                             fieldState = next

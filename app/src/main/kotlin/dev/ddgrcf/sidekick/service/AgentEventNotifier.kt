@@ -75,6 +75,7 @@ internal data class LiveSessionHeadline(
     val statusText: String,
     val state: SessionActivityState,
     val sinceMs: Long,
+    val convId: String = "",
 )
 
 internal data class LiveWorkSummary(
@@ -405,6 +406,10 @@ internal class LiveSessionActivityRegistry {
         ids
     }
 
+    fun convIdOf(key: String): String = synchronized(mu) {
+        watches[key]?.convId.orEmpty()
+    }
+
     fun metaForNotificationRich(key: String): Triple<String, String, String> = synchronized(mu) {
         val w = watches[key]
         Triple(w?.title.orEmpty(), w?.tool.orEmpty(), w?.cwd.orEmpty())
@@ -485,6 +490,7 @@ internal class LiveSessionActivityRegistry {
                 statusText = act.statusText,
                 state = act.state,
                 sinceMs = act.sinceMs,
+                convId = w.convId,
             )
             val index = rows.binarySearch(row, order).inv()
             if (index in 0..3) {
@@ -544,17 +550,6 @@ class AgentEventNotifier @Inject constructor(
     internal fun liveWorkSummary(): LiveWorkSummary = registry.liveWorkSummary()
 
     internal suspend fun onEvent(bridgeId: String, frame: dev.ddgrcf.sidekick.proto.v1.Frame) {
-        frame.rig_resp?.alert?.let { alert ->
-            if (frame.reply_to != 0L || !RigSignals.valid(alert)) return
-            RigSignals.refresh.tryEmit(bridgeId)
-            val sid = "rig:" + alert.key
-            if (alert.kind != "approval") {
-                context.getSystemService(NotificationManager::class.java)?.cancel(offlineRequestId(key(bridgeId, sid)))
-            }
-            if (alert.kind == "resolved" || !RigSignals.consume(context, bridgeId, alert.event_id)) return
-            postOfflinePushWakeup(alert.kind, bridgeId, "", sid, "Rig")
-            return
-        }
         val se = frame.event ?: return
         val sid = se.session_id
         if (sid.isBlank()) return
@@ -647,11 +642,12 @@ class AgentEventNotifier @Inject constructor(
     ) {
         if (!hasNotifyPermission() || notifId == 0) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val convId = registry.convIdOf(key(bridgeId, sid))
         val notification = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
             .setContentTitle(tr(R.string.docklet_action_incomplete))
             .setContentText(errorText)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+            .setLargeIcon(NotificationVisuals.sessionIcon(context, bridgeId, convId, sid, tool, mood = "failed"))
             .setColor(NotificationVisuals.COLOR_ERROR_CORAL)
             .setContentIntent(buildDeepLinkPendingIntent(bridgeId, sid))
             .setAutoCancel(true)
@@ -831,16 +827,17 @@ class AgentEventNotifier @Inject constructor(
         } else {
             SidekickApp.CHANNEL_AGENT_TURN
         }
+        val convId = outcome.convId.ifBlank { registry.convIdOf(key) }
         val msgStyle = Notification.MessagingStyle(NotificationVisuals.userPerson())
             .setConversationTitle(convTitle)
             .setGroupConversation(false)
-            .addMessage(bodyText, System.currentTimeMillis(), NotificationVisuals.agentPerson(context, tool, convTitle))
+            .addMessage(bodyText, System.currentTimeMillis(), NotificationVisuals.sessionPerson(context, bridgeId, convId, sid, tool, convTitle, mood = "done"))
 
         val builder = Notification.Builder(context, channel)
             .setContentTitle(convTitle)
             .setContentText(bodyText)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+            .setLargeIcon(NotificationVisuals.sessionIcon(context, bridgeId, convId, sid, tool, mood = "done"))
             .setColor(NotificationVisuals.COLOR_TURN_EMERALD)
             .setStyle(msgStyle)
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -894,9 +891,13 @@ class AgentEventNotifier @Inject constructor(
             else -> tr(R.string.docklet_answer_later)
         }
         val title = eventTitle(status, sessionTitle, tool, prefs.notifyPreview)
+        val convId = registry.convIdOf(key).ifBlank {
+            runCatching { db.sessionDao().getOne(bridgeId, sid)?.convId.orEmpty() }.getOrDefault("")
+        }
+        val mood = if (isUserInput) "question" else "approval"
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_APPROVAL)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+            .setLargeIcon(NotificationVisuals.sessionIcon(context, bridgeId, convId, sid, tool, mood = mood))
             .setContentIntent(openSession)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
@@ -1011,11 +1012,12 @@ class AgentEventNotifier @Inject constructor(
         val detail = outcome.errorDetail.takeIf { prefs.notifyPreview && it.isNotBlank() } ?: tr(R.string.docklet_stopped_unexpectedly_tap_for_details)
         val notifId = errorNotifId(key)
 
+        val convId = outcome.convId.ifBlank { registry.convIdOf(key) }
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_AGENT_ERROR)
             .setContentTitle(if (prefs.notifyPreview) sessionTitle.notificationTitle(tool, tr(R.string.docklet_unexpected_interruptions)) else tr(R.string.docklet_unexpected_interruptions))
             .setContentText(detail)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+            .setLargeIcon(NotificationVisuals.sessionIcon(context, bridgeId, convId, sid, tool, mood = "failed"))
             .setColor(NotificationVisuals.COLOR_ERROR_CORAL)
             .setStyle(Notification.BigTextStyle().bigText(detail.take(400)))
             .setCategory(Notification.CATEGORY_ERROR)
@@ -1148,11 +1150,22 @@ class AgentEventNotifier @Inject constructor(
             eventKind == "approval" || eventKind == "question" -> offlineRequestId(target)
             else -> turnNotifId(target)
         }
+        val pushConvId = if (target != null) {
+            registry.convIdOf(target).ifBlank {
+                runCatching { db.sessionDao().getOne(bridgeId, sid)?.convId.orEmpty() }.getOrDefault("")
+            }
+        } else ""
+        val pushMood = when (eventKind) {
+            "approval" -> "approval"
+            "question" -> "question"
+            "error" -> "failed"
+            else -> "done"
+        }
         val notification = Notification.Builder(context, channelId)
-            .setContentTitle(if (sid.startsWith("rig:")) "Rig · $title" else title)
+            .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(R.drawable.ic_stat_sidekick)
-            .setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+            .setLargeIcon(NotificationVisuals.sessionIcon(context, bridgeId, pushConvId, sid, tool, mood = pushMood))
             .setColor(accent)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)

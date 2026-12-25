@@ -166,19 +166,6 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
         val target = pendingNav ?: return@LaunchedEffect
         if (isLoggedIn != true) return@LaunchedEffect
         PendingNavIntents.consume()
-        if (target.sid.matches(Regex("rig:[a-f0-9]{32}"))) {
-            // 同一任务的审批和完成会先后到达。每次点击都重新定位，避免恢复到旧弹窗。
-            val route = AppRoute.BridgeRoute(
-                bridgeId = target.bridgeId,
-                rigKey = target.sid.removePrefix("rig:"),
-                rigVisit = android.os.SystemClock.elapsedRealtimeNanos(),
-            )
-            val current = backStack.lastOrNull() as? AppRoute.BridgeRoute
-            if (current?.bridgeId == target.bridgeId && current.rigKey.isNotEmpty()) {
-                backStack[backStack.lastIndex] = route
-            } else backStack.add(route)
-            return@LaunchedEffect
-        }
         val top = backStack.lastOrNull()
         if (top is AppRoute.SessionRoute && top.bridgeId == target.bridgeId && top.sid == target.sid) {
             return@LaunchedEffect
@@ -249,7 +236,6 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                 RouteViewModelScope(route) {
                     BridgeScreen(
                         bridgeId = route.bridgeId,
-                        rigKey = route.rigKey,
                         vm = hiltViewModel(),
                         onBack = popBack,
                         onOpenSession = { sid, tool, title, convId, structured ->

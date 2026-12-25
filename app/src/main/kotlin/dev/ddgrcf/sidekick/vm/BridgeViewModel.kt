@@ -72,12 +72,6 @@ class BridgeViewModel @Inject constructor(
     private val _history = MutableStateFlow<List<HistoryEntity>>(emptyList())
     val history = _history.asStateFlow()
 
-    private val _rigAvailable = MutableStateFlow(false)
-    val rigAvailable = _rigAvailable.asStateFlow()
-
-    internal suspend fun rig(bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.RigRequest) =
-        repo.rig(bridgeId, request)
-
     private val _tools = MutableStateFlow<List<ToolInfo>>(emptyList())
     val tools: StateFlow<List<ToolInfo>> = _tools.asStateFlow()
 
@@ -162,7 +156,6 @@ class BridgeViewModel @Inject constructor(
         quietRefreshJob?.cancel()
         _sessionSnapshot.value = null
         _history.value = emptyList()
-        _rigAvailable.value = repo.supportsRig(bridgeId)
         _tools.value = emptyList()
         _workspaces.value = emptyList()
         _bridgeId.value = bridgeId
@@ -212,7 +205,6 @@ class BridgeViewModel @Inject constructor(
                         val sessionsDeferred = async { repo.refreshSessions(bid) }
                         val (toolsList, wsList) = helloDeferred.await()
                         coordinator.markHelloDone(bid)
-                        _rigAvailable.value = repo.supportsRig(bid)
                         _tools.value = toolsList
                         _workspaces.value = wsList
                         val latest = sessionsDeferred.await()

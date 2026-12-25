@@ -152,6 +152,7 @@ internal fun SessionAdaptiveHeader(
     expanded: Boolean,
     showOverflow: Boolean,
     canHandover: Boolean = false,
+    avatarPhase: String = "idle",
     onToggleExpanded: () -> Unit,
     onBack: () -> Unit,
     workspaceContext: dev.ddgrcf.sidekick.vm.WorkspaceContextUi? = null,
@@ -230,12 +231,69 @@ internal fun SessionAdaptiveHeader(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (viewMode == SessionViewMode.CHAT && tool.isNotBlank()) {
-                        ToolIcon(
-                            tool = tool,
-                            size = 23.dp,
-                            contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
-                            modifier = Modifier.testTag("session_agent_icon"),
-                        )
+                        val identities = LocalAgentIdentities.current
+                        val sessionKey = LocalSessionAvatarKey.current
+                        val custom = if (identities != null && sessionKey.isNotBlank()) {
+                            identities.getOrNull(sessionKey, tool)
+                        } else null
+                        var editingAvatar by remember(sessionKey) { mutableStateOf(false) }
+                        if (identities != null && sessionKey.isNotBlank()) {
+                            val avatarController = LocalAgentAvatarController.current
+                            if (custom != null) {
+                                AgentAvatar(
+                                    identity = custom,
+                                    size = 28.dp,
+                                    phase = avatarPhase,
+                                    controller = avatarController,
+                                    modifier = Modifier
+                                        .testTag("session_agent_icon")
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) {
+                                            val dizzy = avatarController?.tap() == true
+                                            if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
+                                            editingAvatar = true
+                                        }
+                                        .semantics {
+                                            contentDescription = tr(R.string.agent_avatar_edit) + " · " + custom.name
+                                        },
+                                )
+                            } else {
+                                ToolIcon(
+                                    tool = tool,
+                                    size = 23.dp,
+                                    contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
+                                    modifier = Modifier
+                                        .testTag("session_agent_icon")
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) {
+                                            SidekickHaptics.tick(view)
+                                            editingAvatar = true
+                                        },
+                                )
+                            }
+                            if (editingAvatar) {
+                                AgentAvatarEditor(
+                                    original = custom ?: defaultAgentIdentity(tool),
+                                    hasCustom = custom != null,
+                                    dismiss = { editingAvatar = false },
+                                    save = { updated ->
+                                        identities.save(sessionKey, updated)
+                                        editingAvatar = false
+                                    },
+                                    clear = {
+                                        identities.clear(sessionKey)
+                                        editingAvatar = false
+                                    },
+                                )
+                            }
+                        } else {
+                            ToolIcon(
+                                tool = tool,
+                                size = 23.dp,
+                                contentDescription = ToolVisuals.label(tool).takeIf { sessionTitle.isNotBlank() },
+                                modifier = Modifier.testTag("session_agent_icon"),
+                            )
+                        }
                     }
                     Text(
                         text = sessionTitle.ifBlank { ToolVisuals.label(tool) },

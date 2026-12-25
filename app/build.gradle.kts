@@ -148,7 +148,6 @@ dependencies {
     implementation(project(":core:noise"))
     implementation(project(":core:ansi"))
     implementation(project(":core:motion"))
-    implementation("app.rive:rive-android:11.17.2")
     implementation(project(":core:store"))
     implementation(project(":core:relay"))
 

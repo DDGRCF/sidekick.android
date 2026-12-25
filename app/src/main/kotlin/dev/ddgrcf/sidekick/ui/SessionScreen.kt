@@ -375,6 +375,8 @@ fun SessionScreen(
     if (installVideo) VideoInstallDialog { installVideo = false }
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
+    val agentIdentities = rememberAgentIdentities(bridgeId)
+    val avatarController = remember(bridgeId, sid) { AgentAvatarController() }
     val chat: @Composable (Modifier) -> Unit = { canvas ->
         SessionContent(
             terminalFontId = terminalFontId,
@@ -572,6 +574,9 @@ fun SessionScreen(
     // workspace root, so `file:///…` links open the bridge file viewer instead of throwing
     // FileUriExposedException out of a system Intent.
     CompositionLocalProvider(
+        LocalAgentIdentities provides agentIdentities,
+        LocalSessionAvatarKey provides activeConvId.ifBlank { sid },
+        LocalAgentAvatarController provides avatarController,
         LocalDownloads provides sessionDownloads,
         LocalSessionNotices provides notices,
         LocalMarkdownLinkHandler provides markdownLinkHandler,
@@ -840,6 +845,18 @@ fun SessionContent(
     }
 
     val isRunning = streamingDraft.active || (sessionConfig?.isRunning == true)
+    val liveAvatarController = LocalAgentAvatarController.current
+    var prevStreamLen by remember(sessionId) { mutableIntStateOf(0) }
+    LaunchedEffect(streamingDraft.text, streamingDraft.thinking, streamingDraft.active) {
+        if (!streamingDraft.active) {
+            prevStreamLen = 0
+            return@LaunchedEffect
+        }
+        val len = streamingDraft.text.length + streamingDraft.thinking.length
+        val delta = len - prevStreamLen
+        if (delta > 0) liveAvatarController?.onStreamChunk(delta)
+        prevStreamLen = len
+    }
     val connected = live && connectionState == ConnectionState.CONNECTED
     val tasks = remember(turns, childTasks, isRunning, connected) {
         taskOverview(turns, childTasks, isRunning && connected, connected)
@@ -1039,13 +1056,27 @@ fun SessionContent(
                             searchTarget = null
                         },
                     )
-                } else SessionAdaptiveHeader(
+                } else {
+                    val hasApproval = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
+                    val hasQuestion = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
+                    val headerAvatarPhase = when {
+                        connectionState == ConnectionState.OFFLINE -> "stopped"
+                        connectionState == ConnectionState.CONNECTING -> "dispatch"
+                        hasApproval -> "approval"
+                        hasQuestion -> "question"
+                        isCompacting -> "summarizing"
+                        streamingDraft.active && streamingDraft.thinking.isNotBlank() && streamingDraft.text.isBlank() -> "thinking"
+                        isRunning -> "working"
+                        else -> "idle"
+                    }
+                    SessionAdaptiveHeader(
                 tool = tool,
                 sessionId = sessionId,
                 structuredHistory = structuredHistory,
                 expanded = showExpandedHeader,
                 showOverflow = showOverflow,
                 canHandover = live && (availableTools.isNotEmpty() || otherSessions.isNotEmpty()),
+                avatarPhase = headerAvatarPhase,
                 onToggleExpanded = {
                     if (showExpandedHeader) {
                         headerPinned = false
@@ -1131,6 +1162,7 @@ fun SessionContent(
                     null
                 },
             )
+                }
             }
         },
         bottomBar = {

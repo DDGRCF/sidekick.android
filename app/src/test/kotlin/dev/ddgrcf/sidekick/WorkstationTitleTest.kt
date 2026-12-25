@@ -26,7 +26,7 @@ class WorkstationTitleTest {
     }
 
     @Test fun restoredRoutesCarryIdentityWithoutCachingATitle() {
-        val route = AppRoute.BridgeRoute("fixture-bridge", rigKey = "job", rigVisit = 7)
+        val route = AppRoute.BridgeRoute("fixture-bridge")
         val encoded = Json.encodeToString(AppRoute.serializer(), route)
         assertFalse(encoded.contains("bridgeName"))
         assertEquals(route, Json.decodeFromString(AppRoute.serializer(), encoded))

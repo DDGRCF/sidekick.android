@@ -88,6 +88,10 @@ internal data class LiveCard(
     val color: Int,
     val chip: String?,
     val since: Long,
+    val bridgeId: String = "",
+    val convId: String = "",
+    val sid: String = "",
+    val mood: String = "working",
 ) {
     fun notification(context: Context, target: PendingIntent, allowed: Boolean): Notification {
         val builder = Notification.Builder(context, SidekickApp.CHANNEL_RELAY)
@@ -102,7 +106,14 @@ internal data class LiveCard(
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setShowWhen(false)
         if (source.isNotBlank()) builder.setSubText(source)
-        if (tool != null) builder.setLargeIcon(NotificationVisuals.agentIcon(context, tool))
+        if (tool != null) {
+            val icon = if (bridgeId.isNotBlank() && (convId.isNotBlank() || sid.isNotBlank())) {
+                NotificationVisuals.sessionIcon(context, bridgeId, convId, sid, tool, mood = mood)
+            } else {
+                NotificationVisuals.agentIcon(context, tool)
+            }
+            builder.setLargeIcon(icon)
+        }
         if (allowed && chip != null && Build.VERSION.SDK_INT >= 36) {
             builder.setColor(color)
             // API 36.0 supports the extra but lacks the 36.1 builder method.
@@ -164,8 +175,18 @@ internal fun LiveWorkSummary.liveCard(preview: Boolean, host: String): LiveCard 
         val repo = NotificationVisuals.repoNameFromCwd(primary.cwd)
         NotificationVisuals.formatNotificationSubText(host, repo.takeUnless { it == title }.orEmpty())
     } else ""
+    val liveMood = when (primary.state) {
+        SessionActivityState.APPROVAL -> "approval"
+        SessionActivityState.INPUT -> "question"
+        SessionActivityState.ERROR -> "failed"
+        else -> "working"
+    }
     return LiveCard(
         title, text, detail, source, primary.tool.takeIf { preview && !multiple }, color, chip,
         primary.sinceMs.takeIf { !multiple && primary.state == SessionActivityState.WORKING } ?: 0L,
+        bridgeId = primary.bridgeId.takeIf { !multiple }.orEmpty(),
+        convId = primary.convId.takeIf { !multiple }.orEmpty(),
+        sid = primary.sid.takeIf { !multiple }.orEmpty(),
+        mood = liveMood,
     )
 }

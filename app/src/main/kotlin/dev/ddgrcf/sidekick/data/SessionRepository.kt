@@ -913,13 +913,6 @@ class SessionRepository @Inject constructor(
         return resp.commands?.commands ?: emptyList()
     }
 
-    internal fun supportsRig(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("rig_v1") == true
-
-    internal suspend fun rig(bridgeId: String, request: dev.ddgrcf.sidekick.proto.v1.RigRequest) =
-        socketManager.request(bridgeId, timeoutMs = 32_000L) { id ->
-            Frame(id = id, rig = request)
-        }.rig_resp ?: error("Missing Rig response")
-
     suspend fun queryBtw(
         bridgeId: String,
         sid: String,

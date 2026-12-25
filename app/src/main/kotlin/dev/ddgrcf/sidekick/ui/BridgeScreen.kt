@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -138,7 +139,6 @@ fun BridgeScreen(
     onOpenSession: (sid: String, tool: String, title: String, convId: String, structured: Boolean) -> Unit,
     onOpenHistory: (HistoryEntity) -> Unit,
     onOpenHit: (HistoryEntity, Long, String) -> Unit,
-    rigKey: String = "",
 ) {
     val bridgeName by remember(vm, bridgeId) { vm.workstationName(bridgeId) }
         .collectAsStateWithLifecycle(initialValue = null)
@@ -176,24 +176,9 @@ fun BridgeScreen(
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
-    val rigAvailable by vm.rigAvailable.collectAsStateWithLifecycle()
-    var showRig by rememberSaveable(bridgeId, rigKey) { mutableStateOf(rigKey.isNotEmpty()) }
-    if (showRig && rigAvailable && workspaces.isNotEmpty()) {
-        RigRiveProvider {
-            androidx.compose.runtime.CompositionLocalProvider(LocalRigTarget provides rigKey) {
-                RigWorkspace(bridgeId, workspaces.map { it.cwd }, vm::rig, onBack = {
-                    showRig = false
-                    vm.refreshSessionsQuietly(bridgeId)
-                }) { call ->
-                    vm.refreshSessionsQuietly(bridgeId)
-                    onOpenSession(call.session_id, call.tool, call.tool, call.conversation_id, vm.isStructured(call.tool))
-                }
-            }
-        }
-        return
-    }
+    val agentIdentities = rememberAgentIdentities(bridgeId)
+    CompositionLocalProvider(LocalAgentIdentities provides agentIdentities) {
     BridgeContent(
-        onRig = if (rigAvailable && workspaces.isNotEmpty()) ({ showRig = true }) else null,
         bridgeName = bridgeName ?: tr(R.string.docklet_workstation),
         bridgeId = bridgeId,
         sessions = sessions,
@@ -254,7 +239,7 @@ fun BridgeScreen(
             vm.selectCurrentDirAsWorkspace(onSelected)
         },
     )
-
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -303,7 +288,6 @@ internal fun BridgeContent(
     onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
     bridgeId: String = "",
-    onRig: (() -> Unit)? = null,
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
@@ -713,12 +697,6 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
-                            if (onRig != null) {
-                                val host = rememberRigIdentities(bridgeId)["Rig"]
-                                IconButton(onClick = onRig) {
-                                    RigPortrait(host, 29.dp, modifier = Modifier.semantics { contentDescription = host.label })
-                                }
-                            }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))
@@ -1488,6 +1466,7 @@ private fun SessionListRow(
     bodyHit: Boolean = false,
     relatedCount: Int = 0,
     running: Int = 0,
+    sessionKey: String = "",
     onOpenRelated: () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
@@ -1498,7 +1477,20 @@ private fun SessionListRow(
     ) {
         Box(Modifier.size(ProjectIconSlot).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .09f),
             ProjectTileShape), contentAlignment = Alignment.Center) {
-            ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+            val identities = LocalAgentIdentities.current
+            val custom = if (identities != null && sessionKey.isNotBlank()) {
+                identities.getOrNull(sessionKey, tool)
+            } else null
+            if (custom != null) {
+                AgentAvatar(
+                    identity = custom,
+                    size = 30.dp,
+                    phase = if (running > 0) "working" else "still",
+                    modifier = Modifier.semantics { contentDescription = toolDescription },
+                )
+            } else {
+                ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
+            }
         }
         Spacer(Modifier.width(SessionIconGap))
         Column(
@@ -1584,6 +1576,7 @@ private fun SessionItemRow(
             activity = activity.takeIf { session.live },
             relatedCount = relatedCount,
             running = running,
+            sessionKey = session.convId.orEmpty().ifBlank { session.sid },
             onOpenRelated = onOpenRelated,
         )
     }
@@ -1643,6 +1636,7 @@ private fun HistoryRowContent(
         activity = activity,
         restoreStatus = restoreStatus,
         relation = entry.relation.takeIf { showRelation },
+        sessionKey = entry.convId,
     ) {
         if (activity != null || restoreStatus != null) Spacer(Modifier.width(8.dp))
         val metaStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")

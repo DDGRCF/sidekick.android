@@ -6,9 +6,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.content.Context
 import android.graphics.Paint
+import android.graphics.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.motion.PixelStack
+import dev.ddgrcf.sidekick.motion.StackPose
+import dev.ddgrcf.sidekick.ui.AgentIdentities
 import dev.ddgrcf.sidekick.ui.ToolVisuals
 import android.graphics.drawable.Icon
 import java.util.concurrent.ConcurrentHashMap
@@ -41,6 +45,7 @@ internal object NotificationVisuals {
     const val COLOR_NEUTRAL_SLATE = 0xFF475569.toInt()
 
     private val avatarCache = ConcurrentHashMap<String, Bitmap>()
+    private val pixelAvatarCache = ConcurrentHashMap<String, Bitmap>()
 
     fun normalizedToolKey(tool: String): String = when (tool.trim().lowercase()) {
         "agy", "antigravity" -> "antigravity"
@@ -86,9 +91,89 @@ internal object NotificationVisuals {
 
     fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
+    /** 渲染 192×192 锐利圆形像素头像（96×2 整数倍最近邻缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
+    internal fun pixelAvatarBitmap(slot: Int, mood: String = "idle"): Bitmap {
+        val safeSlot = slot.coerceIn(0, PixelStack.characters.lastIndex)
+        val cacheKey = "$safeSlot:$mood"
+        return pixelAvatarCache.computeIfAbsent(cacheKey) {
+            val n = PixelStack.RESOLUTION
+            val pixels = IntArray(n * n)
+            val mask = BooleanArray(n * n)
+            val ch = PixelStack.character(safeSlot)
+            val badge = when (mood) {
+                "done" -> "ok"
+                "approval" -> "approve"
+                "question" -> "ask"
+                "failed" -> "alert"
+                "working" -> "keys"
+                else -> null
+            }
+            val pose = StackPose(
+                yaw = 0f,
+                mood = mood,
+                laptop = mood == "working",
+                badge = badge,
+            )
+            PixelStack.render(ch, pose, pixels, mask)
+            val raw = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
+            val size = 192
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val clipPath = android.graphics.Path().apply {
+                addCircle(size / 2f, size / 2f, size / 2f, android.graphics.Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawColor(ch.bgArgb)
+            canvas.drawBitmap(raw, Rect(0, 0, n, n), Rect(0, 0, size, size), Paint().apply { isFilterBitmap = false })
+            canvas.restore()
+            raw.recycle()
+            out
+        }
+    }
+
+    /** 仅在该会话设置了像素头像时返回对应状态像素头像，否则保持原来的工具图标。 */
+    internal fun sessionAvatarBitmap(
+        context: Context,
+        bridgeId: String,
+        convId: String,
+        sid: String,
+        tool: String,
+        mood: String = "idle",
+    ): Bitmap {
+        val custom = AgentIdentities.lookup(context, bridgeId, convId, sid, tool)
+        return if (custom != null) {
+            pixelAvatarBitmap(custom.portrait, mood)
+        } else {
+            agentAvatarBitmap(context, tool)
+        }
+    }
+
+    fun sessionIcon(
+        context: Context,
+        bridgeId: String,
+        convId: String,
+        sid: String,
+        tool: String,
+        mood: String = "idle",
+    ): Icon = Icon.createWithBitmap(sessionAvatarBitmap(context, bridgeId, convId, sid, tool, mood))
+
     fun agentPerson(context: Context, tool: String, name: String = displayToolName(tool)): Person = Person.Builder()
         .setName(name)
         .setIcon(agentIcon(context, tool))
+        .build()
+
+    fun sessionPerson(
+        context: Context,
+        bridgeId: String,
+        convId: String,
+        sid: String,
+        tool: String,
+        name: String = displayToolName(tool),
+        mood: String = "idle",
+    ): Person = Person.Builder()
+        .setName(name)
+        .setIcon(sessionIcon(context, bridgeId, convId, sid, tool, mood))
         .build()
 
     fun userPerson(): Person = Person.Builder()
