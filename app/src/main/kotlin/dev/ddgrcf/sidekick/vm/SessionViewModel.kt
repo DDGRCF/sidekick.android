@@ -989,6 +989,14 @@ class SessionViewModel @Inject constructor(
             var resolvedConvId = convId.ifBlank {
                 repo.getCachedSession(bridgeId, sid)?.convId.orEmpty()
             }
+            if (!freshSession && _sessionConfig.value == null) {
+                repo.loadCachedSessionConfig(bridgeId, resolvedConvId, sid, tool)?.let { cachedCfg ->
+                    if (_sessionConfig.value == null) {
+                        val ui = cachedCfg.toUi()
+                        _sessionConfig.value = if (latestToolQuota != null) ui.withLatestQuota(latestToolQuota) else ui
+                    }
+                }
+            }
             if (resolvedConvId.isNotBlank() && this@SessionViewModel.convId != resolvedConvId) {
                 if (structuredHistory && _activeConvId.value.startsWith("_pending_")) {
                     val pending = _activeConvId.value
@@ -1423,9 +1431,12 @@ class SessionViewModel @Inject constructor(
                     }
                     se.config_updated != null -> {
                         if (evSeq == 1L) requests.startSnapshot()
-                        val cfg = se.config_updated!!.toUi()
+                        val rawCfg = se.config_updated!!
+                        val cfg = rawCfg.toUi()
+                        val persistCid = _activeConvId.value.takeUnless { it.isBlank() || it.startsWith("_pending_") }.orEmpty()
+                        repo.persistSessionConfig(bridgeId, persistCid, sid, tool, rawCfg)
                         if (!tool.usesModelQuota()) {
-                            se.config_updated!!.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
+                            rawCfg.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
                         }
                         val nowMs = System.currentTimeMillis()
                         if (cfg.isRunning) {

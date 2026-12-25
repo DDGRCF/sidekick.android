@@ -22,24 +22,33 @@ import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.vm.QuotaInfoUi
 import kotlinx.coroutines.delay
 
-// Keep the observation in the repository to reject delayed older replies. Only expire its display.
+// 超过 3 分钟触发后台静默刷新，但最长 24 小时内继续展示上次缓存值，避免冷启动或重进时闪烁为 "—"。
 private const val QUOTA_DISPLAY_MS = 180_000L
+private const val QUOTA_STALE_MAX_MS = 24L * 60L * 60L * 1000L
 
 internal fun quotaLifetimeMs(observedMs: Long, nowMs: Long): Long =
     (QUOTA_DISPLAY_MS - (nowMs - observedMs).coerceAtLeast(0L)).coerceAtLeast(0L)
+
+internal fun isQuotaStale(snapshot: QuotaInfoUi?, nowMs: Long = System.currentTimeMillis()): Boolean {
+    val observed = snapshot?.updatedUnixMs ?: return false
+    return observed > 0L && (nowMs - observed) >= QUOTA_DISPLAY_MS
+}
 
 @Composable
 internal fun visibleQuota(snapshot: QuotaInfoUi?): QuotaInfoUi? {
     if (snapshot == null || snapshot.updatedUnixMs <= 0L) return snapshot
     val observed = snapshot.updatedUnixMs
-    var expired by remember(observed) { mutableStateOf(quotaLifetimeMs(observed, System.currentTimeMillis()) == 0L) }
-    if (!expired) {
+    var hardExpired by remember(observed) {
+        mutableStateOf((System.currentTimeMillis() - observed).coerceAtLeast(0L) >= QUOTA_STALE_MAX_MS)
+    }
+    if (!hardExpired) {
         LaunchedEffect(observed) {
-            delay(quotaLifetimeMs(observed, System.currentTimeMillis()))
-            expired = true
+            val remaining = (QUOTA_STALE_MAX_MS - (System.currentTimeMillis() - observed).coerceAtLeast(0L)).coerceAtLeast(0L)
+            if (remaining > 0L) delay(remaining)
+            hardExpired = true
         }
     }
-    return snapshot.takeUnless { expired }
+    return snapshot.takeUnless { hardExpired }
 }
 
 /** 只在没有可展示的数据时使用。无障碍说明保留查询与缺失的区别。 */

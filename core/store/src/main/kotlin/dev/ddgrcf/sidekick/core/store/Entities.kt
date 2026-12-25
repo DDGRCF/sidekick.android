@@ -59,3 +59,29 @@ data class HistoryEntity(
     @androidx.room3.ColumnInfo(defaultValue = "''") val relation: String = "",
     @androidx.room3.ColumnInfo(defaultValue = "0") val resumable: Boolean = false,
 )
+
+/**
+ * 通用本地快照缓存表，存放 Wire Protobuf 二进制快照（额度、Hello 能力与工具目录、会话模型配置等）。
+ * 仅用于首屏瞬时展示；写操作仍以 Bridge 实时确认响应为准。
+ */
+@Entity(tableName = "cache_entries", primaryKeys = ["bridgeId", "kind", "scopeKey"])
+data class CacheEntryEntity(
+    val bridgeId: String,
+    val kind: String,
+    val scopeKey: String,
+    val payload: ByteArray,
+    val updatedMs: Long,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is CacheEntryEntity && bridgeId == other.bridgeId && kind == other.kind &&
+            scopeKey == other.scopeKey && updatedMs == other.updatedMs && payload.contentEquals(other.payload)
+
+    override fun hashCode(): Int {
+        var result = bridgeId.hashCode()
+        result = 31 * result + kind.hashCode()
+        result = 31 * result + scopeKey.hashCode()
+        result = 31 * result + payload.contentHashCode()
+        result = 31 * result + updatedMs.hashCode()
+        return result
+    }
+}

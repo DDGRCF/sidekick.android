@@ -87,6 +87,7 @@ class DatabaseTest {
                 sqlite.execSQL("ALTER TABLE history DROP COLUMN resumable")
                 sqlite.execSQL("CREATE TABLE session_ai_meta (sessionKey TEXT)")
                 sqlite.execSQL("ALTER TABLE sessions DROP COLUMN lastReplyPreview")
+                sqlite.execSQL("DROP TABLE IF EXISTS cache_entries")
                 sqlite.execSQL("DROP TABLE messages")
                 sqlite.execSQL(
                     """CREATE TABLE messages (
@@ -260,5 +261,47 @@ class DatabaseTest {
         assertEquals(answer, dao.latestMessages("b", "real", 1).single())
         assertEquals(1L, dao.minSeq("b", "real"))
         assertEquals(null, dao.minSeq("b", "_pending_s"))
+    }
+
+    @Test
+    fun cacheEntriesRoundTripAndPrune() = runTest {
+        val cache = db.cacheDao()
+        cache.upsertAll(
+            listOf(
+                CacheEntryEntity("b", "quota", "codex", byteArrayOf(1, 2, 3), 100L),
+                CacheEntryEntity("b", "session_config", "s1", byteArrayOf(4), 10L),
+                CacheEntryEntity("b", "session_config", "s2", byteArrayOf(5), 20L),
+                CacheEntryEntity("b", "session_config", "s3", byteArrayOf(6), 30L),
+            ),
+        )
+        assertEquals(listOf<Byte>(1, 2, 3), cache.get("b", "quota", "codex")?.payload?.toList())
+        cache.pruneKind("b", "session_config", keep = 2)
+        assertEquals(listOf("s3", "s2"), cache.listByKind("b", "session_config").map { it.scopeKey })
+        cache.deleteByBridge("b")
+        assertEquals(emptyList<CacheEntryEntity>(), cache.listByKind("b", "quota"))
+    }
+
+    @Test
+    fun replaceByBridgePreservesNonEmptyTitlesAndPreviews() = runTest {
+        val sessions = db.sessionDao()
+        sessions.upsertAll(
+            listOf(
+                SessionEntity("b", "s1", "pi", "/p", "Real Title", "c1", true, 100L, 100L, lastReplyPreview = "Last reply"),
+            ),
+        )
+        sessions.replaceByBridge(
+            "b",
+            listOf(SessionEntity("b", "s1", "pi", "/p", null, "c1", true, 200L, 200L, lastReplyPreview = "")),
+        )
+        val kept = sessions.getOne("b", "s1")!!
+        assertEquals("Real Title", kept.title)
+        assertEquals("Last reply", kept.lastReplyPreview)
+
+        val history = db.historyDao()
+        history.upsertAll(listOf(HistoryEntity("b", "c1", "pi", "/p", "History Title", "History preview", 10L, null)))
+        history.replaceByBridge("b", listOf(HistoryEntity("b", "c1", "pi", "/p", null, null, 20L, null)))
+        val hKept = history.listByBridge("b").single()
+        assertEquals("History Title", hKept.title)
+        assertEquals("History preview", hKept.preview)
     }
 }

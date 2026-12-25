@@ -8,6 +8,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.ddgrcf.sidekick.core.relay.ConnectionState
 import dev.ddgrcf.sidekick.core.relay.PeerFrameEvent
 import dev.ddgrcf.sidekick.core.relay.RelaySocketManager
+import dev.ddgrcf.sidekick.core.store.CacheEntryEntity
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
@@ -76,6 +77,9 @@ import dev.ddgrcf.sidekick.util.ChatTrace
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -83,6 +87,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okio.ByteString.Companion.toByteString
@@ -149,6 +154,8 @@ class SessionRepository @Inject constructor(
     private val notifier: AgentEventNotifier,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val hydratedQuotaBridges = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val sessionBackends = java.util.concurrent.ConcurrentHashMap<String, Backend>()
     private val helloCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<ToolInfo>, List<Workspace>>>()
     private val bridgeCapsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
@@ -256,20 +263,119 @@ class SessionRepository @Inject constructor(
 
     fun cachedHello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>>? = helloCache[bridgeId]
 
-    fun observeToolQuotas(bridgeId: String): Flow<Map<String, QuotaInfo>> =
-        _toolQuotasByBridge.map { it[bridgeId].orEmpty() }
+    fun observeToolQuotas(bridgeId: String): Flow<Map<String, QuotaInfo>> {
+        if (bridgeId.isNotBlank() && hydratedQuotaBridges.add(bridgeId)) {
+            cacheScope.launch { loadCachedQuotas(bridgeId) }
+        }
+        return _toolQuotasByBridge.map { it[bridgeId].orEmpty() }
+    }
+
+    internal suspend fun loadCachedQuotas(bridgeId: String) {
+        if (bridgeId.isBlank()) return
+        val rows = runCatching { db.cacheDao().listByKind(bridgeId, CACHE_QUOTA) }.getOrNull().orEmpty()
+        if (rows.isEmpty()) return
+        val decoded = buildMap {
+            for (row in rows) {
+                runCatching { QuotaInfo.ADAPTER.decode(row.payload) }.getOrNull()?.let { q ->
+                    put(row.scopeKey, q)
+                }
+            }
+        }
+        if (decoded.isEmpty()) return
+        _toolQuotasByBridge.update { previous ->
+            val cur = previous[bridgeId].orEmpty().toMutableMap()
+            var changed = false
+            decoded.forEach { (norm, q) ->
+                val existing = cur[norm]
+                if (existing == null || q.updated_unix_ms > existing.updated_unix_ms) {
+                    cur[norm] = q
+                    changed = true
+                }
+            }
+            if (!changed) previous else previous + (bridgeId to cur)
+        }
+    }
 
     internal fun mergeToolQuotas(bridgeId: String, incoming: Map<String, QuotaInfo>) {
         if (incoming.isEmpty()) return
+        val toPersist = mutableListOf<CacheEntryEntity>()
+        val now = System.currentTimeMillis()
         _toolQuotasByBridge.update { previous ->
             val cur = previous[bridgeId].orEmpty().toMutableMap()
             incoming.forEach { (k, v) ->
-                val norm = k.trim().lowercase().let { if (it == "agy") "antigravity" else it }
-                if (norm.isNotEmpty() && v.updated_unix_ms >= (cur[norm]?.updated_unix_ms ?: 0L)) cur[norm] = v
+                val norm = normalizeToolKey(k)
+                if (norm.isNotEmpty() && v.updated_unix_ms >= (cur[norm]?.updated_unix_ms ?: 0L)) {
+                    cur[norm] = v
+                    toPersist += CacheEntryEntity(
+                        bridgeId = bridgeId,
+                        kind = CACHE_QUOTA,
+                        scopeKey = norm,
+                        payload = QuotaInfo.ADAPTER.encode(v),
+                        updatedMs = if (v.updated_unix_ms > 0L) v.updated_unix_ms else now,
+                    )
+                }
             }
             previous + (bridgeId to cur)
         }
+        if (toPersist.isNotEmpty() && bridgeId.isNotBlank()) {
+            cacheScope.launch {
+                runCatching { db.cacheDao().upsertAll(toPersist) }
+            }
+        }
     }
+
+    /** 冷启动从本地 Room 恢复最近一次 Hello 快照（工具列表、工作区与能力集合）。 */
+    suspend fun loadCachedHello(bridgeId: String): Pair<List<ToolInfo>, List<Workspace>>? {
+        helloCache[bridgeId]?.let { return it }
+        if (bridgeId.isBlank()) return null
+        val entry = runCatching { db.cacheDao().get(bridgeId, CACHE_HELLO, "hello") }.getOrNull() ?: return null
+        val h = runCatching { Hello.ADAPTER.decode(entry.payload) }.getOrNull() ?: return null
+        val result = h.tools to h.workspaces
+        helloCache.putIfAbsent(bridgeId, result)
+        bridgeCapsCache.putIfAbsent(bridgeId, h.capabilities.toSet())
+        return helloCache[bridgeId] ?: result
+    }
+
+    /** 读取本地缓存的会话配置（优先按会话 ID，退回按工具名最近目录），强制将 `is_running` 置为 false。 */
+    suspend fun loadCachedSessionConfig(bridgeId: String, convId: String, sid: String, tool: String): SessionConfig? {
+        if (bridgeId.isBlank()) return null
+        val scopeKey = convId.ifBlank { sid }.trim()
+        val entry = if (scopeKey.isNotEmpty()) {
+            runCatching { db.cacheDao().get(bridgeId, CACHE_SESSION_CONFIG, scopeKey) }.getOrNull()
+        } else null
+        val fallback = if (entry == null && tool.isNotBlank()) {
+            runCatching { db.cacheDao().get(bridgeId, CACHE_TOOL_CONFIG, normalizeToolKey(tool)) }.getOrNull()
+        } else null
+        val bytes = (entry ?: fallback)?.payload ?: return null
+        return runCatching { SessionConfig.ADAPTER.decode(bytes).copy(is_running = false) }.getOrNull()
+    }
+
+    /** 持久化会话模型/思考/权限/上下文快照（不含运行中实时态），供下次打开秒开展示。 */
+    fun persistSessionConfig(bridgeId: String, convId: String, sid: String, tool: String, cfg: SessionConfig) {
+        if (bridgeId.isBlank()) return
+        val safeCfg = cfg.copy(is_running = false)
+        val encoded = SessionConfig.ADAPTER.encode(safeCfg)
+        val now = System.currentTimeMillis()
+        val entries = mutableListOf<CacheEntryEntity>()
+        val scopeKey = convId.ifBlank { sid }.trim()
+        if (scopeKey.isNotEmpty()) {
+            entries += CacheEntryEntity(bridgeId, CACHE_SESSION_CONFIG, scopeKey, encoded, now)
+        }
+        val toolKey = normalizeToolKey(tool)
+        if (toolKey.isNotEmpty() && safeCfg.available_models.isNotEmpty()) {
+            entries += CacheEntryEntity(bridgeId, CACHE_TOOL_CONFIG, toolKey, encoded, now)
+        }
+        if (entries.isEmpty()) return
+        cacheScope.launch {
+            runCatching {
+                db.cacheDao().upsertAll(entries)
+                if (scopeKey.isNotEmpty()) db.cacheDao().pruneKind(bridgeId, CACHE_SESSION_CONFIG, MAX_CACHED_SESSION_CONFIGS)
+            }
+        }
+    }
+
+    private fun normalizeToolKey(tool: String): String =
+        tool.trim().lowercase().let { if (it == "agy") "antigravity" else it }
 
     suspend fun getCachedSession(bridgeId: String, sid: String): SessionEntity? =
         db.sessionDao().getOne(bridgeId, sid)
@@ -306,6 +412,19 @@ class SessionRepository @Inject constructor(
         val result = (h.tools ?: emptyList()) to (h.workspaces ?: emptyList())
         helloCache[bridgeId] = result
         bridgeCapsCache[bridgeId] = h.capabilities.toSet()
+        cacheScope.launch {
+            runCatching {
+                db.cacheDao().upsert(
+                    CacheEntryEntity(
+                        bridgeId = bridgeId,
+                        kind = CACHE_HELLO,
+                        scopeKey = "hello",
+                        payload = Hello.ADAPTER.encode(h),
+                        updatedMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
         val helloQuotas = buildMap<String, QuotaInfo> {
             result.first.forEach { t ->
                 t.quota?.let { q -> put(t.name, q) }
@@ -411,7 +530,17 @@ class SessionRepository @Inject constructor(
 
     suspend fun updateSession(bridgeId: String, session: Session) {
         recordBackend(bridgeId, session)
-        db.sessionDao().upsertAll(listOf(session.toEntity(bridgeId, System.currentTimeMillis())))
+        val incoming = session.toEntity(bridgeId, System.currentTimeMillis())
+        val existing = db.sessionDao().getOne(bridgeId, session.id)
+        val merged = if (existing != null && (existing.convId == incoming.convId || incoming.convId.isNullOrBlank())) {
+            incoming.copy(
+                title = incoming.title?.takeIf { it.isNotBlank() } ?: existing.title,
+                lastReplyPreview = incoming.lastReplyPreview.ifBlank { existing.lastReplyPreview },
+            )
+        } else {
+            incoming
+        }
+        db.sessionDao().upsertAll(listOf(merged))
     }
 
     suspend fun maintainAgent(
@@ -437,7 +566,12 @@ class SessionRepository @Inject constructor(
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, get_session_config = GetSessionConfigRequest(session_id = sid))
         }
-        return resp.session_config
+        val cfg = resp.session_config
+        if (cfg != null) {
+            val cached = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
+            persistSessionConfig(bridgeId, cached?.convId.orEmpty(), sid, cached?.tool.orEmpty(), cfg)
+        }
+        return cfg
     }
 
     suspend fun setSessionConfig(
@@ -458,7 +592,12 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        return resp.session_config
+        val cfg = resp.session_config
+        if (cfg != null) {
+            val cached = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
+            persistSessionConfig(bridgeId, cached?.convId.orEmpty(), sid, cached?.tool.orEmpty(), cfg)
+        }
+        return cfg
     }
 
     suspend fun getAgentDefault(bridgeId: String, tool: String): AgentDefault? {
@@ -1004,4 +1143,11 @@ class SessionRepository @Inject constructor(
         activitySinceMs = activity_since_unix_ms,
     )
 
+    companion object {
+        const val CACHE_QUOTA = "quota"
+        const val CACHE_HELLO = "hello"
+        const val CACHE_SESSION_CONFIG = "session_config"
+        const val CACHE_TOOL_CONFIG = "tool_config"
+        private const val MAX_CACHED_SESSION_CONFIGS = 200
+    }
 }

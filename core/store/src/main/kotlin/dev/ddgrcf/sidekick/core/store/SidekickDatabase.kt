@@ -9,14 +9,15 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
 @Database(
-    entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class],
-    version = 8,
+    entities = [SessionEntity::class, MessageEntity::class, HistoryEntity::class, CacheEntryEntity::class],
+    version = 9,
     exportSchema = false,
 )
 abstract class SidekickDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
     abstract fun messageDao(): MessageDao
     abstract fun historyDao(): HistoryDao
+    abstract fun cacheDao(): CacheDao
 
     companion object {
         private val upgradeFromGo = object : Migration(4, 5) {
@@ -46,9 +47,20 @@ abstract class SidekickDatabase : RoomDatabase() {
             }
         }
 
+        private val localSnapshotCache = object : Migration(8, 9) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cache_entries (" +
+                        "bridgeId TEXT NOT NULL, kind TEXT NOT NULL, scopeKey TEXT NOT NULL, " +
+                        "payload BLOB NOT NULL, updatedMs INTEGER NOT NULL, " +
+                        "PRIMARY KEY(bridgeId, kind, scopeKey))",
+                )
+            }
+        }
+
         fun create(context: Context): SidekickDatabase =
             Room.databaseBuilder(context.applicationContext, SidekickDatabase::class.java, "sidekick.db")
-                .addMigrations(upgradeFromGo, separateTitleProgress, historyRelations, nativePreview)
+                .addMigrations(upgradeFromGo, separateTitleProgress, historyRelations, nativePreview, localSnapshotCache)
                 .build()
     }
 }

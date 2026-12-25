@@ -168,6 +168,15 @@ class BridgeViewModel @Inject constructor(
         observeJob?.cancel()
         observeJob = viewModelScope.launch {
             launch {
+                // 冷启动从 Room 预热工具、工作区与能力集合，避免连接前首页空白。
+                repo.loadCachedHello(bridgeId)?.let { (toolsList, wsList) ->
+                    if (_bridgeId.value == bridgeId && _tools.value.isEmpty()) {
+                        _tools.value = toolsList
+                        _workspaces.value = wsList
+                    }
+                }
+            }
+            launch {
                 repo.observeSessions(bridgeId).collect {
                     _sessionSnapshot.value = BridgeSessions(bridgeId, it.filter(SessionEntity::live))
                 }

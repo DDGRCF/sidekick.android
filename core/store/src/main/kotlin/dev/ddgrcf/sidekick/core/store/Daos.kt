@@ -23,15 +23,28 @@ interface SessionDao {
     @androidx.room3.Transaction
     suspend fun replaceByBridge(bridgeId: String, items: List<SessionEntity>) {
         val current = listByBridge(bridgeId)
+        val curBySid = current.associateBy { it.sid }
         val curNormalized = current.associate { it.sid to it.copy(updatedMs = 0L) }
-        val next = items.associateBy { it.sid }
-        val nextIds = next.keys
+        // 同一 convId 下瞬态空标题/空预览不覆盖已缓存的非空内容。
+        val merged = items.map { next ->
+            val old = curBySid[next.sid]
+            if (old != null && (old.convId == next.convId || next.convId.isNullOrBlank())) {
+                next.copy(
+                    title = next.title?.takeIf { it.isNotBlank() } ?: old.title,
+                    lastReplyPreview = next.lastReplyPreview.ifBlank { old.lastReplyPreview },
+                )
+            } else {
+                next
+            }
+        }
+        val nextMap = merged.associateBy { it.sid }
+        val nextIds = nextMap.keys
         for (old in current) {
             if (old.sid !in nextIds) {
                 deleteBySid(bridgeId, old.sid)
             }
         }
-        val changed = next.values.filter { curNormalized[it.sid] != it.copy(updatedMs = 0L) }
+        val changed = nextMap.values.filter { curNormalized[it.sid] != it.copy(updatedMs = 0L) }
         if (changed.isNotEmpty()) upsertAll(changed)
     }
 
@@ -301,7 +314,18 @@ interface HistoryDao {
     @androidx.room3.Transaction
     suspend fun replaceByBridge(bridgeId: String, items: List<HistoryEntity>) {
         val current = listByBridge(bridgeId).associateBy { it.convId }
-        val next = items.associateBy { it.convId }
+        val merged = items.map { next ->
+            val old = current[next.convId]
+            if (old != null) {
+                next.copy(
+                    title = next.title?.takeIf { it.isNotBlank() } ?: old.title,
+                    preview = next.preview?.takeIf { it.isNotBlank() } ?: old.preview,
+                )
+            } else {
+                next
+            }
+        }
+        val next = merged.associateBy { it.convId }
         val removed = current.keys - next.keys
         for (ids in removed.chunked(500)) deleteHistoryRows(bridgeId, ids)
         val changed = next.values.filter { current[it.convId] != it }
@@ -313,4 +337,29 @@ interface HistoryDao {
 
     @Query("DELETE FROM history WHERE bridgeId = :bridgeId AND convId = :convId")
     suspend fun deleteByConvId(bridgeId: String, convId: String)
+}
+
+@Dao
+interface CacheDao {
+    @Query("SELECT * FROM cache_entries WHERE bridgeId = :bridgeId AND kind = :kind AND scopeKey = :scopeKey LIMIT 1")
+    suspend fun get(bridgeId: String, kind: String, scopeKey: String): CacheEntryEntity?
+
+    @Query("SELECT * FROM cache_entries WHERE bridgeId = :bridgeId AND kind = :kind ORDER BY updatedMs DESC")
+    suspend fun listByKind(bridgeId: String, kind: String): List<CacheEntryEntity>
+
+    @Upsert
+    suspend fun upsert(entry: CacheEntryEntity)
+
+    @Upsert
+    suspend fun upsertAll(entries: List<CacheEntryEntity>)
+
+    @Query("DELETE FROM cache_entries WHERE bridgeId = :bridgeId")
+    suspend fun deleteByBridge(bridgeId: String)
+
+    @Query(
+        "DELETE FROM cache_entries WHERE bridgeId = :bridgeId AND kind = :kind AND scopeKey NOT IN (" +
+            "SELECT scopeKey FROM cache_entries WHERE bridgeId = :bridgeId AND kind = :kind " +
+            "ORDER BY updatedMs DESC LIMIT :keep)",
+    )
+    suspend fun pruneKind(bridgeId: String, kind: String, keep: Int)
 }
