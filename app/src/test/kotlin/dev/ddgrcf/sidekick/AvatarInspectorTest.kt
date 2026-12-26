@@ -1,6 +1,9 @@
 package dev.ddgrcf.sidekick
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +21,24 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30])
 class AvatarInspectorTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun badgeUsesCurrentToolAndDoesNotResizeTheAvatar() {
+        val identity = AgentIdentity("pi", 27, "Bot")
+        compose.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    AgentAvatar(identity, 34.dp, badgeTool = "codex",
+                        modifier = Modifier.testTag("list_avatar"))
+                    AgentAvatar(identity, 44.dp, badgeTool = "claude")
+                    AgentAvatar(identity, 26.dp)
+                }
+            }
+        }
+        compose.onNodeWithTag("list_avatar").assertWidthIsEqualTo(34.dp)
+        compose.onNodeWithContentDescription("codex").assertWidthIsEqualTo(14.dp)
+        compose.onNodeWithContentDescription("claude").assertHeightIsEqualTo(14.dp)
+        compose.onNodeWithContentDescription("pi").assertDoesNotExist()
+    }
 
     @Test fun draggingAnAntennaUpdatesTheActorWithoutATap() {
         val controller = AgentAvatarController()

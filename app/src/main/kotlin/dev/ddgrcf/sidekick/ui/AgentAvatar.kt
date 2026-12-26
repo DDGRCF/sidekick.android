@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -393,6 +394,7 @@ internal fun AgentAvatar(
     inspector: ModelPreview? = null,
     camera: ModelView = ModelView.DEFAULT,
     controller: AgentAvatarController? = null,
+    badgeTool: String? = null,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reduced = lifecycle != Lifecycle.State.RESUMED || !ValueAnimator.areAnimatorsEnabled()
@@ -576,6 +578,23 @@ internal fun AgentAvatar(
         if (controller != null && buffer != null && controller.director.hasParticles()) {
             OverflowParticlesOverlay(controller.director, nowUptimeMs, buffer.anchors, shift)
         }
+        // 固定在头像框上，独立于模型的旋转、平移和粒子。
+        if (!badgeTool.isNullOrBlank()) {
+            AgentBadge(badgeTool, Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun AgentBadge(tool: String, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.size(14.dp).background(colors.surface, CircleShape)
+            .border(0.5.dp, colors.outlineVariant, CircleShape)
+            .semantics { contentDescription = ToolVisuals.label(tool) },
+        contentAlignment = Alignment.Center,
+    ) {
+        ToolIcon(tool, size = 10.dp, contentDescription = null)
     }
 }
 

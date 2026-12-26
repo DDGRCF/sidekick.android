@@ -262,6 +262,7 @@ internal fun SessionAdaptiveHeader(
                             ) {
                                 AgentAvatar(
                                     identity = customAvatar,
+                                    badgeTool = tool,
                                     size = 44.dp,
                                     phase = avatarPhase,
                                     controller = avatarController,

@@ -1505,6 +1505,7 @@ private fun SessionListRow(
             Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
                 AgentAvatar(
                     identity = custom,
+                    badgeTool = tool,
                     size = 42.dp,
                     phase = listPhase,
                     controller = sharedController,
