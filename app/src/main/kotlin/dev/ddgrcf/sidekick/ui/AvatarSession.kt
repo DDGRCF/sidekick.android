@@ -9,6 +9,12 @@ import androidx.compose.runtime.setValue
 
 /** 工作站由 AgentIdentities 隔离。临时进程号和正式对话 ID 使用不同命名空间。 */
 internal class AvatarSession(tool: String, convId: String, sid: String) {
+    companion object {
+        const val GROUP_PREFIX = "avatar2:group:"
+        fun member(group: String, tool: String): String =
+            if (group.isBlank() || tool.isBlank()) "" else "$GROUP_PREFIX${group.length}:$group:${tool.trim().lowercase()}"
+    }
+
     private val agent = tool.trim().lowercase()
     private val prefix = "avatar2:${agent.length}:$agent:"
     val conversation = convId.takeUnless { it.isBlank() || it.startsWith("_pending_") }.orEmpty()

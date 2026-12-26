@@ -16,16 +16,12 @@
     <string name="group_unknown">请检查 @ 成员名称</string>
     <string name="group_ask">发消息，或 @ 成员</string>
     <string name="group_direct">发给选中成员，群内可见</string>
-    <string name="group_answer">独立回答</string>
-    <string name="group_review">互相评议</string>
-    <string name="group_summary">汇总与分工</string>
     <string name="group_interrupted">讨论中断，未自动重发</string>
     <string name="group_stopped">已停止讨论</string>
     <string name="group_stop">停止讨论</string>
-    <string name="group_auto">评议与汇总</string>
+    <string name="group_auto">允许接话</string>
     <string name="group_send">发送到群聊</string>
-    <string name="group_me">你</string>
-    <string name="group_start">发一个目标，让成员各自回答。</string>
+    <string name="group_start">发条消息，和大家聊聊。</string>
     <string name="group_empty">还没有群聊</string>
     <string name="group_budget">最多 %1$d 次调用</string>
     <string name="group_dismiss">取消</string>
@@ -33,4 +29,6 @@
     <string name="group_blank">新成员也能看到保留的群记录。</string>
     <string name="group_mention">选择发言成员</string>
     <string name="group_visible">群内可见</string>
+    <string name="group_replying">正在输入…</string>
+    <string name="group_typing">%1$s 正在输入…</string>
 </resources>

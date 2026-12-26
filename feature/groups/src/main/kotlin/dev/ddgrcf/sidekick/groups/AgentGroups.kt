@@ -32,9 +32,7 @@ import java.util.UUID
 
 @Composable
 internal fun groupLabel(value: String) = when (value) {
-    "answer" -> tr(R.string.group_answer)
-    "review" -> tr(R.string.group_review)
-    "summary" -> tr(R.string.group_summary)
+    "answer", "review", "summary" -> tr(R.string.group_replying)
     "stopped" -> tr(R.string.group_stopped)
     "interrupted" -> tr(R.string.group_interrupted)
     else -> ""
@@ -47,7 +45,7 @@ internal fun agentName(name: String) = name.replaceFirstChar { it.uppercase() }
 fun AgentGroups(
     bridge: String,
     request: suspend (AgentGroupRequest) -> AgentGroupResponse,
-    icon: @Composable (String) -> Unit,
+    avatars: GroupAvatars,
     prose: @Composable (String) -> Unit,
     action: GroupAction,
     close: () -> Unit,
@@ -104,9 +102,14 @@ fun AgentGroups(
         scope.launch {
             try {
                 val response = channel(command)
-                if (command.action == "delete") id = ""
-                else {
+                if (command.action == "delete") {
+                    room?.let { avatars.forget(it.id, it.members) }
+                    id = ""
+                } else {
                     val next = checkNotNull(response.group)
+                    if (command.action == "edit" && room != null) {
+                        avatars.forget(room.id, room.members - next.members.toSet())
+                    }
                     if (id == next.id) snapshot = response else id = next.id
                 }
                 editing = false
@@ -125,13 +128,14 @@ fun AgentGroups(
                     title = { Text(when {
                         editing -> tr(if (room == null) R.string.group_new else R.string.group_edit)
                         else -> room?.name ?: tr(R.string.group_title)
-                    }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
                         IconButton(::back, enabled = !busy) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.group_back))
                         }
                     },
                     actions = {
+                        if (!editing && room != null) key(room.id) { avatars.Header(room) }
                         if (!editing && snapshot != null && room?.run_id.isNullOrEmpty()) {
                             IconButton({ editing = true; failed = false }, enabled = !busy) {
                                 if (room == null) Icon(Icons.Rounded.Add, tr(R.string.group_new))
@@ -146,7 +150,7 @@ fun AgentGroups(
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
                 )
                 when {
-                    editing -> GroupEditor(room, snapshot?.available.orEmpty(), busy, icon) { mutate(it) }
+                    editing -> GroupEditor(room, snapshot?.available.orEmpty(), busy, avatars) { mutate(it) }
                     snapshot == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                     room == null -> LazyColumn {
                         if (snapshot?.groups.isNullOrEmpty()) item {
@@ -158,14 +162,18 @@ fun AgentGroups(
                         }
                         items(snapshot?.groups.orEmpty(), key = { it.id }) { g ->
                             ListItem(
-                                supportingContent = { Text(g.members.joinToString(" · ", transform = ::agentName)) },
-                                leadingContent = { Icon(Icons.Rounded.Groups, null) },
+                                supportingContent = { Text(g.members.joinToString(" · ") { avatars.name(g.id, it) }) },
+                                leadingContent = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-9).dp)) {
+                                        g.members.forEach { avatars.Portrait(g.id, it, 32.dp) }
+                                    }
+                                },
                                 trailingContent = { Text(groupLabel(g.stage), color = MaterialTheme.colorScheme.primary) },
                                 modifier = Modifier.clickable { failed = false; id = g.id },
                             ) { Text(g.name) }
                         }
                     }
-                    else -> key(room.id) { GroupChat(room, busy, icon, prose, action, ::mutate) }
+                    else -> key(room.id) { GroupChat(room, busy, avatars, prose, action, ::mutate) }
                 }
             }
         }
@@ -177,7 +185,7 @@ private fun GroupEditor(
     room: AgentGroup?,
     available: List<String>,
     busy: Boolean,
-    icon: @Composable (String) -> Unit,
+    avatars: GroupAvatars,
     commit: (AgentGroupRequest) -> Unit,
 ) {
     var name by remember { mutableStateOf(room?.name.orEmpty()) }
@@ -192,7 +200,7 @@ private fun GroupEditor(
             val addOrRemove = { members = if (tool in members) members - tool else members + tool }
             Row(Modifier.fillMaxWidth().clickable(enabled = !busy, onClick = addOrRemove).padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                icon(tool)
+                avatars.Portrait(room?.id.orEmpty(), tool, 36.dp)
                 Text(agentName(tool), Modifier.weight(1f))
                 Checkbox(tool in members, { addOrRemove() }, enabled = !busy)
             }

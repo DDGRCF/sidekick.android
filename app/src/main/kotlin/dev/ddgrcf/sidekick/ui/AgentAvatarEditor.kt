@@ -32,6 +32,8 @@ internal fun AgentAvatarEditor(
     dismiss: () -> Unit,
     save: (AgentIdentity, Visit) -> Unit,
     clear: () -> Unit,
+    groupPeers: List<Pair<String, AgentIdentity>>? = null,
+    openRoom: Boolean = false,
 ) {
     var slot by rememberSaveable { mutableIntStateOf(original.portrait.coerceIn(0, PixelStack.characters.lastIndex)) }
     var name by rememberSaveable { mutableStateOf(original.name) }
@@ -42,7 +44,7 @@ internal fun AgentAvatarEditor(
     val isSprout = PixelStack.character(slot).id == "sprout"
     var showCare by rememberSaveable { mutableStateOf(false) }
     var editProfile by rememberSaveable { mutableStateOf(false) }
-    var room by remember { mutableStateOf(false) }
+    var room by remember { mutableStateOf(openRoom) }
     val live = LocalAgentAvatarController.current
     val store = LocalAgentIdentities.current
     val session = LocalSessionAvatarKey.current
@@ -53,6 +55,13 @@ internal fun AgentAvatarEditor(
     var group by rememberSaveable { mutableIntStateOf(avatarGroup(slot)) }
     val draft = original.copy(portrait = slot, name = name, bio = bio, growth = growth)
 
+    val commit = {
+        live?.let {
+            previewFx.director.mind.applyTo(it.director.mind, SystemClock.uptimeMillis())
+            it.touchWake()
+        }
+        save(draft.copy(name = name.trim(), bio = bio.trim()), visit)
+    }
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -69,17 +78,16 @@ internal fun AgentAvatarEditor(
         }
         if (room) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
-                AvatarRoom(draft, visit, previewFx.director.mind) { room = false }
+                AvatarRoom(draft, visit, previewFx.director.mind, groupPeers) { room = false }
+                if (groupPeers != null) {
+                    Button(commit, Modifier.fillMaxWidth().padding(top = 12.dp), enabled = name.isNotBlank()) {
+                        Text(tr(R.string.agent_avatar_apply))
+                    }
+                }
             }
             return@ModalBottomSheet
         }
-        AvatarToolbar(dismiss, name.isNotBlank()) {
-            live?.let {
-                previewFx.director.mind.applyTo(it.director.mind, SystemClock.uptimeMillis())
-                it.touchWake()
-            }
-            save(draft.copy(name = name.trim(), bio = bio.trim()), visit)
-        }
+        AvatarToolbar(dismiss, name.isNotBlank(), commit)
         Column(
             Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp).padding(bottom = 20.dp),

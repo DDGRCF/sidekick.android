@@ -69,7 +69,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
         return prefs.all.keys.asSequence()
             .filter { it.startsWith(prefix) && it.endsWith("/avatar") }
             .map { it.removePrefix(prefix).substringAfter(':').removeSuffix("/avatar") }
-            .filter { it != session }
+            .filter { it != session && !it.startsWith(AvatarSession.GROUP_PREFIX) }
             .mapNotNull { id -> getOrNull(id)?.let { id to it } }
             .sortedBy { it.second.name }.toList()
     }
@@ -102,7 +102,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
     fun clear(sessionKey: String) {
         if (bridge.isBlank() || sessionKey.isBlank()) return
         val k = key(sessionKey)
-        if (!prefs.contains("$k/avatar")) return
+        if (!prefs.contains("$k/avatar") && !sessionKey.startsWith(AvatarSession.GROUP_PREFIX)) return
         val editor = prefs.edit()
         friendships.clear(editor, sessionKey, "")
         editor.remove("$k/avatar").remove("$k/name").remove("$k/bio").remove("$k/growth")

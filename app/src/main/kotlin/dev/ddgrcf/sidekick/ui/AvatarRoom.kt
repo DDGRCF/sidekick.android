@@ -35,12 +35,15 @@ internal fun AvatarRoom(
     host: AgentIdentity,
     visit: Visit = remember { Visit() },
     mind: CompanionMind = remember { CompanionMind() },
+    groupPeers: List<Pair<String, AgentIdentity>>? = null,
     close: () -> Unit,
 ) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     val store = LocalAgentIdentities.current
     val session = LocalSessionAvatarKey.current
-    val peers = remember(store, session) { store?.neighbors(session).orEmpty() }
-    var selected by remember { mutableStateOf(emptyList<String>()) }
+    val peers = remember(store, session) { groupPeers ?: store?.neighbors(session).orEmpty() }
+    var selected by remember(peers) {
+        mutableStateOf(if (groupPeers == null) emptyList() else peers.take(SharedRoom.CAPACITY - 1).map { it.first })
+    }
     val bridge = LocalAvatarBridgeId.current
     val actors = remember(mind, session, bridge, selected) {
         val now = SystemClock.uptimeMillis()

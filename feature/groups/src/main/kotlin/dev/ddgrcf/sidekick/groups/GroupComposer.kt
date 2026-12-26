@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,10 +44,12 @@ typealias GroupAction = @Composable (running: Boolean, ready: Boolean, onClick: 
 internal fun GroupComposer(
     room: AgentGroup,
     busy: Boolean,
+    avatars: GroupAvatars,
     action: GroupAction,
     send: (AgentGroupRequest, () -> Unit) -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(TextFieldValue()) }
+    val text = draft.text
     var selected by remember(room.members) { mutableStateOf(setOf<String>()) }
     var picking by remember(room.members) { mutableStateOf(false) }
     var discuss by remember { mutableStateOf(true) }
@@ -81,7 +84,8 @@ internal fun GroupComposer(
                 } else if (ready) {
                     send(AgentGroupRequest(action = "send", group_id = room.id, text = text.trim(),
                         mentions = targets, request_id = run, revision = room.revision, brief = !discuss)) {
-                        text = ""
+                        avatars.sent(room.id, targets.ifEmpty { room.members }, text)
+                        draft = TextFieldValue()
                         selected = emptySet()
                         picking = false
                     }
@@ -97,7 +101,9 @@ internal fun GroupComposer(
                     CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(groupLabel(room.stage), style = MaterialTheme.typography.labelMedium,
+                val speaking = room.activeMembers().joinToString("、") { avatars.name(room.id, it) }
+                Text(if (working && speaking.isNotEmpty()) tr(R.string.group_typing, speaking) else groupLabel(room.stage),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
                     color = if (working) palette.primary else palette.onSurfaceVariant)
             }
         }
@@ -114,8 +120,9 @@ internal fun GroupComposer(
                                 onClick = { selected = if (active) selected - name else selected + name },
                                 shape = RoundedCornerShape(50),
                                 label = { Text("@" + agentName(name)) },
-                                leadingIcon = if (!active) null else ({
-                                    Icon(if (picking) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(15.dp))
+                                leadingIcon = { avatars.Portrait(room.id, name, 21.dp) },
+                                trailingIcon = if (!active) null else ({
+                                    Icon(if (picking) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(14.dp))
                                 }),
                             )
                         }
@@ -126,7 +133,15 @@ internal fun GroupComposer(
                     verticalAlignment = Alignment.CenterVertically) {
                     if (!expanded) mention()
                     TextField(
-                        value = text, onValueChange = { text = it }, readOnly = busy,
+                        value = draft, readOnly = busy,
+                        onValueChange = { next ->
+                            val listeners = groupTargets(next.text, selected, room.members)
+                            if (listeners != null) {
+                                avatars.typing(room.id, listeners.ifEmpty { room.members },
+                                    next.text.length - text.length, next.text, next.selection.end)
+                            }
+                            draft = next
+                        },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 112.dp)
                             .padding(horizontal = if (expanded) 4.dp else 0.dp)
                             .onFocusChanged { focused = it.isFocused },
@@ -174,7 +189,7 @@ internal fun GroupComposer(
                                         Text(tr(R.string.group_auto), style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
-                                Text(tr(R.string.group_budget, if (discuss) count * 2 + 1 else count),
+                                Text(tr(R.string.group_budget, if (discuss) count + 1 else count),
                                     style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
                             }
                         }

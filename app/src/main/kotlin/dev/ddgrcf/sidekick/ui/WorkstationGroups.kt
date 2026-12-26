@@ -3,6 +3,7 @@ package dev.ddgrcf.sidekick.ui
 import android.content.ClipData
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -23,8 +24,10 @@ internal fun WorkstationGroups(
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    val identities = LocalAgentIdentities.current ?: rememberAgentIdentities(bridge)
+    val avatars = remember(bridge, identities) { WorkstationGroupAvatars(bridge, identities) }
     AgentGroups(
-        bridge, request, icon = { ToolIcon(it) },
+        bridge, request, avatars,
         prose = { text ->
             MarkdownContent(
                 md = text, textColor = MaterialTheme.colorScheme.onSurface, cacheDocument = false,
