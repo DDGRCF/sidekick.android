@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.proto.v1.Session
+import dev.ddgrcf.sidekick.proto.v1.SessionTask
 
 enum class SessionActivityState {
     APPROVAL,
@@ -20,10 +22,19 @@ internal val SessionActivityState.attentionOrder: Int
         SessionActivityState.IDLE -> 4
     }
 
+data class SessionTasks(val tool: String, val conversation: String, val rows: List<SessionTask>)
+
+internal fun Session.taskSnapshot(): SessionTasks? {
+    val parent = conversation?.id?.takeIf(String::isNotBlank) ?: return null
+    if (tasks.isEmpty() || tool.isBlank()) return null
+    return SessionTasks(tool, parent, tasks)
+}
+
 data class SessionLiveActivity(
     val state: SessionActivityState,
     val statusText: String = "",
     val sinceMs: Long = 0L,
+    val tasks: SessionTasks? = null,
 )
 
 fun parseSessionActivity(raw: String): SessionActivityState = when (raw.uppercase()) {

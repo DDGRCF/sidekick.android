@@ -61,7 +61,7 @@ private fun JsonObject?.firstText(vararg keys: String) =
 private fun JsonObject?.taskId() = firstText("task_id", "taskId", "TaskId", "backgroundTaskId", "agentId", "agent_id",
     "sessionId", "sessionID", "session_id")
 
-private fun taskStatus(raw: String, live: Boolean): BackgroundTaskStatus? = when (raw.lowercase()) {
+internal fun taskStatus(raw: String, live: Boolean): BackgroundTaskStatus? = when (raw.lowercase()) {
     "running", "started", "in_progress", "inprogress", "working" -> if (live) BackgroundTaskStatus.RUNNING else BackgroundTaskStatus.PREVIOUSLY_RUNNING
     "pending", "pendinginit", "queued", "starting" -> if (live) BackgroundTaskStatus.STARTING else BackgroundTaskStatus.DISPATCHED
     "done", "finished", "success", "succeeded", "completed" -> BackgroundTaskStatus.COMPLETED
@@ -211,7 +211,7 @@ internal fun TaskSheet(
 }
 
 @Composable
-private fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
+internal fun TaskRow(task: BackgroundTask, open: (HistoryEntity) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val history = task.history
     val tone = when {

@@ -173,6 +173,8 @@ fun BridgeScreen(
     val error by vm.error.collectAsStateWithLifecycle()
     val hiddenHistoryCount by vm.hiddenHistoryCount.collectAsStateWithLifecycle()
     val sessionActivities by vm.sessionActivities.collectAsStateWithLifecycle()
+    val online by remember(vm, bridgeId) { vm.bridgeOnline(bridgeId) }
+        .collectAsStateWithLifecycle(initialValue = false)
     val restores by vm.restoreStatus.collectAsStateWithLifecycle()
     val handoverBusy by vm.handoverBusy.collectAsStateWithLifecycle()
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
@@ -195,6 +197,7 @@ fun BridgeScreen(
         sessionsReady = current != null,
         history = history,
         sessionActivities = sessionActivities,
+        online = online,
         restoreStatus = { entry -> restores[RestoreKey(entry.bridgeId, entry.tool, entry.convId, entry.cwd)] },
         tools = tools,
         workspaces = workspaces,
@@ -267,6 +270,7 @@ internal fun BridgeContent(
     toolQuotas: Map<String, QuotaInfoUi> = emptyMap(),
     refreshPickerQuotas: suspend () -> Unit = {},
     sessionActivities: Map<String, SessionLiveActivity> = emptyMap(),
+    online: Boolean = true,
     restoreStatus: (HistoryEntity) -> RestoreStatus? = { null },
     sessionsReady: Boolean = true,
     loading: Boolean = false,
@@ -335,13 +339,13 @@ internal fun BridgeContent(
         }
     }
     val liveByKey = remember(namedSessions) { liveConversations(namedSessions) }
-    val sessionGroups = remember(namedHistory, namedSessions, archived) {
-        sessionRelations(namedHistory.filterNot { it.pinKey() in archived }, namedSessions)
+    val sessionGroups = remember(namedHistory, namedSessions, archived, sessionActivities, online) {
+        sessionRelations(namedHistory.filterNot { it.pinKey() in archived }, namedSessions,
+            if (online) sessionActivities else emptyMap(), archived)
     }
-    fun runningChildren(group: HistoryGroup) = group.related.count { child ->
-        val live = liveByKey[child.historyKey()] ?: return@count false
-        child.relation == "subagent" &&
-            (sessionActivities[live.sid] ?: live.toFallbackActivity()).state == SessionActivityState.WORKING
+    fun runningChildren(group: HistoryGroup) = if (!online) 0 else group.running { child ->
+        val live = liveByKey[child.historyKey()] ?: return@running false
+        (sessionActivities[live.sid] ?: live.toFallbackActivity()).state == SessionActivityState.WORKING
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -439,7 +443,7 @@ internal fun BridgeContent(
     var relatedKey by rememberSaveable(bridgeId) { mutableStateOf<String?>(null) }
     val relatedGroup = relatedKey?.let { key ->
         val candidates = if (tabIdx == 0) sessionGroups.values else groups
-        candidates.find { it.main.branchKey() == key && it.related.isNotEmpty() }
+        candidates.find { it.main.branchKey() == key && it.count > 0 }
     }
     LaunchedEffect(relatedKey, relatedGroup == null) {
         if (relatedGroup == null) relatedKey = null
@@ -653,7 +657,9 @@ internal fun BridgeContent(
                 hit = hits[h.convId],
                 projectBadge = owners[h.memberKey()],
                 restoreStatus = restoreStatus(h),
-                activity = liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
+                activity = if (groupId != null && relatedGroup?.tasks?.any { it.history == h && it.running } == true)
+                    SessionLiveActivity(SessionActivityState.WORKING)
+                else liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
                 sourceName = if (h.parentId.isBlank() || h.parentId == groupId) null
                     else sources[h.historyKey(h.parentId)]?.let { title(it) } ?: h.parentId.take(12),
                 showRelation = groupId == null,
@@ -978,7 +984,7 @@ internal fun BridgeContent(
                                                     session = s,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
-                                                    relatedCount = family?.related?.size ?: 0,
+                                                    relatedCount = family?.count ?: 0,
                                                     running = family?.let(::runningChildren) ?: 0,
                                                     onOpenRelated = {
                                                         SidekickHaptics.tick(view)
@@ -1265,18 +1271,25 @@ internal fun BridgeContent(
     }
 
     relatedGroup?.let { group ->
-        val byRelation = remember(group.related) { group.related.groupBy { it.relation } }
+        val byRelation = remember(group.related) {
+            group.related.groupBy({ it.relation }, { BackgroundTask(it.convId, it.title.orEmpty(), BackgroundTaskStatus.READ_ONLY, it) })
+        }
         ConversationListSheet(
             title = tr(R.string.docklet_related_sessions),
             sessionTitle = title(group.main),
             closeLabel = tr(R.string.docklet_close_associated_sessions),
             onDismiss = { relatedKey = null; revealedKey = null },
             sections = listOf(
+                tr(R.string.docklet_current_turn_tasks) to group.tasks.filter { it.history == null },
                 "Fork" to byRelation["fork"].orEmpty(),
                 tr(R.string.docklet_subtask_read_only) to byRelation["subagent"].orEmpty(),
             ),
-            key = { it.branchKey() },
-        ) { entry -> historyRow(entry, null, group.main.convId) }
+            key = { it.history?.branchKey() ?: "task:${it.id}" },
+        ) { task ->
+            val entry = task.history
+            if (entry == null) TaskRow(task) { openEntry(it) }
+            else historyRow(entry, null, group.main.convId)
+        }
     }
 
     sheetHistory?.let { h ->

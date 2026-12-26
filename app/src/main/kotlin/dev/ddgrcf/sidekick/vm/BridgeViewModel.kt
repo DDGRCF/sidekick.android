@@ -51,6 +51,7 @@ class BridgeViewModel @Inject constructor(
     private val notifier: AgentEventNotifier,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
+    internal fun bridgeOnline(id: String) = repo.observeBridgeOnline(id)
     internal fun workstationName(id: String) = secretStore.prefs.workstationName(id)
     private val _groupStation = MutableStateFlow<String?>(null)
     internal val groupStation = _groupStation.asStateFlow()

@@ -212,6 +212,11 @@ class SessionRepository @Inject constructor(
     val connectionState: StateFlow<ConnectionState> = socketManager.connectionState
     val events: SharedFlow<PeerFrameEvent> = socketManager.events
 
+    fun observeBridgeOnline(bridgeId: String) =
+        kotlinx.coroutines.flow.combine(connectionState, socketManager.bridges) { state, peers ->
+            state == ConnectionState.CONNECTED && peers.any { it.id == bridgeId && it.online }
+        }
+
     fun observeSessions(bridgeId: String): Flow<List<SessionEntity>> =
         db.sessionDao().observeByBridge(bridgeId)
 

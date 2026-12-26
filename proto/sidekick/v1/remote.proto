@@ -330,6 +330,13 @@ message Session {
   string status_text = 12;
   int64 activity_since_unix_ms = 13;
   string last_reply_preview = 14;
+  // Current task snapshot. No prompts, tool arguments or result text.
+  repeated SessionTask tasks = 15;
+}
+
+message SessionTask {
+  string id = 1;
+  string state = 2; // starting, running, dispatched, completed, failed, stopped, previous
 }
 
 message ListSessionsRequest {

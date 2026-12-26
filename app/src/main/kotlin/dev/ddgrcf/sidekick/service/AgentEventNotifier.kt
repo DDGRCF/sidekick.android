@@ -21,6 +21,8 @@ import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
+import dev.ddgrcf.sidekick.data.SessionTasks
+import dev.ddgrcf.sidekick.data.taskSnapshot
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.attentionOrder
 import dev.ddgrcf.sidekick.data.parseSessionActivity
@@ -115,6 +117,7 @@ internal class LiveSessionActivityRegistry {
         val approvalToolNames: MutableMap<String, String> = mutableMapOf(),
         val pendingApprovals: LinkedHashMap<String, String> = LinkedHashMap(),
         val pendingInputs: LinkedHashMap<String, String> = LinkedHashMap(),
+        var tasks: SessionTasks? = null,
         var baseState: SessionActivityState = SessionActivityState.IDLE,
         var statusText: String = "",
         var sinceMs: Long = 0L,
@@ -173,7 +176,7 @@ internal class LiveSessionActivityRegistry {
     }
 
     private fun publishActivitiesLocked() {
-        val next = watches.mapValues { (_, w) -> deriveActivityLocked(w) }
+        val next = watches.mapValues { (_, w) -> deriveActivityLocked(w).copy(tasks = w.tasks) }
         if (next != _liveActivities.value) {
             _liveActivities.value = next
         }
@@ -202,6 +205,7 @@ internal class LiveSessionActivityRegistry {
                 if (s.cwd.isNotBlank()) w.cwd = s.cwd
                 if (s.last_reply_preview.isNotBlank()) w.lastReplyPreview = s.last_reply_preview
                 s.conversation?.id?.takeIf { it.isNotBlank() }?.let { w.convId = it }
+                w.tasks = s.taskSnapshot()
                 val seededState = parseSessionActivity(s.activity.name)
                 w.confirmedRunning = seededState == SessionActivityState.WORKING
                 w.baseState = seededState
@@ -245,6 +249,7 @@ internal class LiveSessionActivityRegistry {
         if (u.last_reply_preview.isNotBlank()) w.lastReplyPreview = u.last_reply_preview
         u.conversation?.id?.takeIf { it.isNotBlank() }?.let { w.convId = it }
 
+        w.tasks = u.taskSnapshot()
         val specified = u.activity != dev.ddgrcf.sidekick.proto.v1.SessionActivity.SESSION_ACTIVITY_UNSPECIFIED
         val act = if (specified) parseSessionActivity(u.activity.name) else prevBase
         if (specified) {

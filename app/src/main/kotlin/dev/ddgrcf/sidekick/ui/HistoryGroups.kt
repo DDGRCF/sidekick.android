@@ -2,13 +2,22 @@ package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.vm.ConversationKey
 import dev.ddgrcf.sidekick.vm.liveKey
 
 internal data class HistoryGroup(
     val main: HistoryEntity,
     val related: List<HistoryEntity> = emptyList(),
-)
+    val tasks: List<BackgroundTask> = emptyList(),
+) {
+    val count get() = related.size + tasks.count { it.history == null }
+
+    fun running(isWorking: (HistoryEntity) -> Boolean): Int =
+        tasks.count { it.running } + related.count { child ->
+            child.relation == "subagent" && tasks.none { it.history == child } && isWorking(child)
+        }
+}
 
 internal fun HistoryEntity.branchKey() = "$bridgeId:$tool:$convId"
 
@@ -64,15 +73,19 @@ internal fun historyWithLiveTitles(
 internal fun sessionRelations(
     entries: List<HistoryEntity>,
     sessions: List<SessionEntity>,
+    activities: Map<String, SessionLiveActivity> = emptyMap(),
+    archived: Set<String> = emptySet(),
 ): Map<ConversationKey, HistoryGroup> {
     val children = entries.filter { it.parentId.isNotBlank() && (it.relation == "fork" || it.relation == "subagent") }
         .groupBy { it.historyKey(it.parentId) }
-    if (children.isEmpty()) return emptyMap()
     val index = entries.associateBy { it.historyKey() }
     return buildMap {
         for (session in sessions) {
             val key = session.liveKey() ?: continue
-            if (key !in children) continue
+            val snapshot = activities[session.sid]?.tasks?.takeIf {
+                it.tool == key.tool && it.conversation == key.convId
+            }
+            if (key !in children && snapshot == null) continue
             val seen = mutableSetOf(key)
             val queue = ArrayDeque<ConversationKey>()
             val related = mutableListOf<HistoryEntity>()
@@ -84,10 +97,24 @@ internal fun sessionRelations(
                     queue.add(child.historyKey())
                 }
             }
-            if (related.isEmpty()) continue
+            // Claude 原生任务使用短编号，历史子会话使用带父编号的完整键。
+            val tasks = snapshot?.rows.orEmpty().mapNotNull { row ->
+                if (row.id.isBlank()) return@mapNotNull null
+                val id = if (key.tool == "claude" && !row.id.startsWith("${key.convId}:agent-"))
+                    "${key.convId}:agent-${row.id}" else row.id
+                if ("${key.bridgeId}:$id" in archived) return@mapNotNull null
+                val child = related.find { it.relation == "subagent" && it.convId == id }
+                val status = when (row.state) {
+                    "previous" -> BackgroundTaskStatus.PREVIOUSLY_RUNNING
+                    "dispatched" -> BackgroundTaskStatus.DISPATCHED
+                    else -> taskStatus(row.state, true) ?: BackgroundTaskStatus.UNKNOWN
+                }
+                BackgroundTask(row.id, child?.title.orEmpty(), status, child)
+            }.distinctBy { it.id }
+            if (related.isEmpty() && tasks.isEmpty()) continue
             val main = index[key] ?: HistoryEntity(key.bridgeId, key.convId, key.tool, session.cwd,
                 session.title, null, session.updatedMs, session.sid)
-            put(key, HistoryGroup(main, related))
+            put(key, HistoryGroup(main, related, tasks))
         }
     }
 }
