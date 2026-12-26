@@ -2,6 +2,8 @@ package dev.ddgrcf.sidekick.motion
 
 import dev.ddgrcf.sidekick.motion.growth.Activity
 import dev.ddgrcf.sidekick.motion.growth.Growth
+import dev.ddgrcf.sidekick.motion.behavior.CompanionMind
+import kotlin.random.Random
 
 enum class Scene { AUTO, CHAT, SPAR, SOLO }
 enum class Cue { NEUTRAL, DISCOVERY, SUCCESS, SETBACK, REST, CHALLENGE }
@@ -39,7 +41,10 @@ object SharedRoom {
     const val BEAT_MS = 1800L
 
     fun perform(mode: Scene, cue: Cue, members: List<Growth>, beat: Int): List<Performance> {
-        val actors = members.mapIndexed { i, growth -> RoomMember(i.toString(), growth) }
-        return RoomSession(actors).step(mode, cue, beat, beat * BEAT_MS)
+        // 无状态调用也要保证同一轮的两拍由相同的一方发起。
+        val actors = members.mapIndexed { i, growth ->
+            RoomMember(i.toString(), growth, CompanionMind(Random(growth.seed xor beat)))
+        }
+        return RoomSession(actors, random = Random(beat / 2)).step(mode, cue, beat, beat * BEAT_MS)
     }
 }

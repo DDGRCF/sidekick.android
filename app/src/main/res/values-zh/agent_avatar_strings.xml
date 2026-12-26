@@ -132,6 +132,10 @@
     <string name="avatar_help">一起看看</string>
     <string name="avatar_tea">我去泡茶</string>
     <string name="avatar_go">接招！</string>
+    <string name="avatar_trait_quiet">慢性子</string>
+    <string name="avatar_trait_active">活泼好动</string>
+    <string name="avatar_trait_social">爱亲近人</string>
+    <string name="avatar_trait_curious">好奇心强</string>
     <string name="avatar_calm">很放松</string>
     <string name="avatar_curious">想探索</string>
     <string name="avatar_happy">很开心</string>

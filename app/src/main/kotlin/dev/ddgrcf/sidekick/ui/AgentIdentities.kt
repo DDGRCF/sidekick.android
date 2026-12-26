@@ -16,7 +16,11 @@ internal data class AgentIdentity(
     val name: String,
     val bio: String = "",
     val growth: Growth? = null,
-)
+    private val fallbackSeed: Int? = null,
+) {
+    // 旧记录没有养成数据，也能按会话区分同款头像。读取时不写入存储。
+    val motionGrowth = growth ?: fallbackSeed?.let { Growth(it) }
+}
 
 internal fun defaultAgentIdentity(tool: String): AgentIdentity =
     AgentIdentity(tool, PixelStack.defaultSlot(tool), ToolVisuals.label(tool))
@@ -49,7 +53,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
 
     fun learn(session: String, alias: String, tool: String, activity: dev.ddgrcf.sidekick.motion.growth.Activity) {
         val item = getOrNull(session, tool, alias) ?: return
-        val growth = item.growth ?: Growth(key(session).hashCode())
+        val growth = item.motionGrowth ?: Growth(key(session).hashCode())
         save(session, item.copy(growth = growth.experience(activity)), alias)
     }
 
@@ -71,7 +75,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             .putInt("$k/avatar", item.portrait.coerceIn(0, PixelStack.characters.lastIndex))
             .putString("$k/name", item.name.trim())
             .putString("$k/bio", item.bio.trim())
-        val growth = item.growth ?: getOrNull(target, item.tool, aliasKey)?.growth
+        val growth = item.growth ?: getOrNull(target, item.tool, aliasKey)?.motionGrowth
         if (growth != null || PixelStack.character(item.portrait).id == "sprout") {
             editor.putString("$k/growth", (growth ?: Growth(k.hashCode())).encode())
         }
@@ -126,12 +130,14 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             if (slot !in PixelStack.characters.indices) return null
             val normTool = tool.trim().lowercase().ifBlank { "agent" }
             val fallbackName = ToolVisuals.label(normTool)
+            val record = prefs.getString("$k/growth", null)
             return AgentIdentity(
                 tool = normTool,
                 portrait = slot,
                 name = prefs.getString("$k/name", null)?.takeIf { it.isNotBlank() } ?: fallbackName,
                 bio = prefs.getString("$k/bio", null).orEmpty(),
-                growth = prefs.getString("$k/growth", null)?.let { Growth.decode(it, k.hashCode()) },
+                growth = record?.let { Growth.decode(it, k.hashCode()) },
+                fallbackSeed = if (record == null) k.hashCode() else null,
             )
         }
 

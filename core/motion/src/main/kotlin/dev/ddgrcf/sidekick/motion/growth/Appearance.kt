@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 /** 在原物种的材质和体形范围内生成个体，保留面罩、瞳孔和识别色的对比。 */
 internal fun PixelCharacter.grown(g: Growth): PixelCharacter {
     if (id == "sprout") return Sprout.personalize(this, g)
-    if (g.steps == 0) return this
+    if (g.steps == 0) return copy(growth = g)
     val colors = paletteArgb.copyOf()
     val study = sqrt(g.study / 1000f)
     val train = sqrt(g.train / 1000f)

@@ -76,6 +76,7 @@ internal object AvatarPriority {
 @Stable
 internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     var habit: Activity? = null
+    var traits = Temperament(0)
     private val queue = ArrayDeque<AvatarReactionStep>()
     private var currentStep: AvatarReactionStep? = null
     private var stepStartMs = 0L
@@ -86,10 +87,11 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     private var lastToolRunMs = 0L
     private var toolCallIndex = 0
     private var lastWorkVarietyMs = 0L
-    private var focusIndex = 0
+    private var lastFocus = ""
+    private var workDelay = 6000L
     private var lastAmbientAction = ""
     private var lastUserTouchMs = SystemClock.uptimeMillis()
-    private var lastAmbientMs = 0L
+    private var nextAmbientMs = 0L
     private var lastHourPlayed = -1
     private var lastZzzMs = 0L
 
@@ -102,8 +104,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
     val particles = ArrayList<OverflowParticle>(80)
     private var lastTickMs = 0L
-    private var showIndex = 0
-    private val rng = Random(SystemClock.uptimeMillis())
+    private var lastTrick = ""
+    private val rng = Random(Random.nextInt())
 
     var activeAction: String = "idle"
         private set
@@ -644,7 +646,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             AvatarReactionStep("celebrate", 1150L, burst = "confetti", burstCount = 11),
             AvatarReactionStep("party", 1450L, burst = "confetti", burstCount = 12),
         )
-        val second = followUps[showIndex++ % followUps.size]
+        val second = followUps.filter { it.action != sig && it.action != lastTrick }.random(rng)
+        lastTrick = second.action
         enqueue(listOf(sigStep, second), priority = AvatarPriority.USER, nowMs = nowMs)
     }
 
@@ -744,18 +747,20 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             activeAction
         } else {
             if (basePhase == "working" || basePhase == "thinking") {
-                if (lastWorkVarietyMs == 0L) lastWorkVarietyMs = nowMs
-                if (nowMs - lastWorkVarietyMs > 5800L + (speciesId.hashCode() and 2047)) {
+                if (lastWorkVarietyMs == 0L) {
                     lastWorkVarietyMs = nowMs
-                    val glance = when (mind.feeling(nowMs)) {
-                        Feeling.TIRED -> if (focusIndex++ % 2 == 0) "stretch" else "nod"
-                        Feeling.CURIOUS -> if (focusIndex++ % 2 == 0) "read" else "nod"
-                        else -> when (focusIndex++ % 3) {
-                            0 -> if (basePhase == "thinking") "peek" else "read"
-                            1 -> "nod"
-                            else -> if (basePhase == "thinking") "read" else "stretch"
-                        }
+                    workDelay = pause(6500L)
+                }
+                if (nowMs - lastWorkVarietyMs > workDelay) {
+                    lastWorkVarietyMs = nowMs
+                    workDelay = pause(6500L)
+                    val choices = when (mind.feeling(nowMs)) {
+                        Feeling.TIRED -> listOf("stretch", "nod")
+                        Feeling.CURIOUS -> listOf("read", "nod")
+                        else -> listOf(if (basePhase == "thinking") "peek" else "stretch", "nod", "read")
                     }
+                    val glance = choices.filter { it != lastFocus }.random(rng)
+                    lastFocus = glance
                     enqueue(listOf(AvatarReactionStep(glance, 1250L)), AvatarPriority.CODE, nowMs)
                 } else switchActiveAction(basePhase, nowMs)
                 activeAction
@@ -783,15 +788,15 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                         }
                         switchActiveAction("stopped", nowMs)
                     }
-                    idleMs > 180_000L && nowMs - lastAmbientMs > 9_000L -> {
-                        lastAmbientMs = nowMs
+                    idleMs > 180_000L && nowMs >= nextAmbientMs -> {
+                        nextAmbientMs = nowMs + pause(9000L)
                         val ambientPool = when (speciesPersonality(speciesId)) {
                             "quiet" -> listOf("sleep_yawn", "stopped", "sleep_yawn", "stretch", "read", "coffee", sig)
                             "bouncy" -> listOf("bounce", "jump", "hyper_hop", "run", "squat", sig)
                             "swordsman" -> listOf("salute", "proud", "roar", "stretch", sig)
                             else -> listOf("peek", "peek_right", "eat", "dance", "spin", sig)
                         }
-                        val pick = mind.idle(nowMs, habit, ambientPool.random(rng))
+                        val pick = mind.idle(nowMs, habit, ambientPool.random(rng), traits)
                         enqueue(
                             listOf(
                                 AvatarReactionStep(
@@ -805,8 +810,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                             nowMs = nowMs,
                         )
                     }
-                    nowMs - lastAmbientMs > personalityIntervalMs(speciesId) -> {
-                        lastAmbientMs = nowMs
+                    nowMs >= nextAmbientMs -> {
+                        nextAmbientMs = nowMs + pause(personalityIntervalMs(speciesId))
                         val pKind = speciesPersonality(speciesId)
                         val moodPool = when {
                             hourOfDay in 0..5 || hourOfDay == 23 -> listOf("sleep_yawn", "stopped", "coffee", "stretch")
@@ -818,7 +823,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                             else -> listOf("dance", "spin", "wave", "peek", "peek_right", "sing", sig)
                         }
                         val fallback = moodPool.filter { it != lastAmbientAction }.random(rng)
-                        val pick = if (lateNight) fallback else mind.idle(nowMs, habit, fallback)
+                        val pick = if (lateNight) fallback else mind.idle(nowMs, habit, fallback, traits)
                         if (pick == "search" || pick == "read") mind.record(Experience.EXPLORE, nowMs)
                         lastAmbientAction = pick
                         val burst = when (pick) {
@@ -862,6 +867,9 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         -> "quiet"
         else -> "hyper"
     }
+
+    private fun pause(base: Long): Long =
+        (base * (1.20f - 0.40f * traits.energy) * (0.75f + rng.nextFloat() * 0.50f)).toLong()
 
     private fun personalityIntervalMs(id: String): Long = when (speciesPersonality(id)) {
         "quiet" -> 10_500L

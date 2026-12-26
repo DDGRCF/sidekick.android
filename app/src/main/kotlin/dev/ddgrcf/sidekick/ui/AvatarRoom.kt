@@ -63,7 +63,7 @@ internal fun AvatarRoom(
     val cast = remember(members, actors) {
         members.mapIndexed { index, identity ->
             val (id, memory) = actors[index]
-            RoomMember(id, identity.growth ?: Growth(id.hashCode()), memory)
+            RoomMember(id, identity.motionGrowth ?: Growth(id.hashCode()), memory)
         }
     }
     RoomStage(members, mode, cue, cast, visit)
@@ -96,7 +96,7 @@ internal fun AvatarRoom(
 }
 
 private class RoomActor(actor: AgentIdentity) {
-    val character = PixelStack.character(actor.portrait, actor.growth)
+    val character = PixelStack.character(actor.portrait, actor.motionGrowth)
     val track = MotionTrack()
     val bitmap = Bitmap.createBitmap(PixelStack.RESOLUTION, PixelStack.RESOLUTION, Bitmap.Config.ARGB_8888)
     val image = bitmap.asImageBitmap()

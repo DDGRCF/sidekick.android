@@ -45,7 +45,10 @@ class AvatarWorkTest {
         store.save("guest:1", guest)
         AgentIdentities(app, "room-B").save("other", guest)
         assertEquals(listOf("guest:1"), store.neighbors("self", "").map { it.first })
+        val seed = store.getOrNull("self")!!.motionGrowth!!.seed
+        assertNotEquals(seed, store.getOrNull("guest:1")!!.motionGrowth!!.seed)
         store.learn("self", "", "pi", Activity.TRAIN)
+        assertEquals(seed, store.getOrNull("self")!!.growth!!.seed)
         assertEquals(Activity.TRAIN, store.getOrNull("self")?.growth?.preference)
         assertNull(store.getOrNull("guest:1")?.growth)
         store.learn("unset", "", "pi", Activity.TRAIN)

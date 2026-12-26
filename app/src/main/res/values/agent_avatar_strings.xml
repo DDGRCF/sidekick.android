@@ -132,6 +132,10 @@
     <string name="avatar_help">Let me help</string>
     <string name="avatar_tea">Tea time!</string>
     <string name="avatar_go">Your turn!</string>
+    <string name="avatar_trait_quiet">Easygoing</string>
+    <string name="avatar_trait_active">Energetic</string>
+    <string name="avatar_trait_social">Friendly</string>
+    <string name="avatar_trait_curious">Inquisitive</string>
     <string name="avatar_calm">Calm</string>
     <string name="avatar_curious">Curious</string>
     <string name="avatar_happy">Happy</string>

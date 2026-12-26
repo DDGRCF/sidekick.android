@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.motion.growth
 
+import dev.ddgrcf.sidekick.motion.behavior.Temperament
+
 enum class Activity { STUDY, TRAIN, BOND }
 
 /** Fixed-size memory. Recent habits can change even after the companion matures. */
@@ -10,6 +12,8 @@ data class Growth(
     val train: Int = 0,
     val bond: Int = 0,
 ) {
+    val temperament = Temperament(seed, this)
+
     fun experience(activity: Activity): Growth {
         fun next(value: Int, kind: Activity) = (value * 9 + 5) / 10 + if (activity == kind) 100 else 0
         return Growth(seed, (steps + 1).coerceAtMost(999999),

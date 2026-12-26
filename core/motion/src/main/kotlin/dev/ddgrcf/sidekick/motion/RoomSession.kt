@@ -3,11 +3,16 @@ package dev.ddgrcf.sidekick.motion
 import dev.ddgrcf.sidekick.motion.behavior.*
 import dev.ddgrcf.sidekick.motion.growth.Activity
 import dev.ddgrcf.sidekick.motion.growth.Growth
+import kotlin.random.Random
 
 class RoomMember(val id: String, val growth: Growth, val mind: CompanionMind = CompanionMind())
 
 /** 一个来回分为两拍。同一拍复用计划，跳帧、换模式或中途退出不会补记关系。 */
-class RoomSession(private val members: List<RoomMember>, private val visit: Visit = Visit()) {
+class RoomSession(
+    private val members: List<RoomMember>,
+    private val visit: Visit = Visit(),
+    private val random: Random = Random.Default,
+) {
     init {
         require(members.size in 1..SharedRoom.CAPACITY)
         require(members.all { it.id.isNotBlank() } && members.distinctBy { it.id }.size == members.size)
@@ -83,7 +88,9 @@ class RoomSession(private val members: List<RoomMember>, private val visit: Visi
             left != Cue.NEUTRAL -> left
             else -> right
         }
-        if (right == topic && left != topic && !(round == 0 && cue != Cue.NEUTRAL)) {
+        val guestStarts = topic == Cue.NEUTRAL && round > 0 &&
+            random.nextFloat() < 0.5f + (b.growth.temperament.sociability - a.growth.temperament.sociability) * 0.4f
+        if (guestStarts || (right == topic && left != topic && !(round == 0 && cue != Cue.NEUTRAL))) {
             val previous = first
             first = second
             second = previous
@@ -94,7 +101,7 @@ class RoomSession(private val members: List<RoomMember>, private val visit: Visi
             mode != Scene.AUTO -> mode
             topic == Cue.CHALLENGE -> Scene.SPAR
             topic != Cue.NEUTRAL -> Scene.CHAT
-            first == 0 && second == 2 -> Scene.CHAT
+            pair == 2 -> Scene.CHAT
             round > 0 && scene != Scene.SOLO && (round % 4 == 2 || scene == Scene.SPAR) -> Scene.SOLO
             wantsSpar && bond.level != Familiarity.NEW && scene != Scene.SPAR -> Scene.SPAR
             else -> Scene.CHAT
@@ -108,7 +115,7 @@ class RoomSession(private val members: List<RoomMember>, private val visit: Visi
             Activity.TRAIN -> if (reply) "signature" else "working"
             Activity.BOND -> if (reply) "dance" else "coffee"
         }
-        val action = member.mind.idle(now, null, fallback)
+        val action = member.mind.idle(now, member.growth.preference, fallback, member.growth.temperament)
         return Performance(action)
     }
 
@@ -124,7 +131,17 @@ class RoomSession(private val members: List<RoomMember>, private val visit: Visi
                     if (familiar && !reply) Line.REMATCH else Line.GO, direction * 0.29f)
             } else Performance(if (counter) "bounce" else "squat", approach = -direction * 0.08f)
         }
-        if (!speaking) return Performance(if (reply) "nod" else "peek", approach = direction * 0.04f)
+        if (!speaking) {
+            val traits = members[index].growth.temperament
+            val gesture = when {
+                topic == Cue.REST -> "nod"
+                topic == Cue.SETBACK -> if (reply) "nod" else "thinking"
+                random.nextFloat() < traits.curiosity * 0.55f -> if (direction > 0f) "peek_right" else "peek"
+                random.nextFloat() < traits.sociability -> "nod"
+                else -> "idle"
+            }
+            return Performance(gesture, approach = direction * 0.04f)
+        }
         val line = when (topic) {
             Cue.SETBACK -> if (!reply) Performance("confused", Line.STUCK)
                 else if (familiar) Performance("love", Line.COMFORT) else Performance("read", Line.HELP)

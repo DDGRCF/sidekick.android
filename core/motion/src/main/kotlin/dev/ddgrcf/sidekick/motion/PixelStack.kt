@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick.motion
 
 import kotlin.math.*
 import dev.ddgrcf.sidekick.motion.growth.Growth
+import dev.ddgrcf.sidekick.motion.behavior.Temperament
 import dev.ddgrcf.sidekick.motion.growth.grown
 
 /** 角色配色与物种定义，自包含于 Android 像素头像模块。每种物种有完全独立的 3D 体素剪影。 */
@@ -17,6 +18,7 @@ data class PixelCharacter(
     val screenFace: Boolean = false,
     val growth: Growth? = null,
 ) {
+    val temperament = growth?.temperament ?: Temperament(id.hashCode())
     val proportion = growth?.let { 1f + (it.study - it.train) * 0.000055f - it.bond * 0.000025f } ?: 1f
 
     override fun equals(other: Any?): Boolean =

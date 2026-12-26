@@ -138,7 +138,7 @@ internal fun AgentAvatarEditor(
     var slot by rememberSaveable { mutableIntStateOf(original.portrait.coerceIn(0, PixelStack.characters.lastIndex)) }
     var name by rememberSaveable { mutableStateOf(original.name) }
     var bio by rememberSaveable { mutableStateOf(original.bio) }
-    var record by rememberSaveable { mutableStateOf(original.growth?.encode()) }
+    var record by rememberSaveable { mutableStateOf(original.motionGrowth?.encode()) }
     val key = LocalAvatarBridgeId.current + "/" + LocalSessionAvatarKey.current
     val growth = remember(record, key) { Growth.decode(record, key.hashCode()) }
     val isSprout = PixelStack.character(slot).id == "sprout"
@@ -206,7 +206,7 @@ internal fun AgentAvatarEditor(
             key(play, slot) {
                 AvatarInspector(original.copy(portrait = slot, growth = growth), preview, previewFx)
             }
-            FeelingLabel(previewFx.director.mind, previewFx.wakeTick)
+            FeelingLabel(previewFx.director.mind, previewFx.wakeTick, growth.temperament)
             GrowthControls(growth, isSprout) { activity, action ->
                 record = growth.experience(activity).encode()
                 previewFx.director.mind.learn(activity, SystemClock.uptimeMillis())

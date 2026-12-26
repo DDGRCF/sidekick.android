@@ -401,7 +401,7 @@ internal fun AgentAvatar(
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reduced = lifecycle != Lifecycle.State.RESUMED || !ValueAnimator.areAnimatorsEnabled()
-    val character = remember(identity.portrait, identity.growth) { PixelStack.character(identity.portrait, identity.growth) }
+    val character = remember(identity.portrait, identity.motionGrowth) { PixelStack.character(identity.portrait, identity.motionGrowth) }
     val baseAction = remember(phase, character.id) {
         val raw = PixelStack.resolveAction(phase)
         if (raw == "signature") PixelStack.signatureAction(character.id) else raw
@@ -409,6 +409,7 @@ internal fun AgentAvatar(
     if (controller != null) {
         controller.director.speciesId = character.id
         controller.director.habit = identity.growth?.preference
+        controller.director.traits = character.temperament
         controller.director.speciesBodyColor = androidx.compose.ui.graphics.Color(character.bodyHiArgb)
         controller.director.speciesAccentColor = androidx.compose.ui.graphics.Color(character.paletteArgb.getOrElse(7) { 0xFFFFE56B.toInt() })
     }
