@@ -55,9 +55,8 @@ internal object SculptFigurines {
             "robot" -> { gaitBob = round(sin(t * 4.0f) * 2f); gaitTilt = sin(t * 2.0f) * 0.03f }
             "bunny" -> { gaitBob = -abs(sin(t * 4.2f)).pow(0.65f) * 10.5f; gaitTilt = sin(t * 2.1f) * 0.06f }
             "cat" -> {
-                val nap = pose.mood == "stopped" || pose.mood == "sleep_yawn"
-                gaitBob = if (nap) 6.5f + sin(t * 1.5f) * 1.4f else sin(t * 3.0f) * 2.2f
-                gaitTilt = if (nap) 0.10f else sin(t * 1.5f) * 0.09f
+                gaitBob = pose.resting(sin(t * 3.0f) * 2.2f, 6.5f + sin(t * 1.5f) * 1.4f)
+                gaitTilt = pose.resting(sin(t * 1.5f) * 0.09f, 0.10f)
             }
             "dog" -> { gaitBob = -abs(sin(t * 5.2f)) * 6.2f; gaitTilt = sin(t * 2.6f) * 0.08f }
             "fox" -> { gaitBob = sin(t * 3.2f) * 3.0f; gaitTilt = sin(t * 1.6f) * 0.08f }
@@ -113,7 +112,7 @@ internal object SculptFigurines {
                 c.sph(rxs[pts - 1], rys[pts - 1], rzs[pts - 1], 4.8f, CREAM_ARGB)
             }
             "dog" -> {
-                val wag = sin(t * if (pose.mood == "done") 15f else 8.5f) * 14f
+                val wag = sin(t * 8.5f) * (10f + pose.excitement * 8f)
                 c.line(12f, 36f + by, -16f, 28f + wag, 12f + by, -22f, 7.2f, 5.8f, bodyHi)
                 c.featherBlade(26f + wag * 0.8f, 14f + by, -22f, 34f + wag * 1.2f, -2f + by, -22f, 6.4f, bodyHi, CREAM_ARGB)
             }
@@ -131,7 +130,7 @@ internal object SculptFigurines {
         }
 
         // 2. 身体差异化轮廓 + 专属胸饰/领巾/铃铛/声波屏
-        val headY = -20f + by
+        val headY = -20f + by + pose.focus * 3.8f - pose.excitement * 2.5f
         when {
             isRobot -> {
                 // 倒梯形精致机甲躯干 + 发光声波胸屏
@@ -216,7 +215,7 @@ internal object SculptFigurines {
             }
         } else if (id == "dragon") {
             // 真正弧形舒展小龙翅膜（后移高位环绕双肩，肩→腕→指骨→半透明金膜）
-            val fl = sin(t * 7.2f) * 9f
+            val fl = sin(t * 7.2f) * (8f + 6f * pose.excitement) + pose.rest * 12f
             for (sd in intArrayOf(-1, 1)) {
                 val shx = sd * 18f; val shy = 6f + by; val shz = -18f
                 val wrx = sd * 46f; val wry = -16f + by + fl; val wrz = -24f
@@ -260,14 +259,14 @@ internal object SculptFigurines {
                 c.sph(-13f, headY - 11.5f, 35f, 0.9f, WHITE_ARGB, flat = true, outlineTag = false, zBias = 5.5f)
                 // 优雅弧形长兔耳（双耳轻微错拍滞后）
                 for (sd in intArrayOf(-1, 1)) {
-                    val tilt = sd * 18f + lag * 0.85f + sin(t * 3.4f + sd * 0.8f) * 3f
+                    val tilt = sd * (18f + 12f * pose.rest - 5f * pose.focus) + lag * 0.85f + sin(t * 3.4f + sd * 0.8f) * 3f
                     c.line(sd * 15f, headY - 26f, -2f, tilt, headY - 74f, -2f, 10.2f, 7.6f, WHITE_ARGB)
                     c.line(sd * 15f, headY - 30f, 4.5f, tilt, headY - 68f, 3f, 5.0f, 3.2f, PINK_PAD_ARGB)
                 }
             }
             else -> {
                 // 微微上窄下丰的软萌婴儿肥颊轮廓（自然融合，无需白棉花球！）
-                c.tiltedEllip(0f, headY, 2f, 39f, 32f, 32f, gaitTilt * 0.5f, body)
+                c.tiltedEllip(0f, headY, 2f, if (id == "fox") 36f else 39f, if (id == "dino") 35f else 32f, 32f, gaitTilt * 0.5f, body)
                 if (id in setOf("cat", "fox", "tiger")) {
                     for (sd in intArrayOf(-1, 1)) {
                         c.featherBlade(sd * 24f, headY + 6f, 4f, sd * 46f, headY + 12f, 0f, 7.8f, body, belly)
@@ -319,7 +318,7 @@ internal object SculptFigurines {
             }
             "cat" -> {
                 for (sd in intArrayOf(-1, 1)) {
-                    val tw = sin(t * 4.6f + sd * 2.1f) * (if (sd < 0) 2.5f else 0.8f)
+                    val tw = sd * (8f * pose.rest - 5f * pose.focus) + sin(t * 4.6f + sd * 2.1f) * (if (sd < 0) 2.5f else 0.8f)
                     c.featherBlade(sd * 16f, headY - 16f, -1f, sd * 33f + lag * 0.7f + tw, headY - 54f, -3f, 13f, body, body)
                     c.featherBlade(sd * 17f, headY - 18f, 5f, sd * 30f + lag * 0.7f + tw, headY - 45f, 3f, 7.6f, PINK_PAD_ARGB, PINK_PAD_ARGB)
                 }
@@ -331,7 +330,7 @@ internal object SculptFigurines {
             }
             "dog" -> {
                 for (sd in intArrayOf(-1, 1)) {
-                    val esw = sin(t * 4.8f + sd * 0.5f) * 3.5f + lag * 0.6f
+                    val esw = sd * (5f * pose.excitement + 3f * pose.focus) + sin(t * 4.8f + sd * 0.5f) * 3.5f + lag * 0.6f
                     c.line(sd * 32f, headY - 14f, 2f, sd * 44f + esw, headY + 14f, 4f, 11.5f, 11.0f, stripe)
                     c.featherBlade(sd * 43f + esw, headY + 12f, 4f, sd * 48f + esw * 1.2f, headY + 32f, 5f, 10.5f, stripe, mix(stripe, headTrim, 0.2f))
                 }
@@ -339,7 +338,7 @@ internal object SculptFigurines {
             }
             "fox" -> {
                 for (sd in intArrayOf(-1, 1)) {
-                    val tw = sin(t * 4.4f + sd * 2.4f) * 2.2f
+                    val tw = sd * (6f * pose.rest - 4f * pose.focus) + sin(t * 4.4f + sd * 2.4f) * 2.2f
                     c.featherBlade(sd * 16f, headY - 16f, -1f, sd * 38f + lag * 0.8f + tw, headY - 58f, -4f, 14f, body, stripe)
                     c.featherBlade(sd * 17f, headY - 18f, 5f, sd * 32f + lag * 0.7f + tw, headY - 46f, 2f, 8.2f, CREAM_ARGB, WHITE_ARGB)
                 }
@@ -357,10 +356,14 @@ internal object SculptFigurines {
 
         if (facingFront) {
             for (sd in intArrayOf(-1, 1)) {
-                val ex = sd * 14f + gx
+                val ex = sd * (if (id == "dog") 16f else 14f) + gx
                 when {
                     pose.blink || pose.mood == "stopped" -> {
                         c.line(ex - 5.5f, eyeY, eyeZ, ex + 5.5f, eyeY, eyeZ, 2.0f, 2.0f, eyeCol, flat = true, zBias = 14f)
+                    }
+                    pose.mood == "done" -> {
+                        c.line(ex - 5f, eyeY + 1f, eyeZ, ex, eyeY - 3f, eyeZ, 1.8f, 2f, eyeCol, flat = true, zBias = 14f)
+                        c.line(ex, eyeY - 3f, eyeZ, ex + 5f, eyeY + 1f, eyeZ, 2f, 1.8f, eyeCol, flat = true, zBias = 14f)
                     }
                     pose.loveEyes -> {
                         c.sph(ex - 2.8f, eyeY - 2f, eyeZ, 4.0f, HEART_ARGB, flat = true, outlineTag = false, zBias = 14f)
@@ -376,8 +379,8 @@ internal object SculptFigurines {
                         c.line(ex + 4.5f, eyeY - 4.5f, eyeZ, ex - 4.5f, eyeY + 4.5f, eyeZ, 1.8f, 1.8f, WHITE_ARGB, flat = true, zBias = 14f)
                     }
                     else -> {
-                        val eR = if (isRobot || isBunny) 6.0f else 5.5f
-                        c.ellip(ex, eyeY, eyeZ, eR, eR * 1.12f, 2.6f, eyeCol, flat = true, outlineTag = false, zBias = 14f)
+                        val eR = when (id) { "robot", "bunny", "dog" -> 6.1f; "fox" -> 4.9f; else -> 5.5f }
+                        c.ellip(ex, eyeY, eyeZ, eR, eR * (1.12f - 0.23f * pose.focus), 2.6f, eyeCol, flat = true, outlineTag = false, zBias = 14f)
                         c.sph(ex - 2.0f, eyeY - 2.4f, eyeZ + 1.4f, 2.2f, WHITE_ARGB, flat = true, outlineTag = false, zBias = 17f)
                         c.sph(ex + 1.8f, eyeY + 2.0f, eyeZ + 1.2f, 1.0f, WHITE_ARGB, flat = true, outlineTag = false, zBias = 17f)
                     }

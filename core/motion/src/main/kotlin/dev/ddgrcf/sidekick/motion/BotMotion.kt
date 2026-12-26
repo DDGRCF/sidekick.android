@@ -28,8 +28,7 @@ data class Sprite(val width: Int, val height: Int, val argb: IntArray)
 
 /** 纯 Kotlin 采样器。时间由界面提供，不持有线程、时钟、网络或界面引用。 */
 object BotMotion {
-    private val data = checkNotNull(BotMotion::class.java.getResourceAsStream("/docklet/bot_motion.json"))
-        .bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+    private val data = Json.parseToJsonElement(RenderPlatform.table()).jsonObject
     private val palette = data.getValue("palette").jsonObject.mapValues {
         it.value.jsonPrimitive.content.toInt(16) or 0xff000000.toInt()
     }

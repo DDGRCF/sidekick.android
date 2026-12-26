@@ -72,8 +72,7 @@ internal object SculptCubeHeads {
                     c.faceRect(ex, y + sz + 7f, ez, 3.0f, 7f, SKY_ARGB)
                 }
                 else -> {
-                    c.faceRect(ex, y, ez, sz, sz * 1.06f, eyeCol)
-                    c.faceRect(ex - 2.4f, y - 2.8f, ez + 0.5f, 2.6f, 2.6f, WHITE_ARGB)
+                    c.displayEye(pose, ex, y, ez, sz, eyeCol, sd)
                 }
             }
             if (blush || pose.blushBoost) {
@@ -188,15 +187,15 @@ internal object SculptCubeHeads {
         val body = ch.paletteArgb[1]; val hi = ch.paletteArgb[2]; val belly = ch.paletteArgb[9]
         val eye = PUPIL_DARK_ARGB
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
-        val bob = if (sleeping) 8f + sin(t * 1.5f) * 1.8f else -abs(sin(t * 3.8f)).pow(0.72f) * 10.5f
+        val bob = pose.resting(-abs(sin(t * 3.8f)).pow(0.72f) * 10.5f, 8f + sin(t * 1.5f) * 1.8f)
 
-        c.box(0f, 12f + bob, 0f, 48f, if (sleeping) 26f else 32f, 38f, body, topCol = hi)
-        c.box(0f, (if (sleeping) 24f else 28f) + bob, 36.2f, 38f, if (sleeping) 10f else 12f, 4.2f, belly)
+        c.box(0f, 12f + bob, 0f, 48f, pose.resting(32f, 26f), 38f, body, topCol = hi)
+        c.box(0f, (pose.resting(28f, 24f)) + bob, 36.2f, 38f, pose.resting(12f, 10f), 4.2f, belly)
         // 顶上两颗巨大呆萌鼓眼方块
         for (sd in intArrayOf(-1, 1)) {
-            val eyOff = if (sleeping) -22f else -30f
-            c.box(sd * 25f, eyOff + bob, 10f, 16f, if (sleeping) 11f else 15f, 16f, body, topCol = hi)
-            c.box(sd * 25f, eyOff + bob, 26.4f, 11.5f, if (sleeping) 8f else 11.5f, 2.2f, WHITE_ARGB)
+            val eyOff = pose.resting(-30f, -22f)
+            c.box(sd * 25f, eyOff + bob, 10f, 16f, pose.resting(15f, 11f), 16f, body, topCol = hi)
+            c.box(sd * 25f, eyOff + bob, 26.4f, 11.5f, pose.resting(11.5f, 8f), 2.2f, WHITE_ARGB)
             val gx = pose.gazeX * 3.0f
             val gz = -pose.gazeZ * 2.2f
             if (pose.blink || sleeping) {
@@ -219,8 +218,8 @@ internal object SculptCubeHeads {
         val white = ch.paletteArgb[1]; val dark = ch.paletteArgb[8]; val leaf = ch.paletteArgb[7]
         val eye = ch.eyeArgb
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
-        val nod = if (sleeping) 0.14f + sin(t * 1.3f) * 0.08f else 0f
-        val bob = if (sleeping) 6f + sin(t * 1.3f) * 2.4f else sin(t * 2.4f) * 2.8f
+        val nod = pose.resting(0f, 0.14f + sin(t * 1.3f) * 0.08f)
+        val bob = pose.resting(sin(t * 2.4f) * 2.8f, 6f + sin(t * 1.3f) * 2.4f)
 
         c.box(0f, 6f + bob, 0f, 45f, 37f, 37f, white, topCol = WHITE_ARGB, rotZ = nod)
         // 黑耳朵方块
@@ -275,9 +274,8 @@ internal object SculptCubeHeads {
     // 8. 方头果冻（head_slime）：超弹力果冻方块，打盹时融化成软软小布丁！
     private fun drawHeadSlime(c: Canvas, ch: PixelCharacter, pose: StackPose, t: Float) {
         val jelly = ch.paletteArgb[1]; val core = ch.paletteArgb[7]; val glow = ch.eyeArgb
-        val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
-        val sq = if (sleeping) 1.18f + sin(t * 1.5f) * 0.04f else 1f + sin(t * 4.4f) * 0.12f
-        val bob = if (sleeping) 12f else -abs(sin(t * 4.4f)) * 9.0f
+        val sq = pose.resting(1f + sin(t * 4.4f) * 0.12f, 1.18f + sin(t * 1.5f) * 0.04f)
+        val bob = pose.resting(-abs(sin(t * 4.4f)) * 9f, 12f)
 
         // 内部发光爱心核心（先画，透出果冻！）
         c.glowSph(0f, 6f + bob, 0f, 32f, core, 0.56f)

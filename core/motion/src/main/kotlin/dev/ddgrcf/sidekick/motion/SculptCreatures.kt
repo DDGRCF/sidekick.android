@@ -343,12 +343,7 @@ internal object SculptCreatures {
         val redSpot = ch.paletteArgb[7]
         val finCol = ch.paletteArgb[5]
         val t = pose.animSec
-        val freq = when (pose.mood) {
-            "working" -> 5.4f
-            "done", "roar" -> 6.2f
-            "thinking" -> 2.8f
-            else -> 3.8f
-        }
+        val freq = 3.8f
 
         val segs = 24
         val xs = FloatArray(segs); val ys = FloatArray(segs); val zs = FloatArray(segs)
@@ -357,7 +352,7 @@ internal object SculptCreatures {
         for (i in 0 until segs) {
             val s = i.toFloat() / (segs - 1)
             // 亚鲹科典型振幅曲线：前半稳健，尾柄二次方加速甩动
-            val amp = 2.0f + (s * s) * 24f
+            val amp = 2.0f + (s * s) * (24f + pose.excitement * 6f - pose.focus * 5f)
             val wave = sin(t * freq - s * 3.7f) * amp
             xs[i] = -58f + s * 108f + pose.earLag * s * 12f
             ys[i] = driftY + sin(t * 1.45f - s * 1.4f) * 9f + wave * 0.22f
@@ -475,12 +470,7 @@ internal object SculptCreatures {
         val t = pose.animSec
 
         // 非对称鸟类翼拍周期：0..0.42 快速强力下扑，0.42..1.00 较慢收腕上提
-        val freq = when (pose.mood) {
-            "working" -> 1.65f
-            "done", "roar" -> 2.1f
-            "thinking" -> 0.85f
-            else -> 1.25f
-        }
+        val freq = 1.25f
         val cyc = (t * freq) % 1f
         val flapNorm: Float // +1 最下，-1 最上
         val wristFold: Float // 0 充分展翅，1 收腕减阻
@@ -655,14 +645,9 @@ internal object SculptCreatures {
         val t = pose.animSec
 
         // 灵动大步幅驰骋对角小跑 / 腾跃（即便缩到 42dp 四足摆动依然清晰可见！）
-        val gaitFreq = when (pose.mood) {
-            "working" -> 6.4f
-            "done", "roar" -> 7.4f
-            "thinking" -> 3.0f
-            else -> 4.8f
-        }
+        val gaitFreq = 4.8f
         val ph = t * gaitFreq
-        val bounce = -abs(sin(ph)) * 16f
+        val bounce = -abs(sin(ph)) * pose.resting(16f + pose.excitement * 4f - pose.focus * 4f, 2f)
         val bodyPitch = sin(ph * 2f) * 0.06f
 
         // 1. 先绘制远侧双腿（FL/BL Z < 0）
@@ -764,7 +749,7 @@ internal object SculptCreatures {
         val peach = ch.paletteArgb[9]
         val glow = ch.eyeArgb
         val t = pose.animSec
-        val breath = sin(t * if (pose.mood == "stopped" || pose.mood == "sleep_yawn") 1.3f else 2.4f) * 2.2f
+        val breath = sin(t * 2.4f) * 2.2f
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
 
         // 1. 真正 9 条从下臀柔顺生长、横向流泻并前绕包身的灵狐大尾（彻底告别竖直插在背上的"胡萝卜墙"！）
@@ -785,11 +770,11 @@ internal object SculptCreatures {
             val sp = tailSpecs[k]
             val sx = sp[0]; var ex = sp[1]; var ey = sp[2]; var ez = sp[3]
             val arch = sp[4]; val wMax = sp[5]
-            if (sleeping) {
-                ex *= 0.62f; ey = ey * 0.45f + 30f; ez = if (k <= 1) 18f else ez * 0.5f
-            }
+            ex *= pose.resting(1f, 0.62f)
+            ey = pose.resting(ey, ey * 0.45f + 30f)
+            ez = pose.resting(ez, if (k <= 1) 18f else ez * 0.5f)
             val phase = k * 0.65f
-            val sway = sin(t * (if (sleeping) 1.2f else 2.6f) + phase) * (if (sleeping) 2.5f else 7.5f) + pose.earLag * 12f
+            val sway = sin(t * 2.6f + phase) * pose.resting(7.5f, 2.5f) + pose.earLag * 12f
             val segN = 12
             var px0 = sx * 4f; var py0 = 40f; var pz0 = -6f
             for (i in 1..segN) {
@@ -874,12 +859,7 @@ internal object SculptCreatures {
         val t = pose.animSec
 
         // 非对称喷射推进脉动周期：0..0.34 快速收缩上冲，0.34..1.00 缓慢舒张滑翔
-        val freq = when (pose.mood) {
-            "working" -> 1.35f
-            "done", "roar" -> 1.75f
-            "thinking" -> 0.65f
-            else -> 0.95f
-        }
+        val freq = 0.95f
         val cyc = (t * freq) % 1f
         val squeeze: Float // +1 收缩细高，-1 舒张扁宽
         val thrustY: Float

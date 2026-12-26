@@ -148,6 +148,8 @@ private fun SessionOverflowMenu(
     }
 }
 
+internal val SessionHeaderHeight = 56.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SessionAdaptiveHeader(
@@ -201,7 +203,7 @@ internal fun SessionAdaptiveHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp)
+                    .defaultMinSize(minHeight = SessionHeaderHeight)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

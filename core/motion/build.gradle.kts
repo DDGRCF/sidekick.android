@@ -9,6 +9,7 @@ java {
 }
 
 dependencies {
+    implementation(project(":core:stack"))
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)

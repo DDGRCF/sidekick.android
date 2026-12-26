@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.motion
 
 import kotlin.math.*
+import dev.ddgrcf.sidekick.motion.growth.Growth
+import dev.ddgrcf.sidekick.motion.growth.grown
 
 /** 角色配色与物种定义，自包含于 Android 像素头像模块。每种物种有完全独立的 3D 体素剪影。 */
 data class PixelCharacter(
@@ -13,12 +15,15 @@ data class PixelCharacter(
     val pawArgb: Int,
     val bodyHiArgb: Int,
     val screenFace: Boolean = false,
+    val growth: Growth? = null,
 ) {
+    val proportion = growth?.let { 1f + (it.study - it.train) * 0.000055f - it.bond * 0.000025f } ?: 1f
+
     override fun equals(other: Any?): Boolean =
-        other is PixelCharacter && id == other.id && accessory == other.accessory &&
+        other is PixelCharacter && id == other.id && growth == other.growth && accessory == other.accessory &&
             bgArgb == other.bgArgb && paletteArgb.contentEquals(other.paletteArgb)
 
-    override fun hashCode(): Int = id.hashCode() * 31 + bgArgb
+    override fun hashCode(): Int = (id.hashCode() * 31 + bgArgb) * 31 + growth.hashCode()
 }
 
 /** 实时交互输入快照：支持盯光标、按键活力、惊讶、发送、流式速率、配饰滞后与点击特效。 */
@@ -78,63 +83,21 @@ data class StackPose(
     val animSec: Float = elapsedSec,
     val ao: Boolean = true,
     val outline: Boolean = true,
+    val rest: Float = if (mood == "stopped" || mood == "sleep_yawn") 1f else 0f,
+    val focus: Float = when (mood) { "read", "working", "search", "thinking" -> 1f; else -> 0f },
+    val excitement: Float = when (mood) { "done", "pounce", "hyper_hop", "roar", "love" -> 1f; else -> 0f },
 )
 
-/**
- * 纯 Kotlin 96×96 高清混合堆叠像素（t3ssel8r 风格 G-buffer）软栅格引擎。
- * 特性：深度+法线双缓冲、冷暖色相偏移 3 阶 Cel 光照、受光彩色外描边、
- * 重叠深度内描边、机器人直角棱边与顶部棱线高光。
- * 内置 9 只剪影完全独立的 30×28×36 体素角色：
- * 恐龙、神龙、老虎、狮子、机器人、小猫、小狗、机器兔、小狐。
- */
+/** 头像动作、材质和 256×256 绘制入口。 */
 object PixelStack {
     const val RESOLUTION = 256
 
-    private const val GX = 30
-    private const val GY = 28
-    private const val GZ = 36
-    private const val CX = (GX - 1) / 2.0f
-    private const val CY = (GY - 1) / 2.0f
-
-    private const val EMPTY: Byte = 0
-    private const val BODY: Byte = 1
-    private const val BODY_HI: Byte = 2
-    private const val HEAD_MAIN: Byte = 3
-    private const val HEAD_BACK: Byte = 4
-    private const val HEAD_TRIM: Byte = 5
-    private const val VISOR: Byte = 6
-    private const val ACCENT: Byte = 7
-    private const val STRIPE: Byte = 8
-    private const val BELLY: Byte = 9
-    private const val NOSE: Byte = 10
-
     private const val OUTLINE_ARGB = 0xFF21234E.toInt()
     private const val WHITE_ARGB = 0xFFFEFEFA.toInt()
-    private const val BLUSH_ARGB = 0xFFFF83A1.toInt()
     private const val HEART_ARGB = 0xFFFF6B9D.toInt()
     private const val YELLOW_ARGB = 0xFFFFE56B.toInt()
     private const val MINT_ARGB = 0xFF69F6DA.toInt()
     private const val SKY_ARGB = 0xFF7CEBFF.toInt()
-    private const val SCREEN_BG_ARGB = 0xFF2A2E5E.toInt()
-    private const val CODE_DIM_ARGB = 0xFFA9A0FF.toInt()
-    private const val WARM_HI_ARGB = 0xFFFFF2CC.toInt()
-    private const val COOL_SH_ARGB = 0xFF2D275C.toInt()
-
-    private const val LIGHT_X = -0.40f
-    private const val LIGHT_Y = 0.60f
-    private const val LIGHT_Z = 0.69f
-
-    private class GBuffer(size: Int) {
-        val depth = FloatArray(size)
-        val nx = FloatArray(size)
-        val ny = FloatArray(size)
-        val nz = FloatArray(size)
-        val lit = ByteArray(size)
-        val raw = IntArray(size)
-    }
-
-    private val gBufferLocal = ThreadLocal.withInitial { GBuffer(RESOLUTION * RESOLUTION) }
-
     private val fxSprites: Map<String, Array<String>> = mapOf(
         "heart" to arrayOf(
             ".kk.kk.",
@@ -545,6 +508,7 @@ object PixelStack {
         "head_panda" -> "nod"
         "head_dev" -> "laser_scan"
         "head_slime" -> "bounce"
+        "sprout" -> "hyper_hop"
         "head_king" -> "proud"
         else -> "dance"
     }
@@ -586,6 +550,7 @@ object PixelStack {
         "head_panda" -> "heart"
         "head_dev" -> "bolt"
         "head_slime" -> "spark"
+        "sprout" -> "spark"
         "head_king" -> "star"
         else -> "star"
     }
@@ -632,7 +597,7 @@ object PixelStack {
 
     fun isPureCreature(id: String): Boolean = HiResSculpt.isPureCreature(id)
 
-    /** 36 只 256×256 精雕高清形象：0..8 人形（9）、9..17 神兽（9）、18..26 方块（9）、27..35 方块大头（9）。 */
+    /** 槽位已持久化。新角色只能追加，分组由编辑器处理。 */
     val characters: List<PixelCharacter> = listOf(
         spec("dino", "dino", "DCF5E5", "3F9B66", "66C488", "F9E79F", "4FAF73", "348553", "8ADBA5", "348553", "FF9E44", "24663E", "244732", "1E2630", "8ADBA5", false),
         spec("dragon", "dragon", "E0F3F7", "2E7C8F", "55B2C4", "FFE599", "378FA4", "215C6B", "8CE0F0", "215C6B", "FFD15C", "E85D5D", "193842", "1A2836", "8CE0F0", false),
@@ -676,7 +641,13 @@ object PixelStack {
         spec("head_dev", "robot", "E4EAF6", "485686", "7484BC", "2A3256", "485686", "2E385C", "FEFEFA", "222848", "1F243E", "69F6DA", "222848", "6CF8E8", "485686", true),
         spec("head_slime", "jelly", "E6F2FF", "6CC2FF", "B4E4FF", "E0F6FF", "6CC2FF", "4494E0", "FEFEFA", "285690", "FF88C8", "60F6DC", "285690", "8EF6FF", "6CC2FF", true),
         spec("head_king", "lion", "EFE8FA", "5C489E", "8C76CC", "382A66", "5C489E", "3C2C72", "FF6088", "262044", "FFC844", "E0A422", "262044", "FFE85E", "5C489E", true),
+        spec("sprout", "robot", "DAF5EE", "32AF98", "98F2BD", "FFC066", "FFF0C3", "167478", "FF8467", "203650", "92DA48", "39864D", "1B4760", "8BF9F0", "FFA75B", true),
     )
+
+    fun character(slot: Int, growth: Growth?): PixelCharacter {
+        val base = character(slot)
+        return if (growth != null) base.grown(growth) else base
+    }
 
     fun character(slot: Int): PixelCharacter =
         characters[slot.coerceIn(0, characters.lastIndex)]
@@ -697,374 +668,17 @@ object PixelStack {
     fun phaseOffsetMs(seed: String): Long =
         ((seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFF) % 3700).toLong()
 
-    private val modelCache = mutableMapOf<String, ByteArray>()
-
-    @Synchronized
-    private fun modelFor(species: String): ByteArray =
-        modelCache.getOrPut(species) { buildModel(species) }
-
-    private fun buildModel(species: String): ByteArray {
-        val grid = ByteArray(GX * GY * GZ)
-        fun put(x: Int, y: Int, z: Int, mat: Byte) {
-            if (x in 0 until GX && y in 0 until GY && z in 0 until GZ) {
-                grid[(z * GY + y) * GX + x] = mat
-            }
-        }
-        fun ellip(cx: Float, cy: Float, cz: Float, rx: Float, ry: Float, rz: Float, matFn: (Int, Int, Int, Float) -> Byte) {
-            val z0 = max(0, (cz - rz).toInt() - 1)
-            val z1 = min(GZ - 1, (cz + rz).toInt() + 1)
-            val y0 = max(0, (cy - ry).toInt() - 1)
-            val y1 = min(GY - 1, (cy + ry).toInt() + 1)
-            val x0 = max(0, (cx - rx).toInt() - 1)
-            val x1 = min(GX - 1, (cx + rx).toInt() + 1)
-            for (z in z0..z1) for (y in y0..y1) for (x in x0..x1) {
-                val d = ((x - cx) / rx).pow(2) + ((y - cy) / ry).pow(2) + ((z - cz) / rz).pow(2)
-                if (d <= 1f) {
-                    val m = matFn(x, y, z, d)
-                    if (m != EMPTY) put(x, y, z, m)
-                }
-            }
-        }
-
-        when (species) {
-            "dino" -> {
-                ellip(CX, CY, 5.0f, 6.2f, 5.2f, 4.5f) { x, y, z, _ ->
-                    if (y > CY + 2.0f && abs(x - CX) <= 3.5f && z <= 8) BELLY else if (y > CY + 1f) BODY_HI else BODY
-                }
-                for (dy in 1..6) {
-                    val r = max(1.1f, 3.0f - dy * 0.35f)
-                    ellip(CX, CY - 4.0f - dy * 0.9f, 4.5f - dy * 0.25f, r, 1.5f, r) { _, _, _, _ ->
-                        if (dy < 5) BODY else HEAD_BACK
-                    }
-                }
-                ellip(CX, CY - 0.4f, 14.5f, 7.4f, 6.2f, 6.2f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                ellip(CX, CY + 5.4f, 13.6f, 5.6f, 4.6f, 3.8f) { _, _, z, _ ->
-                    when { z <= 11 -> BELLY; z >= 16 -> HEAD_TRIM; else -> HEAD_MAIN }
-                }
-                put(12, 23, 15, NOSE); put(17, 23, 15, NOSE)
-                // 可爱白色小獠牙（下颌左右露齿）
-                put(11, 22, 11, BELLY); put(18, 22, 11, BELLY)
-                put(11, 22, 10, BELLY); put(18, 22, 10, BELLY)
-                // 侧绕翘尾（正面一眼看到恐龙尾巴剪影）
-                for (i in 0..6) {
-                    ellip(
-                        CX + 5.2f + i * 0.9f,
-                        CY - 2.0f - i * 0.4f,
-                        4.0f + i * 0.55f,
-                        max(1.0f, 2.2f - i * 0.2f),
-                        max(1.0f, 1.9f - i * 0.18f),
-                        max(1.0f, 2.1f - i * 0.2f),
-                    ) { _, _, _, _ -> if (i % 2 == 0) BODY else BODY_HI }
-                }
-                // 加高三联橙色背冠 + 左右小脊角
-                for ((sy, sz, h, w0) in listOf(
-                    intArrayOf(12, 20, 6, 2),
-                    intArrayOf(8, 17, 5, 1),
-                    intArrayOf(5, 13, 4, 1),
-                    intArrayOf(4, 9, 3, 1),
-                    intArrayOf(3, 5, 2, 1),
-                )) {
-                    for (dz in 0 until h) {
-                        val w = when {
-                            dz < h - 2 -> w0
-                            dz < h - 1 -> 1
-                            else -> 0
-                        }
-                        for (dx in -w..w) {
-                            put(14 + dx, sy, sz + dz, ACCENT)
-                            put(15 + dx, sy, sz + dz, ACCENT)
-                        }
-                    }
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    ellip(CX + side * 3.4f, CY - 0.8f, 22.0f, 1.5f, 1.4f, 2.5f) { _, _, _, _ -> ACCENT }
-                }
-            }
-            "dragon" -> {
-                ellip(CX, CY, 5.2f, 5.8f, 5.0f, 4.4f) { x, y, _, _ ->
-                    if (y > CY + 1.8f && abs(x - CX) <= 3.0f) BELLY else BODY
-                }
-                for (i in 0..5) {
-                    val r = max(1.0f, 2.3f - i * 0.25f)
-                    ellip(CX + i * 0.4f, CY - 4.0f - i * 1.0f, 4.5f + sin(i * 0.8f), r, 1.4f, r) { _, _, _, _ -> BODY }
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    for (dw in 1..6) {
-                        val wx = (CX + side * (5.2f + dw * 0.9f)).toInt()
-                        val wy = (CY - 3.5f - dw * 0.25f).toInt()
-                        val wzTop = 10f + dw * 0.85f
-                        val zStart = max(4, (wzTop - 4.5f + dw * 0.3f).toInt())
-                        for (z in zStart..wzTop.toInt()) {
-                            put(wx, wy, z, if (z >= wzTop.toInt() - 1) ACCENT else STRIPE)
-                            put(wx, wy + 1, z, if (z < wzTop.toInt()) BODY_HI else ACCENT)
-                        }
-                    }
-                }
-                ellip(CX, CY - 0.5f, 14.8f, 7.6f, 6.2f, 5.8f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                ellip(CX, CY + 4.8f, 13.5f, 4.4f, 3.6f, 3.2f) { _, y, _, _ ->
-                    if (y > CY + 6f) HEAD_TRIM else HEAD_MAIN
-                }
-                put(13, 21, 15, NOSE); put(16, 21, 15, NOSE)
-                for (side in intArrayOf(-1, 1)) {
-                    val bx = if (side == -1) 10 else 19
-                    for (dz in 0..8) {
-                        val z = 19 + dz
-                        val hx = bx + side * (dz / 3)
-                        val hy = 11 - (dz / 2)
-                        put(hx, hy, z, ACCENT)
-                        put(hx + (if (side == -1) -1 else 1), hy, z, ACCENT)
-                        put(hx, hy + 1, z, ACCENT)
-                        if (dz == 4) {
-                            put(hx + side * 2, hy, z + 1, ACCENT)
-                            put(hx + side * 2, hy, z + 2, HEAD_TRIM)
-                        }
-                    }
-                }
-                for ((sy, sz) in listOf(Pair(12, 20), Pair(8, 17), Pair(6, 13), Pair(5, 9))) {
-                    for (dx in 14..15) {
-                        put(dx, sy, sz, STRIPE); put(dx, sy, sz + 1, STRIPE); put(dx, sy, sz + 2, ACCENT)
-                    }
-                }
-            }
-            "tiger" -> {
-                ellip(CX, CY, 5.0f, 6.4f, 5.2f, 4.4f) { x, y, z, _ ->
-                    when {
-                        y > CY + 2.2f && abs(x - CX) <= 3.6f -> BELLY
-                        (z == 3 || z == 6) && abs(x - CX) >= 4f -> STRIPE
-                        else -> BODY
-                    }
-                }
-                for (i in 0..5) {
-                    ellip(CX + 3.5f + i * 0.5f, CY - 4.0f - i * 0.7f, 4.5f + i * 0.6f, 1.4f, 1.4f, 1.4f) { _, _, _, _ ->
-                        if (i % 2 == 1) STRIPE else BODY
-                    }
-                }
-                ellip(CX, CY, 14.8f, 9.2f, 7.2f, 6.6f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    ellip(CX + side * 8.2f, CY + 1.5f, 12.2f, 2.8f, 2.6f, 2.6f) { _, _, _, _ -> BELLY }
-                }
-                ellip(CX, CY + 5.6f, 12.4f, 3.8f, 2.6f, 2.4f) { _, _, _, _ -> BELLY }
-                put(14, 21, 13, NOSE); put(15, 21, 13, NOSE); put(14, 21, 12, NOSE); put(15, 21, 12, NOSE)
-                for (z in 18..20) for (x in 12..17) {
-                    if (z == 19 && x != 14 && x != 15) continue
-                    put(x, 19, z, STRIPE); put(x, 20, z, STRIPE)
-                }
-                for (side in intArrayOf(-1, 1)) for (z in intArrayOf(13, 15)) for (dxx in 0..2) {
-                    put((CX + side * (5.5f + dxx)).toInt(), 19, z, STRIPE)
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    ellip(CX + side * 6.8f, CY - 0.5f, 20.5f, 2.8f, 1.8f, 2.8f) { _, y, _, d ->
-                        when { y < CY - 0.5f -> STRIPE; y > CY + 0.4f && d < 0.55f -> ACCENT; else -> HEAD_MAIN }
-                    }
-                }
-            }
-            "lion" -> {
-                ellip(CX, CY, 5.0f, 6.2f, 5.0f, 4.4f) { x, y, _, _ ->
-                    if (y > CY + 2.0f && abs(x - CX) <= 3.2f) BELLY else BODY
-                }
-                for (i in 0..5) {
-                    val r = if (i < 4) 1.2f else 2.2f
-                    ellip(CX + 3.0f + i * 0.5f, CY - 4.0f - i * 0.7f, 4.0f + i * 0.5f, r, r, r) { _, _, _, _ ->
-                        if (i >= 4) ACCENT else BODY
-                    }
-                }
-                for (ai in 0 until 16) {
-                    val ang = (ai / 16.0f) * 2f * PI.toFloat()
-                    ellip(CX + cos(ang) * 8.2f, CY - 1.2f, 14.8f + sin(ang) * 6.8f, 3.6f, 3.4f, 3.6f) { _, y, _, _ ->
-                        if (y < CY - 3.2f) STRIPE else ACCENT
-                    }
-                }
-                ellip(CX, CY - 2.6f, 14.8f, 9.6f, 5.0f, 7.6f) { _, y, _, _ ->
-                    if (y < CY - 5.5f) STRIPE else ACCENT
-                }
-                ellip(CX, CY + 2.0f, 14.5f, 6.8f, 4.6f, 5.4f) { _, _, _, _ -> HEAD_MAIN }
-                ellip(CX, CY + 5.8f, 12.6f, 3.6f, 2.4f, 2.2f) { _, _, _, _ -> BELLY }
-                put(14, 21, 13, NOSE); put(15, 21, 13, NOSE); put(14, 21, 12, NOSE); put(15, 21, 12, NOSE)
-                for (side in intArrayOf(-1, 1)) {
-                    ellip(CX + side * 6.2f, CY + 1.0f, 20.6f, 2.2f, 1.6f, 2.2f) { _, y, _, d ->
-                        if (y > CY + 1.5f && d < 0.5f) BELLY else HEAD_MAIN
-                    }
-                }
-            }
-            "robot" -> {
-                for (z in 1..8) for (y in 9..18) for (x in 8..21) {
-                    if ((x == 8 || x == 21) && (y == 9 || y == 18)) continue
-                    val mat = when {
-                        y == 18 && x in 11..18 && z in 3..6 -> BELLY
-                        y == 18 -> BODY_HI
-                        else -> BODY
-                    }
-                    put(x, y, z, mat)
-                }
-                put(12, 18, 5, STRIPE); put(13, 18, 5, STRIPE); put(15, 18, 5, ACCENT); put(16, 18, 5, ACCENT); put(17, 18, 5, HEAD_TRIM)
-                for (z in 9..21) for (y in 7..20) for (x in 5..24) {
-                    val ce = x == 5 || x == 24
-                    val cye = y == 7 || y == 20
-                    val cze = z == 9 || z == 21
-                    if ((ce && cye) || (ce && cze) || (cye && cze)) continue
-                    val mat = when {
-                        y >= 18 && z in 11..19 && x in 7..22 -> VISOR
-                        y <= 10 -> HEAD_BACK
-                        z == 21 -> HEAD_TRIM
-                        else -> HEAD_MAIN
-                    }
-                    put(x, y, z, mat)
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    val bx = if (side == -1) 4 else 25
-                    for (z in 13..17) for (y in 12..15) {
-                        put(bx, y, z, if ((z == 13 || z == 17) && (y == 12 || y == 15)) HEAD_BACK else HEAD_TRIM)
-                    }
-                }
-                for (z in 22..28) { put(10, 13, z, HEAD_BACK); put(10, 14, z, HEAD_BACK) }
-                ellip(10f, 13.5f, 29.2f, 1.8f, 1.8f, 1.8f) { _, _, _, _ -> STRIPE }
-                for (z in 22..25) { put(19, 13, z, HEAD_BACK); put(19, 14, z, HEAD_BACK) }
-                ellip(19f, 13.5f, 26.2f, 1.5f, 1.5f, 1.5f) { _, _, _, _ -> ACCENT }
-            }
-            "cat" -> {
-                ellip(CX, CY, 5.0f, 5.6f, 4.8f, 4.4f) { x, y, _, _ ->
-                    if (y > CY + 1.8f && abs(x - CX) <= 3.0f) BELLY else BODY
-                }
-                for (i in 0..9) {
-                    val tx = CX + 4.8f + sin(i * 0.7f) * 1.4f
-                    val ty = CY - 4.2f - min(4.0f, i * 0.4f)
-                    val tz = 3.5f + i * 1.1f
-                    ellip(tx, ty, tz, 1.35f, 1.35f, 1.35f) { _, _, _, _ ->
-                        when { i >= 8 -> HEAD_TRIM; i % 3 == 1 -> STRIPE; else -> BODY }
-                    }
-                }
-                ellip(CX, CY, 14.5f, 8.6f, 6.8f, 6.2f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                ellip(CX, CY + 5.2f, 12.2f, 3.2f, 2.2f, 2.0f) { _, _, _, _ -> BELLY }
-                put(14, 20, 13, NOSE); put(15, 20, 13, NOSE)
-                for (sx in intArrayOf(11, 12, 14, 15, 17, 18)) for (z in 18..20) {
-                    if ((sx == 14 || sx == 15) && z == 18) continue
-                    put(sx, 19, z, STRIPE)
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    val ex = if (side == -1) 8 else 21
-                    for (dz in 0..8) {
-                        val z = 19 + dz
-                        val hw = when { dz < 2 -> 3; dz < 5 -> 2; dz < 7 -> 1; else -> 0 }
-                        for (dy in -1..1) {
-                            if (dz >= 6 && dy == -1) continue
-                            for (dx in -hw..hw) {
-                                val mat = when {
-                                    dy == 1 && abs(dx) <= max(0, hw - 1) && dz in 1..5 -> ACCENT
-                                    dy == -1 -> HEAD_BACK
-                                    else -> HEAD_MAIN
-                                }
-                                put(ex + dx, 13 + dy, z, mat)
-                            }
-                        }
-                    }
-                }
-            }
-            "dog" -> {
-                ellip(CX, CY, 5.0f, 6.2f, 5.0f, 4.4f) { x, y, _, _ ->
-                    if (y > CY + 2.0f && abs(x - CX) <= 3.2f) BELLY else BODY
-                }
-                for (i in 0..3) {
-                    ellip(CX + 3.0f + i * 0.8f, CY - 4.0f - i * 0.5f, 5.0f + i * 0.9f, 1.5f, 1.5f, 1.5f) { _, _, _, _ ->
-                        if (i == 3) HEAD_TRIM else BODY
-                    }
-                }
-                ellip(CX, CY, 14.8f, 8.2f, 6.8f, 6.3f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                ellip(CX, CY + 5.8f, 12.6f, 4.2f, 3.6f, 3.0f) { _, _, _, _ -> BELLY }
-                ellip(CX, CY + 8.8f, 13.4f, 1.5f, 1.2f, 1.2f) { _, _, _, _ -> NOSE }
-                put(14, 22, 10, ACCENT); put(15, 22, 10, ACCENT)
-                for (side in intArrayOf(-1, 1)) for (dz in 0..10) {
-                    val z = 19f - dz
-                    val ex = CX + side * (7.8f + if (dz in 3..6) 1.4f else 0.6f)
-                    val ey = CY + if (dz < 4) 0.6f else 1.4f
-                    ellip(ex, ey, z, if (dz < 8) 2.2f else 1.8f, 2.2f, 1.6f) { _, y, _, _ ->
-                        if (dz >= 7 || y < CY) ACCENT else STRIPE
-                    }
-                }
-            }
-            "bunny" -> {
-                ellip(CX, CY, 5.0f, 6.0f, 5.0f, 4.4f) { _, y, z, _ ->
-                    if (y > CY + 1.8f && z in 4..6) BODY_HI else BODY
-                }
-                for (x in 14..15) { put(x, 18, 4, HEAD_TRIM); put(x, 18, 5, ACCENT) }
-                ellip(CX, CY, 14.5f, 9.2f, 7.2f, 6.4f) { x, y, z, _ ->
-                    when {
-                        y > CY + 2.4f && z in 10..18 && abs(x - CX) <= 6.0f -> VISOR
-                        y < CY - 1.8f -> HEAD_BACK
-                        z >= 19 -> HEAD_TRIM
-                        else -> HEAD_MAIN
-                    }
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    val earX = if (side == -1) 10 else 19
-                    for (z in 20..30) {
-                        val by = if (z < 27) 13 else 12
-                        for (dy in -1..1) for (dx in -1..1) {
-                            if (z == 30 && abs(dx) + abs(dy) > 1) continue
-                            val mat = when {
-                                dy == 1 && dx == 0 && z in 22..27 -> ACCENT
-                                dy == -1 -> HEAD_BACK
-                                z < 27 -> HEAD_MAIN
-                                else -> HEAD_TRIM
-                            }
-                            put(earX + dx, by + dy, z, mat)
-                        }
-                    }
-                }
-            }
-            "fox" -> {
-                ellip(CX, CY, 5.0f, 5.8f, 4.8f, 4.4f) { x, y, _, _ ->
-                    if (y > CY + 1.8f && abs(x - CX) <= 3.2f) BELLY else BODY
-                }
-                for (i in 0..7) {
-                    val r = 2.0f + sin(i * 0.45f) * 1.4f
-                    ellip(CX + 3.2f + i * 0.8f, CY - 4.0f - i * 0.7f, 4.2f + i * 0.8f, r, r * 0.85f, r) { _, _, _, _ ->
-                        if (i >= 5) BELLY else BODY
-                    }
-                }
-                ellip(CX, CY, 14.5f, 8.6f, 6.8f, 6.0f) { _, y, _, _ ->
-                    if (y < CY - 2f) HEAD_BACK else HEAD_MAIN
-                }
-                for (side in intArrayOf(-1, 1)) {
-                    ellip(CX + side * 7.8f, CY + 2.2f, 11.8f, 3.0f, 2.8f, 2.4f) { _, _, _, _ -> BELLY }
-                }
-                ellip(CX, CY + 6.2f, 12.6f, 3.0f, 3.6f, 2.4f) { _, _, z, _ ->
-                    if (z <= 12) BELLY else HEAD_MAIN
-                }
-                ellip(CX, CY + 9.2f, 13.0f, 1.1f, 1.0f, 1.0f) { _, _, _, _ -> NOSE }
-                for (side in intArrayOf(-1, 1)) {
-                    val ex = if (side == -1) 7 else 22
-                    for (dz in 0..9) {
-                        val z = 19 + dz
-                        val hw = when { dz < 2 -> 3; dz < 6 -> 2; dz < 8 -> 1; else -> 0 }
-                        val drift = side * (dz / 3)
-                        for (dy in -1..1) {
-                            if (dz >= 7 && dy == -1) continue
-                            for (dx in -hw..hw) {
-                                val mat = when {
-                                    dz >= 7 -> ACCENT
-                                    dy == 1 && abs(dx) <= max(0, hw - 1) && dz in 1..5 -> BELLY
-                                    dy == -1 -> HEAD_BACK
-                                    else -> HEAD_MAIN
-                                }
-                                put(ex + dx + drift, 13 + dy, z, mat)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return grid
-    }
+    private val noBlink = setOf(
+            "done", "failed", "laugh", "angry", "stretch", "eat",
+            "cry", "love", "surprised", "scared", "celebrate", "party",
+            "roar", "fire_breath", "pounce", "king_roar", "laser_scan", "hyper_hop",
+        )
+    private val yawTurns = setOf("spin", "flip", "foxfire")
+    private val ballistic = setOf("jump", "pounce")
+    private val blushing = setOf("shy", "peek", "peek_right", "laugh", "love", "sing", "celebrate", "purr_knead", "tail_wag")
+    private val openMouth = setOf("sleep_yawn", "eat", "surprised", "sing", "roar", "fire_breath", "king_roar")
+    private val furious = setOf("angry", "roar", "pounce", "king_roar")
+    private val smiling = setOf("laugh", "jump", "bow", "proud", "sing", "celebrate", "clap", "party")
 
     fun pose(
         phase: String,
@@ -1102,21 +716,17 @@ object PixelStack {
         }
 
         val blinkWindow = if (energy > 0.35f) 4.8f else 3.7f
-        val blink = effectiveAction !in setOf(
-            "done", "failed", "laugh", "angry", "stretch", "eat",
-            "cry", "love", "surprised", "scared", "celebrate", "party",
-            "roar", "fire_breath", "pounce", "king_roar", "laser_scan", "hyper_hop",
-        ) &&
+        val blink = effectiveAction !in noBlink &&
             !interaction.dizzy && tap == 0f && !interaction.surprised &&
             (effectiveAction == "stopped" || (effectiveAction == "sleep_yawn" && (t % 2.8f) > 1.0f) || (tGlobal % blinkWindow) > blinkWindow - 0.16f)
 
-        val fullSpinYaw = effectiveAction in setOf("spin", "flip", "foxfire")
+        val fullSpinYaw = effectiveAction in yawTurns
         var yaw = when (effectiveAction) {
             "idle" -> sin(t * 1.1f) * (0.24f * (1f - energy * 0.7f))
             "wave" -> sin(t * 3.0f) * 0.22f
             "thinking" -> -0.24f + sin(t * 1.3f) * 0.14f
             "dispatch" -> sin(u * 2f * PI.toFloat()) * 0.34f
-            "working" -> sin(t * (2.2f + stream * 1.2f)) * 0.16f
+            "working" -> sin(t * 2.2f) * 0.16f
             "summarizing" -> sin(t * 1.9f) * 0.22f
             "approval" -> sin(t * 2.2f) * 0.12f
             "question" -> 0.20f + sin(t * 1.8f) * 0.10f
@@ -1180,7 +790,7 @@ object PixelStack {
             "done" -> -abs(sin(u * 2f * PI.toFloat())) * 3.0f
             "wave" -> sin(u * 3f * PI.toFloat()) * 1.2f
             "stopped" -> sin(t * 1.5f) * 0.7f
-            "working" -> sin(t * (7.2f + stream * 5.0f)) * 0.65f
+            "working" -> sin(t * 7.2f) * 0.65f
             "dance" -> -abs(sin(u * 4f * PI.toFloat())) * 2.6f
             "spin" -> -sin(u * PI.toFloat()) * 2.8f
             "jump" -> if (u < 0.16f) smooth01(u / 0.16f) * 1.8f else if (u < 0.84f) -sin(((u - 0.16f) / 0.68f) * PI.toFloat()) * 6.4f else smooth01((1f - u) / 0.16f) * 1.4f
@@ -1223,7 +833,7 @@ object PixelStack {
             "bounce" -> -abs(sin(u * 2f * PI.toFloat())) * 7.4f
             else -> sin(t * 2.6f) * 0.9f
         }
-        if (isOneShot && effectiveAction !in setOf("jump", "pounce")) bobY *= env
+        if (isOneShot && effectiveAction !in ballistic) bobY *= env
         if (energy > 0.05f) bobY += sin(tGlobal * 14f) * energy * 0.85f
 
         var shakeX = when (effectiveAction) {
@@ -1271,21 +881,20 @@ object PixelStack {
             "bounce" -> cos(u * 4f * PI.toFloat()) * 0.14f
             else -> 0f
         }) * env
-        var blushBoost = effectiveAction in setOf("shy", "peek", "peek_right", "laugh", "love", "sing", "celebrate", "purr_knead", "tail_wag")
-        val surprisedMouth = interaction.surprised || interaction.physicsScared || effectiveAction in setOf("sleep_yawn", "eat", "surprised", "sing", "roar", "fire_breath", "king_roar")
-        val angryEyes = effectiveAction in setOf("angry", "roar", "pounce", "king_roar")
+        var blushBoost = effectiveAction in blushing
+        val surprisedMouth = interaction.surprised || interaction.physicsScared || effectiveAction in openMouth
+        val angryEyes = effectiveAction in furious
         val cryEyes = effectiveAction == "cry"
         val loveEyes = effectiveAction == "love"
         val pawIn = if (effectiveAction == "clap") (abs(sin(t * 10.0f)) * 2.8f) else 0f
         var pawL: Float
         var pawR: Float
 
-        val workFreq = 18.0f + stream * 12.0f
         when (effectiveAction) {
             "working" -> {
-                val flip = sin(t * workFreq) > 0f
-                pawL = if (flip) 2.4f else 0.2f
-                pawR = if (flip) 0.2f else 2.4f
+                val stroke = sin(t * 14f) * (0.92f + 0.28f * sin(t * 2.2f))
+                pawL = 1.3f + stroke
+                pawR = 1.3f - stroke
             }
             "wave" -> { pawL = 0f; pawR = 3.2f + sin(t * 12.0f) * 1.1f }
             "salute" -> { pawL = 0.2f; pawR = 4.2f }
@@ -1295,9 +904,9 @@ object PixelStack {
             "dispatch" -> { pawL = 0.4f; pawR = 2.2f + sin(t * 8.0f) * 1.0f }
             "question", "confused" -> { pawL = 1.8f; pawR = 0.3f }
             "dance", "party" -> {
-                val up = sin(t * (if (effectiveAction == "party") 7.8f else 5.2f)) > 0f
-                pawL = if (up) 3.8f else 0.6f
-                pawR = if (up) 0.6f else 3.8f
+                val swing = sin(t * (if (effectiveAction == "party") 7.8f else 5.2f)) * 1.6f
+                pawL = 2.2f + swing
+                pawR = 2.2f - swing
             }
             "shy" -> { pawL = 2.2f + sin(t * 6f) * 0.4f; pawR = 2.2f - sin(t * 6f) * 0.4f }
             "cry" -> { pawL = 2.4f + sin(t * 8f) * 0.4f; pawR = 2.4f - sin(t * 8f) * 0.4f }
@@ -1317,7 +926,7 @@ object PixelStack {
             "fire_breath" -> { pawL = 3.0f; pawR = 3.8f }
             "pounce" -> { val up = (t % 1.4f) >= 0.4f; pawL = if (up) 4.4f else 0.2f; pawR = if (up) 4.4f else 0.2f }
             "laser_scan" -> { pawL = 1.6f; pawR = 3.4f }
-            "purr_knead" -> { val f = sin(t * 10f) > 0f; pawL = if (f) 2.9f else 0.9f; pawR = if (f) 0.9f else 2.9f }
+            "purr_knead" -> { val f = sin(t * 10f); pawL = 1.9f + f; pawR = 1.9f - f }
             "tail_wag" -> { pawL = 2.6f; pawR = 2.6f }
             "hyper_hop" -> { pawL = 4.2f; pawR = 4.2f }
             "foxfire" -> { pawL = 2.4f + sin(t * 8f) * 1.2f; pawR = 2.4f + cos(t * 8f) * 1.2f }
@@ -1329,11 +938,15 @@ object PixelStack {
             "cartwheel" -> { pawL = 4.4f; pawR = 4.4f }
             "bounce" -> { val l = 2.0f + abs(sin(t * 8.2f)) * 2.4f; pawL = l; pawR = l }
             else -> {
-                pawL = max(0f, sin(t * (2.2f + energy * 9f))) * (0.8f + energy * 0.9f)
-                pawR = max(0f, -sin(t * (2.2f + energy * 9f))) * (0.8f + energy * 0.9f)
+                pawL = max(0f, sin(t * 2.2f)) * (0.8f + energy * 0.9f)
+                pawR = max(0f, -sin(t * 2.2f)) * (0.8f + energy * 0.9f)
             }
         }
 
+        if (isOneShot) {
+            pawL *= env
+            pawR *= env
+        }
         if (interaction.surprised) {
             bobY -= 1.2f
             squash = 1.07f
@@ -1379,7 +992,7 @@ object PixelStack {
             "peek_right" -> 1.4f
             "search" -> sin(t * 3.8f) * 1.6f
             "dispatch" -> sin(t * 4.2f) * 1.3f
-            "working", "summarizing" -> sin(t * (6.5f + stream * 5f)) * 0.7f
+            "working", "summarizing" -> sin(t * 6.5f) * 0.7f
             else -> 0f
         } + interaction.lookX.coerceIn(-1f, 1f) * 1.65f
 
@@ -1430,7 +1043,7 @@ object PixelStack {
 
         val renderMood = when {
             tap > 0f && !interaction.dizzy -> "done"
-            effectiveAction in setOf("laugh", "jump", "bow", "proud", "sing", "celebrate", "clap", "party") -> "done"
+            effectiveAction in smiling -> "done"
             effectiveAction == "sleep_yawn" -> "stopped"
             else -> effectiveAction
         }
@@ -1549,6 +1162,9 @@ object PixelStack {
             gazeX = mixF(from.gazeX, to.gazeX),
             gazeZ = mixF(from.gazeZ, to.gazeZ),
             earLag = mixF(from.earLag, to.earLag),
+            rest = mixF(from.rest, to.rest),
+            focus = mixF(from.focus, to.focus),
+            excitement = mixF(from.excitement, to.excitement),
         )
     }
 
@@ -1637,21 +1253,6 @@ object PixelStack {
         else -> null
     }
 
-    private fun shade(argb: Int, factor: Float): Int {
-        val r = (((argb shr 16) and 0xFF) * factor).toInt().coerceIn(0, 255)
-        val g = (((argb shr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
-        val b = ((argb and 0xFF) * factor).toInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    }
-
-    private fun mix(a: Int, b: Int, t: Float): Int {
-        val it = 1f - t
-        val r = (((a shr 16) and 0xFF) * it + ((b shr 16) and 0xFF) * t).toInt().coerceIn(0, 255)
-        val g = (((a shr 8) and 0xFF) * it + ((b shr 8) and 0xFF) * t).toInt().coerceIn(0, 255)
-        val bl = ((a and 0xFF) * it + (b and 0xFF) * t).toInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
-    }
-
     private fun blitFx(out: IntArray, n: Int, key: String, cx: Int, cy: Int, scale: Int = 3) {
         val rows = fxSprites[key] ?: return
         val w = rows[0].length
@@ -1691,9 +1292,9 @@ object PixelStack {
         }
     }
 
-    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray) {
+    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray? = null) {
         val n = RESOLUTION
-        require(out.size >= n * n && maskScratch.size >= n * n)
+        require(out.size >= n * n && (maskScratch == null || maskScratch.size >= n * n))
         HiResSculpt.render(character, pose, out, maskScratch)
         pose.badge?.let { key ->
             val sprite = BotMotion.sprites[key] ?: return@let
@@ -1706,466 +1307,6 @@ object PixelStack {
                 val fy = if (key == "crown") (26f + sin(pose.elapsedSec * 4f) * 3.6f).roundToInt() else (48f + sin(pose.elapsedSec * 5f) * 6f).roundToInt()
                 blitFx(out, n, key, fx, fy, scale = 5)
             }
-        }
-        return
-        val total = n * n
-        require(out.size >= total && maskScratch.size >= total)
-        out.fill(0, 0, total)
-        maskScratch.fill(false, 0, total)
-
-        val gb = gBufferLocal.get()!!
-        val depth = gb.depth
-        val nxBuf = gb.nx
-        val nyBuf = gb.ny
-        val nzBuf = gb.nz
-        val lit = gb.lit
-        val raw = gb.raw
-        depth.fill(-999f, 0, total)
-        lit.fill(0, 0, total)
-        raw.fill(0, 0, total)
-
-        val grid = modelFor(character.id)
-        val cosY = cos(pose.yaw)
-        val sinY = sin(pose.yaw)
-        val scx = 63.5f + pose.shakeX * 2.0f
-        val baseY = 109.0f + pose.bobY * 2.0f
-        val squash = pose.squash.coerceIn(0.76f, 1.24f)
-        // 近等比例 3D 体素比例（zStep/scaleX ≈ 0.905）：挺拔饱满不压扁，配合正交射线采样彻底消除层间横纹。
-        val scaleX = 3.16f / sqrt(squash)
-        val zStep = 2.86f * squash
-        val pitch = pose.pitch
-        val pal = character.paletteArgb
-        val organic = if (character.id == "robot") 0.10f else 0.42f
-
-        val xMin = (scx - 50f).toInt().coerceIn(1, n - 2)
-        val xMax = (scx + 50f).toInt().coerceIn(1, n - 2)
-        val yMin = (baseY - GZ * zStep - 16f).toInt().coerceIn(1, n - 2)
-        val yMax = (baseY + 16f).toInt().coerceIn(1, n - 2)
-
-        fun occ(vx: Int, vy: Int, vz: Int): Float =
-            if (vx in 0 until GX && vy in 0 until GY && vz in 0 until GZ && grid[(vz * GY + vy) * GX + vx] != EMPTY) 1f else 0f
-
-        // Pass 1: 正交体素射线采样（沿视线 ry 由前向后连续步进）+ G-buffer + 冷暖 3 阶 Cel 光照。
-        // 避免离散层堆叠在低 pitch / 高 zStep 下出现透明缝隙与百叶窗横条纹。
-        val ryStep = 0.28f
-        val rySlope = pitch * scaleX / zStep
-        val ryMax = 19.5f
-        val ryMin = -19.5f
-        val vzBaseOffset = baseY / zStep
-        val ryShiftBase = ryMax * rySlope
-        val zStepInv = 1f / zStep
-        val earLagFactor = pose.earLag * (2.1f / 9f)
-        for (sx in xMin..xMax) {
-            val rx = (sx - scx) / scaleX
-            for (sy in yMin..yMax) {
-                val wzAtZero = vzBaseOffset - sy * zStepInv
-                // 快速剔除完全不可能命中 [0, GZ) 的像素行
-                if (wzAtZero + ryShiftBase < -0.5f || wzAtZero - ryShiftBase > GZ - 0.5f) continue
-                var ry = ryMax
-                while (ry >= ryMin) {
-                    val wz = wzAtZero + ry * rySlope
-                    val z = wz.roundToInt()
-                    if (z in 0 until GZ) {
-                        val lagOffset = if (z >= 21) (z - 20) * earLagFactor else 0f
-                        val rxAdj = rx - lagOffset
-                        val vx = (rxAdj * cosY + ry * sinY + CX).roundToInt()
-                        val vy = (-rxAdj * sinY + ry * cosY + CY).roundToInt()
-                        if (vx in 0 until GX && vy in 0 until GY) {
-                            val mat = grid[(z * GY + vy) * GX + vx].toInt() and 0xFF
-                            if (mat != 0) {
-                                var gx = (occ(vx - 1, vy, z) - occ(vx + 1, vy, z)) + (vx - CX) * organic
-                                var gy = (occ(vx, vy - 1, z) - occ(vx, vy + 1, z)) + (vy - CY) * organic
-                                var gz = (occ(vx, vy, z - 1) - occ(vx, vy, z + 1)) + (z - 14.0f) * (organic * 0.6f)
-                                val invLen = 1f / (sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1e-4f))
-                                gx *= invLen; gy *= invLen; gz *= invLen
-
-                                val rnx = gx * cosY - gy * sinY
-                                val rny = gx * sinY + gy * cosY
-                                val rnz = gz
-
-                                val idx = sy * n + sx
-                                maskScratch[idx] = true
-                                val baseCol = pal[mat]
-                                raw[idx] = baseCol
-                                depth[idx] = z * 0.9f + ry * 0.65f
-                                nxBuf[idx] = rnx
-                                nyBuf[idx] = rny
-                                nzBuf[idx] = rnz
-
-                                var c = baseCol
-                                if (pose.ao) {
-                                    val topEmpty = z + 1 >= GZ || grid[((z + 1) * GY + vy) * GX + vx] == EMPTY
-                                    val hitTop = topEmpty && wz > z + 0.12f
-                                    val ndotl = rnx * LIGHT_X + rny * LIGHT_Y + rnz * LIGHT_Z
-                                    val hAo = 0.85f + 0.15f * (z.toFloat() / (GZ - 1))
-                                    c = when {
-                                        hitTop && ndotl > 0.24f -> {
-                                            lit[idx] = 2
-                                            mix(shade(c, 1.14f), WARM_HI_ARGB, 0.10f)
-                                        }
-                                        ndotl > 0.42f -> {
-                                            lit[idx] = 2
-                                            mix(shade(c, 1.09f), WARM_HI_ARGB, 0.08f)
-                                        }
-                                        ndotl < -0.10f || hAo < 0.88f -> {
-                                            lit[idx] = 0
-                                            shade(mix(c, COOL_SH_ARGB, 0.28f), 0.90f)
-                                        }
-                                        else -> {
-                                            lit[idx] = 1
-                                            c
-                                        }
-                                    }
-                                } else {
-                                    lit[idx] = 1
-                                }
-                                out[idx] = c
-                                break
-                            }
-                        }
-                    }
-                    ry -= ryStep
-                }
-            }
-        }
-
-        // Pass 2: t3ssel8r 边缘检测（受光彩色外描边 + 重叠深度内描边 + 机器人棱边 + 顶棱高光）
-        if (pose.outline) {
-            for (sy in yMin..yMax) {
-                val row = sy * n
-                for (sx in xMin..xMax) {
-                    val idx = row + sx
-                    if (!maskScratch[idx]) {
-                        val nIdx = when {
-                            maskScratch[idx + n] -> idx + n
-                            maskScratch[idx - 1] -> idx - 1
-                            maskScratch[idx + 1] -> idx + 1
-                            maskScratch[idx - n] -> idx - n
-                            else -> -1
-                        }
-                        if (nIdx != -1) {
-                            val isTopLit = maskScratch[idx + n] && lit[idx + n].toInt() == 2
-                            val baseColor = raw[nIdx]
-                            out[idx] = if (isTopLit) {
-                                shade(mix(baseColor, OUTLINE_ARGB, 0.52f), 0.72f)
-                            } else {
-                                shade(mix(baseColor, OUTLINE_ARGB, 0.68f), 0.56f)
-                            }
-                        }
-                        continue
-                    }
-
-                    val z0 = depth[idx]
-                    val nx0 = nxBuf[idx]
-                    val ny0 = nyBuf[idx]
-                    val nz0 = nzBuf[idx]
-                    val isRobot = character.id == "robot"
-                    for (k in 0..1) {
-                        val j = if (k == 0) idx + 1 else idx + n
-                        if (!maskScratch[j]) continue
-                        val dz = z0 - depth[j]
-                        if (abs(dz) > 5.0f) {
-                            if (dz > 0f && lit[idx].toInt() >= 2) {
-                                out[idx] = mix(out[idx], WARM_HI_ARGB, 0.22f)
-                            } else if (dz < 0f) {
-                                out[idx] = shade(mix(raw[idx], OUTLINE_ARGB, 0.58f), 0.70f)
-                            }
-                        } else if (isRobot) {
-                            val dotN = nx0 * nxBuf[j] + ny0 * nyBuf[j] + nz0 * nzBuf[j]
-                            if (dotN < 0.22f) {
-                                val litEdge = (ny0 + nz0) > (nyBuf[j] + nzBuf[j])
-                                if (litEdge && lit[idx].toInt() >= 1) {
-                                    out[idx] = mix(out[idx], WARM_HI_ARGB, 0.24f)
-                                } else if (!litEdge) {
-                                    out[idx] = shade(mix(raw[idx], OUTLINE_ARGB, 0.50f), 0.76f)
-                                }
-                            }
-                        }
-                    }
-                    if (!maskScratch[idx - n] && nz0 > 0.35f && lit[idx].toInt() >= 1) {
-                        out[idx] = mix(out[idx], WARM_HI_ARGB, 0.22f)
-                    }
-                }
-            }
-        }
-
-        fun setPx(x: Float, y: Float, argb: Int) {
-            val ix = x.roundToInt()
-            val iy = y.roundToInt()
-            if (ix in 0 until n && iy in 0 until n) out[iy * n + ix] = argb
-        }
-
-        fun setPx(x: Int, y: Int, argb: Int) {
-            if (x in 0 until n && y in 0 until n) out[y * n + x] = argb
-        }
-
-        fun projX(wx: Float, wy: Float) = scx + (wx * cosY - wy * sinY) * scaleX
-        fun projY(wx: Float, wy: Float, wz: Float) = baseY - wz * zStep + (wx * sinY + wy * cosY) * pitch * scaleX
-        fun projDepth(wx: Float, wy: Float) = wx * sinY + wy * cosY
-
-        fun drawPaw(side: Float, lift: Float) {
-            val px = projX(side * (7.8f - pose.pawIn), 2.2f).roundToInt()
-            val py = projY(side * (7.8f - pose.pawIn), 2.2f, 5.2f + lift).roundToInt()
-            val darker = shade(mix(character.pawArgb, COOL_SH_ARGB, 0.26f), 0.90f)
-            val hi = mix(shade(character.pawArgb, 1.08f), WARM_HI_ARGB, 0.22f)
-            val outC = shade(mix(character.pawArgb, OUTLINE_ARGB, 0.68f), 0.58f)
-            for (dy in -6..6) for (dx in -6..6) {
-                if (character.id == "robot") {
-                    val edge = abs(dx) == 6 || abs(dy) == 6
-                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2) hi else if (dy <= 3) character.pawArgb else darker)
-                } else {
-                    val dist = sqrt((dx * dx + dy * dy).toFloat())
-                    if (dist > 6.3f) continue
-                    val edge = dist > 5.1f
-                    setPx(px + dx, py + dy, if (edge) outC else if (dy <= -2 && dx <= 2) hi else if (dy <= 2) character.pawArgb else darker)
-                }
-            }
-        }
-
-        val lDep = projDepth(-7.8f, 2.2f)
-        val rDep = projDepth(7.8f, 2.2f)
-        if (lDep < 0f) drawPaw(-1f, pose.pawL)
-        if (rDep < 0f) drawPaw(1f, pose.pawR)
-
-        // 1.5× 高清独立贴面五官：机器人/机器兔用 5×7 发光屏眼，动物用 5×5 双高光圆眼
-        if (cosY > 0.12f) {
-            val ec = character.eyeArgb
-            val faceWy = when (character.id) {
-                "dino", "dragon" -> 7.1f
-                "robot" -> 7.3f
-                else -> 7.5f
-            }
-            for (side in intArrayOf(-1, 1)) {
-                val wx = pose.gazeX + side * 3.1f
-                val wz = 15.6f + pose.gazeZ
-                if (projDepth(wx, faceWy) < 0.8f) continue
-                val ex = projX(wx, faceWy).roundToInt()
-                val ey = projY(wx, faceWy, wz).roundToInt()
-                when {
-                    pose.dizzy || pose.mood == "failed" -> {
-                        val col = if (pose.dizzy) YELLOW_ARGB else BLUSH_ARGB
-                        for (i in -2..2) {
-                            setPx(ex + i, ey + i, col)
-                            setPx(ex + i, ey - i, col)
-                        }
-                    }
-                    pose.loveEyes -> {
-                        // 粉色像素爱心眼
-                        setPx(ex - 2, ey - 1, HEART_ARGB); setPx(ex - 1, ey - 2, HEART_ARGB)
-                        setPx(ex, ey - 1, HEART_ARGB); setPx(ex + 1, ey - 2, HEART_ARGB)
-                        setPx(ex + 2, ey - 1, HEART_ARGB)
-                        for (dx in -2..2) setPx(ex + dx, ey, HEART_ARGB)
-                        for (dx in -1..1) setPx(ex + dx, ey + 1, HEART_ARGB)
-                        setPx(ex, ey + 2, HEART_ARGB)
-                        setPx(ex - 1, ey - 1, WHITE_ARGB)
-                    }
-                    pose.cryEyes -> {
-                        // 泪眼 + 滚动蓝泪珠
-                        for (dx in -2..2) { setPx(ex + dx, ey, ec); setPx(ex + dx, ey + 1, SKY_ARGB) }
-                        val dropY = ey + 2 + ((pose.elapsedSec * 9f).toInt() % 4)
-                        setPx(ex, dropY, SKY_ARGB); setPx(ex, dropY + 1, WHITE_ARGB)
-                        setPx(ex + side, dropY, SKY_ARGB)
-                    }
-                    pose.angryEyes -> {
-                        for (dy in -1..2) for (dx in -2..2) {
-                            if (abs(dx) == 2 && dy == 2) continue
-                            setPx(ex + dx, ey + dy, ec)
-                        }
-                        for (i in 0..3) {
-                            setPx(ex + side * (3 - i), ey - 3 + (i shr 1), OUTLINE_ARGB)
-                            setPx(ex + side * (3 - i), ey - 2 + (i shr 1), OUTLINE_ARGB)
-                        }
-                    }
-                    pose.blink || pose.mood == "stopped" -> {
-                        for (dx in -3..3) {
-                            setPx(ex + dx, ey, ec)
-                            if (abs(dx) <= 2) setPx(ex + dx, ey + 1, ec)
-                        }
-                    }
-                    pose.mood == "done" -> {
-                        setPx(ex - 3, ey + 1, ec); setPx(ex - 2, ey, ec); setPx(ex - 1, ey - 1, ec)
-                        setPx(ex, ey - 1, ec); setPx(ex + 1, ey - 1, ec); setPx(ex + 2, ey, ec); setPx(ex + 3, ey + 1, ec)
-                        setPx(ex - 2, ey + 1, ec); setPx(ex - 1, ey, ec); setPx(ex + 1, ey, ec); setPx(ex + 2, ey + 1, ec)
-                    }
-                    character.screenFace -> {
-                        if (pose.mood == "working" || pose.mood == "summarizing") {
-                            for (dy in -1..3) for (dx in -2..2) {
-                                if ((abs(dx) == 2) && dy == -1) continue
-                                setPx(ex + dx, ey + dy - 1, ec)
-                            }
-                            setPx(ex + (if (side == -1) -1 else 1), ey - 1, WHITE_ARGB)
-                            setPx(ex + (if (side == -1) -1 else 1), ey, WHITE_ARGB)
-                        } else {
-                            for (dy in -3..3) for (dx in -2..2) {
-                                if (abs(dy) == 3 && abs(dx) == 2) continue
-                                setPx(ex + dx, ey + dy, ec)
-                            }
-                            setPx(ex - 1, ey - 2, WHITE_ARGB); setPx(ex, ey - 2, WHITE_ARGB)
-                            setPx(ex - 1, ey - 1, WHITE_ARGB); setPx(ex + 1, ey + 1, WHITE_ARGB)
-                        }
-                    }
-                    else -> {
-                        for (dy in -2..2) for (dx in -2..2) {
-                            if (abs(dx) == 2 && abs(dy) == 2) continue
-                            setPx(ex + dx, ey + dy, ec)
-                        }
-                        setPx(ex - 1, ey - 1, WHITE_ARGB); setPx(ex, ey - 1, WHITE_ARGB)
-                        setPx(ex - 1, ey, WHITE_ARGB)
-                        setPx(ex + 1, ey + 1, if (character.id == "dragon") YELLOW_ARGB else WHITE_ARGB)
-                    }
-                }
-            }
-            if (cosY > 0.25f) for (side in intArrayOf(-1, 1)) {
-                val wx = side * 5.2f
-                val wy = faceWy - 0.3f
-                if (projDepth(wx, wy) > 1.0f) {
-                    val bx = projX(wx, wy).roundToInt()
-                    val by = projY(wx, wy, 13.0f).roundToInt()
-                    val bCol = if (pose.blushBoost) HEART_ARGB else BLUSH_ARGB
-                    for (dx in 0..2) setPx(bx + side * dx - side, by, bCol)
-                    setPx(bx, by + 1, bCol)
-                    if (pose.blushBoost) {
-                        setPx(bx + side, by + 1, bCol)
-                        setPx(bx - side, by + 1, bCol)
-                    }
-                }
-            }
-            if ((pose.surprisedMouth || pose.mood == "done" || pose.mood == "question" || pose.mood == "wave") && cosY > 0.45f) {
-                val mx = projX(0f, faceWy + 0.5f).roundToInt()
-                val my = projY(0f, faceWy + 0.5f, 12.1f).roundToInt()
-                if (pose.surprisedMouth || pose.mood == "question") {
-                    setPx(mx - 1, my, ec); setPx(mx, my, ec); setPx(mx + 1, my, ec)
-                    setPx(mx - 1, my + 1, ec); setPx(mx + 1, my + 1, ec)
-                    setPx(mx - 1, my + 2, ec); setPx(mx, my + 2, ec); setPx(mx + 1, my + 2, ec)
-                } else {
-                    setPx(mx - 2, my, ec); setPx(mx - 1, my + 1, ec); setPx(mx, my + 1, ec)
-                    setPx(mx + 1, my + 1, ec); setPx(mx + 2, my, ec)
-                }
-            }
-        }
-
-        if (lDep >= 0f) drawPaw(-1f, pose.pawL)
-        if (rDep >= 0f) drawPaw(1f, pose.pawR)
-
-        if (pose.laptop) {
-            val lx0 = 47
-            val ly0 = 94
-            val lw = 34
-            val lh = 17
-            for (y in ly0 until ly0 + lh) for (x in lx0 until lx0 + lw) {
-                val corner = (x == lx0 || x == lx0 + lw - 1) && (y == ly0 || y == ly0 + lh - 1)
-                if (corner) continue
-                val edge = x == lx0 || x == lx0 + lw - 1 || y == ly0 || y == ly0 + lh - 1
-                val col = when {
-                    edge -> OUTLINE_ARGB
-                    y == ly0 + 1 -> mix(character.bodyHiArgb, WARM_HI_ARGB, 0.25f)
-                    y == ly0 + lh - 2 -> CODE_DIM_ARGB
-                    else -> SCREEN_BG_ARGB
-                }
-                out[y * n + x] = col
-            }
-            val pulse = (pose.elapsedSec * 7f * pose.codeSpeed).toInt().coerceAtLeast(0) % 3
-            for (row in 0..2) {
-                val w = 12 + ((row + pulse) % 9)
-                val col = if (row == pulse) character.eyeArgb else CODE_DIM_ARGB
-                for (dx in 0 until w) {
-                    out[(ly0 + 4 + row * 4) * n + (lx0 + 5 + dx)] = col
-                    out[(ly0 + 5 + row * 4) * n + (lx0 + 5 + dx)] = col
-                }
-            }
-        }
-
-        if (pose.burstProgress in 0.01f..0.99f) {
-            val p = pose.burstProgress
-            val easeOut = 1f - (1f - p) * (1f - p)
-            if (pose.dizzy) {
-                for (i in 0..2) {
-                    val ang = p * 10f + i * (2f * PI.toFloat() / 3f)
-                    val sx = (64f + cos(ang) * 32f).roundToInt()
-                    val sy = (25f + sin(ang) * 8.5f).roundToInt()
-                    blitFx(out, n, if (i == 0) "star" else "mini_star", sx, sy, scale = 3)
-                }
-            } else if (pose.burstKind == "send") {
-                val sprite = BotMotion.sprites["send"]
-                if (sprite != null) {
-                    val sx = (72f + easeOut * 32f).roundToInt()
-                    val sy = (48f - easeOut * 29f).roundToInt()
-                    blitScaled(out, n, sprite, sx, sy, scale = 3)
-                }
-            } else {
-                val mainY = (40f - easeOut * 24f + p * p * 8f).roundToInt()
-                val mainX = (64f + sin(p * 6f) * 5.0f).roundToInt()
-                if (p < 0.88f) blitFx(out, n, pose.burstKind, mainX, mainY, scale = 3)
-                val spread = easeOut * 38f
-                val drop = p * p * 17f
-                val angles = floatArrayOf(-2.5f, -1.9f, -1.2f, -0.6f, 0.2f, 2.9f)
-                for (i in angles.indices) {
-                    if (p > 0.78f && i % 2 == 0) continue
-                    val ang = angles[i]
-                    val px = (64f + cos(ang) * spread).roundToInt()
-                    val py = (56f + sin(ang) * spread + drop).roundToInt()
-                    if (i % 3 == 0 && p < 0.65f) {
-                        blitFx(out, n, "mini_star", px, py, scale = 3)
-                    } else if (px in 3 until n - 3 && py in 3 until n - 3) {
-                        val dotCol = when (i % 3) { 0 -> YELLOW_ARGB; 1 -> HEART_ARGB; else -> MINT_ARGB }
-                        for (dy in 0..1) for (dx in 0..1) setPx(px + dx, py + dy, dotCol)
-                    }
-                }
-            }
-        }
-
-        pose.fxMark?.let { key ->
-            val fx: Int
-            val fy: Int
-            when (key) {
-                "snack", "book" -> {
-                    fx = (64f + sin(pose.elapsedSec * 6f) * 2.0f).roundToInt()
-                    fy = 93
-                }
-                "cup" -> {
-                    fx = 80
-                    fy = (82f + sin(pose.elapsedSec * 2.2f) * 3.8f).roundToInt()
-                }
-                "magnifier" -> {
-                    fx = (64f + sin(pose.elapsedSec * 3.8f) * 24f).roundToInt()
-                    fy = 74
-                }
-                "crown" -> {
-                    fx = 64
-                    fy = (13f + sin(pose.elapsedSec * 4.0f) * 1.8f).roundToInt()
-                }
-                "confetti" -> {
-                    fx = 64
-                    fy = (14f + sin(pose.elapsedSec * 5.0f) * 2.6f).roundToInt()
-                }
-                "fire" -> {
-                    fx = (96f + sin(pose.elapsedSec * 14f) * 5f).roundToInt()
-                    fy = (42f - abs(sin(pose.elapsedSec * 10f)) * 8f).roundToInt()
-                }
-                "claw" -> {
-                    fx = (88f + sin(pose.elapsedSec * 8f) * 6f).roundToInt()
-                    fy = (50f + cos(pose.elapsedSec * 8f) * 6f).roundToInt()
-                }
-                "bolt" -> {
-                    fx = (98f + sin(pose.elapsedSec * 16f) * 4f).roundToInt()
-                    fy = (38f + cos(pose.elapsedSec * 12f) * 4f).roundToInt()
-                }
-                "foxfire" -> {
-                    fx = (64f + cos(pose.elapsedSec * 4.5f) * 36f).roundToInt()
-                    fy = (40f + sin(pose.elapsedSec * 4.5f) * 14f).roundToInt()
-                }
-                else -> {
-                    fx = 104
-                    fy = (22f + sin(pose.elapsedSec * 5.2f) * 4.0f).roundToInt()
-                }
-            }
-            blitFx(out, n, key, fx, fy, scale = 3)
-        }
-
-        pose.badge?.let { key ->
-            val sprite = BotMotion.sprites[key] ?: return@let
-            val fy = (24f + sin(pose.elapsedSec * 4.8f) * 2.8f).roundToInt()
-            blitScaled(out, n, sprite, 102, fy, scale = 3)
         }
     }
 }

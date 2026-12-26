@@ -66,8 +66,7 @@ internal object SculptBlocks {
                     c.faceRect(ex, y + sz + 5f, ez, 2.2f, 5f, SKY_ARGB)
                 }
                 else -> {
-                    c.faceRect(ex, y, ez, sz, sz * 1.08f, eyeCol)
-                    c.faceRect(ex - 1.8f, y - 2.0f, ez + 0.4f, 1.8f, 1.8f, WHITE_ARGB)
+                    c.displayEye(pose, ex, y, ez, sz, eyeCol, sd)
                 }
             }
             if (pose.blushBoost) {
@@ -190,16 +189,19 @@ internal object SculptBlocks {
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
 
         // 连续五段式击剑突刺节奏（蓄力后拉 → 爆发前弓步刺剑 → 剑气停留 → 平滑收剑回架），零生硬瞬切！
-        val cyc = (t * if (pose.mood in setOf("salute", "pounce", "working", "roar", "done")) 0.65f else 0.30f) % 1f
+        val cyc = when (pose.mood) {
+            "salute", "pounce", "roar" -> (pose.elapsedSec / 1.02f).coerceIn(0f, 1f)
+            else -> 0f
+        }
         val coil: Float // 蓄力后仰 [0..1]
         val lunge: Float // 突刺前伸 [0..1]
         val swordRot: Float // 连续剑身角度 (0=竖持, -0.35=后蓄, +1.57=横刺)
         when {
             sleeping -> {
-                coil = 0f; lunge = 0f; swordRot = PI.toFloat()
+                coil = 0f; lunge = 0f; swordRot = PI.toFloat() * pose.rest
             }
             cyc < 0.36f -> { // 持剑守卫
-                coil = 0f; lunge = 0f; swordRot = 0.0f
+                coil = 0f; lunge = 0f; swordRot = PI.toFloat() * pose.rest
             }
             cyc < 0.52f -> { // 蓄力后拉 + 微蹲压低重心
                 val u = (cyc - 0.36f) / 0.16f
@@ -249,14 +251,14 @@ internal object SculptBlocks {
 
         // 右手：平滑连续旋转重剑（手腕支点实时随蓄力/突刺平滑移动！）
         val hx = 40f - coil * 10f + lunge * 16f
-        val hyHand = if (sleeping) 14f + bob else 24f + bob + coil * 4f - lunge * 2f
+        val hyHand = pose.resting(24f + coil * 4f - lunge * 2f, 14f) + bob
         val hzHand = 14f + lunge * 8f
         val sinR = sin(swordRot)
         val cosR = cos(swordRot)
         // 护手与剑身沿 (sinR, -cosR) 方向平滑连续伸展！
         c.box(hx, hyHand, hzHand, 6.2f, 6.2f, 7.2f, gold)
         c.box(hx + sinR * 10f, hyHand - cosR * 10f, hzHand, 10.0f, 3.2f, 3.8f, gold, rotZ = swordRot)
-        val bladeLen = if (sleeping) 20f else 22f
+        val bladeLen = pose.resting(22f, 20f)
         val bx = hx + sinR * (10f + bladeLen)
         val by = hyHand - cosR * (10f + bladeLen)
         c.box(bx, by, hzHand, 4.6f, bladeLen, 2.8f, if (sleeping) mix(eye, armor, 0.35f) else eye, topCol = WHITE_ARGB, flat = !sleeping, rotZ = swordRot)
@@ -474,7 +476,7 @@ internal object SculptBlocks {
         val eye = ch.eyeArgb
         val bob = if (pose.mood == "stopped" || pose.mood == "sleep_yawn") 4f + sin(t * 1.4f) * 1.5f else sin(t * 2.8f) * 3.0f
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
-        val flap = if (sleeping) 0.16f else sin(t * 4.8f) * 0.42f
+        val flap = pose.resting(sin(t * 4.8f) * 0.42f, 0.16f)
 
         // 铜爪
         for (sd in intArrayOf(-1, 1)) {
@@ -482,9 +484,9 @@ internal object SculptBlocks {
         }
         // 关节方块翼（安睡时紧收怀抱，清醒时扇动开合！）
         for (sd in intArrayOf(-1, 1)) {
-            val wx = if (sleeping) sd * 31f else sd * 36f
-            c.box(wx, 18f + bob, if (sleeping) 6f else -2f, 11f, 22f, 7f, hi, topCol = brass, rotZ = sd * (-0.35f + flap))
-            c.box(wx + (if (sleeping) 0f else sd * 6f), 29f + bob, if (sleeping) 4f else -4f, 7f, 14f, 5f, brass, rotZ = sd * (-0.45f + flap * 1.2f))
+            val wx = sd * pose.resting(36f, 31f)
+            c.box(wx, 18f + bob, pose.resting(-2f, 6f), 11f, 22f, 7f, hi, topCol = brass, rotZ = sd * (-0.35f + flap))
+            c.box(wx + (pose.resting(sd * 6f, 0f)), 29f + bob, pose.resting(-4f, 4f), 7f, 14f, 5f, brass, rotZ = sd * (-0.45f + flap * 1.2f))
         }
         // 圆方体躯 + 腹部齿轮纹
         c.box(0f, 22f + bob, 0f, 30f, 28f, 27f, body, topCol = hi)

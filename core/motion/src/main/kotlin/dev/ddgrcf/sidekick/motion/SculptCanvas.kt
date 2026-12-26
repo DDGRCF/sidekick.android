@@ -171,6 +171,9 @@ internal object SculptCanvas {
 
     /** 软栅格线程本地缓冲（零 GC）。 */
     class Buffer {
+        val wx = FloatArray(8)
+        val wy = FloatArray(8)
+        val wz = FloatArray(8)
         val depth = FloatArray(TOTAL)
         val raw = IntArray(TOTAL)
         val lit = ByteArray(TOTAL)
@@ -178,10 +181,25 @@ internal object SculptCanvas {
         val out = IntArray(TOTAL)
     }
 
-    private val localBuf = ThreadLocal.withInitial { Buffer() }
-    fun acquireBuffer(): Buffer = localBuf.get()!!
+    fun acquireBuffer(): Buffer = RenderPlatform.buffer()
 
-    class Canvas(val buf: Buffer) {
+    private val faces = arrayOf(
+        intArrayOf(0, 1, 2, 3), // 前 (+Z)
+        intArrayOf(5, 4, 7, 6), // 后 (-Z)
+        intArrayOf(4, 0, 3, 7), // 左 (-X)
+        intArrayOf(1, 5, 6, 2), // 右 (+X)
+        intArrayOf(4, 5, 1, 0), // 顶 (-Y)
+        intArrayOf(3, 2, 6, 7), // 底 (+Y)
+    )
+
+    class Canvas(val buf: Buffer) : dev.ddgrcf.sidekick.stack.QuadTarget {
+        override fun face(
+            ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float,
+            cx: Float, cy: Float, cz: Float, dx: Float, dy: Float, dz: Float, color: Int,
+        ) {
+            quad(ax, ay, az, color, bx, by, bz, color, cx, cy, cz, color, dx, dy, dz, color)
+        }
+
         // 3×3 完整 3D 旋转矩阵（yaw → pitch → roll）
         var m00 = 1f; var m01 = 0f; var m02 = 0f
         var m10 = 0f; var m11 = 1f; var m12 = 0f
@@ -713,16 +731,15 @@ internal object SculptCanvas {
             edgeHighlight: Boolean = true,
         ) {
             // 8 个局部角点
-            val lx = floatArrayOf(-hx, hx, hx, -hx, -hx, hx, hx, -hx)
-            val ly = floatArrayOf(-hy, -hy, hy, hy, -hy, -hy, hy, hy)
-            val lz = floatArrayOf(hz, hz, hz, hz, -hz, -hz, -hz, -hz)
             val cx0 = cos(rotX); val sx0 = sin(rotX)
             val cy0 = cos(rotY); val sy0 = sin(rotY)
             val cz0 = cos(rotZ); val sz0 = sin(rotZ)
 
-            val wx = FloatArray(8); val wy = FloatArray(8); val wz = FloatArray(8)
+            val wx = buf.wx; val wy = buf.wy; val wz = buf.wz
             for (i in 0 until 8) {
-                var x = lx[i]; var y = ly[i]; var z = lz[i]
+                var x = if (i % 4 == 1 || i % 4 == 2) hx else -hx
+                var y = if (i % 4 >= 2) hy else -hy
+                var z = if (i < 4) hz else -hz
                 if (rotX != 0f) {
                     val y1 = y * cx0 - z * sx0; val z1 = y * sx0 + z * cx0
                     y = y1; z = z1
@@ -739,16 +756,6 @@ internal object SculptCanvas {
             }
 
             // 6 个面的顶点索引（CCW 朝外）与配色
-            val faces = arrayOf(
-                intArrayOf(0, 1, 2, 3), // 前 (+Z)
-                intArrayOf(5, 4, 7, 6), // 后 (-Z)
-                intArrayOf(4, 0, 3, 7), // 左 (-X)
-                intArrayOf(1, 5, 6, 2), // 右 (+X)
-                intArrayOf(4, 5, 1, 0), // 顶 (-Y)
-                intArrayOf(3, 2, 6, 7), // 底 (+Y)
-            )
-            val fCols = intArrayOf(frontCol, sideCol, sideCol, sideCol, topCol, shade(sideCol, 0.78f))
-
             for (fi in 0 until 6) {
                 val f = faces[fi]
                 val a = f[0]; val b = f[1]; val cIdx = f[2]; val dIdx = f[3]
@@ -757,28 +764,23 @@ internal object SculptCanvas {
                 val cxx = pxOf(wx[cIdx], wy[cIdx], wz[cIdx]); val cyy = pyOf(wx[cIdx], wy[cIdx], wz[cIdx])
                 // 屏幕空间叉积背面剔除（Y 向下，朝向镜头面满足 > 0 或反向测试）
                 val crossZ = (bx - ax) * (cyy - ay) - (cxx - ax) * (by - ay)
-                // 仅绘制朝向前方的面
-                if (fi == 0 || fi == 1 || fi == 2 || fi == 3 || fi == 4 || fi == 5) {
-                    val az = pzOf(wx[a], wy[a], wz[a])
-                    val bz = pzOf(wx[b], wy[b], wz[b])
-                    val czz = pzOf(wx[cIdx], wy[cIdx], wz[cIdx])
-                    val dzz = pzOf(wx[dIdx], wy[dIdx], wz[dIdx])
-                    if (abs(crossZ) < 0.25f) continue
-                    val fc = fCols[fi]
-                    // 厚重块体渐变：顶面暖亮倒角，前/侧面底部略沉暗（模拟实心铸铁/厚胶玩具重力感）
-                    val topTint = if (edgeHighlight && fi == 4) mix(fc, WHITE_ARGB, 0.14f) else if (edgeHighlight && fi == 0) mix(fc, WARM_HI_ARGB, 0.08f) else fc
-                    val botTint = if (edgeHighlight) shade(mix(fc, COOL_SH_ARGB, 0.20f), 0.84f) else fc
-                    quad(
-                        wx[a], wy[a], wz[a], topTint,
-                        wx[b], wy[b], wz[b], topTint,
-                        wx[cIdx], wy[cIdx], wz[cIdx], botTint,
-                        wx[dIdx], wy[dIdx], wz[dIdx], botTint,
-                        flat = flat, alpha = 1f, outlineTag = outlineTag,
-                    )
-                    // 仅用上面计算防止编译器 warning
-                    val _unused = az + bz + czz + dzz
-                    if (_unused.isNaN()) continue
+                if (crossZ < 0.25f) continue
+                val fc = when (fi) {
+                    0 -> frontCol
+                    4 -> topCol
+                    5 -> shade(sideCol, 0.78f)
+                    else -> sideCol
                 }
+                // 厚重块体渐变：顶面暖亮倒角，前/侧面底部略沉暗（模拟实心铸铁/厚胶玩具重力感）
+                val topTint = if (edgeHighlight && fi == 4) mix(fc, WHITE_ARGB, 0.14f) else if (edgeHighlight && fi == 0) mix(fc, WARM_HI_ARGB, 0.08f) else fc
+                val botTint = if (edgeHighlight) shade(mix(fc, COOL_SH_ARGB, 0.20f), 0.84f) else fc
+                quad(
+                    wx[a], wy[a], wz[a], topTint,
+                    wx[b], wy[b], wz[b], topTint,
+                    wx[cIdx], wy[cIdx], wz[cIdx], botTint,
+                    wx[dIdx], wy[dIdx], wz[dIdx], botTint,
+                    flat = flat, alpha = 1f, outlineTag = outlineTag,
+                )
             }
             // 厚重棱线倒角高光：在正面顶棱压一道极细受光边，增强实心厚重感
             if (edgeHighlight && !flat) {
@@ -817,7 +819,7 @@ internal object SculptCanvas {
             val raw = buf.raw
             val lit = buf.lit
             val d = buf.depth
-            System.arraycopy(out, 0, dst, 0, TOTAL)
+            out.copyInto(dst)
             if (!outline) return
             val n2 = N * 2
             for (y in 2 until N - 2) {

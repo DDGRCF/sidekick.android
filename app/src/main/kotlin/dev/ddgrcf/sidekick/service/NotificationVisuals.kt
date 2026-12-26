@@ -10,6 +10,7 @@ import android.graphics.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.ddgrcf.sidekick.R
+import dev.ddgrcf.sidekick.motion.growth.Growth
 import dev.ddgrcf.sidekick.motion.PixelStack
 import dev.ddgrcf.sidekick.motion.StackPose
 import dev.ddgrcf.sidekick.ui.AgentIdentities
@@ -45,7 +46,7 @@ internal object NotificationVisuals {
     const val COLOR_NEUTRAL_SLATE = 0xFF475569.toInt()
 
     private val avatarCache = ConcurrentHashMap<String, Bitmap>()
-    private val pixelAvatarCache = ConcurrentHashMap<String, Bitmap>()
+    private val pixelAvatarCache = android.util.LruCache<String, Bitmap>(12)
 
     fun normalizedToolKey(tool: String): String = when (tool.trim().lowercase()) {
         "agy", "antigravity" -> "antigravity"
@@ -92,44 +93,46 @@ internal object NotificationVisuals {
     fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
     /** 渲染原生 256×256 锐利圆形像素头像（1:1 零缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
-    internal fun pixelAvatarBitmap(slot: Int, mood: String = "idle"): Bitmap {
+    internal fun pixelAvatarBitmap(slot: Int, mood: String = "idle", growth: Growth? = null): Bitmap {
         val safeSlot = slot.coerceIn(0, PixelStack.characters.lastIndex)
-        val cacheKey = "$safeSlot:$mood"
-        return pixelAvatarCache.computeIfAbsent(cacheKey) {
-            val n = PixelStack.RESOLUTION
-            val pixels = IntArray(n * n)
-            val mask = BooleanArray(n * n)
-            val ch = PixelStack.character(safeSlot)
-            val badge = when (mood) {
-                "done" -> "ok"
-                "approval" -> "approve"
-                "question" -> "ask"
-                "failed" -> "alert"
-                "working" -> "keys"
-                else -> null
-            }
-            val pose = StackPose(
-                yaw = 0f,
-                mood = mood,
-                laptop = mood == "working",
-                badge = badge,
-            )
-            PixelStack.render(ch, pose, pixels, mask)
-            val raw = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
-            val size = 256
-            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val clipPath = android.graphics.Path().apply {
-                addCircle(size / 2f, size / 2f, size / 2f, android.graphics.Path.Direction.CW)
-            }
-            canvas.save()
-            canvas.clipPath(clipPath)
-            canvas.drawColor(ch.bgArgb)
-            canvas.drawBitmap(raw, Rect(0, 0, n, n), Rect(0, 0, size, size), Paint().apply { isFilterBitmap = false })
-            canvas.restore()
-            raw.recycle()
-            out
+        val cacheKey = "$safeSlot:$mood:${growth?.encode()}"
+        pixelAvatarCache.get(cacheKey)?.let { return it }
+        return renderAvatar(safeSlot, mood, growth).also { pixelAvatarCache.put(cacheKey, it) }
+    }
+
+    private fun renderAvatar(safeSlot: Int, mood: String, growth: Growth?): Bitmap {
+        val n = PixelStack.RESOLUTION
+        val pixels = IntArray(n * n)
+        val ch = PixelStack.character(safeSlot, growth)
+        val badge = when (mood) {
+            "done" -> "ok"
+            "approval" -> "approve"
+            "question" -> "ask"
+            "failed" -> "alert"
+            "working" -> "keys"
+            else -> null
         }
+        val pose = StackPose(
+            yaw = 0f,
+            mood = mood,
+            laptop = mood == "working",
+            badge = badge,
+        )
+        PixelStack.render(ch, pose, pixels)
+        val raw = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
+        val size = 256
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val clipPath = android.graphics.Path().apply {
+            addCircle(size / 2f, size / 2f, size / 2f, android.graphics.Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawColor(ch.bgArgb)
+        canvas.drawBitmap(raw, Rect(0, 0, n, n), Rect(0, 0, size, size), Paint().apply { isFilterBitmap = false })
+        canvas.restore()
+        raw.recycle()
+        return out
     }
 
     /** 仅在该会话设置了像素头像时返回对应状态像素头像，否则保持原来的工具图标。 */
@@ -143,7 +146,7 @@ internal object NotificationVisuals {
     ): Bitmap {
         val custom = AgentIdentities.lookup(context, bridgeId, convId, sid, tool)
         return if (custom != null) {
-            pixelAvatarBitmap(custom.portrait, mood)
+            pixelAvatarBitmap(custom.portrait, mood, custom.growth)
         } else {
             agentAvatarBitmap(context, tool)
         }

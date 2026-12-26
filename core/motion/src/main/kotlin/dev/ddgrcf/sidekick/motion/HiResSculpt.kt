@@ -3,7 +3,7 @@ package dev.ddgrcf.sidekick.motion
 /**
  * 256×256 原生 3D 精雕像素软光栅引擎入口。
  *
- * 完整覆盖 27 只对称三批形象（9 + 9 + 9），并对每只角色单独校准取景缩放与中心偏移：
+ * 对每只角色单独校准取景缩放与中心偏移：
  * - 让全部人形/方块角色饱满填充约 70–80% 画幅且双脚稳踩接触投影（不再因为运动空间偏小）；
  * - 留出充裕描边与动态摆动安全边距，确保翅尖/龙尾/天线/鹿角均零裁切。
  */
@@ -74,18 +74,23 @@ internal object HiResSculpt {
     fun isBlockChar(id: String): Boolean = id in blockIds
     fun isCubeHead(id: String): Boolean = id in cubeHeadIds
 
-    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray) {
+    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray?) {
         val buf = SculptCanvas.acquireBuffer()
         val c = SculptCanvas.Canvas(buf)
         val id = character.id
         val f = framingMap[id] ?: Framing(1.25f, SculptCanvas.HALF, SculptCanvas.HALF + 8f)
         when {
+            id == "sprout" -> {
+                c.reset(pose.yaw + 0.16f, 0.19f, pose.roll * 0.55f, pose.squash,
+                    pose.shakeX, pose.bobY, oy = 142f, scale = 1.65f)
+                Sprout.draw(c, character, pose)
+            }
             isPureCreature(id) -> {
                 c.reset(
                     yaw = pose.yaw * 0.45f,
-                    pitch = 0f,
+                    pitch = (pose.pitch - 0.28f) * 0.42f,
                     roll = pose.roll * 0.35f,
-                    squash = 1f,
+                    squash = character.proportion,
                     shakeX = pose.shakeX,
                     bobY = pose.bobY * 0.35f,
                     ox = f.ox,
@@ -107,9 +112,9 @@ internal object HiResSculpt {
             isCubeHead(id) -> {
                 c.reset(
                     yaw = pose.yaw + 0.22f,
-                    pitch = 0.22f,
+                    pitch = 0.22f + (pose.pitch - 0.28f) * 0.65f,
                     roll = pose.roll * 0.60f,
-                    squash = pose.squash,
+                    squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
                     bobY = pose.bobY,
                     ox = f.ox,
@@ -121,9 +126,9 @@ internal object HiResSculpt {
             isBlockChar(id) -> {
                 c.reset(
                     yaw = pose.yaw + 0.24f,
-                    pitch = 0.24f,
+                    pitch = 0.24f + (pose.pitch - 0.28f) * 0.60f,
                     roll = pose.roll * 0.50f,
-                    squash = pose.squash,
+                    squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
                     bobY = pose.bobY,
                     ox = f.ox,
@@ -135,9 +140,9 @@ internal object HiResSculpt {
             else -> {
                 c.reset(
                     yaw = pose.yaw,
-                    pitch = 0f,
+                    pitch = (pose.pitch - 0.28f) * 0.42f,
                     roll = pose.roll * 0.65f,
-                    squash = pose.squash,
+                    squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
                     bobY = pose.bobY,
                     ox = f.ox,
@@ -148,6 +153,6 @@ internal object HiResSculpt {
             }
         }
         c.finish(out, pose.outline)
-        System.arraycopy(buf.mask, 0, maskScratch, 0, SculptCanvas.TOTAL)
+        if (maskScratch != null) buf.mask.copyInto(maskScratch)
     }
 }

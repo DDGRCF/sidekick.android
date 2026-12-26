@@ -75,7 +75,7 @@ internal fun ConversationSearch(
     Column(Modifier.fillMaxWidth()) {
         SidekickTopSearchBar(
             query = query,
-            barHeight = 52.dp,
+            barHeight = SessionHeaderHeight,
             onSearch = { if (hits.isNotEmpty()) onTarget(hits.getOrNull(index - 1) ?: hits.last()) },
             onQueryChange = {
                 query = it

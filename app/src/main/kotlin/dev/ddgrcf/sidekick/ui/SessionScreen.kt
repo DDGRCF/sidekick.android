@@ -864,41 +864,30 @@ fun SessionContent(
     // 监听真实代码进展：事件游标持久化在共享控制器上，避免重新进入会话时重复触发
     var avatarWentBg by remember(sessionId) { mutableStateOf(false) }
 
-    LaunchedEffect(messages.lastOrNull()?.seq, messages.lastOrNull()?.partsJson, liveAvatarController) {
-        val last = messages.lastOrNull() ?: return@LaunchedEffect
-        val ctrl = liveAvatarController ?: return@LaunchedEffect
-        val key = "${last.seq}:${last.partsJson.length}"
-        if (ctrl.lastSeenMsgKey.isEmpty()) {
-            ctrl.lastSeenMsgKey = key
-            return@LaunchedEffect
-        }
-        if (key == ctrl.lastSeenMsgKey) return@LaunchedEffect
-        ctrl.lastSeenMsgKey = key
-        val dir = ctrl.director
-        val parts = runCatching { decodeParts(last.partsJson) }.getOrNull().orEmpty()
-        val lastResult = parts.lastOrNull { it is UiPart.ToolResult } as? UiPart.ToolResult
-        val lastCall = parts.lastOrNull { it is UiPart.ToolCall } as? UiPart.ToolCall
-        when {
-            lastResult != null -> {
-                dir.onToolResult(lastResult.isError)
-                ctrl.touchWake()
-            }
-            lastCall != null -> {
-                dir.onToolCall(lastCall.name)
-                ctrl.touchWake()
-            }
-        }
-    }
-
-    LaunchedEffect(isRunning, liveAvatarController) {
+    val avatarStore = LocalAgentIdentities.current
+    val growthKey = LocalSessionAvatarKey.current
+    val growthAlias = LocalSessionAvatarFallbackKey.current
+    val hasAvatar = avatarStore?.getOrNull(growthKey, tool, growthAlias) != null
+    LaunchedEffect(isRunning, messages.lastOrNull()?.seq, messages.lastOrNull()?.partsJson, liveAvatarController, hasAvatar) {
         val ctrl = liveAvatarController ?: return@LaunchedEffect
         val now = android.os.SystemClock.uptimeMillis()
         if (isRunning && !ctrl.prevRunningState) {
+            ctrl.work.begin()
             ctrl.turnStartMs = now
-        } else if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
-            ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
+        }
+        if (hasAvatar) {
+            messages.lastOrNull()?.let { last ->
+                val parts = runCatching { decodeParts(last.partsJson) }.getOrNull()
+                if (parts != null) ctrl.work.accept(last.seq, parts, ctrl.director)
+            }
+            if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
+                if (connectionState == ConnectionState.CONNECTED) {
+                    ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
+                    ctrl.work.habit?.let { avatarStore?.learn(growthKey, growthAlias, tool, it) }
+                } else ctrl.director.onInterrupted(now)
+                ctrl.turnStartMs = 0L
+            }
             ctrl.touchWake()
-            ctrl.turnStartMs = 0L
         }
         ctrl.prevRunningState = isRunning
     }

@@ -468,12 +468,12 @@ internal fun SessionComposer(
                 clearComposer()
             }
             pendingAttachments.isNotEmpty() && onSendAttachments != null -> {
-                avatarController?.onSend()
+                avatarController?.onSend(if (isRpcSession) currentText else "")
                 livePtySlashMode = false
                 onSendAttachments(payload)
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
-                avatarController?.onSend()
+                avatarController?.onSend(if (isRpcSession) currentText else "")
                 onSendInput(if (isRpcSession) rpcPrompt(tool, payload, slashCommands) else payload, true)
                 livePtySlashMode = false
                 onClearQuote()

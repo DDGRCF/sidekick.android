@@ -217,14 +217,14 @@ class AgentAvatarTest {
         assertEquals("read", dir.resolveAndStep("working", nowMs = t))
         t += 2_000L
         dir.onToolCall("grep_search", nowMs = t)
-        val searchOrSpin = dir.resolveAndStep("working", nowMs = t)
-        assertTrue(searchOrSpin in setOf("search", "spin"))
+        val searchAction = dir.resolveAndStep("working", nowMs = t)
+        assertEquals("search", searchAction)
         // 同级新工具到来时，必须等当前一次性闭环动作播完再切
         t += 200L
         dir.onToolCall("bash", nowMs = t)
-        assertEquals(searchOrSpin, dir.resolveAndStep("working", nowMs = t))
-        t += dev.ddgrcf.sidekick.motion.PixelStack.clipDurationMs(searchOrSpin) + 20L
-        assertTrue(dir.resolveAndStep("working", nowMs = t) in setOf("run", "spin", "cartwheel"))
+        assertEquals(searchAction, dir.resolveAndStep("working", nowMs = t))
+        t += dev.ddgrcf.sidekick.motion.PixelStack.clipDurationMs(searchAction) + 20L
+        assertTrue(dir.resolveAndStep("working", nowMs = t) in setOf("working", "thinking"))
 
         // 单次报错 -> surprised -> angry；连续报错 -> scared -> cry；修复 -> jump -> clap -> proud
         // 动作时长已对齐闭环周期（不再用任意硬切毫秒）
@@ -243,7 +243,7 @@ class AgentAvatarTest {
         assertEquals("cry", dir.resolveAndStep("thinking", nowMs = t))
 
         t += 2_000L
-        dir.onToolResult(isError = false, nowMs = t)
+        dir.onToolResult(isError = false, nowMs = t, verified = true)
         assertEquals("jump", dir.resolveAndStep("thinking", nowMs = t))
         t += dev.ddgrcf.sidekick.motion.PixelStack.clipDurationMs("jump") + 10L
         assertEquals("clap", dir.resolveAndStep("thinking", nowMs = t))
