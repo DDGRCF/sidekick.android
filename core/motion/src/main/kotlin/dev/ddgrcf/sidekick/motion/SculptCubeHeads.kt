@@ -26,6 +26,7 @@ import kotlin.math.*
 internal object SculptCubeHeads {
 
     fun draw(c: Canvas, ch: PixelCharacter, pose: StackPose) {
+        c.contact = pose.ao
         val t = pose.animSec
         when (ch.id) {
             "head_bot" -> drawHeadBot(c, ch, pose, t)
@@ -50,7 +51,7 @@ internal object SculptCubeHeads {
         val gx = pose.gazeX * 3.8f
         val gz = -pose.gazeZ * 2.8f
         val y = ey + gz
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             val ex = sd * spread + gx
             when {
                 pose.blink || pose.mood == "stopped" -> {
@@ -87,20 +88,17 @@ internal object SculptCubeHeads {
         val head = ch.paletteArgb[1]; val hi = ch.paletteArgb[2]; val visor = ch.paletteArgb[6]
         val accent = ch.paletteArgb[7]; val eye = ch.eyeArgb
         val bob = sin(t * 3.0f) * 3.5f
-        val lag = pose.earLag * 0.25f
 
-        c.box(0f, 4f + bob, 0f, 44f, 38f, 38f, head, topCol = hi)
-        c.box(0f, 5f + bob, 38.4f, 35f, 26f, 2.8f, SCREEN_BG_ARGB)
+        c.bevel.draw(c, 0f, 4f + bob, 0f, 44f, 38f, 38f, head, topCol = hi)
+        c.bevel.draw(c, 0f, 5f + bob, 38.4f, 35f, 26f, 2.8f, SCREEN_BG_ARGB, bevel = 1.55f)
         // 厚重双侧耳罩
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             c.box(sd * 49f, 6f + bob, 0f, 8.2f, 16f, 18f, visor)
             c.box(sd * 57.5f, 6f + bob, 0f, 2.8f, 7.5f, 7.5f, eye, flat = true)
         }
         // 双发光短天线
-        for (sd in intArrayOf(-1, 1)) {
-            c.box(sd * 19f, -43f + bob, 0f, 3.6f, 11f, 3.6f, visor, rotZ = lag * sd)
-            c.box(sd * 19f + lag * 8f, -57f + bob, 0f, 7.8f, 7.8f, 7.8f, if (sd < 0) eye else accent)
-            c.glowSph(sd * 19f + lag * 8f, -57f + bob, 4f, 14f, if (sd < 0) eye else accent, 0.36f)
+        for (sd in -1..1 step 2) {
+            c.headRig.antenna(c, pose, sd, bob, visor, if (sd < 0) eye else accent, tv = false)
         }
         bigEyes(c, pose, 2f + bob, 42.2f, eye, spread = 16.5f, sz = 7.4f, blush = true)
         c.faceRect(pose.gazeX * 2.5f, 17f + bob, 42.2f, 9.5f, 2.6f, if (pose.surprisedMouth) YELLOW_ARGB else eye)
@@ -111,15 +109,12 @@ internal object SculptCubeHeads {
         val body = ch.paletteArgb[1]; val hi = ch.paletteArgb[2]; val trim = ch.paletteArgb[5]
         val accent = ch.paletteArgb[7]; val eye = ch.eyeArgb
         val bob = sin(t * 3.2f) * 3.0f
-        val tw = sin(t * 4.8f) * 0.08f
 
-        c.box(0f, 6f + bob, 0f, 44f, 36f, 36f, body, topCol = hi)
-        c.box(0f, 7f + bob, 36.4f, 34f, 24f, 2.4f, SCREEN_BG_ARGB)
+        c.bevel.draw(c, 0f, 6f + bob, 0f, 44f, 36f, 36f, body, topCol = hi)
+        c.bevel.draw(c, 0f, 7f + bob, 36.4f, 34f, 24f, 2.4f, SCREEN_BG_ARGB, bevel = 1.55f)
         // 阶梯厚重三角猫耳
-        for (sd in intArrayOf(-1, 1)) {
-            c.box(sd * 27f, -38f + bob, 0f, 13.5f, 10f, 13f, body, rotZ = if (sd < 0) tw else 0f)
-            c.box(sd * 29f, -50f + bob, 0f, 8.2f, 7.2f, 9.5f, body)
-            c.box(sd * 27f, -39f + bob, 12.2f, 7.5f, 6.2f, 2.4f, trim)
+        for (sd in -1..1 step 2) {
+            c.headRig.ear(c, pose, sd, bob, body, trim, cat = true)
             // 侧面方块胡须
             c.faceRect(sd * 48f, 8f + bob, 26f, 6.5f, 2.0f, OUTLINE_ARGB)
             c.faceRect(sd * 48f, 16f + bob, 26f, 6.5f, 2.0f, OUTLINE_ARGB)
@@ -136,10 +131,9 @@ internal object SculptCubeHeads {
         val head = ch.paletteArgb[1]; val hi = ch.paletteArgb[2]; val visor = ch.paletteArgb[6]
         val accent = ch.paletteArgb[7]; val eye = ch.eyeArgb
         val bob = sin(t * 2.8f) * 3.0f
-        val sw = sin(t * 4.2f) * 0.12f + pose.earLag * 0.2f
 
-        c.box(0f, 6f + bob, 0f, 47f, 37f, 38f, head, topCol = hi)
-        c.box(-6f, 6f + bob, 38.4f, 31f, 25f, 2.8f, SCREEN_BG_ARGB)
+        c.bevel.draw(c, 0f, 6f + bob, 0f, 47f, 37f, 38f, head, topCol = hi)
+        c.bevel.draw(c, -6f, 6f + bob, 38.4f, 31f, 25f, 2.8f, SCREEN_BG_ARGB, bevel = 1.55f)
         // 扫描线
         val scanY = -12f + bob + ((t * 32f) % 34f)
         c.faceRect(-6f, scanY, 41.8f, 28f, 1.5f, mix(SCREEN_BG_ARGB, WHITE_ARGB, 0.24f))
@@ -149,9 +143,8 @@ internal object SculptCubeHeads {
         c.faceRect(35f, 22f + bob, 39.6f, 6.5f, 1.8f, OUTLINE_ARGB)
         c.faceRect(35f, 27f + bob, 39.6f, 6.5f, 1.8f, OUTLINE_ARGB)
         // V 型兔耳天线
-        for (sd in intArrayOf(-1, 1)) {
-            c.box(sd * 16f, -45f + bob, 0f, 2.8f, 19f, 2.8f, visor, rotZ = sd * 0.42f + sw)
-            c.box(sd * 25f, -62f + bob, 0f, 5.2f, 5.2f, 5.2f, if (sd < 0) accent else YELLOW_ARGB)
+        for (sd in -1..1 step 2) {
+            c.headRig.antenna(c, pose, sd, bob, visor, if (sd < 0) accent else YELLOW_ARGB, tv = true)
         }
         bigEyes(c, pose, 3f + bob, 42.4f, eye, spread = 14f, sz = 6.8f, blush = false)
         c.faceRect(-6f + pose.gazeX * 2f, 17f + bob, 42.4f, 9.5f, 2.4f, eye)
@@ -163,15 +156,13 @@ internal object SculptCubeHeads {
         val dark = ch.paletteArgb[8]; val eye = PUPIL_DARK_ARGB
         val bob = -abs(sin(t * 4.2f)) * 4.2f
 
-        c.box(0f, 6f + bob, 0f, 44f, 37f, 37f, fur, topCol = hi)
+        c.bevel.draw(c, 0f, 6f + bob, 0f, 44f, 37f, 37f, fur, topCol = hi)
         // 下半部奶油脸颊
         c.box(0f, 20f + bob, 34f, 38f, 19f, 6f, cream)
         c.box(0f, 16f + bob, 39.5f, 15f, 11f, 5.5f, cream)
         // 折角三角柴耳
-        for (sd in intArrayOf(-1, 1)) {
-            c.box(sd * 29f, -38f + bob, 0f, 13f, 10f, 12f, fur)
-            c.box(sd * 31f, -49f + bob, 0f, 7.5f, 6.5f, 8.5f, fur)
-            c.box(sd * 29f, -39f + bob, 11.4f, 7f, 5.8f, 2.2f, cream)
+        for (sd in -1..1 step 2) {
+            c.headRig.ear(c, pose, sd, bob, fur, cream, cat = false)
             // 可爱圆形白眉豆
             c.faceRect(sd * 16f, -13f + bob, 38.2f, 4.8f, 3.2f, cream)
         }
@@ -189,10 +180,10 @@ internal object SculptCubeHeads {
         val sleeping = pose.mood == "stopped" || pose.mood == "sleep_yawn"
         val bob = pose.resting(-abs(sin(t * 3.8f)).pow(0.72f) * 10.5f, 8f + sin(t * 1.5f) * 1.8f)
 
-        c.box(0f, 12f + bob, 0f, 48f, pose.resting(32f, 26f), 38f, body, topCol = hi)
+        c.bevel.draw(c, 0f, 12f + bob, 0f, 48f, pose.resting(32f, 26f), 38f, body, topCol = hi)
         c.box(0f, (pose.resting(28f, 24f)) + bob, 36.2f, 38f, pose.resting(12f, 10f), 4.2f, belly)
         // 顶上两颗巨大呆萌鼓眼方块
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             val eyOff = pose.resting(-30f, -22f)
             c.box(sd * 25f, eyOff + bob, 10f, 16f, pose.resting(15f, 11f), 16f, body, topCol = hi)
             c.box(sd * 25f, eyOff + bob, 26.4f, 11.5f, pose.resting(11.5f, 8f), 2.2f, WHITE_ARGB)
@@ -221,9 +212,9 @@ internal object SculptCubeHeads {
         val nod = pose.resting(0f, 0.14f + sin(t * 1.3f) * 0.08f)
         val bob = pose.resting(sin(t * 2.4f) * 2.8f, 6f + sin(t * 1.3f) * 2.4f)
 
-        c.box(0f, 6f + bob, 0f, 45f, 37f, 37f, white, topCol = WHITE_ARGB, rotZ = nod)
+        c.bevel.draw(c, 0f, 6f + bob, 0f, 45f, 37f, 37f, white, topCol = WHITE_ARGB, rotZ = nod)
         // 黑耳朵方块
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             c.box(sd * 34f, -36f + bob, 0f, 13.5f, 12f, 13f, dark, rotZ = nod)
             // 标志性大黑眼圈
             c.box(sd * 18f, 2f + bob, 37.4f, 12f, 11f, 2.2f, dark)
@@ -232,7 +223,7 @@ internal object SculptCubeHeads {
         c.box(0f, -36f + bob, 0f, 2.6f, 9f, 2.6f, leaf, rotZ = nod)
         c.box(8f, -45f + bob, 0f, 9f, 3.2f, 4.2f, leaf, rotZ = -0.35f + nod)
         if (sleeping) {
-            for (sd in intArrayOf(-1, 1)) {
+            for (sd in -1..1 step 2) {
                 c.faceRect(sd * 18f, 3f + bob, 40.8f, 6.2f, 1.8f, eye)
             }
         } else {
@@ -249,18 +240,18 @@ internal object SculptCubeHeads {
         val frame = ch.paletteArgb[7]; val eye = ch.eyeArgb
         val bob = round(sin(t * 4.0f) * 2.5f)
 
-        c.box(0f, 5f + bob, 0f, 44f, 37f, 36f, body, topCol = hi)
-        c.box(0f, 5f + bob, 36.4f, 34f, 25f, 2.4f, SCREEN_BG_ARGB)
+        c.bevel.draw(c, 0f, 5f + bob, 0f, 44f, 37f, 36f, body, topCol = hi)
+        c.bevel.draw(c, 0f, 5f + bob, 36.4f, 34f, 25f, 2.4f, SCREEN_BG_ARGB, bevel = 1.55f)
         // 发光耳机罩
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             c.box(sd * 49f, 4f + bob, 0f, 7.5f, 17f, 17f, visor)
             c.faceRect(sd * 57f, 4f + bob, 0f, 2.2f, 6f, eye)
         }
         c.box(0f, -35f + bob, 0f, 45f, 5.5f, 12f, visor)
         // 超厚潮酷黑框像素眼镜
-        for (sd in intArrayOf(-1, 1)) {
+        for (sd in -1..1 step 2) {
             c.box(sd * 17f, 0f + bob, 39.6f, 13.5f, 11.5f, 2.6f, frame)
-            c.box(sd * 17f, 0f + bob, 42.6f, 9.8f, 7.8f, 1.4f, SCREEN_BG_ARGB)
+            c.bevel.draw(c, sd * 17f, 0f + bob, 42.6f, 9.8f, 7.8f, 1.4f, SCREEN_BG_ARGB, bevel = 1.55f)
         }
         c.box(0f, -1f + bob, 40.2f, 5.5f, 3.0f, 2.2f, frame)
         bigEyes(c, pose, 0f + bob, 44.6f, eye, spread = 17f, sz = 5.4f, blush = false)
@@ -283,7 +274,7 @@ internal object SculptCubeHeads {
 
         // 半透明 Q 弹大果冻方块外壳
         c.alphaEllip(0f, 6f + bob, 0f, 46f * sq, 40f / sq, 40f, jelly, rimCol = glow, alpha = 0.52f, rimBoost = 0.36f)
-        c.box(0f, 6f + bob, 0f, 41f * sq, 35f / sq, 35f, mix(jelly, glow, 0.25f), topCol = WHITE_ARGB, outlineTag = true)
+        c.bevel.draw(c, 0f, 6f + bob, 0f, 41f * sq, 35f / sq, 35f, mix(jelly, glow, 0.25f), topCol = WHITE_ARGB)
         // 透明顶部高光条
         c.faceRect(-18f, -18f + bob, 37.8f, 12f, 3.2f, WHITE_ARGB)
         c.faceRect(-2f, -18f + bob, 37.8f, 4f, 3.2f, WHITE_ARGB)
@@ -300,8 +291,8 @@ internal object SculptCubeHeads {
         val gem = ch.paletteArgb[5]; val eye = ch.eyeArgb
         val bob = sin(t * 2.6f) * 3.6f
 
-        c.box(0f, 8f + bob, 0f, 44f, 36f, 37f, body, topCol = hi)
-        c.box(0f, 9f + bob, 37.4f, 34f, 24f, 2.6f, SCREEN_BG_ARGB)
+        c.bevel.draw(c, 0f, 8f + bob, 0f, 44f, 36f, 37f, body, topCol = hi)
+        c.bevel.draw(c, 0f, 9f + bob, 37.4f, 34f, 24f, 2.6f, SCREEN_BG_ARGB, bevel = 1.55f)
         // 厚重皇家金色阶梯大皇冠 + 宝石
         c.box(0f, -34f + bob, 2f, 32f, 9.5f, 26f, crown, topCol = YELLOW_ARGB)
         for (i in -1..1) {

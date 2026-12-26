@@ -2,6 +2,9 @@ package dev.ddgrcf.sidekick.motion
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 
 /** 坐标、拖动距离均用预览边长归一化。手势只改变观察视角，不改原始动作。 */
 @ConsistentCopyVisibility
@@ -42,8 +45,68 @@ class ModelPreview {
     private var id = ""
     private val pixels = IntArray(SIZE * SIZE)
 
+    private val rig = canvas.headRig
+    private var time = 0f
+    private var released = Float.NaN
+    private var returnX = 0f
+    private var returnUp = 0f
+
+    /** 命中表只保留最前方不透明面的部件编号。 */
+    fun beginDrag(x: Float, y: Float): Boolean {
+        val ids = canvas.parts ?: return false
+        if (x !in 0f..1f || y !in 0f..1f) return false
+        val side = ids[(y * SIZE).toInt().coerceAtMost(SIZE - 1) * SIZE +
+            (x * SIZE).toInt().coerceAtMost(SIZE - 1)].toInt()
+        if (side == 0) return false
+        if (side != rig.side) endDrag(false)
+        released = Float.NaN
+        rig.side = side
+        return true
+    }
+
+    /** 将相邻两次的屏幕位移投到关节平面。接近侧视时避免除以接近零的投影面积。 */
+    fun dragBy(dx: Float, dy: Float) {
+        if (rig.side == 0 || !released.isNaN() || !dx.isFinite() || !dy.isFinite()) return
+        with(canvas) {
+            val u = dx.coerceIn(-1f, 1f) * SIZE / sx
+            val v = dy.coerceIn(-1f, 1f) * SIZE / sy
+            val det = m00 * m11 - m01 * m10
+            val localX = if (abs(det) > 0.35f) (u * m11 - v * m01) / det else u * m00 + v * m10
+            val localY = if (abs(det) > 0.35f) (v * m00 - u * m10) / det else u * m01 + v * m11
+            rig.pullX = (rig.pullX + localX).coerceIn(-24f, 24f)
+            rig.pullUp = (rig.pullUp - localY).coerceIn(-20f, 12f)
+        }
+    }
+
+    fun endDrag(animate: Boolean = true) {
+        if (animate && rig.side != 0) {
+            released = time
+            returnX = rig.pullX
+            returnUp = rig.pullUp
+        } else {
+            released = Float.NaN
+            rig.side = 0
+            rig.pullX = 0f
+            rig.pullUp = 0f
+        }
+    }
+
     fun render(actor: PixelCharacter, pose: StackPose, view: ModelView): IntArray {
-        id = actor.id
+        time = pose.animSec
+        if (id != actor.id) {
+            endDrag(false)
+            id = actor.id
+            canvas.parts = if (hasJoints(id)) canvas.parts ?: ByteArray(SIZE * SIZE) else null
+        }
+        if (!released.isNaN()) {
+            val dt = time - released
+            if (dt < 0f || dt >= 0.60f) endDrag(false)
+            else {
+                val factor = exp(-10f * dt) * (cos(17f * dt) + 10f / 17f * sin(17f * dt))
+                rig.pullX = returnX * factor
+                rig.pullUp = returnUp * factor
+            }
+        }
         canvas.view = view
         HiResSculpt.render(actor, pose, pixels, null, canvas)
         PixelStack.drawMarks(pose, pixels, SIZE)
@@ -71,5 +134,11 @@ class ModelPreview {
         }
     }
 
-    companion object { const val SIZE = 384 }
+    companion object {
+        const val SIZE = 384
+        fun hasJoints(id: String) = when (id) {
+            "head_bot", "head_tv", "head_kitty", "head_shiba" -> true
+            else -> false
+        }
+    }
 }

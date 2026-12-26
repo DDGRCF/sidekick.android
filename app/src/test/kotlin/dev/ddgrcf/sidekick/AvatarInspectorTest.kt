@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.*
 import dev.ddgrcf.sidekick.ui.theme.SidekickTheme
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30])
 class AvatarInspectorTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun draggingAnAntennaUpdatesTheActorWithoutATap() {
+        val controller = AgentAvatarController()
+        controller.director.enqueue(listOf(AvatarReactionStep("still", 60000L)), AvatarPriority.USER)
+        compose.setContent {
+            SidekickTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    AvatarInspector(AgentIdentity("pi", 27, "Bot"), "still", controller)
+                }
+            }
+        }
+        val preview = compose.onNodeWithTag("avatar_inspector")
+        val before = compose.runOnIdle { controller.wakeTick }
+        preview.performTouchInput {
+            swipe(Offset(width * 0.40f, height * 0.23f), Offset(width * 0.26f, height * 0.27f),
+                durationMillis = 220)
+        }
+        compose.runOnIdle { assertTrue(controller.wakeTick >= before + 2) }
+    }
 
     @Test fun zoomAndDoubleTapReset() {
         val controller = AgentAvatarController()

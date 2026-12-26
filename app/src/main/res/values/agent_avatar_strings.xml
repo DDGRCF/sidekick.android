@@ -4,6 +4,7 @@
     <string name="agent_avatar_reset">Reset</string>
     <string name="agent_avatar_apply">Save avatar</string>
     <string name="agent_avatar_drag_hint">Drag to orbit, pinch or pan with two fingers, tap to interact, double-tap to reset</string>
+    <string name="avatar_joint_hint">Drag an ear or antenna, drag elsewhere to orbit, pinch or pan with two fingers, double-tap to reset</string>
     <string name="avatar_camera_reset">Reset · %1$d%%</string>
     <string name="agent_avatar_demo_script">Play story</string>
     <string name="agent_avatar_poke">Poke</string>

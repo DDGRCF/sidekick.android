@@ -196,7 +196,12 @@ internal object SculptCanvas {
 
     class Canvas(val buf: Buffer) : dev.ddgrcf.sidekick.stack.QuadTarget {
         private val sideLength = buf.side
+        val bevel = BeveledBox()
+        val headRig = HeadRig()
         var view = ModelView.DEFAULT
+        var contact = false
+        var part: Byte = 0
+        var parts: ByteArray? = null
         private var depthScale = 1f
 
         override fun face(
@@ -229,6 +234,9 @@ internal object SculptCanvas {
             oy: Float = HALF,
             scale: Float = 1f,
         ) {
+            contact = false
+            part = 0
+            parts?.fill(0)
             buf.depth.fill(-99999f)
             buf.mask.fill(false)
             buf.out.fill(0)
@@ -509,6 +517,10 @@ internal object SculptCanvas {
             if (minX > maxX || minY > maxY) return
 
             val invA = 1f / area
+            // 单色平面的法线和材质恒定，只计算一次光照。
+            val solid = c0 == c1 && c1 == c2 && alpha >= 0.99f
+            val solidColor = if (solid) celColor(c0, nx, ny, nz, flat, 0.22f) else 0
+            val ids = parts
             val r0 = (c0 ushr 16) and 0xFF; val g0 = (c0 ushr 8) and 0xFF; val b0 = c0 and 0xFF
             val r1 = (c1 ushr 16) and 0xFF; val g1 = (c1 ushr 8) and 0xFF; val b1 = c1 and 0xFF
             val r2 = (c2 ushr 16) and 0xFF; val g2 = (c2 ushr 8) and 0xFF; val b2 = c2 and 0xFF
@@ -531,6 +543,13 @@ internal object SculptCanvas {
                         if (pz <= d[i]) continue
                         d[i] = pz
                         m[i] = outlineTag
+                        if (ids != null) ids[i] = part
+                        if (solid) {
+                            raw[i] = c0
+                            out[i] = solidColor
+                            lit[i] = lastLit
+                            continue
+                        }
                         val cr = (r0 * w0 + r1 * w1 + r2 * w2).toInt().coerceIn(0, 255)
                         val cg = (g0 * w0 + g1 * w1 + g2 * w2).toInt().coerceIn(0, 255)
                         val cb = (b0 * w0 + b1 * w1 + b2 * w2).toInt().coerceIn(0, 255)
@@ -859,7 +878,13 @@ internal object SculptCanvas {
                         continue
                     }
                     val z0 = d[i]
-                    if ((m[i + 1] && z0 - d[i + 1] < -11.5f * depthScale) ||
+                    if (contact) {
+                        // 仅暗化后方受遮挡表面，屏幕表情和透明发光层不参与。
+                        val dz = maxOf(maxOf(d[i - 1], d[i + 1]), maxOf(d[i - sideLength], d[i + sideLength])) - z0
+                        if (dz > 3.5f * depthScale) {
+                            dst[i] = shade(out[i], if (dz > 11.5f * depthScale) 0.57f else 0.78f)
+                        }
+                    } else if ((m[i + 1] && z0 - d[i + 1] < -11.5f * depthScale) ||
                         (m[i + sideLength] && z0 - d[i + sideLength] < -11.5f * depthScale)
                     ) {
                         dst[i] = shade(mix(raw[i], OUTLINE_ARGB, 0.62f), 0.68f)
