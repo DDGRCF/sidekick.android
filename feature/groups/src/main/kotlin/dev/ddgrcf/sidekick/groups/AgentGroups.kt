@@ -48,6 +48,8 @@ fun AgentGroups(
     bridge: String,
     request: suspend (AgentGroupRequest) -> AgentGroupResponse,
     icon: @Composable (String) -> Unit,
+    prose: @Composable (String) -> Unit,
+    action: GroupAction,
     close: () -> Unit,
 ) {
     var id by rememberSaveable(bridge) { mutableStateOf("") }
@@ -116,9 +118,10 @@ fun AgentGroups(
         }
     }
     Dialog(::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     title = { Text(when {
                         editing -> tr(if (room == null) R.string.group_new else R.string.group_edit)
                         else -> room?.name ?: tr(R.string.group_title)
@@ -137,7 +140,7 @@ fun AgentGroups(
                         }
                     },
                 )
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy && (editing || room == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (offline || failed) Text(
                     tr(if (failed) R.string.group_failed else R.string.group_offline),
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
@@ -155,15 +158,14 @@ fun AgentGroups(
                         }
                         items(snapshot?.groups.orEmpty(), key = { it.id }) { g ->
                             ListItem(
-                                headlineContent = { Text(g.name) },
                                 supportingContent = { Text(g.members.joinToString(" · ", transform = ::agentName)) },
                                 leadingContent = { Icon(Icons.Rounded.Groups, null) },
                                 trailingContent = { Text(groupLabel(g.stage), color = MaterialTheme.colorScheme.primary) },
                                 modifier = Modifier.clickable { failed = false; id = g.id },
-                            )
+                            ) { Text(g.name) }
                         }
                     }
-                    else -> key(room.id) { GroupChat(room, busy, icon, ::mutate) }
+                    else -> key(room.id) { GroupChat(room, busy, icon, prose, action, ::mutate) }
                 }
             }
         }

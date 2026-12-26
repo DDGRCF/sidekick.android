@@ -14,7 +14,7 @@
     <string name="group_error">No valid reply</string>
     <string name="group_timeout">Reply timed out</string>
     <string name="group_unknown">Check the @mention</string>
-    <string name="group_ask">Ask everyone or select @members</string>
+    <string name="group_ask">Message or @mention</string>
     <string name="group_direct">Ask selected members, visible to all</string>
     <string name="group_answer">Independent answers</string>
     <string name="group_review">Peer review</string>
@@ -22,7 +22,7 @@
     <string name="group_interrupted">Interrupted, no automatic replay</string>
     <string name="group_stopped">Discussion stopped</string>
     <string name="group_stop">Stop discussion</string>
-    <string name="group_auto">Review and summarize</string>
+    <string name="group_auto">Peer review &amp; summary</string>
     <string name="group_send">Send to group</string>
     <string name="group_me">You</string>
     <string name="group_start">Share a goal for each member to consider.</string>
@@ -31,4 +31,6 @@
     <string name="group_dismiss">Cancel</string>
     <string name="group_back">Back</string>
     <string name="group_blank">New members can also see retained group history.</string>
+    <string name="group_mention">Choose speakers</string>
+    <string name="group_visible">Visible to everyone</string>
 </resources>

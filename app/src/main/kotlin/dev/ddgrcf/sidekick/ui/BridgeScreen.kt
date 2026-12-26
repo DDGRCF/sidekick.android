@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Groups
-import dev.ddgrcf.sidekick.groups.AgentGroups
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.CompositionLocalProvider
@@ -186,7 +185,7 @@ fun BridgeScreen(
         LocalAvatarBridgeId provides bridgeId,
     ) {
     if (groupsOpen && groupStation == bridgeId) {
-        AgentGroups(bridgeId, { vm.agentGroup(bridgeId, it) }, icon = { ToolIcon(it) }) { groupsOpen = false }
+        WorkstationGroups(bridgeId, { vm.agentGroup(bridgeId, it) }) { groupsOpen = false }
     }
     BridgeContent(
         onOpenGroups = if (groupStation == bridgeId) ({ groupsOpen = true }) else null,

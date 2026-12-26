@@ -1045,6 +1045,7 @@ internal fun ComposerTrailingControls(
     onInterrupt: () -> Unit,
     onQueue: (() -> Unit)? = null,
     queueOnly: Boolean = false,
+    actionDescription: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val labelHeight = MaterialTheme.typography.labelLarge.lineHeight
@@ -1059,7 +1060,7 @@ internal fun ComposerTrailingControls(
                 )
             }
             ComposerAction(
-                tag = "composer_stop", description = tr(R.string.docklet_stop_generating), faceSize = faceSize,
+                tag = "composer_stop", description = actionDescription ?: tr(R.string.docklet_stop_generating), faceSize = faceSize,
                 background = SessionStopStyle.background, heavy = true, onClick = onInterrupt,
             ) {
                 Icon(SessionStopStyle.icon, null, Modifier.size(20.dp), tint = SessionStopStyle.foreground)
@@ -1093,7 +1094,7 @@ internal fun ComposerTrailingControls(
         }
     } else {
         ComposerAction(
-            tag = "composer_send", description = tr(R.string.docklet_send), faceSize = faceSize,
+            tag = "composer_send", description = actionDescription ?: tr(R.string.docklet_send), faceSize = faceSize,
             enabled = hasPayload, onClick = onSend,
             background = colors.sendButtonBackground(hasPayload),
         ) {
