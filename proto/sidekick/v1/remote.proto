@@ -94,7 +94,48 @@ message Frame {
     DesktopPreviewResponse desktop_preview_resp = 93;
     RigRequest rig = 94;
     RigResponse rig_resp = 95;
+    AgentGroupRequest agent_group = 96;
+    AgentGroupResponse agent_group_resp = 97;
   }
+}
+
+// agent_group_v1. The authenticated Bridge owns authorship, prompts and turns.
+message AgentGroupRequest {
+  string action = 1; // list, create, get, edit, send, stop, delete
+  string group_id = 2;
+  string name = 3;
+  repeated string members = 4;
+  string text = 5;
+  repeated string mentions = 6; // Empty selects all. Only explicit IDs select speakers.
+  string request_id = 7; // Create/send idempotency key, or targeted run for stop.
+  uint64 revision = 8; // Optimistic concurrency. For get, omit unchanged snapshots.
+  bool brief = 9; // Independent answers only.
+}
+
+message AgentGroupPost {
+  uint64 seq = 1;
+  string author = 2; // human or a Bridge-selected member
+  string kind = 3; // question, answer, review, summary, error
+  string text = 4;
+  uint64 topic_seq = 5; // Originating user message.
+  repeated string mentions = 6;
+  string request_id = 7;
+}
+
+message AgentGroup {
+  string id = 1;
+  string name = 2;
+  repeated string members = 3;
+  uint64 revision = 4;
+  string stage = 5; // idle, answer, review, summary, stopped, interrupted
+  string run_id = 6; // Nonempty only for a running discussion.
+  repeated AgentGroupPost posts = 7; // Bounded tail, omitted in list.
+}
+
+message AgentGroupResponse {
+  repeated AgentGroup groups = 1;
+  AgentGroup group = 2;
+  repeated string available = 3;
 }
 
 // One coordinator per registered workspace. Unknown actions are rejected.

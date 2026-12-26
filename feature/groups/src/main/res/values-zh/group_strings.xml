@@ -1,0 +1,34 @@
+<resources>
+    <string name="group_title">Agent 群聊</string>
+    <string name="group_new">新建群聊</string>
+    <string name="group_edit">管理群聊</string>
+    <string name="group_name">群聊名称</string>
+    <string name="group_pick">选择 2–3 位成员</string>
+    <string name="group_hint">成员使用工作站上的独立 CLI 进程，只传入近期群消息。成员的模型服务商会收到这些内容。</string>
+    <string name="group_few">工作站上至少需要两种可用工具（Codex、Claude、Pi）。</string>
+    <string name="group_save">保存群聊</string>
+    <string name="group_delete">删除群聊</string>
+    <string name="group_remove">删除后，所有已配对设备都将失去该群的消息记录。</string>
+    <string name="group_failed">操作未确认，请先核对群记录再重试。</string>
+    <string name="group_offline">暂时无法同步群聊，正在重试。</string>
+    <string name="group_error">未收到有效回答</string>
+    <string name="group_timeout">等待回答超时</string>
+    <string name="group_unknown">请检查 @ 成员名称</string>
+    <string name="group_ask">向全员提问，或点选 @ 成员</string>
+    <string name="group_direct">发给选中的成员，群内可见</string>
+    <string name="group_answer">独立回答</string>
+    <string name="group_review">互相评议</string>
+    <string name="group_summary">汇总与分工</string>
+    <string name="group_interrupted">讨论中断，未自动重发</string>
+    <string name="group_stopped">已停止讨论</string>
+    <string name="group_stop">停止讨论</string>
+    <string name="group_auto">自动评议与汇总</string>
+    <string name="group_send">发送到群聊</string>
+    <string name="group_me">你</string>
+    <string name="group_start">发一个目标，让成员各自回答。</string>
+    <string name="group_empty">还没有群聊</string>
+    <string name="group_budget">最多 %1$d 次调用</string>
+    <string name="group_dismiss">取消</string>
+    <string name="group_back">返回</string>
+    <string name="group_blank">新成员也能看到保留的群记录。</string>
+</resources>

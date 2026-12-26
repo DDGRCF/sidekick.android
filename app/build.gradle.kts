@@ -145,6 +145,7 @@ android {
 dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation(project(":core:protocol"))
+    implementation(project(":feature:groups"))
     implementation(project(":core:noise"))
     implementation(project(":core:ansi"))
     implementation(project(":core:motion"))

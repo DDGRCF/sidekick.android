@@ -1,0 +1,34 @@
+<resources>
+    <string name="group_title">Agent groups</string>
+    <string name="group_new">New group</string>
+    <string name="group_edit">Manage group</string>
+    <string name="group_name">Group name</string>
+    <string name="group_pick">Choose 2–3 members</string>
+    <string name="group_hint">Members use separate CLI processes on this workstation. Recent group messages are sent to their model providers.</string>
+    <string name="group_few">Enable at least two tools on the workstation (Codex, Claude or Pi).</string>
+    <string name="group_save">Save group</string>
+    <string name="group_delete">Delete group</string>
+    <string name="group_remove">All paired devices will lose access to this group and its messages.</string>
+    <string name="group_failed">Action unconfirmed. Check group history before retrying.</string>
+    <string name="group_offline">Group sync unavailable. Retrying.</string>
+    <string name="group_error">No valid reply</string>
+    <string name="group_timeout">Reply timed out</string>
+    <string name="group_unknown">Check the @mention</string>
+    <string name="group_ask">Ask everyone or select @members</string>
+    <string name="group_direct">Ask selected members, visible to all</string>
+    <string name="group_answer">Independent answers</string>
+    <string name="group_review">Peer review</string>
+    <string name="group_summary">Summary and tasks</string>
+    <string name="group_interrupted">Interrupted, no automatic replay</string>
+    <string name="group_stopped">Discussion stopped</string>
+    <string name="group_stop">Stop discussion</string>
+    <string name="group_auto">Review and summarize</string>
+    <string name="group_send">Send to group</string>
+    <string name="group_me">You</string>
+    <string name="group_start">Share a goal for each member to consider.</string>
+    <string name="group_empty">No groups yet</string>
+    <string name="group_budget">Up to %1$d calls</string>
+    <string name="group_dismiss">Cancel</string>
+    <string name="group_back">Back</string>
+    <string name="group_blank">New members can also see retained group history.</string>
+</resources>

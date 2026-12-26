@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Groups
+import dev.ddgrcf.sidekick.groups.AgentGroups
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.CompositionLocalProvider
@@ -177,11 +179,17 @@ fun BridgeScreen(
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
     val agentIdentities = rememberAgentIdentities(bridgeId)
+    val groupStation by vm.groupStation.collectAsStateWithLifecycle()
+    var groupsOpen by rememberSaveable(bridgeId) { mutableStateOf(false) }
     CompositionLocalProvider(
         LocalAgentIdentities provides agentIdentities,
         LocalAvatarBridgeId provides bridgeId,
     ) {
+    if (groupsOpen && groupStation == bridgeId) {
+        AgentGroups(bridgeId, { vm.agentGroup(bridgeId, it) }, icon = { ToolIcon(it) }) { groupsOpen = false }
+    }
     BridgeContent(
+        onOpenGroups = if (groupStation == bridgeId) ({ groupsOpen = true }) else null,
         bridgeName = bridgeName ?: tr(R.string.docklet_workstation),
         bridgeId = bridgeId,
         sessions = sessions,
@@ -291,6 +299,7 @@ internal fun BridgeContent(
     onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
     bridgeId: String = "",
+    onOpenGroups: (() -> Unit)? = null,
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
@@ -701,6 +710,9 @@ internal fun BridgeContent(
                             }
                         },
                         actions = {
+                            if (onOpenGroups != null) IconButton(onClick = onOpenGroups) {
+                                Icon(Icons.Rounded.Groups, tr(dev.ddgrcf.sidekick.groups.R.string.group_title))
+                            }
                             if (tabIdx == 1 && (hasArchive || showArchived)) {
                                 IconButton({ showArchived = !showArchived }) {
                                     Icon(if (showArchived) WorkspaceIcons.Unarchive else WorkspaceIcons.Archive, if (showArchived) tr(R.string.docklet_back_to_history) else tr(R.string.docklet_view_archive))

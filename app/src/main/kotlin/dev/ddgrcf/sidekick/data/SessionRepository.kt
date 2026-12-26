@@ -18,6 +18,8 @@ import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceResponse
 import dev.ddgrcf.sidekick.proto.v1.AgentDefault
+import dev.ddgrcf.sidekick.proto.v1.AgentGroupRequest
+import dev.ddgrcf.sidekick.proto.v1.AgentGroupResponse
 import dev.ddgrcf.sidekick.proto.v1.AttachExisting
 import dev.ddgrcf.sidekick.proto.v1.Backend
 import dev.ddgrcf.sidekick.proto.v1.BrowseHostDirsRequest
@@ -669,6 +671,15 @@ class SessionRepository @Inject constructor(
     }
 
     fun supportsDelivery(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("input_delivery_v1") == true
+
+    internal fun supportsGroups(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("agent_group_v1") == true
+
+    internal suspend fun agentGroup(bridgeId: String, request: AgentGroupRequest): AgentGroupResponse {
+        check(supportsGroups(bridgeId))
+        return socketManager.request(bridgeId) { id ->
+            Frame(id = id, agent_group = request)
+        }.agent_group_resp ?: error("missing agent_group_resp")
+    }
 
     suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean, optId: String? = null, delivery: String = "") {
         var requestId: Long? = null

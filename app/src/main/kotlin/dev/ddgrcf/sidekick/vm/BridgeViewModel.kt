@@ -14,6 +14,7 @@ import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.toFallbackActivity
 import dev.ddgrcf.sidekick.service.AgentEventNotifier
+import dev.ddgrcf.sidekick.proto.v1.AgentGroupRequest
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,6 +52,10 @@ class BridgeViewModel @Inject constructor(
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
     internal fun workstationName(id: String) = secretStore.prefs.workstationName(id)
+    private val _groupStation = MutableStateFlow<String?>(null)
+    internal val groupStation = _groupStation.asStateFlow()
+    internal suspend fun agentGroup(id: String, request: AgentGroupRequest) =
+        repo.agentGroup(id, request)
 
     private val _bridgeId = MutableStateFlow("")
     private val _sessionSnapshot = MutableStateFlow<BridgeSessions?>(null)
@@ -157,6 +162,7 @@ class BridgeViewModel @Inject constructor(
         _sessionSnapshot.value = null
         _history.value = emptyList()
         _tools.value = emptyList()
+        _groupStation.value = null
         _workspaces.value = emptyList()
         _bridgeId.value = bridgeId
         browseDirJob?.cancel()
@@ -213,6 +219,7 @@ class BridgeViewModel @Inject constructor(
                         val helloDeferred = async { repo.hello(bid) }
                         val sessionsDeferred = async { repo.refreshSessions(bid) }
                         val (toolsList, wsList) = helloDeferred.await()
+                        if (_bridgeId.value == bid) _groupStation.value = bid.takeIf { repo.supportsGroups(it) }
                         coordinator.markHelloDone(bid)
                         _tools.value = toolsList
                         _workspaces.value = wsList
