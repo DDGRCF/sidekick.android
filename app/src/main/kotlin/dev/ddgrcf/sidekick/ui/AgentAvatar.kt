@@ -28,6 +28,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import dev.ddgrcf.sidekick.motion.PixelCharacter
 import dev.ddgrcf.sidekick.motion.Cue
+import dev.ddgrcf.sidekick.motion.behavior.CompanionMind
+import dev.ddgrcf.sidekick.motion.behavior.Experience
 import dev.ddgrcf.sidekick.motion.MotionTrack
 import dev.ddgrcf.sidekick.motion.PixelStack
 import dev.ddgrcf.sidekick.motion.StackInteraction
@@ -38,7 +40,7 @@ import kotlin.math.roundToInt
 
 /** 轻量交互控制器：把输入框光标位置、按键节奏、发送事件、流式速率与点击连击传递给像素头像。 */
 @Stable
-internal class AgentAvatarController {
+internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
     private var targetLookX = 0f
     private var targetLookY = 0f
     private var smoothLookX = 0f
@@ -68,7 +70,7 @@ internal class AgentAvatarController {
 
     /** 渲染过渡与弹簧状态挂在控制器上，保证列表 <-> 详情页切换时 1 帧不跳。 */
     internal val renderState = MotionTrack()
-    val director = AvatarDirector()
+    val director = AvatarDirector(mind)
     val physics = AvatarPhysics()
 
     var wakeTick by mutableIntStateOf(0)
@@ -124,6 +126,12 @@ internal class AgentAvatarController {
     fun onSend(prompt: String = "") {
         work.prompt(prompt)
         val now = SystemClock.uptimeMillis()
+        when (work.cue) {
+            Cue.DISCOVERY -> director.mind.record(Experience.DISCOVER, now)
+            Cue.SUCCESS -> director.mind.record(Experience.COMPANY, now)
+            Cue.REST -> director.mind.record(Experience.BREAK, now)
+            else -> Unit
+        }
         lastSendMs = now
         targetLookX = 0f
         targetLookY = 0.25f
@@ -158,6 +166,7 @@ internal class AgentAvatarController {
     fun tap(): Boolean {
         val now = SystemClock.uptimeMillis()
         director.touch(now)
+        if (lastTapMs == 0L || now - lastTapMs > 3000L) director.mind.record(Experience.COMPANY, now)
         comboCount = if (now - lastTapMs <= 650L) comboCount + 1 else 1
         lastTapMs = now
         isDizzy = comboCount >= 3
@@ -395,6 +404,7 @@ internal fun AgentAvatar(
     }
     if (controller != null) {
         controller.director.speciesId = character.id
+        controller.director.habit = identity.growth?.preference
         controller.director.speciesBodyColor = androidx.compose.ui.graphics.Color(character.bodyHiArgb)
         controller.director.speciesAccentColor = androidx.compose.ui.graphics.Color(character.paletteArgb.getOrElse(7) { 0xFFFFE56B.toInt() })
     }
@@ -512,6 +522,7 @@ internal fun AgentAvatar(
         }
         val effectiveAction = if (rawEffective == "signature") PixelStack.signatureAction(character.id) else rawEffective
         currentAction = effectiveAction
+        if (controller != null) animState.feeling = controller.director.mind.feeling(nowUptimeMs)
         val smoothed = animState.sample(
             character, effectiveAction, elapsedMs + (_tick and 0), interaction, phaseOffset,
             controller?.director?.takeIf { it.hasRunningSequence() }?.stepElapsedMs(nowUptimeMs),

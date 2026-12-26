@@ -875,6 +875,7 @@ fun SessionContent(
             ctrl.work.begin()
             ctrl.turnStartMs = now
         }
+        ctrl.director.mind.work(hasAvatar && isRunning, now)
         if (hasAvatar) {
             messages.lastOrNull()?.let { last ->
                 val parts = runCatching { decodeParts(last.partsJson) }.getOrNull()
@@ -883,7 +884,7 @@ fun SessionContent(
             if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
                 if (connectionState == ConnectionState.CONNECTED) {
                     ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
-                    ctrl.work.habit?.let { avatarStore?.learn(growthKey, growthAlias, tool, it) }
+                    ctrl.work.habit?.let { avatarStore.learn(growthKey, growthAlias, tool, it) }
                 } else ctrl.director.onInterrupted(now)
                 ctrl.turnStartMs = 0L
             }

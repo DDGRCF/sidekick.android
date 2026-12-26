@@ -287,11 +287,13 @@ internal fun SessionAdaptiveHeader(
                                 original = customAvatar ?: defaultAgentIdentity(tool),
                                 hasCustom = customAvatar != null,
                                 dismiss = { editingAvatar = false },
-                                save = { updated ->
-                                    identities.save(sessionKey, updated, aliasKey = fallbackSessionKey)
+                                save = { updated, visit ->
+                                    identities.save(sessionKey, updated, aliasKey = fallbackSessionKey, visit = visit)
                                     editingAvatar = false
                                 },
                                 clear = {
+                                    avatarController?.director?.mind?.reset()
+                                    avatarController?.work?.prompt("")
                                     identities.clear(sessionKey, aliasKey = fallbackSessionKey)
                                     editingAvatar = false
                                 },

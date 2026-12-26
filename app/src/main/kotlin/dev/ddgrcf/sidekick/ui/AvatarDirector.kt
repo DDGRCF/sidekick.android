@@ -1,6 +1,8 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.os.SystemClock
+import dev.ddgrcf.sidekick.motion.behavior.*
+import dev.ddgrcf.sidekick.motion.growth.Activity
 import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.data.classifyToolKind
 import androidx.compose.foundation.Canvas
@@ -72,13 +74,13 @@ internal object AvatarPriority {
  * - 响应时间节律、久置时长、代码进展（读/搜/改/跑/报错/修复/完成）、前后台与用户手势
  */
 @Stable
-internal class AvatarDirector {
+internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
+    var habit: Activity? = null
     private val queue = ArrayDeque<AvatarReactionStep>()
     private var currentStep: AvatarReactionStep? = null
     private var stepStartMs = 0L
     private var activePriority = AvatarPriority.IDLE
 
-    private var consecutiveErrors = 0
     private var hadRecentError = false
     private var lastToolKey = ""
     private var lastToolRunMs = 0L
@@ -515,9 +517,9 @@ internal class AvatarDirector {
     fun onToolResult(isError: Boolean, nowMs: Long = SystemClock.uptimeMillis(), verified: Boolean = false) {
         lastUserTouchMs = nowMs
         if (isError) {
-            consecutiveErrors++
+            mind.record(Experience.FAIL, nowMs)
             hadRecentError = true
-            val steps = if (consecutiveErrors >= 2) {
+            val steps = if (mind.recent(Experience.FAIL, nowMs) >= 2) {
                 listOf(
                     AvatarReactionStep("surprised", 500L, burst = "exclaim", burstCount = 1),
                     AvatarReactionStep("scared", 1100L),
@@ -531,7 +533,7 @@ internal class AvatarDirector {
             }
             enqueue(steps, priority = AvatarPriority.EVENT, nowMs = nowMs)
         } else if (hadRecentError && verified) {
-            consecutiveErrors = 0
+            mind.record(Experience.RECOVER, nowMs)
             hadRecentError = false
             enqueue(
                 listOf(
@@ -542,23 +544,25 @@ internal class AvatarDirector {
                 priority = AvatarPriority.EVENT,
                 nowMs = nowMs,
             )
-        } else if (!hadRecentError) {
-            consecutiveErrors = 0
+        } else if (verified) {
+            mind.record(Experience.PASS, nowMs)
         }
     }
 
     /** 本轮回复完成：长轮触发专属招牌动作 + 撒花庆祝，短轮开心鞠躬。 */
     fun onTurnFinished(turnDurationMs: Long, nowMs: Long = SystemClock.uptimeMillis()) {
         lastUserTouchMs = nowMs
+        mind.work(false, nowMs)
         val sig = PixelStack.signatureAction(speciesId)
         val sigBurst = PixelStack.signatureBurst(speciesId)
         if (hadRecentError) {
             hadRecentError = false
-            consecutiveErrors = 0
             enqueue(listOf(AvatarReactionStep("confused", 1100L)), nowMs = nowMs)
             return
         }
-        val steps = if (turnDurationMs >= 12_000L) {
+        val steps = if (mind.feeling(nowMs) == Feeling.TIRED) {
+            listOf(AvatarReactionStep("nod", 900L), AvatarReactionStep("stretch", 1300L))
+        } else if (turnDurationMs >= 12_000L) {
             listOf(
                 AvatarReactionStep(sig, 1200L, burst = sigBurst, burstCount = 9),
                 AvatarReactionStep("celebrate", 1500L, burst = "confetti", burstCount = 12),
@@ -575,7 +579,7 @@ internal class AvatarDirector {
 
     fun onInterrupted(nowMs: Long = SystemClock.uptimeMillis()) {
         hadRecentError = false
-        consecutiveErrors = 0
+        mind.work(false, nowMs)
         lastUserTouchMs = nowMs
         enqueue(
             listOf(
@@ -743,10 +747,14 @@ internal class AvatarDirector {
                 if (lastWorkVarietyMs == 0L) lastWorkVarietyMs = nowMs
                 if (nowMs - lastWorkVarietyMs > 5800L + (speciesId.hashCode() and 2047)) {
                     lastWorkVarietyMs = nowMs
-                    val glance = when (focusIndex++ % 3) {
-                        0 -> if (basePhase == "thinking") "peek" else "read"
-                        1 -> "nod"
-                        else -> if (basePhase == "thinking") "read" else "stretch"
+                    val glance = when (mind.feeling(nowMs)) {
+                        Feeling.TIRED -> if (focusIndex++ % 2 == 0) "stretch" else "nod"
+                        Feeling.CURIOUS -> if (focusIndex++ % 2 == 0) "read" else "nod"
+                        else -> when (focusIndex++ % 3) {
+                            0 -> if (basePhase == "thinking") "peek" else "read"
+                            1 -> "nod"
+                            else -> if (basePhase == "thinking") "read" else "stretch"
+                        }
                     }
                     enqueue(listOf(AvatarReactionStep(glance, 1250L)), AvatarPriority.CODE, nowMs)
                 } else switchActiveAction(basePhase, nowMs)
@@ -783,7 +791,7 @@ internal class AvatarDirector {
                             "swordsman" -> listOf("salute", "proud", "roar", "stretch", sig)
                             else -> listOf("peek", "peek_right", "eat", "dance", "spin", sig)
                         }
-                        val pick = ambientPool[((nowMs / 9_000L) % ambientPool.size).toInt()]
+                        val pick = mind.idle(nowMs, habit, ambientPool.random(rng))
                         enqueue(
                             listOf(
                                 AvatarReactionStep(
@@ -809,7 +817,9 @@ internal class AvatarDirector {
                             hourOfDay in 12..13 -> listOf("eat", "coffee", "spin", "jump", "dance", sig)
                             else -> listOf("dance", "spin", "wave", "peek", "peek_right", "sing", sig)
                         }
-                        val pick = moodPool.filter { it != lastAmbientAction }.random(rng)
+                        val fallback = moodPool.filter { it != lastAmbientAction }.random(rng)
+                        val pick = if (lateNight) fallback else mind.idle(nowMs, habit, fallback)
+                        if (pick == "search" || pick == "read") mind.record(Experience.EXPLORE, nowMs)
                         lastAmbientAction = pick
                         val burst = when (pick) {
                             "run", "jump", "bounce" -> "dust"

@@ -114,7 +114,7 @@
     <string name="avatar_room">小屋</string>
     <string name="avatar_room_back">返回编辑</string>
     <string name="avatar_room_empty">给同一工作站的其他会话设置头像，就能邀请它们来玩。</string>
-    <string name="avatar_room_invite">再选一到两位伙伴。小屋只在本机演出。</string>
+    <string name="avatar_room_invite">选择一到两位伙伴。仅在本机互动，保存头像时记住伙伴关系。</string>
     <string name="avatar_auto">自由活动</string>
     <string name="avatar_chat">闲聊</string>
     <string name="avatar_spar">切磋</string>
@@ -130,4 +130,19 @@
     <string name="avatar_help">一起看看</string>
     <string name="avatar_tea">我去泡茶</string>
     <string name="avatar_go">接招！</string>
+    <string name="avatar_calm">很放松</string>
+    <string name="avatar_curious">想探索</string>
+    <string name="avatar_happy">很开心</string>
+    <string name="avatar_worried">有点担心</string>
+    <string name="avatar_tired">想歇歇</string>
+    <string name="avatar_new">初识</string>
+    <string name="avatar_familiar">熟悉</string>
+    <string name="avatar_close">挚友</string>
+    <string name="avatar_again">又见面啦！</string>
+    <string name="avatar_together">一起玩吧！</string>
+    <string name="avatar_welcome">想你啦！</string>
+    <string name="avatar_comfort">有我在呢</string>
+    <string name="avatar_rematch">再来一局！</string>
+    <string name="avatar_snack">吃点什么？</string>
+    <string name="avatar_share">分你一半！</string>
 </resources>

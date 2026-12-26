@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import dev.ddgrcf.sidekick.motion.PixelStack
+import dev.ddgrcf.sidekick.motion.behavior.Visit
 import dev.ddgrcf.sidekick.motion.growth.Growth
 
 /** 单个会话的本机像素头像设置。未设置时该会话保持原来的工具图标与名称。 */
@@ -23,6 +24,7 @@ internal fun defaultAgentIdentity(tool: String): AgentIdentity =
 @Stable
 internal class AgentIdentities(context: Context, private val bridge: String) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val friendships = LocalFriendships(prefs, bridge)
     private var revision by mutableIntStateOf(0)
 
     private fun key(sessionKey: String): String =
@@ -61,7 +63,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             .sortedBy { it.second.name }.toList()
     }
 
-    fun save(sessionKey: String, item: AgentIdentity, aliasKey: String = "") {
+    fun save(sessionKey: String, item: AgentIdentity, aliasKey: String = "", visit: Visit? = null) {
         val target = sessionKey.ifBlank { aliasKey }
         if (target.isBlank()) return
         val k = key(target)
@@ -78,6 +80,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             val ak = key(aliasKey)
             editor.remove("$ak/avatar").remove("$ak/name").remove("$ak/bio").remove("$ak/growth")
         }
+        friendships.save(editor, target, aliasKey, visit)
         editor.apply()
         revision++
         globalRevision++
@@ -87,6 +90,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
     fun clear(sessionKey: String, aliasKey: String = "") {
         if (sessionKey.isBlank() && aliasKey.isBlank()) return
         val editor = prefs.edit()
+        friendships.clear(editor, sessionKey, aliasKey)
         if (sessionKey.isNotBlank()) {
             val k = key(sessionKey)
             editor.remove("$k/avatar").remove("$k/name").remove("$k/bio").remove("$k/growth")

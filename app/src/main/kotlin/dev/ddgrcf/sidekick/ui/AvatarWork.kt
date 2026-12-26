@@ -1,5 +1,6 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.os.SystemClock
 import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.classifyToolKind
@@ -15,8 +16,14 @@ internal class AvatarWork(private val policy: CuePolicy = LocalCues) {
     private val pending = linkedMapOf<String, Call>()
     private val finished = linkedSetOf<String>()
     private var lastSeq: Long? = null
-    var cue = Cue.NEUTRAL
-        private set
+    private var lastCue = Cue.NEUTRAL
+    private var cueAt = 0L
+    var cue: Cue
+        get() = if (SystemClock.uptimeMillis() - cueAt < 90_000L) lastCue else Cue.NEUTRAL
+        private set(value) {
+            lastCue = value
+            cueAt = SystemClock.uptimeMillis()
+        }
     var habit: Activity? = null
         private set
 
@@ -52,7 +59,12 @@ internal class AvatarWork(private val policy: CuePolicy = LocalCues) {
                         ToolActivityKind.AGENT -> Activity.BOND
                         else -> null
                     }
-                    if (!part.isError && activity != null) habit = activity
+                    if (!part.isError && activity != null) {
+                        if (habit != activity && activity != Activity.TRAIN) {
+                            director.mind.learn(activity, SystemClock.uptimeMillis())
+                        }
+                        habit = activity
+                    }
                     if (part.isError || verified || (cue == Cue.NEUTRAL && activity == Activity.STUDY)) {
                         cue = policy.suggest(activity, part.isError) ?: LocalCues.suggest(activity, part.isError)
                     }

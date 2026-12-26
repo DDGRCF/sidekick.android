@@ -114,7 +114,7 @@
     <string name="avatar_room">Room</string>
     <string name="avatar_room_back">Back</string>
     <string name="avatar_room_empty">Set avatars for other sessions on this workstation to invite them.</string>
-    <string name="avatar_room_invite">Choose up to two companions. Scenes play locally.</string>
+    <string name="avatar_room_invite">Choose one or two companions. Encounters stay on this device. Save the avatar to remember friendships.</string>
     <string name="avatar_auto">Auto</string>
     <string name="avatar_chat">Chat</string>
     <string name="avatar_spar">Spar</string>
@@ -130,4 +130,19 @@
     <string name="avatar_help">Let me help</string>
     <string name="avatar_tea">Tea time!</string>
     <string name="avatar_go">Your turn!</string>
+    <string name="avatar_calm">Calm</string>
+    <string name="avatar_curious">Curious</string>
+    <string name="avatar_happy">Happy</string>
+    <string name="avatar_worried">Worried</string>
+    <string name="avatar_tired">Tired</string>
+    <string name="avatar_new">New</string>
+    <string name="avatar_familiar">Pals</string>
+    <string name="avatar_close">Close</string>
+    <string name="avatar_again">Hi again!</string>
+    <string name="avatar_together">Come play!</string>
+    <string name="avatar_welcome">Missed you!</string>
+    <string name="avatar_comfort">I’m here.</string>
+    <string name="avatar_rematch">Rematch!</string>
+    <string name="avatar_snack">Hungry?</string>
+    <string name="avatar_share">Let’s share!</string>
 </resources>

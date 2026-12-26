@@ -1,5 +1,7 @@
 package dev.ddgrcf.sidekick.ui
 
+import android.os.SystemClock
+import dev.ddgrcf.sidekick.motion.behavior.Visit
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -134,7 +136,7 @@ internal fun AgentAvatarEditor(
     original: AgentIdentity,
     hasCustom: Boolean,
     dismiss: () -> Unit,
-    save: (AgentIdentity) -> Unit,
+    save: (AgentIdentity, Visit) -> Unit,
     clear: () -> Unit,
 ) {
     var slot by rememberSaveable { mutableIntStateOf(original.portrait.coerceIn(0, PixelStack.characters.lastIndex)) }
@@ -149,7 +151,15 @@ internal fun AgentAvatarEditor(
     var play by remember { mutableIntStateOf(0) }
     var room by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val previewFx = remember { AgentAvatarController() }
+    val live = LocalAgentAvatarController.current
+    val store = LocalAgentIdentities.current
+    val alias = LocalSessionAvatarFallbackKey.current
+    val session = LocalSessionAvatarKey.current
+    val visit = remember(store, session, alias) { store?.friendships?.visit(session, alias) ?: Visit() }
+    val previewFx = remember(live) {
+        val snapshot = live?.director?.mind?.preview(SystemClock.uptimeMillis())
+        if (snapshot == null) AgentAvatarController() else AgentAvatarController(snapshot)
+    }
     val view = LocalView.current
     val palette = MaterialTheme.colorScheme
     val extras = SidekickThemeExtras.colors
@@ -184,7 +194,8 @@ internal fun AgentAvatarEditor(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (room) {
-                AvatarRoom(original.copy(portrait = slot, growth = growth, name = name.ifBlank { original.name })) { room = false }
+                AvatarRoom(original.copy(portrait = slot, growth = growth, name = name.ifBlank { original.name }),
+                    visit, previewFx.director.mind) { room = false }
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -235,8 +246,10 @@ internal fun AgentAvatarEditor(
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.onSurfaceVariant,
             )
+            FeelingLabel(previewFx.director.mind, previewFx.wakeTick)
             GrowthControls(growth, isSprout) { activity, action ->
                 record = growth.experience(activity).encode()
+                previewFx.director.mind.learn(activity, SystemClock.uptimeMillis())
                 preview = "idle"
                 dragYaw = null
                 previewFx.director.enqueue(listOf(AvatarReactionStep(action, 1400L)), AvatarPriority.USER)
@@ -378,8 +391,12 @@ internal fun AgentAvatarEditor(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = name.isNotBlank(),
                 onClick = {
+                    live?.let {
+                        previewFx.director.mind.applyTo(it.director.mind, SystemClock.uptimeMillis())
+                        it.touchWake()
+                    }
                     save(original.copy(portrait = slot, name = name.trim(), bio = bio.trim(),
-                        growth = growth))
+                        growth = growth), visit)
                 },
             ) { Text(tr(R.string.agent_avatar_apply)) }
         }

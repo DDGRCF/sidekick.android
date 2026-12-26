@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.motion.*
+import dev.ddgrcf.sidekick.motion.behavior.*
 import dev.ddgrcf.sidekick.motion.growth.Growth
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -30,13 +31,27 @@ import kotlin.math.sin
 
 /** 房间只使用独立的预览实例，避免干扰真实会话中的工作状态和动画。 */
 @Composable
-internal fun AvatarRoom(host: AgentIdentity, close: () -> Unit) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+internal fun AvatarRoom(
+    host: AgentIdentity,
+    visit: Visit = remember { Visit() },
+    mind: CompanionMind = remember { CompanionMind() },
+    close: () -> Unit,
+) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     val store = LocalAgentIdentities.current
     val session = LocalSessionAvatarKey.current
     val alias = LocalSessionAvatarFallbackKey.current
     val peers = remember(store, session, alias) { store?.neighbors(session, alias).orEmpty() }
     var selected by remember { mutableStateOf(emptyList<String>()) }
-    val members = remember(host, selected) {
+    val bridge = LocalAvatarBridgeId.current
+    val actors = remember(mind, session, bridge, selected) {
+        val now = SystemClock.uptimeMillis()
+        val guests = selected.map { id ->
+            val guest = AgentAvatarHub.peek(bridge, id)?.director?.mind?.preview(now) ?: CompanionMind()
+            id to guest
+        }
+        listOf(session.ifBlank { alias }.ifBlank { "preview" } to mind) + guests
+    }
+    val members = remember(host, selected, peers) {
         listOf(host) + selected.map { id -> peers.first { it.first == id }.second }
     }
     val cue = LocalAgentAvatarController.current?.work?.cue ?: Cue.NEUTRAL
@@ -45,7 +60,13 @@ internal fun AvatarRoom(host: AgentIdentity, close: () -> Unit) = Column(Modifie
         Text(tr(R.string.avatar_room), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = close) { Text(tr(R.string.avatar_room_back)) }
     }
-    RoomStage(members, mode, cue)
+    val cast = remember(members, actors) {
+        members.mapIndexed { index, identity ->
+            val (id, memory) = actors[index]
+            RoomMember(id, identity.growth ?: Growth(id.hashCode()), memory)
+        }
+    }
+    RoomStage(members, mode, cue, cast, visit)
     Text(tr(if (peers.isEmpty()) R.string.avatar_room_empty else R.string.avatar_room_invite),
         style = MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -84,32 +105,40 @@ private class RoomActor(actor: AgentIdentity) {
 }
 
 @Composable
-private fun RoomStage(members: List<AgentIdentity>, mode: Scene, cue: Cue) {
+private fun RoomStage(
+    members: List<AgentIdentity>, mode: Scene, cue: Cue, cast: List<RoomMember>, visit: Visit,
+) {
     val actors = remember(members) { members.map(::RoomActor) }
-    val habits = remember(members) { members.map { it.growth ?: Growth(it.name.hashCode()) } }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle == Lifecycle.State.RESUMED && ValueAnimator.areAnimatorsEnabled()
-    var beat by remember(mode, members) { mutableIntStateOf(0) }
-    val moves = remember(mode, cue, habits, beat) { SharedRoom.perform(mode, cue, habits, beat) }
+    var moves by remember(cast, mode) {
+        mutableStateOf(List(cast.size) { Performance("idle") }, neverEqualPolicy())
+    }
+    var status by remember(cast) { mutableStateOf(emptyList<String>()) }
     // 每轮共用一个时钟和像素数组，错开重绘以免同时阻塞界面。
-    LaunchedEffect(actors, mode, cue, active) {
+    LaunchedEffect(actors, mode, cue, active, cast, visit) {
+        val room = RoomSession(cast, visit)
         val n = PixelStack.RESOLUTION
         val pixels = IntArray(n * n)
         val start = SystemClock.uptimeMillis()
         var index = 0
         var turn = -1
-        var plan = moves
         do {
             val now = SystemClock.uptimeMillis()
             val elapsed = now - start
             val current = (elapsed / SharedRoom.BEAT_MS).toInt()
             if (current != turn) {
                 turn = current
-                beat = turn
-                plan = SharedRoom.perform(mode, cue, habits, turn)
+                moves = room.step(mode, cue, turn, now)
+                status = cast.mapIndexed { i, member ->
+                    val feeling = member.mind.feeling(now)
+                    actors[i].track.feeling = feeling
+                    if (i == 0) feeling.label()
+                    else feeling.label() + " · " + visit.bond(cast[0].id, member.id).level.label()
+                }
             }
             val actor = actors[index]
-            val move = plan[index]
+            val move = moves[index]
             val local = elapsed % SharedRoom.BEAT_MS
             val u = (local / 1200f).coerceIn(0f, 1f)
             val reach = sin(PI.toFloat() * u)
@@ -135,6 +164,9 @@ private fun RoomStage(members: List<AgentIdentity>, mode: Scene, cue: Cue) {
                 }
                 Text(members[i].name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge)
+                Text(status.getOrNull(i).orEmpty(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -152,4 +184,11 @@ private fun Line.resource() = when (this) {
     Line.HELP -> R.string.avatar_help
     Line.TEA -> R.string.avatar_tea
     Line.GO -> R.string.avatar_go
+    Line.AGAIN -> R.string.avatar_again
+    Line.TOGETHER -> R.string.avatar_together
+    Line.WELCOME -> R.string.avatar_welcome
+    Line.COMFORT -> R.string.avatar_comfort
+    Line.REMATCH -> R.string.avatar_rematch
+    Line.SNACK -> R.string.avatar_snack
+    Line.SHARE -> R.string.avatar_share
 }
