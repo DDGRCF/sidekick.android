@@ -807,14 +807,6 @@ internal inline fun <T> runCatchingNonCancel(block: () -> T): Result<T> =
 internal fun isTransientConnectionError(t: Throwable?) =
     dev.ddgrcf.sidekick.data.isTransientConnectionError(t)
 
-/**
- * Delays for the bounded usage backfill that runs after an attach reported no
- * context usage. `config_updated` is a push with no replay, so the first one can
- * race the subscription; three reads over ~3.7s cover the bridge's goroutine.
- */
-internal val USAGE_BACKFILL_DELAYS_MS = listOf(700L, 1_500L, 1_500L)
-
-// Model and quota can arrive before the session usage event. Retries are bounded by USAGE_BACKFILL_DELAYS_MS.
 internal fun shouldBackfillUsage(config: SessionConfigUi?): Boolean =
     config?.contextUsage?.percent !in 0..100
 

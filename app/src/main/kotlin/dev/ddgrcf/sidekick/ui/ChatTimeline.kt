@@ -203,21 +203,22 @@ internal fun buildChatItems(
 ): List<ChatItem> {
     val out = ArrayList<ChatItem>(turns.size + optimistic.size + if (standalone) 1 else 0)
     var oi = 0
-    // ACP 追加输入只在上一轮结束后执行。新增工具和思考仍归属队列之前的轮次。
-    val queuedStart = optimistic.indexOfFirst { it.queued }.let { if (it < 0) optimistic.size else it }
+    // 后发的插话仍属于当前轮，显式排队的消息始终排在当前草稿之后。
+    val ordered = optimistic.sortedBy { it.queued }
+    val queuedStart = ordered.indexOfFirst { it.queued }.let { if (it < 0) optimistic.size else it }
     for (turn in turns) {
         // afterSeq == 0 means "nothing cached yet when this was queued" — the anchor is unknown, so
         // it stays at the tail instead of jumping above a transcript that loaded afterwards.
-        while (oi < queuedStart && optimistic[oi].afterSeq in 1 until turn.seq) {
-            out += ChatItem.Optimistic(optimistic[oi])
+        while (oi < queuedStart && ordered[oi].afterSeq in 1 until turn.seq) {
+            out += ChatItem.Optimistic(ordered[oi])
             oi++
         }
         out += ChatItem.Turn(turn)
     }
-    while (oi < queuedStart) out += ChatItem.Optimistic(optimistic[oi++])
+    while (oi < queuedStart) out += ChatItem.Optimistic(ordered[oi++])
     if (standalone) out += ChatItem.Live
     while (oi < optimistic.size) {
-        out += ChatItem.Optimistic(optimistic[oi])
+        out += ChatItem.Optimistic(ordered[oi])
         oi++
     }
     return out

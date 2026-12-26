@@ -608,10 +608,15 @@ internal fun SessionTitleDetailsOverlay(
                             compact = connectionState == ConnectionState.CONNECTED,
                         )
                         val ctxUsage = sessionConfig?.contextUsage
-                        if (ctxUsage != null && (ctxUsage.percent in 0..100 || ctxUsage.usedTokens > 0)) {
+                        if (ctxUsage != null) {
                             val ctxColor = usageSeverityColor(ctxUsage.percent)
                             Text(
-                                text = if (ctxUsage.percent in 0..100) "Ctx ${ctxUsage.percent}%" else "Ctx ${ctxUsage.usedTokens} tokens",
+                                text = when {
+                                    ctxUsage.percent in 0..100 -> "Ctx ${ctxUsage.percent}%"
+                                    ctxUsage.usedTokens > 0 -> "Ctx ${ctxUsage.usedTokens} tokens"
+                                    ctxUsage.maxTokens > 0 -> "Ctx — / ${formatCompactTokens(ctxUsage.maxTokens)}"
+                                    else -> "Ctx —"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,

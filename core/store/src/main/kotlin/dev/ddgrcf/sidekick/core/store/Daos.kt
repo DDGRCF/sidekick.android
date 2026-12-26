@@ -6,6 +6,22 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
 
+private fun String?.withCachedTitle(tool: String, cwd: String, previous: String?): String? {
+    fun String?.meaningful() = !isNullOrBlank() && trim() != tool && trim() != "$tool · ${cwd.substringAfterLast('/')}"
+    return if (!meaningful() && previous.meaningful()) previous else this
+}
+
+fun SessionEntity.withCachedMetadata(old: SessionEntity?): SessionEntity {
+    if (old == null || bridgeId != old.bridgeId || tool != old.tool) return this
+    if (convId.isNullOrBlank() && sid != old.sid) return this
+    if (!convId.isNullOrBlank() && convId != old.convId) return this
+    return copy(
+        convId = convId?.takeIf { it.isNotBlank() } ?: old.convId,
+        title = title.withCachedTitle(tool, cwd, old.title),
+        lastReplyPreview = lastReplyPreview.ifBlank { old.lastReplyPreview },
+    )
+}
+
 @Dao
 interface SessionDao {
     @Query("SELECT * FROM sessions WHERE bridgeId = :bridgeId ORDER BY live DESC, lastActivityMs DESC")
@@ -25,17 +41,9 @@ interface SessionDao {
         val current = listByBridge(bridgeId)
         val curBySid = current.associateBy { it.sid }
         val curNormalized = current.associate { it.sid to it.copy(updatedMs = 0L) }
-        // 同一 convId 下瞬态空标题/空预览不覆盖已缓存的非空内容。
+        val byConversation = current.filterNot { it.convId.isNullOrBlank() }.associateBy { it.tool to it.convId }
         val merged = items.map { next ->
-            val old = curBySid[next.sid]
-            if (old != null && (old.convId == next.convId || next.convId.isNullOrBlank())) {
-                next.copy(
-                    title = next.title?.takeIf { it.isNotBlank() } ?: old.title,
-                    lastReplyPreview = next.lastReplyPreview.ifBlank { old.lastReplyPreview },
-                )
-            } else {
-                next
-            }
+            next.withCachedMetadata(byConversation[next.tool to next.convId] ?: curBySid[next.sid])
         }
         val nextMap = merged.associateBy { it.sid }
         val nextIds = nextMap.keys
@@ -316,9 +324,9 @@ interface HistoryDao {
         val current = listByBridge(bridgeId).associateBy { it.convId }
         val merged = items.map { next ->
             val old = current[next.convId]
-            if (old != null) {
+            if (old != null && old.tool == next.tool) {
                 next.copy(
-                    title = next.title?.takeIf { it.isNotBlank() } ?: old.title,
+                    title = next.title.withCachedTitle(next.tool, next.cwd, old.title),
                     preview = next.preview?.takeIf { it.isNotBlank() } ?: old.preview,
                 )
             } else {

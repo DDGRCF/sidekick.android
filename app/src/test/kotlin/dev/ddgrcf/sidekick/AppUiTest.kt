@@ -3691,6 +3691,36 @@ class AppUiTest {
     }
 
     @Test
+    fun holdSendQueuesOnceAndReleaseDuringRingCancels() {
+        var taps = 0
+        var queued = 0
+        composeRule.setContent {
+            SidekickTheme(darkTheme = true) {
+                dev.ddgrcf.sidekick.ui.HoldSendButton(36.dp, "send", { taps++ }, { queued++ })
+            }
+        }
+        val button = composeRule.onNodeWithTag("composer_steer_button")
+        button.performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(1, taps)
+        composeRule.mainClock.autoAdvance = false
+        button.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(350)
+        composeRule.onNodeWithTag("composer_queue_progress").assertExists()
+        button.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(600)
+        assertEquals(0, queued)
+        button.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(1000)
+        assertEquals(1, queued)
+        button.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(100)
+        assertEquals(1, queued)
+        assertEquals(1, taps)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
     @Config(qualifiers = "zh-rCN-w320dp-h720dp")
     fun sessionComposerSupportsRunningStopAndMidTurnSteerButton() {
         var interrupted = false

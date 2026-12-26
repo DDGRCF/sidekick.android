@@ -650,7 +650,7 @@
     <string name="docklet_grant_access_to_more_folders">按目录授权更多位置</string>
     <string name="docklet_grant_camera_permission_to_scan">授予相机权限扫码</string>
     <string name="docklet_grant_folder_access">按目录授权</string>
-    <string name="docklet_guidance_sent_out_of_turn">已插队引导…</string>
+    <string name="docklet_guidance_sent_out_of_turn">已发送补充消息…</string>
     <string name="docklet_hand_off_session">移交会话</string>
     <string name="docklet_hand_off_to">将移交给</string>
     <string name="docklet_hand_off_to_2">移交给 %1$s</string>
@@ -1197,7 +1197,9 @@
     <string name="docklet_send_a_prompt_to_start_a_2">直接发送指令即可开始流式对话，运行中支持随时插队引导</string>
     <string name="docklet_send_a_summary_when_an_agent">Agent 完成一轮回复后推送摘要，支持直接回复</string>
     <string name="docklet_send_aside">发送旁白</string>
-    <string name="docklet_send_now">插队</string>
+    <string name="docklet_queue_message">排队</string>
+    <string name="docklet_hold_to_queue">长按至圆环走满，等本轮结束后发送</string>
+    <string name="docklet_send_now">插话</string>
     <string name="docklet_send_out_of_turn">插队发送</string>
     <string name="docklet_sending_attachments">正在发送附件</string>
     <plurals name="docklet_sent_attachments">

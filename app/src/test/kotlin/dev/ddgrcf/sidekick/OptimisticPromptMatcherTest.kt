@@ -38,6 +38,16 @@ class OptimisticPromptMatcherTest {
         assertEquals(4L, both.matched.single().second.seq)
     }
 
+    @Test
+    fun steerOvertakesIdenticalExplicitQueueEntry() {
+        val pending = listOf(opt("later", "继续", 1).copy(queued = true), opt("now", "继续", 1))
+        val result = matchOptimisticPrompts(pending, listOf(CommittedUserPrompt(2, "继续")), nowMs = 1000)
+        assertEquals(listOf("later"), ids(result.remaining))
+        assertEquals(2L, result.remaining.single().afterSeq)
+        assertTrue(dev.ddgrcf.sidekick.vm.isSerialFollowup("codex", true, "queue"))
+        assertTrue(!dev.ddgrcf.sidekick.vm.isSerialFollowup("agy", true, "steer"))
+    }
+
     private fun opt(id: String, text: String, afterSeq: Long, createdMs: Long = 0L) =
         OptimisticUserMessage(id = id, text = text, afterSeq = afterSeq, createdMs = createdMs)
 

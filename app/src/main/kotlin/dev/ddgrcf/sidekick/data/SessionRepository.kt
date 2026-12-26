@@ -2,6 +2,7 @@
 package dev.ddgrcf.sidekick.data
 
 import dev.ddgrcf.sidekick.R
+import kotlinx.coroutines.sync.withLock
 import dev.ddgrcf.sidekick.i18n.tr
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -12,6 +13,7 @@ import dev.ddgrcf.sidekick.core.store.CacheEntryEntity
 import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.MessageEntity
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.core.store.withCachedMetadata
 import dev.ddgrcf.sidekick.core.store.SidekickDatabase
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceRequest
 import dev.ddgrcf.sidekick.proto.v1.AddWorkspaceResponse
@@ -336,40 +338,42 @@ class SessionRepository @Inject constructor(
         return helloCache[bridgeId] ?: result
     }
 
-    /** 读取本地缓存的会话配置（优先按会话 ID，退回按工具名最近目录），强制将 `is_running` 置为 false。 */
+    private val configWrites = kotlinx.coroutines.sync.Mutex()
+
+    private fun configKey(tool: String, convId: String, sid: String) =
+        normalizeToolKey(tool) + if (convId.isNotBlank()) ":conv:$convId" else ":sid:$sid"
+
     suspend fun loadCachedSessionConfig(bridgeId: String, convId: String, sid: String, tool: String): SessionConfig? {
-        if (bridgeId.isBlank()) return null
-        val scopeKey = convId.ifBlank { sid }.trim()
-        val entry = if (scopeKey.isNotEmpty()) {
-            runCatching { db.cacheDao().get(bridgeId, CACHE_SESSION_CONFIG, scopeKey) }.getOrNull()
-        } else null
-        val fallback = if (entry == null && tool.isNotBlank()) {
-            runCatching { db.cacheDao().get(bridgeId, CACHE_TOOL_CONFIG, normalizeToolKey(tool)) }.getOrNull()
-        } else null
-        val bytes = (entry ?: fallback)?.payload ?: return null
-        return runCatching { SessionConfig.ADAPTER.decode(bytes).copy(is_running = false) }.getOrNull()
+        if (bridgeId.isBlank() || tool.isBlank()) return null
+        suspend fun read(kind: String, key: String) = runCatching {
+            db.cacheDao().get(bridgeId, kind, key)?.let { SessionConfig.ADAPTER.decode(it.payload) }
+        }.getOrNull()
+        val exact = read(CACHE_SESSION_CONFIG, configKey(tool, convId, sid))
+            ?: read(CACHE_SESSION_CONFIG, convId.ifBlank { sid })?.takeIf { it.session_id == sid }
+        return exact?.forCache()?.copy(session_id = sid)
+            ?: read(CACHE_TOOL_CONFIG, normalizeToolKey(tool))?.catalogOnly(sid)
     }
 
-    /** 持久化会话模型/思考/权限/上下文快照（不含运行中实时态），供下次打开秒开展示。 */
     fun persistSessionConfig(bridgeId: String, convId: String, sid: String, tool: String, cfg: SessionConfig) {
-        if (bridgeId.isBlank()) return
-        val safeCfg = cfg.copy(is_running = false)
-        val encoded = SessionConfig.ADAPTER.encode(safeCfg)
+        if (bridgeId.isBlank() || sid.isBlank() || tool.isBlank()) return
+        val key = configKey(tool, convId, sid)
         val now = System.currentTimeMillis()
-        val entries = mutableListOf<CacheEntryEntity>()
-        val scopeKey = convId.ifBlank { sid }.trim()
-        if (scopeKey.isNotEmpty()) {
-            entries += CacheEntryEntity(bridgeId, CACHE_SESSION_CONFIG, scopeKey, encoded, now)
-        }
-        val toolKey = normalizeToolKey(tool)
-        if (toolKey.isNotEmpty() && safeCfg.available_models.isNotEmpty()) {
-            entries += CacheEntryEntity(bridgeId, CACHE_TOOL_CONFIG, toolKey, encoded, now)
-        }
-        if (entries.isEmpty()) return
-        cacheScope.launch {
-            runCatching {
-                db.cacheDao().upsertAll(entries)
-                if (scopeKey.isNotEmpty()) db.cacheDao().pruneKind(bridgeId, CACHE_SESSION_CONFIG, MAX_CACHED_SESSION_CONFIGS)
+        // 主线程按接收顺序入锁，序列化与写库在后台串行完成。
+        cacheScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            configWrites.withLock {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching {
+                        val entries = buildList {
+                            add(CacheEntryEntity(bridgeId, CACHE_SESSION_CONFIG, key, SessionConfig.ADAPTER.encode(cfg.forCache()), now))
+                            if (cfg.available_models.isNotEmpty()) {
+                                add(CacheEntryEntity(bridgeId, CACHE_TOOL_CONFIG, normalizeToolKey(tool),
+                                    SessionConfig.ADAPTER.encode(cfg.catalogOnly("")), now))
+                            }
+                        }
+                        db.cacheDao().upsertAll(entries)
+                        db.cacheDao().pruneKind(bridgeId, CACHE_SESSION_CONFIG, MAX_CACHED_SESSION_CONFIGS)
+                    }
+                }
             }
         }
     }
@@ -532,14 +536,7 @@ class SessionRepository @Inject constructor(
         recordBackend(bridgeId, session)
         val incoming = session.toEntity(bridgeId, System.currentTimeMillis())
         val existing = db.sessionDao().getOne(bridgeId, session.id)
-        val merged = if (existing != null && (existing.convId == incoming.convId || incoming.convId.isNullOrBlank())) {
-            incoming.copy(
-                title = incoming.title?.takeIf { it.isNotBlank() } ?: existing.title,
-                lastReplyPreview = incoming.lastReplyPreview.ifBlank { existing.lastReplyPreview },
-            )
-        } else {
-            incoming
-        }
+        val merged = incoming.withCachedMetadata(existing)
         db.sessionDao().upsertAll(listOf(merged))
     }
 
@@ -566,12 +563,7 @@ class SessionRepository @Inject constructor(
         val resp = socketManager.request(bridgeId) { id ->
             Frame(id = id, get_session_config = GetSessionConfigRequest(session_id = sid))
         }
-        val cfg = resp.session_config
-        if (cfg != null) {
-            val cached = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
-            persistSessionConfig(bridgeId, cached?.convId.orEmpty(), sid, cached?.tool.orEmpty(), cfg)
-        }
-        return cfg
+        return resp.session_config
     }
 
     suspend fun setSessionConfig(
@@ -592,12 +584,7 @@ class SessionRepository @Inject constructor(
                 ),
             )
         }
-        val cfg = resp.session_config
-        if (cfg != null) {
-            val cached = runCatching { db.sessionDao().getOne(bridgeId, sid) }.getOrNull()
-            persistSessionConfig(bridgeId, cached?.convId.orEmpty(), sid, cached?.tool.orEmpty(), cfg)
-        }
-        return cfg
+        return resp.session_config
     }
 
     suspend fun getAgentDefault(bridgeId: String, tool: String): AgentDefault? {
@@ -681,14 +668,16 @@ class SessionRepository @Inject constructor(
         return resp.workspace_context
     }
 
-    suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean, optId: String? = null) {
+    fun supportsDelivery(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("input_delivery_v1") == true
+
+    suspend fun sendInput(bridgeId: String, sid: String, text: String, submit: Boolean, optId: String? = null, delivery: String = "") {
         var requestId: Long? = null
         val start = System.nanoTime()
         try {
             socketManager.request(bridgeId) { id ->
                 requestId = id
                 if (submit) ChatTrace.i("input.request", "sid=$sid optId=$optId req=$id chars=${text.length}")
-                Frame(id = id, input = InputRequest(session_id = sid, text = text, submit = submit))
+                Frame(id = id, input = InputRequest(session_id = sid, text = text, submit = submit, delivery = delivery))
             }
             if (submit) ChatTrace.i("input.ack", "sid=$sid req=$requestId elapsedMs=${(System.nanoTime() - start) / 1_000_000}")
         } catch (e: Exception) {

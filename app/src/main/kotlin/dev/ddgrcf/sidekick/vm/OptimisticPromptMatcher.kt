@@ -17,11 +17,11 @@ data class OptimisticMatchResult(
     val unclaimed: List<CommittedUserPrompt>,
 )
 
-internal fun isSerialFollowup(tool: String, running: Boolean): Boolean =
-    running && when (tool.trim().lowercase()) {
+internal fun isSerialFollowup(tool: String, running: Boolean, delivery: String = ""): Boolean =
+    running && delivery != "steer" && (delivery == "queue" || when (tool.trim().lowercase()) {
         "antigravity", "agy", "opencode", "devin", "grok" -> true
         else -> false
-    }
+    })
 
 private val WS = Regex("\\s+")
 
@@ -89,7 +89,7 @@ fun matchOptimisticPrompts(
     val matched = ArrayList<Pair<OptimisticUserMessage, CommittedUserPrompt>>()
     val remaining = ArrayList<OptimisticUserMessage>()
     var confirmedThrough = 0L
-    for (original in optimistic) {
+    for (original in optimistic.sortedBy { it.queued }) {
         // 同一批输入可能连续发送相同文字。下一次 Room 更新不能复用刚确认的序号。
         val opt = if (original.queued && confirmedThrough > original.afterSeq) {
             original.copy(afterSeq = confirmedThrough)

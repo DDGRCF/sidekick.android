@@ -1224,6 +1224,8 @@
     <string name="docklet_send_a_prompt_to_start_a_2">Send a prompt to start a streaming conversation. You can send guidance while it runs.</string>
     <string name="docklet_send_a_summary_when_an_agent">Send a summary when an agent finishes a response, with direct reply support</string>
     <string name="docklet_send_aside">Send aside</string>
+    <string name="docklet_queue_message">Queue</string>
+    <string name="docklet_hold_to_queue">Hold to send after this turn</string>
     <string name="docklet_send_now">Send now</string>
     <string name="docklet_send_out_of_turn">Send now while running</string>
     <string name="docklet_sending_attachments">Sending attachments</string>

@@ -330,12 +330,12 @@ fun SessionScreen(
         }.asReversed().associate { it.request.path to it.progress } }
     }
     val sessionDownloads = remember(vm, bridgeId, sid) { SessionDownloads(vm.downloads, bridgeId, sid) }
-    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly, isRpcSession, serverConfig?.model) {
+    LaunchedEffect(sessionOwner, bridgeId, sid, connState, tool, sessionClosed, historyOnly, isRpcSession) {
         if (historyOnly || sessionClosed || sid.isBlank() || tool.lowercase() !in sessionQuotaTools ||
             connState != ConnectionState.CONNECTED || !isRpcSession) return@LaunchedEffect
         sessionOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Entry already requests config. Updated snapshots arrive via config_updated.
-            delay(5_000L)
+            delay(if (dev.ddgrcf.sidekick.vm.shouldBackfillUsage(serverConfig)) 15_000L else 65_000L)
             while (true) {
                 vm.refreshCurrentQuota()
                 delay(65_000L)
@@ -485,6 +485,7 @@ fun SessionScreen(
             onBack = onBack,
             onSendInput = vm::sendInput,
             onSendAttachments = vm::sendWithAttachments,
+            onQueueInput = if (isRpcSession && vm.canQueueInput()) vm::queueInput else null,
             sendingFiles = sendingFiles,
             sentAttachmentText = sentAttachmentText,
             consumeAttachmentReceipt = vm::consumeAttachmentReceipt,
@@ -619,6 +620,7 @@ fun SessionContent(
     onBack: () -> Unit,
     onSendInput: (String, Boolean) -> Unit,
     onSendAttachments: ((String) -> Unit)? = null,
+    onQueueInput: ((String, Boolean) -> Unit)? = null,
     sendingFiles: Boolean = false,
     sentAttachmentText: String? = null,
     consumeAttachmentReceipt: () -> Unit = {},
@@ -1294,6 +1296,12 @@ fun SessionContent(
                 onSendInput = { input, submit ->
                     onSendInput(input, submit)
                     if (submit) jumpToLatest++
+                },
+                onQueueInput = onQueueInput?.let { queue ->
+                    { input, attachments ->
+                        queue(input, attachments)
+                        jumpToLatest++
+                    }
                 },
                 onSendAttachments = onSendAttachments?.let { send ->
                     { text ->

@@ -296,6 +296,12 @@ class DatabaseTest {
         val kept = sessions.getOne("b", "s1")!!
         assertEquals("Real Title", kept.title)
         assertEquals("Last reply", kept.lastReplyPreview)
+        sessions.replaceByBridge("b", listOf(kept.copy(sid = "s2", title = "pi · p")))
+        assertEquals("Real Title", sessions.getOne("b", "s2")?.title)
+        sessions.replaceByBridge("b", listOf(kept.copy(sid = "s2", title = "New name")))
+        assertEquals("New name", sessions.getOne("b", "s2")?.title)
+        sessions.replaceByBridge("b", listOf(kept.copy(sid = "s2", convId = "different", title = null)))
+        assertEquals(null, sessions.getOne("b", "s2")?.title)
 
         val history = db.historyDao()
         history.upsertAll(listOf(HistoryEntity("b", "c1", "pi", "/p", "History Title", "History preview", 10L, null)))

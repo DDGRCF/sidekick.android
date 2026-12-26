@@ -178,6 +178,7 @@ internal fun SessionComposer(
     onRemoveAttachment: (String) -> Unit,
     onSendInput: (String, Boolean) -> Unit,
     onSendAttachments: ((String) -> Unit)? = null,
+    onQueueInput: ((String, Boolean) -> Unit)? = null,
     sendingFiles: Boolean = false,
     sentAttachmentText: String? = null,
     consumeAttachmentReceipt: () -> Unit = {},
@@ -393,7 +394,7 @@ internal fun SessionComposer(
         sessionConfig != null && name in setOf("model", "models", "thinking", "settings", "config", "context")
     }
 
-    fun dispatchSend() {
+    fun dispatchSend(queue: Boolean = false) {
         if (resolving || busyPicker != null || sendingFiles || pendingAttachments.any { it.uploadPercent != null }) return
         // A second tap can arrive before Compose replaces the previous click
         // handler. Read the live field so a cleared draft cannot be sent twice.
@@ -470,11 +471,12 @@ internal fun SessionComposer(
             pendingAttachments.isNotEmpty() && onSendAttachments != null -> {
                 avatarController?.onSend(if (isRpcSession) currentText else "")
                 livePtySlashMode = false
-                onSendAttachments(payload)
+                if (queue) onQueueInput?.invoke(payload, true) else onSendAttachments(payload)
             }
             payload.isNotEmpty() || pendingAttachments.isNotEmpty() -> {
                 avatarController?.onSend(if (isRpcSession) currentText else "")
-                onSendInput(if (isRpcSession) rpcPrompt(tool, payload, slashCommands) else payload, true)
+                val prompt = if (isRpcSession) rpcPrompt(tool, payload, slashCommands) else payload
+                if (queue) onQueueInput?.invoke(prompt, false) else onSendInput(prompt, true)
                 livePtySlashMode = false
                 onClearQuote()
                 clearComposer()
@@ -767,6 +769,11 @@ internal fun SessionComposer(
             border = BorderStroke(1.dp, composerBorder),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                val queueEnabled = isRpcSession && onQueueInput != null && !isCompacting && !interruptingTurn &&
+                    !text.trimStart().startsWith("/") && pendingRuntimeRequests.none {
+                        it.kind == RuntimeRequestKindUi.APPROVAL || (it.kind == RuntimeRequestKindUi.USER_INPUT && it.blocking)
+                    }
+                val queueOnly = dev.ddgrcf.sidekick.vm.isSerialFollowup(tool, isRunning) && sessionConfig?.supportsSteer != true
                 val hasPayloadNow = !resolving && busyPicker == null && (text.isNotBlank() || quotedMessage != null || pendingAttachments.isNotEmpty())
                 Row(
                     modifier = Modifier
@@ -841,6 +848,8 @@ internal fun SessionComposer(
                             interrupting = interruptingTurn,
                             hasPayload = hasPayloadNow,
                             onSend = { dispatchSend() },
+                            onQueue = if (queueEnabled) ({ dispatchSend(queue = true) }) else null,
+                            queueOnly = queueOnly,
                             onInterrupt = onInterruptTurn,
                         )
                     }
@@ -879,6 +888,8 @@ internal fun SessionComposer(
                             interrupting = interruptingTurn,
                             hasPayload = hasPayloadNow,
                             onSend = { dispatchSend() },
+                            onQueue = if (queueEnabled) ({ dispatchSend(queue = true) }) else null,
+                            queueOnly = queueOnly,
                             onInterrupt = onInterruptTurn,
                         )
                     }
@@ -1032,6 +1043,8 @@ internal fun ComposerTrailingControls(
     hasPayload: Boolean,
     onSend: () -> Unit,
     onInterrupt: () -> Unit,
+    onQueue: (() -> Unit)? = null,
+    queueOnly: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val labelHeight = MaterialTheme.typography.labelLarge.lineHeight
@@ -1057,8 +1070,11 @@ internal fun ComposerTrailingControls(
             enter = expandHorizontally(tween(SidekickMotion.Control)) + fadeIn(tween(SidekickMotion.Control)),
             exit = shrinkHorizontally(tween(120)) + fadeOut(tween(100)),
         ) {
-            ComposerAction(
-                tag = "composer_steer", description = tr(R.string.docklet_send_out_of_turn), faceSize = faceSize,
+            val label = tr(if (queueOnly) R.string.docklet_queue_message else R.string.docklet_send_now)
+            if (onQueue != null && hasPayload) {
+                HoldSendButton(faceSize, label, onSend, onQueue, queueOnly)
+            } else ComposerAction(
+                tag = "composer_steer", description = if (queueOnly) label else tr(R.string.docklet_send_out_of_turn), faceSize = faceSize,
                 enabled = hasPayload, background = colors.secondary, onClick = onSend,
             ) {
                 Row(
@@ -1067,7 +1083,7 @@ internal fun ComposerTrailingControls(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = tr(R.string.docklet_send_now), maxLines = 1, softWrap = false,
+                        text = label, maxLines = 1, softWrap = false,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSecondary,
                     )
