@@ -248,6 +248,11 @@ fun SessionScreen(
     }
     val nativeTitle by vm.nativeTitle.collectAsStateWithLifecycle()
     val activeConvId by vm.activeConvId.collectAsStateWithLifecycle()
+    val avatarBridgeOnline by remember(vm, bridgeId) { vm.bridgeOnline(bridgeId) }
+        .collectAsStateWithLifecycle(initialValue = false)
+    val liveActivity by remember(vm, bridgeId, sid, tool, activeConvId, convId) {
+        vm.liveActivity(bridgeId, sid, tool, activeConvId.ifBlank { convId })
+    }.collectAsStateWithLifecycle(initialValue = null)
     val terminalFontId by vm.terminalFontId.collectAsStateWithLifecycle()
     val terminalFontSize by vm.terminalFontSize.collectAsStateWithLifecycle()
     val connState by vm.connectionState.collectAsStateWithLifecycle()
@@ -379,7 +384,7 @@ fun SessionScreen(
     val agentIdentities = rememberAgentIdentities(bridgeId)
     val avatarSession = rememberAvatarSession(agentIdentities, tool, activeConvId.ifBlank { convId }, sid)
     val avatarController = remember(bridgeId, avatarSession) {
-        AgentAvatarHub.controller(bridgeId, avatarSession)
+        AgentAvatarHub.controller(bridgeId, avatarSession, greet = false)
     }
     val chat: @Composable (Modifier) -> Unit = { canvas ->
         SessionContent(
@@ -417,6 +422,8 @@ fun SessionScreen(
             pendingTerminalSwitch = pendingTerminalSwitch,
             onCancelPendingTerminalSwitch = vm::cancelPendingTerminalSwitch,
             connectionState = connState,
+            liveActivity = liveActivity,
+            avatarBridgeOnline = avatarBridgeOnline,
             messages = messages,
             precomputedTurns = precomputedTurns,
             precomputedAttachments = precomputedAttachments,
@@ -655,6 +662,8 @@ fun SessionContent(
     streamingDraft: StreamingMessageState = StreamingMessageState(),
     interactiveDialog: InteractiveDialogState? = null,
     sessionConfig: SessionConfigUi? = null,
+    liveActivity: dev.ddgrcf.sidekick.data.SessionLiveActivity? = null,
+    avatarBridgeOnline: Boolean = true,
     agentDefault: AgentDefaultUi? = null,
     agentDefaultBusy: Boolean = false,
     maintenance: dev.ddgrcf.sidekick.vm.AgentMaintenanceUi = dev.ddgrcf.sidekick.vm.AgentMaintenanceUi(),
@@ -870,31 +879,6 @@ fun SessionContent(
     val avatarStore = LocalAgentIdentities.current
     val growthKey = LocalSessionAvatarKey.current
     val hasAvatar = avatarStore?.getOrNull(growthKey, tool) != null
-    LaunchedEffect(isRunning, messages.lastOrNull()?.seq, messages.lastOrNull()?.partsJson, liveAvatarController, hasAvatar) {
-        val ctrl = liveAvatarController ?: return@LaunchedEffect
-        val now = android.os.SystemClock.uptimeMillis()
-        if (isRunning && !ctrl.prevRunningState) {
-            ctrl.work.begin()
-            ctrl.turnStartMs = now
-        }
-        ctrl.director.mind.work(hasAvatar && isRunning, now)
-        if (hasAvatar) {
-            messages.lastOrNull()?.let { last ->
-                val parts = runCatching { decodeParts(last.partsJson) }.getOrNull()
-                if (parts != null) ctrl.work.accept(last.seq, parts, ctrl.director)
-            }
-            if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
-                if (connectionState == ConnectionState.CONNECTED) {
-                    ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
-                    ctrl.work.habit?.let { avatarStore.learn(growthKey, tool, it) }
-                } else ctrl.director.onInterrupted(now)
-                ctrl.turnStartMs = 0L
-            }
-            ctrl.touchWake()
-        }
-        ctrl.prevRunningState = isRunning
-    }
-
     LaunchedEffect(connectionState, liveAvatarController) {
         val ctrl = liveAvatarController ?: return@LaunchedEffect
         val prev = ctrl.prevConnState
@@ -907,6 +891,31 @@ fun SessionContent(
     val connected = live && connectionState == ConnectionState.CONNECTED
     val tasks = remember(turns, childTasks, isRunning, connected) {
         taskOverview(turns, childTasks, isRunning && connected, connected)
+    }
+    val headerAvatarPhase = avatarPhase(
+        activity = liveActivity.takeIf { live },
+        online = !live || (connected && avatarBridgeOnline),
+        connecting = live && connectionState == ConnectionState.CONNECTING,
+        approval = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL },
+        question = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT && it.blocking },
+        interrupting = live && interruptingTurn,
+        compacting = live && isCompacting,
+        thinking = live && streamingDraft.active && streamingDraft.thinking.isNotBlank() && streamingDraft.text.isBlank(),
+        running = live && isRunning,
+        children = connected && tasks.active > 0,
+    )
+    val lastMessage = messages.lastOrNull()
+    LaunchedEffect(headerAvatarPhase, lastMessage?.seq, lastMessage?.partsJson, liveAvatarController, hasAvatar, live) {
+        val ctrl = liveAvatarController ?: return@LaunchedEffect
+        if (!hasAvatar) {
+            ctrl.turn.observe(ctrl, "idle")
+            return@LaunchedEffect
+        }
+        val last = lastMessage?.takeIf { live && connected && avatarBridgeOnline }
+        val parts = last?.let { runCatching { decodeParts(it.partsJson) }.getOrNull() }
+        ctrl.turn.observe(ctrl, headerAvatarPhase, last?.seq, parts, last?.role == "ROLE_ASSISTANT")?.let {
+            avatarStore.learn(growthKey, tool, it)
+        }
     }
     var showTasks by remember(sessionId) { mutableStateOf(false) }
     var reviewed by remember(sessionId) { mutableStateOf<List<Pair<String, BackgroundTaskStatus>>>(emptyList()) }
@@ -1111,18 +1120,6 @@ fun SessionContent(
                         },
                     )
                 } else {
-                    val hasApproval = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.APPROVAL }
-                    val hasQuestion = pendingRuntimeRequests.any { it.kind == RuntimeRequestKindUi.USER_INPUT }
-                    val headerAvatarPhase = when {
-                        connectionState == ConnectionState.OFFLINE -> "stopped"
-                        connectionState == ConnectionState.CONNECTING -> "dispatch"
-                        hasApproval -> "approval"
-                        hasQuestion -> "question"
-                        isCompacting -> "summarizing"
-                        streamingDraft.active && streamingDraft.thinking.isNotBlank() && streamingDraft.text.isBlank() -> "thinking"
-                        isRunning -> "working"
-                        else -> "idle"
-                    }
                     SessionAdaptiveHeader(
                 tool = tool,
                 sessionId = sessionId,

@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.content.Context
 import android.graphics.Paint
-import android.graphics.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.ddgrcf.sidekick.R
@@ -92,7 +91,7 @@ internal object NotificationVisuals {
 
     fun agentIcon(context: Context, tool: String): Icon = Icon.createWithBitmap(agentAvatarBitmap(context, tool))
 
-    /** 渲染原生 256×256 锐利圆形像素头像（1:1 零缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
+    /** 渲染原生 384×384 锐利圆形像素头像（1:1 零缩放，带状态徽章），供通知栏 largeIcon / Person 复用。 */
     internal fun pixelAvatarBitmap(slot: Int, mood: String = "idle", growth: Growth? = null): Bitmap {
         val safeSlot = slot.coerceIn(0, PixelStack.characters.lastIndex)
         val cacheKey = "$safeSlot:$mood:${growth?.encode()}"
@@ -102,7 +101,6 @@ internal object NotificationVisuals {
 
     private fun renderAvatar(safeSlot: Int, mood: String, growth: Growth?): Bitmap {
         val n = PixelStack.RESOLUTION
-        val pixels = IntArray(n * n)
         val ch = PixelStack.character(safeSlot, growth)
         val badge = when (mood) {
             "done" -> "ok"
@@ -118,18 +116,17 @@ internal object NotificationVisuals {
             laptop = mood == "working",
             badge = badge,
         )
-        PixelStack.render(ch, pose, pixels)
+        val pixels = PixelStack.renderFrame(ch, pose)
         val raw = Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888)
-        val size = 256
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val clipPath = android.graphics.Path().apply {
-            addCircle(size / 2f, size / 2f, size / 2f, android.graphics.Path.Direction.CW)
+            addCircle(n / 2f, n / 2f, n / 2f, android.graphics.Path.Direction.CW)
         }
         canvas.save()
         canvas.clipPath(clipPath)
         canvas.drawColor(ch.bgArgb)
-        canvas.drawBitmap(raw, Rect(0, 0, n, n), Rect(0, 0, size, size), Paint().apply { isFilterBitmap = false })
+        canvas.drawBitmap(raw, 0f, 0f, null)
         canvas.restore()
         raw.recycle()
         return out

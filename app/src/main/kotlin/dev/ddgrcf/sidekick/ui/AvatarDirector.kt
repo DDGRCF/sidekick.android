@@ -2,7 +2,6 @@ package dev.ddgrcf.sidekick.ui
 
 import android.os.SystemClock
 import dev.ddgrcf.sidekick.motion.behavior.*
-import dev.ddgrcf.sidekick.motion.growth.Activity
 import dev.ddgrcf.sidekick.data.ToolActivityKind
 import dev.ddgrcf.sidekick.data.classifyToolKind
 import androidx.compose.foundation.Canvas
@@ -14,7 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import dev.ddgrcf.sidekick.motion.AvatarAnchors
 import dev.ddgrcf.sidekick.motion.PixelStack
-import java.util.Calendar
+import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -51,7 +50,20 @@ internal class OverflowParticle(
     val tintOverride: Boolean = false,
     val spawnShiftX: Float = 0f, // 相对锚点的初始偏移（格）
     val spawnShiftY: Float = 0f,
-)
+) {
+    var window = AvatarWindow.DIRECT
+}
+
+/** 同名动作有不同用途，例如闲暇翻书、查看工具结果和手动触发的阅读。 */
+internal enum class AvatarWindow {
+    IDLE, WORK, DIRECT;
+
+    fun allows(phase: String) = when (this) {
+        IDLE -> phase == "idle"
+        WORK -> phase == "working" || phase == "thinking" || phase == "summarizing"
+        DIRECT -> true
+    }
+}
 
 /** 动作剧本编排器优先级：数值越大越优先。 */
 internal object AvatarPriority {
@@ -70,12 +82,12 @@ internal object AvatarPriority {
  */
 @Stable
 internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
-    var habit: Activity? = null
     var traits = Temperament(0)
     private val queue = ArrayDeque<AvatarReactionStep>()
     private var currentStep: AvatarReactionStep? = null
     private var stepStartMs = 0L
     private var activePriority = AvatarPriority.IDLE
+    private var activeWindow = AvatarWindow.DIRECT
 
     private var hadRecentError = false
     private var lastToolKey = ""
@@ -84,11 +96,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     private var lastWorkVarietyMs = 0L
     private var lastFocus = ""
     private var workDelay = 6000L
-    private var lastAmbientAction = ""
-    private var lastUserTouchMs = SystemClock.uptimeMillis()
-    private var nextAmbientMs = 0L
-    private var lastHourPlayed = -1
-    private var lastZzzMs = 0L
+    private var preview = false
+    private var lastBasePhase: String? = null
 
     /** 当前玩偶物种 ID，用于驱动专属招牌动作、发射锚点与专属像素粒子。 */
     var speciesId: String = "cat"
@@ -100,7 +109,9 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     val particles = ArrayList<OverflowParticle>(80)
     private var lastTickMs = 0L
     private var lastTrick = ""
+    private var lastShakeAction = ""
     private val rng = Random(Random.nextInt())
+    private val rest = AvatarRest(rng)
 
     var activeAction: String = "idle"
         private set
@@ -123,7 +134,23 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         ((nowMs - transitionStartMs).toFloat() / blendDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
 
     fun touch(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        rest.reset()
+        if (lastBasePhase == "idle" && activePriority == AvatarPriority.IDLE) {
+            cancelSequence()
+            switchActiveAction("idle", nowMs)
+        }
+    }
+
+    /** 这些状态保留体感、呼吸和视线，不能被其他片段或粒子盖住。 */
+    internal fun permitsEffects(phase: String): Boolean = when (phase) {
+        "approval", "question", "failed", "monitoring", "disconnected", "interrupting", "connecting" -> false
+        else -> true
+    }
+
+    private fun cancelSequence() {
+        queue.clear()
+        currentStep = null
+        activePriority = AvatarPriority.IDLE
     }
 
     private fun alignStepDuration(step: AvatarReactionStep): AvatarReactionStep {
@@ -148,8 +175,13 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         priority: Int = AvatarPriority.EVENT,
         nowMs: Long = SystemClock.uptimeMillis(),
         clearExisting: Boolean = true,
+        window: AvatarWindow = when (priority) {
+            AvatarPriority.CODE -> AvatarWindow.WORK
+            AvatarPriority.IDLE, AvatarPriority.TIME -> AvatarWindow.IDLE
+            else -> AvatarWindow.DIRECT
+        },
     ) {
-        if (steps.isEmpty()) return
+        if (steps.isEmpty() || lastBasePhase?.let { !permitsEffects(it) } == true) return
         if (priority < activePriority && currentStep != null) return
         val aligned = steps.map { step ->
             val action = bodyAction(speciesId, step.action)
@@ -159,7 +191,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         val waitForSafeExit = currentStep != null &&
             !PixelStack.isLoopingAction(currentStep!!.action) &&
             priority <= AvatarPriority.CODE &&
-            priority == activePriority
+            priority == activePriority && window == activeWindow
         if (waitForSafeExit) {
             // 密集的工具调用仅保留最新意图，避免工作已结束却还在回放过期片段。
             if (priority == AvatarPriority.CODE && clearExisting) queue.clear()
@@ -167,27 +199,34 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             return
         }
 
-        if (clearExisting) {
+        if (clearExisting || window != activeWindow) {
             queue.clear()
             currentStep = null
         }
         queue.addAll(aligned)
         activePriority = priority
+        activeWindow = window
         if (currentStep == null) {
             advance(nowMs)
         }
     }
 
-    private fun advance(nowMs: Long) {
-        val next = queue.removeFirstOrNull()
-        currentStep = next
-        stepStartMs = nowMs
-        if (next != null) {
-            switchActiveAction(next.action, nowMs)
-            next.burst?.let { emitBurst(it, next.burstCount, nowMs) }
-        } else {
-            activePriority = AvatarPriority.IDLE
+    /** 队列按原定时间推进。离开页面后不补放过期的动作和粒子。 */
+    private fun advance(startMs: Long, nowMs: Long = startMs) {
+        stepStartMs = startMs
+        while (queue.isNotEmpty()) {
+            val step = queue.removeFirst()
+            val age = nowMs - stepStartMs
+            if (age < step.durationMs) {
+                currentStep = step
+                switchActiveAction(step.action, stepStartMs)
+                if (age < 150L) step.burst?.let { emitBurst(it, step.burstCount, stepStartMs, activeWindow) }
+                return
+            }
+            stepStartMs += step.durationMs
         }
+        currentStep = null
+        activePriority = AvatarPriority.IDLE
     }
 
     /** 在某处追加少量从玩偶身体/特效溅出的同色 1×1 / 2×2 像素碎屑，强化「从像素里崩出来」的质感。 */
@@ -225,7 +264,12 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         }
     }
 
-    fun emitBurst(kind: String, count: Int = 7, nowMs: Long = SystemClock.uptimeMillis()) {
+    fun emitBurst(
+        kind: String, count: Int = 7, nowMs: Long = SystemClock.uptimeMillis(),
+        window: AvatarWindow = AvatarWindow.DIRECT,
+    ) {
+        if (lastBasePhase?.let { !permitsEffects(it) } == true) return
+        val first = particles.size
         val floating = floats(speciesId)
         val hand = if (supportsGrip(speciesId) || speciesId == "cube_knight") "pawR" else "body"
         val outlineCol = Color(PixelStack.OUTLINE_COLOR)
@@ -485,6 +529,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                 spawnPixelCrumbs(anc, 3, nowMs, -1.57f, 2.2f, 26f, 58f, listOf(speciesBodyColor, speciesAccentColor, Color(0xFFFEFEFA)))
             }
         }
+        // 粒子寿命可长于片段本身，后续动作不可改变已发射粒子的适用范围。
+        for (index in first until particles.size) particles[index].window = window
         if (particles.size > 80) {
             particles.subList(0, particles.size - 80).clear()
         }
@@ -494,7 +540,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     fun onToolCall(toolName: String, nowMs: Long = SystemClock.uptimeMillis()) {
         val k = toolName.trim().lowercase()
         if (k.isBlank()) return
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         if (k == lastToolKey && nowMs - lastToolRunMs < 1500L) return
         lastToolKey = k
         lastToolRunMs = nowMs
@@ -515,7 +561,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
     /** 监听工具返回结果：单次报错生气、连续报错哭哭发抖、报错后修好欢呼戴冠。 */
     fun onToolResult(isError: Boolean, nowMs: Long = SystemClock.uptimeMillis(), verified: Boolean = false) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         if (isError) {
             mind.record(Experience.FAIL, nowMs)
             hadRecentError = true
@@ -531,7 +577,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                     AvatarReactionStep("angry", 1300L),
                 )
             }
-            enqueue(steps, priority = AvatarPriority.EVENT, nowMs = nowMs)
+            enqueue(steps, priority = AvatarPriority.EVENT, nowMs = nowMs, window = AvatarWindow.WORK)
         } else if (hadRecentError && verified) {
             mind.record(Experience.RECOVER, nowMs)
             hadRecentError = false
@@ -543,6 +589,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                 ),
                 priority = AvatarPriority.EVENT,
                 nowMs = nowMs,
+                window = AvatarWindow.WORK,
             )
         } else if (verified) {
             mind.record(Experience.PASS, nowMs)
@@ -551,13 +598,13 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
     /** 本轮回复完成：长轮触发专属招牌动作 + 撒花庆祝，短轮开心鞠躬。 */
     fun onTurnFinished(turnDurationMs: Long, nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         mind.work(false, nowMs)
         val sig = PixelStack.signatureAction(speciesId)
         val sigBurst = PixelStack.signatureBurst(speciesId)
         if (hadRecentError) {
             hadRecentError = false
-            enqueue(listOf(AvatarReactionStep("confused", 1100L)), nowMs = nowMs)
+            enqueue(listOf(AvatarReactionStep("confused", 1100L)), nowMs = nowMs, window = AvatarWindow.IDLE)
             return
         }
         val steps = if (mind.feeling(nowMs) == Feeling.TIRED) {
@@ -565,7 +612,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         } else if (turnDurationMs >= 12_000L) {
             listOf(
                 AvatarReactionStep(sig, 1200L, burst = sigBurst, burstCount = 9),
-                AvatarReactionStep("celebrate", 1500L, burst = "confetti", burstCount = 12),
+                AvatarReactionStep(if (bodyAction(speciesId, "celebrate") == sig) "dance" else "celebrate",
+                    1500L, burst = "confetti", burstCount = 12),
                 AvatarReactionStep("proud", 1100L),
             )
         } else {
@@ -574,31 +622,28 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                 AvatarReactionStep("bow", 850L),
             )
         }
-        enqueue(steps, priority = AvatarPriority.EVENT, nowMs = nowMs)
+        enqueue(steps, priority = AvatarPriority.EVENT, nowMs = nowMs, window = AvatarWindow.IDLE)
     }
 
     fun onInterrupted(nowMs: Long = SystemClock.uptimeMillis()) {
         hadRecentError = false
         mind.work(false, nowMs)
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         enqueue(
-            listOf(
-                AvatarReactionStep("stopped", 550L),
-                AvatarReactionStep("bow", 800L),
-            ),
+            listOf(AvatarReactionStep("nod", 820L)),
             priority = AvatarPriority.EVENT,
             nowMs = nowMs,
+            window = AvatarWindow.IDLE,
         )
     }
 
     fun startPreview(nowMs: Long) {
-        lastUserTouchMs = nowMs
-        nextAmbientMs = nowMs + 4500L
-        lastHourPlayed = currentHour()
+        preview = true
+        touch(nowMs)
     }
 
     fun onEnter(nowMs: Long = SystemClock.uptimeMillis(), hourOfDay: Int = currentHour()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         val steps = when (hourOfDay) {
             in 6..9 -> listOf(
                 AvatarReactionStep("stretch", 1050L),
@@ -614,29 +659,30 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     }
 
     fun onForegroundReturn(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
-        enqueue(
-            listOf(
-                AvatarReactionStep("jump", 520L, burst = "heart", burstCount = 6),
-                AvatarReactionStep("love", 1000L),
-            ),
-            priority = AvatarPriority.EVENT,
-            nowMs = nowMs,
-        )
+        if (lastBasePhase == "idle" && (activeAction == "stopped" || activeAction == "sleep_yawn")) return
+        touch(nowMs)
+        if (hasRunningSequence() || mind.feeling(nowMs) == Feeling.TIRED) return
+        val greeting = when {
+            traits.curiosity > 0.72f -> "peek"
+            traits.sociability > 0.6f -> "wave"
+            else -> "nod"
+        }
+        enqueue(listOf(AvatarReactionStep(greeting, PixelStack.clipDurationMs(greeting))),
+            priority = AvatarPriority.TIME, nowMs = nowMs)
     }
 
     fun onReconnected(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         enqueue(
-            listOf(AvatarReactionStep("wave", 1050L, burst = "spark", burstCount = 6)),
-            priority = AvatarPriority.EVENT,
+            listOf(AvatarReactionStep("nod", 820L)),
+            priority = AvatarPriority.TIME,
             nowMs = nowMs,
         )
     }
 
     /** 双击触发招牌动作，精力充足时可能追加一段不同的动作。 */
     fun onDoubleTap(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         val sig = PixelStack.signatureAction(speciesId)
         val sigBurst = PixelStack.signatureBurst(speciesId)
         val sigStep = AvatarReactionStep(sig, PixelStack.clipDurationMs(sig), burst = sigBurst, burstCount = 9)
@@ -652,7 +698,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         )
         val rested = mind.feeling(nowMs) != Feeling.TIRED
         val steps = if (rested && rng.nextFloat() < 0.24f + traits.energy * 0.5f) {
-            val second = followUps.filter {
+            val second = followUps.distinctBy { bodyAction(speciesId, it.action) }.filter {
                 val action = bodyAction(speciesId, it.action)
                 action != sig && action != lastTrick
             }.random(rng)
@@ -664,12 +710,26 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
     /** 摇晃手机 / 甩腕触发的彩蛋（不抢占紧急审批/报错）。 */
     fun onShake(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         if (activePriority >= AvatarPriority.EVENT && currentStep != null) return
+        val choices = when {
+            mind.feeling(nowMs) in setOf(Feeling.TIRED, Feeling.WORRIED) -> listOf("confused", "nod", "shy")
+            floats(speciesId) -> listOf("bounce", "spin", "dance")
+            traits.energy > 0.65f && supportsGrip(speciesId) -> listOf("jump", "cartwheel", "squat", "spin")
+            traits.curiosity > traits.sociability -> listOf("peek", "peek_right", "confused")
+            else -> listOf("wave", "stretch", "nod")
+        }
+        val action = choices.filter { it != lastShakeAction }.random(rng)
+        lastShakeAction = action
+        val burst = when (action) {
+            "spin", "cartwheel" -> "dizzy"
+            "squat" -> "dust"
+            else -> "star"
+        }
         enqueue(
             listOf(
                 AvatarReactionStep("surprised", PixelStack.clipDurationMs("surprised"), burst = "exclaim", burstCount = 1),
-                AvatarReactionStep("spin", PixelStack.clipDurationMs("spin"), burst = "dizzy", burstCount = 6),
+                AvatarReactionStep(action, PixelStack.clipDurationMs(action), burst = burst, burstCount = 5),
             ),
             priority = AvatarPriority.EVENT - 1,
             nowMs = nowMs,
@@ -678,7 +738,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
     /** 倒拿手机触发的小反应。 */
     fun onUpsideDown(nowMs: Long = SystemClock.uptimeMillis()) {
-        lastUserTouchMs = nowMs
+        touch(nowMs)
         if (activePriority >= AvatarPriority.EVENT && currentStep != null) return
         enqueue(
             listOf(AvatarReactionStep("scared", PixelStack.clipDurationMs("scared"), burst = "qmark", burstCount = 1)),
@@ -692,20 +752,26 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         basePhase: String,
         nowMs: Long = SystemClock.uptimeMillis(),
         hourOfDay: Int = currentHour(),
-        minuteOfHour: Int = currentMinute(),
+        minuteOfHour: Int = 0,
         gravityX: Float = 0f,
         gravityY: Float = 1f,
     ): String {
-        // 导航转场期间若列表页和详情页同帧并存，12ms 内跳过二次推进，避免双倍步进抖动
-        if (lastTickMs != 0L && nowMs - lastTickMs in 0L until 12L) {
-            return activeAction
-        }
-        val dt = if (lastTickMs == 0L) 0.04f else ((nowMs - lastTickMs).coerceIn(1L, 120L) / 1000f)
+        // 任务事件可能先于下一帧到达，按本帧确认的状态检查整个队列，避免重放旧动作。
+        val effects = permitsEffects(basePhase)
+        val canceled = currentStep != null && (!effects || !activeWindow.allows(basePhase))
+        if (canceled) cancelSequence()
+        if (!canceled && basePhase == lastBasePhase && nowMs - lastTickMs in 0L until 12L) return activeAction
+        val dt = if (lastBasePhase == null) 0.04f else (nowMs - lastTickMs).coerceIn(0L, 120L) / 1000f
         lastTickMs = nowMs
+        lastBasePhase = basePhase
 
         val iter = particles.iterator()
         while (iter.hasNext()) {
             val pt = iter.next()
+            if (!effects || !pt.window.allows(basePhase)) {
+                iter.remove()
+                continue
+            }
             if (nowMs < pt.bornMs) continue
             val age = nowMs - pt.bornMs
             if (age >= pt.lifeMs) {
@@ -721,156 +787,61 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
 
         transitionProgress = blendProgress(nowMs)
 
+        if (basePhase != "idle") rest.reset()
+
         val cur = currentStep
         if (cur != null && nowMs - stepStartMs >= cur.durationMs) {
-            advance(nowMs)
+            advance(stepStartMs + cur.durationMs, nowMs)
         }
+        val working = basePhase == "working" || basePhase == "thinking"
+        if (!working) lastWorkVarietyMs = 0L
+        if (currentStep != null) return activeAction
 
-        val urgent = basePhase == "approval" || basePhase == "question"
-        if (urgent || basePhase == "failed") {
-            queue.clear()
-            currentStep = null
-            activePriority = AvatarPriority.IDLE
-            particles.removeAll { it.kind == "fire" || it.kind == "bolt" || it.kind == "claw" }
-        }
-
-        val resolved = if (currentStep != null) {
-            activeAction
-        } else {
-            if (basePhase == "working" || basePhase == "thinking") {
-                if (lastWorkVarietyMs == 0L) {
-                    lastWorkVarietyMs = nowMs
-                    workDelay = pause(6500L)
+        when {
+            working -> resolveWork(basePhase, nowMs)
+            basePhase == "idle" && !preview -> {
+                val minute = hourOfDay * 60 + minuteOfHour
+                val action = rest.sample(nowMs, minute < 6 * 60 || minute >= 23 * 60, mind.fatigue(nowMs), traits)
+                if (action == "idle" || action == "stopped") {
+                    switchActiveAction(action, nowMs)
+                } else {
+                    val step = AvatarReactionStep(action, PixelStack.clipDurationMs(action))
+                    enqueue(listOf(step), AvatarPriority.IDLE, nowMs)
                 }
-                if (nowMs - lastWorkVarietyMs > workDelay) {
-                    lastWorkVarietyMs = nowMs
-                    workDelay = pause(6500L)
-                    val choices = when (mind.feeling(nowMs)) {
-                        Feeling.TIRED -> listOf("stretch", "nod")
-                        Feeling.CURIOUS -> listOf("read", "nod")
-                        else -> listOf(if (basePhase == "thinking") "peek" else "stretch", "nod", "read")
-                    }
-                    val glance = choices.filter { it != lastFocus }.random(rng)
-                    lastFocus = glance
-                    enqueue(listOf(AvatarReactionStep(glance, 1250L)), AvatarPriority.CODE, nowMs)
-                } else switchActiveAction(basePhase, nowMs)
-                activeAction
-            } else if (basePhase == "idle") {
-                lastWorkVarietyMs = 0L
-                val idleMs = nowMs - lastUserTouchMs
-                val lateNight = hourOfDay in 0..5 || hourOfDay == 23
-                val sig = PixelStack.signatureAction(speciesId)
-                when {
-                    minuteOfHour == 59 && lastHourPlayed != hourOfDay -> {
-                        lastHourPlayed = hourOfDay
-                        enqueue(
-                            listOf(
-                                AvatarReactionStep("stretch", PixelStack.clipDurationMs("stretch"), burst = "spark", burstCount = 5),
-                                AvatarReactionStep(sig, PixelStack.clipDurationMs(sig), burst = PixelStack.signatureBurst(speciesId), burstCount = 6),
-                            ),
-                            priority = AvatarPriority.TIME,
-                            nowMs = nowMs,
-                        )
-                    }
-                    lateNight && idleMs > 28_000L -> {
-                        if (nowMs - lastZzzMs > 2200L) {
-                            lastZzzMs = nowMs
-                            emitBurst("zzz", 1, nowMs)
-                        }
-                        switchActiveAction("stopped", nowMs)
-                    }
-                    idleMs > 180_000L && nowMs >= nextAmbientMs -> {
-                        nextAmbientMs = nowMs + pause(9000L)
-                        val ambientPool = when (speciesPersonality(speciesId)) {
-                            "quiet" -> listOf("sleep_yawn", "stopped", "sleep_yawn", "stretch", "read", "coffee", sig)
-                            "bouncy" -> listOf("bounce", "jump", "hyper_hop", "run", "squat", sig)
-                            "swordsman" -> listOf("salute", "proud", "roar", "stretch", sig)
-                            else -> listOf("peek", "peek_right", "eat", "dance", "spin", sig)
-                        }
-                        val pick = mind.idle(nowMs, habit, ambientPool.random(rng), traits)
-                        enqueue(
-                            listOf(
-                                AvatarReactionStep(
-                                    pick,
-                                    if (pick == "stopped") 3800L else PixelStack.clipDurationMs(pick),
-                                    burst = if (pick == "sleep_yawn" || pick == "stopped") "zzz" else if (pick == sig) PixelStack.signatureBurst(speciesId) else null,
-                                    burstCount = if (pick == sig) 6 else 1,
-                                ),
-                            ),
-                            priority = AvatarPriority.TIME,
-                            nowMs = nowMs,
-                        )
-                    }
-                    nowMs >= nextAmbientMs -> {
-                        nextAmbientMs = nowMs + pause(personalityIntervalMs(speciesId))
-                        val pKind = speciesPersonality(speciesId)
-                        val moodPool = when {
-                            hourOfDay in 0..5 || hourOfDay == 23 -> listOf("sleep_yawn", "stopped", "coffee", "stretch")
-                            pKind == "quiet" -> listOf("sleep_yawn", "stopped", "read", "coffee", "stretch", "nod", sig)
-                            pKind == "bouncy" -> listOf("bounce", "jump", "cartwheel", "run", "squat", "flip", sig)
-                            pKind == "swordsman" -> listOf("salute", "proud", "spin", "roar", "stretch", sig)
-                            hourOfDay in 6..9 -> listOf("stretch", "run", "jump", "squat", "bounce", "wave", sig)
-                            hourOfDay in 12..13 -> listOf("eat", "coffee", "spin", "jump", "dance", sig)
-                            else -> listOf("dance", "spin", "wave", "peek", "peek_right", "sing", sig)
-                        }
-                        val fallback = moodPool.filter { it != lastAmbientAction }.random(rng)
-                        val pick = if (lateNight) fallback else mind.idle(nowMs, habit, fallback, traits)
-                        if (pick == "search" || pick == "read") mind.record(Experience.EXPLORE, nowMs)
-                        lastAmbientAction = pick
-                        val burst = when (pick) {
-                            sig -> PixelStack.signatureBurst(speciesId)
-                            "run", "jump", "bounce" -> "dust"
-                            "cartwheel", "flip", "spin" -> "star"
-                            "sleep_yawn", "stopped" -> "zzz"
-                            else -> null
-                        }
-                        val dur = if (pick == "stopped") 3400L else PixelStack.clipDurationMs(pick)
-                        enqueue(
-                            listOf(AvatarReactionStep(pick, dur, burst = burst, burstCount = if (burst == "zzz") 1 else 5)),
-                            priority = AvatarPriority.TIME,
-                            nowMs = nowMs,
-                        )
-                    }
-                    else -> {
-                        switchActiveAction("idle", nowMs)
-                    }
-                }
-                activeAction
-            } else {
-                lastWorkVarietyMs = 0L
-                switchActiveAction(basePhase, nowMs)
-                basePhase
             }
+            else -> switchActiveAction(bodyAction(speciesId, basePhase), nowMs)
         }
-        return resolved
+        return activeAction
+    }
+
+    private fun resolveWork(basePhase: String, nowMs: Long) {
+        if (lastWorkVarietyMs == 0L || nowMs - lastWorkVarietyMs > workDelay + 1_000L) {
+            lastWorkVarietyMs = nowMs
+            workDelay = pause(6500L)
+        }
+        if (nowMs - lastWorkVarietyMs <= workDelay) {
+            switchActiveAction(basePhase, nowMs)
+            return
+        }
+        lastWorkVarietyMs = nowMs
+        workDelay = pause(6500L)
+        val choices = when (mind.feeling(nowMs)) {
+            Feeling.TIRED -> listOf("stretch", "nod")
+            Feeling.CURIOUS -> listOf("read", "nod")
+            else -> listOf(if (basePhase == "thinking") "peek" else "stretch", "nod", "read")
+        }
+        val glance = choices.filter { it != lastFocus }.random(rng)
+        lastFocus = glance
+        enqueue(listOf(AvatarReactionStep(glance, 1250L)), AvatarPriority.CODE, nowMs)
     }
 
     fun hasParticles(): Boolean = particles.isNotEmpty()
     fun hasRunningSequence(): Boolean = currentStep != null || queue.isNotEmpty()
 
-    private fun speciesPersonality(id: String): String = when (id) {
-        "cube_knight", "dragon", "lion", "dino", "cube_dino", "head_king",
-        "azure_dragon", "ember_dragon", "frost_dragon", "storm_dragon",
-        -> "swordsman"
-        "bunny", "dog", "cube_arcade", "head_frog", "head_slime" -> "bouncy"
-        "cat", "cube_cat", "cube_owl", "head_panda", "head_dev",
-        "star_jellyfish", "spirit_deer", "koi_fish", "nine_tail_fox",
-        -> "quiet"
-        else -> "hyper"
-    }
-
     private fun pause(base: Long): Long =
         (base * (1.20f - 0.40f * traits.energy) * (0.75f + rng.nextFloat() * 0.50f)).toLong()
 
-    private fun personalityIntervalMs(id: String): Long = when (speciesPersonality(id)) {
-        "quiet" -> 10_500L
-        "bouncy" -> 4_800L
-        "swordsman" -> 6_200L
-        else -> 5_600L
-    }
-
-    private fun currentHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    private fun currentMinute(): Int = Calendar.getInstance().get(Calendar.MINUTE)
+    private fun currentHour(): Int = LocalTime.now().hour
 }
 
 /** 轨迹和精灵共用 128 格画幅，靠近边缘时逐渐减速。绘制不能修改共享控制器中的粒子。 */

@@ -11,6 +11,8 @@ import dev.ddgrcf.sidekick.motion.TouchZone
 import dev.ddgrcf.sidekick.motion.behavior.Feeling
 import dev.ddgrcf.sidekick.motion.behavior.Temperament
 import dev.ddgrcf.sidekick.motion.growth.Activity
+import dev.ddgrcf.sidekick.proto.v1.Conversation
+import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.ui.*
 import kotlin.random.Random
 import org.junit.Assert.*
@@ -22,6 +24,28 @@ import org.robolectric.RobolectricTestRunner
 class AvatarSessionTest {
     private val app = ApplicationProvider.getApplicationContext<Context>()
     private val robot = AgentIdentity("pi", 27, "Momo")
+
+    @Test fun recreatedActivityCanAdoptOnlyTheConfirmedStartInstance() {
+        val store = AgentIdentities(app, "recreate")
+        val start = Session(id = "slot", tool = "pi", instance_id = "first")
+        val confirmed = start.copy(conversation = Conversation(id = "done"))
+        val session = AvatarSession("pi", "done", "slot")
+        store.save(session.pending, robot)
+        store.trackStart(start)
+        val fresh = AgentIdentities(app, "recreate")
+        fresh.reconcileStart(confirmed.copy(instance_id = "another"))
+        fresh.reconcileStart(confirmed.copy(instance_id = ""))
+        fresh.reconcileStart(confirmed.copy(tool = "codex"))
+        AgentIdentities(app, "other").reconcileStart(confirmed)
+        assertNull(fresh.getOrNull(session.key))
+        assertEquals("Momo", fresh.getOrNull(session.pending)?.name)
+        fresh.reconcileStart(confirmed)
+        assertNull(fresh.getOrNull(session.pending))
+        assertEquals("Momo", AgentIdentities.lookup(app, "recreate", "done", "slot", "pi")?.name)
+        fresh.save(session.pending, robot.copy(name = "New"))
+        fresh.reconcileStart(confirmed)
+        assertEquals("New", fresh.getOrNull(session.pending)?.name)
+    }
 
     @Test fun reusingSidAndAgentNeverChangesOtherConversations() {
         val bridge = "test-reuse"
@@ -76,6 +100,20 @@ class AvatarSessionTest {
         val another = AvatarSession("codex", "reused", "reused")
         binding.attach(store, another)
         assertNull(store.getOrNull(another.key))
+    }
+
+    @Test fun recoveryAndTouchRespectFlightAndSwimming() {
+        for ((id, clip) in listOf("dragon" to "soar", "phoenix" to "soar", "koi_fish" to "swim")) {
+            val dir = AvatarDirector()
+            dir.speciesId = id
+            dir.onToolResult(true, 1000L)
+            dir.onToolResult(false, 4000L, verified = true)
+            assertEquals(clip, dir.resolveAndStep("thinking", nowMs = 4000L))
+            val touch = AvatarTouch(Random(11))
+            val actions = List(30) { touch.reaction(TouchZone.BASE, id, Temperament(71), Feeling.CALM).action }
+            assertTrue(clip in actions)
+            assertFalse(actions.any { it == "jump" || it == "bounce" })
+        }
     }
 
     @Test fun repeatedTouchVariesByZoneAndSettlesBackToTheCursor() {

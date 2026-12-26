@@ -2,7 +2,7 @@ package dev.ddgrcf.sidekick.motion
 
 /** 和当前帧一起保存的投影坐标，单位为画幅边长。不同尺寸的视图不共享粒子坐标。 */
 class AvatarAnchors {
-    private val points = FloatArray(16)
+    private val points = FloatArray(32)
 
     private fun index(part: String) = when (part) {
         "head" -> 0
@@ -12,6 +12,14 @@ class AvatarAnchors {
         "pawL" -> 8
         "pawR" -> 10
         "feet" -> 12
+        "elbowL" -> 16
+        "elbowR" -> 18
+        "kneeL" -> 20
+        "kneeR" -> 22
+        "footL" -> 24
+        "footR" -> 26
+        "earL" -> 28
+        "earR" -> 30
         else -> 14
     }
 
@@ -26,6 +34,7 @@ class AvatarAnchors {
     }
 
     internal fun reset(c: SculptCanvas.Canvas) {
+        points.fill(0f, 16)
         place(c, "body", 0f, 0f, 0f)
         place(c, "feet", 0f, 56f, 0f)
         place(c, "pawL", -32f, 24f, 12f)

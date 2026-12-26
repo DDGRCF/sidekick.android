@@ -96,6 +96,8 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -265,6 +267,13 @@ internal fun SessionAdaptiveHeader(
                                     )
                                     .semantics {
                                         contentDescription = customAvatar.name + " · " + tr(R.string.agent_avatar_gesture_hint)
+                                        if (avatarController != null) {
+                                            customActions = listOf(CustomAccessibilityAction(tr(R.string.avatar_signature)) {
+                                                avatarController.doubleTap()
+                                                SidekickHaptics.click(view)
+                                                true
+                                            })
+                                        }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -292,21 +301,7 @@ internal fun SessionAdaptiveHeader(
                             )
                         }
                         if (editingAvatar) {
-                            AgentAvatarEditor(
-                                original = customAvatar ?: defaultAgentIdentity(tool),
-                                hasCustom = customAvatar != null,
-                                dismiss = { editingAvatar = false },
-                                save = { updated, visit ->
-                                    identities.save(sessionKey, updated, visit = visit)
-                                    editingAvatar = false
-                                },
-                                clear = {
-                                    avatarController?.director?.mind?.reset()
-                                    avatarController?.work?.prompt("")
-                                    identities.clear(sessionKey)
-                                    editingAvatar = false
-                                },
-                            )
+                            EditSessionAvatar(tool) { editingAvatar = false }
                         }
                     } else {
                         ToolIcon(

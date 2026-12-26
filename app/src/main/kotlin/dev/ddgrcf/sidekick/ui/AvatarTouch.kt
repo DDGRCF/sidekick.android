@@ -41,13 +41,21 @@ internal class AvatarTouch(private val random: Random = Random.Default) {
             zone == TouchZone.BASE -> listOf("bounce", "stretch", "dance", if (floats(species)) "spin" else "jump")
             else -> listOf("laugh", "love", "bounce", "proud", "nod")
         }
-        val preferred = when {
-            gentle || traits.sociability > traits.energy -> "love"
-            traits.curiosity > traits.energy -> "nod"
-            else -> "bounce"
+        // 同一落点允许多种回应。脚边看精力，摸头看亲近感，侧面更容易引起观察。
+        val available = choices.map { bodyAction(species, it) }.distinct().filter { it != last && it != previous }
+        fun preference(action: String): Float = when (action) {
+            "peek", "peek_right", "confused", "nod" -> traits.curiosity
+            "wave", "love", "laugh", "shy" -> traits.sociability
+            "jump", "bounce", "soar", "swim", "dance", "spin" -> traits.energy
+            else -> 1f - traits.energy
         }
-        val available = choices.filter { it != last && it != previous }
-        val action = if (preferred in available && random.nextFloat() < 0.35f) preferred else available.random(random)
+        var total = 0f
+        var action = available.first()
+        for (option in available) {
+            val score = 0.12f + preference(option).let { it * it }
+            total += score
+            if (random.nextFloat() * total < score) action = option
+        }
         previous = last
         last = action
         val burst = when (action) {
@@ -55,7 +63,7 @@ internal class AvatarTouch(private val random: Random = Random.Default) {
             "laugh", "dance" -> "note"
             "surprised" -> "exclaim"
             "confused" -> "qmark"
-            "jump", "bounce", "spin" -> "spark"
+            "jump", "bounce", "soar", "swim", "spin" -> "spark"
             else -> null
         }
         return AvatarReactionStep(action, 950L, burst, if (gentle) 1 else random.nextInt(2, 5))

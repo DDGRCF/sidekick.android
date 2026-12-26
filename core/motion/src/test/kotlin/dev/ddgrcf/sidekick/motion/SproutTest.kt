@@ -20,7 +20,8 @@ class SproutTest {
     @Test fun silhouettesChangeWithoutMutatingBase() {
         val base = Growth(85)
         val pose = StackPose()
-        fun frame(g: Growth, yaw: Float = 0f): IntArray = IntArray(256 * 256).also {
+        val n = PixelStack.RESOLUTION
+        fun frame(g: Growth, yaw: Float = 0f): IntArray = IntArray(n * n).also {
             PixelStack.render(PixelStack.character(slot, g), pose.copy(yaw = yaw), it)
         }
         val before = frame(base)
@@ -32,7 +33,7 @@ class SproutTest {
             for (angle in 0..15) {
                 val rotated = frame(g, angle * 0.3926991f)
                 assertTrue(rotated.count { it != 0 } > 6000)
-                assertTrue(rotated.indices.none { (it % 256 !in 3..252 || it / 256 !in 3..252) && rotated[it] != 0 })
+                assertTrue(rotated.indices.none { (it % n !in 3 until n - 3 || it / n !in 3 until n - 3) && rotated[it] != 0 })
             }
         }
         assertContentEquals(before, frame(base))

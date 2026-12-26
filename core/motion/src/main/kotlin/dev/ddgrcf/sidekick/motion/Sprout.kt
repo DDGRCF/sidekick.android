@@ -34,13 +34,13 @@ internal object Sprout {
         val study = sqrt(g.study / 1000f)
         val train = sqrt(g.train / 1000f)
         val bond = sqrt(g.bond / 1000f)
-        val stem = 11f + 9f * study + (g.seed and 3)
+        val stem = 11f + 9f * study + g.form.reach * 4f + (g.seed and 3)
         val tip = -23f + sway - stem
 
         fun StackMesh.part(x: Float, y: Float, z: Float, sx: Float, sy: Float = sx, sz: Float = sx) =
             draw(c, p, c.m20, c.m21, c.m22, x, y, z, sx, sy, sz)
 
-        val detailed = c.buf.side > SculptCanvas.N
+        val detailed = c.buf.side > SculptCanvas.DESIGN_SIZE
         with(SproutParts) {
             if (detailed) SproutDetail.shell.part(0f, 5f + sway, 0f, 3.1f, 3f, 3f)
             else shell.part(0f, 5f + sway, 0f, 6.2f, 6f, 6f)
@@ -51,17 +51,21 @@ internal object Sprout {
                 val half = if (detailed) 0.5f else 1f
                 val shoe = if (detailed) SproutDetail.boot else foot
                 val glove = if (detailed) SproutDetail.glove else hand
-                shoe.part(side * 16f, 40f, 1f, (5f + train) * half, 5f * half, 5f * half)
+                shoe.part(side * 16f, 40f - maxOf(0f, side * pose.stride) * 6f, 1f + side * pose.stride * 8f, (5f + train) * half, 5f * half, 5f * half)
                 val x = side * (46f - pose.pawIn * 4f)
                 val y = 15f + sway - lift * 4f
                 val z = 10f + pose.pawIn * 9f
                 c.anchors.place(c, if (i == 0) "pawL" else "pawR", x, y, z)
                 glove.part(x, y, z, (5f + train * 1.8f) * half)
-                val span = 4.2f + 1.8f * study + ((g.seed ushr (i * 3)) and 7) * 0.15f
-                val height = 4f + study + sin(t * 3f + side) * 0.55f + pose.earLag * side
+                val span = 4.2f + 1.8f * study + g.form.softness * 2f + ((g.seed ushr (i * 3)) and 7) * 0.15f
+                c.part = side.toByte()
+                val height = (4f + study + sin(t * 3f + side) * 0.55f + pose.earLag * side -
+                    c.headRig.bend(side, pose) * side * 0.15f).coerceIn(2.4f, 7f)
+                c.anchors.place(c, if (side < 0) "earL" else "earR", side * span * 3f, tip - height * 1.6f, 0f)
                 if (detailed) SproutDetail.leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f,
                     0f, span * half, height * half, 2.6f)
                 else leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f, 0f, span, height, 5f)
+                c.part = 0
             }
             if (g.bond > 0) flower.part(0f, tip - 3f, 6f, 1.6f + bond * 3.3f)
         }

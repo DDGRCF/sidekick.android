@@ -51,6 +51,22 @@ class AvatarEditorTest {
         }
     }
 
+    @Test fun previewNeverAdvancesRealAgeOrTaskCount() {
+        show()
+        compose.onNodeWithText(tr(R.string.avatar_care)).performClick()
+        compose.onNodeWithText(tr(R.string.sprout_study)).performScrollTo().performClick()
+        compose.onNodeWithTag("growth_stage_4").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText(tr(R.string.growth_preview, tr(R.string.growth_mythic))).assertExists()
+        compose.onNodeWithText(tr(R.string.agent_avatar_apply)).performClick()
+        compose.runOnIdle {
+            val g = checkNotNull(saved?.growth)
+            assertEquals(0, g.ageDays)
+            assertEquals(0, g.tasks)
+            assertEquals(1, g.studies)
+            assertEquals(1, g.steps)
+        }
+    }
+
     @Test fun resetNeedsConfirmationAndCancelKeepsTheDraft() {
         show()
         compose.onNodeWithText("Momo").performClick()

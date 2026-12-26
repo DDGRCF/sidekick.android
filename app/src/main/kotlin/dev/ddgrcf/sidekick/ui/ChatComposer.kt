@@ -1169,9 +1169,11 @@ private fun ComposerAction(
 }
 
 @Composable
-private fun PendingAttachmentChip(
+internal fun PendingAttachmentChip(
     att: PendingAttachment,
     onRemove: () -> Unit,
+    enabled: Boolean = true,
+    onPreview: (() -> Unit)? = null,
 ) {
     val notifyUser = rememberSessionNotice()
     val previewContext = androidx.compose.ui.platform.LocalContext.current
@@ -1182,7 +1184,8 @@ private fun PendingAttachmentChip(
     ) {
         Row(
             modifier = Modifier.padding(start = 10.dp).clickable {
-                openWithFallback(previewContext, android.net.Uri.parse(att.uri), att.mimeType)?.let(notifyUser)
+                if (onPreview != null) onPreview()
+                else openWithFallback(previewContext, android.net.Uri.parse(att.uri), att.mimeType)?.let(notifyUser)
             },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1218,7 +1221,7 @@ private fun PendingAttachmentChip(
                     color = if (att.uploadFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onRemove, enabled = att.uploadPercent == null) {
+            IconButton(onClick = onRemove, enabled = enabled && att.uploadPercent == null) {
                 Icon(Icons.Rounded.Close, contentDescription = tr(R.string.docklet_remove_attachment), modifier = Modifier.size(16.dp))
             }
         }
@@ -1680,7 +1683,7 @@ private fun FileMentionAutocompleteSheet(
     }
 }
 
-private fun resolvePendingAttachment(
+internal fun resolvePendingAttachment(
     context: Context,
     uri: Uri,
     kind: MediaKind?,

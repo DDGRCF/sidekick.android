@@ -57,7 +57,21 @@ internal class BeveledBox {
             val i = corner * 3 + axis
             val j = 3 shl a
             val k = 3 shl b
-            quad(c, i, i + j, i + j + k, i + k, colors[axis * 2 + (corner shr axis)])
+            val face = colors[axis * 2 + (corner shr axis)]
+            if (axis == 1 || minOf(hx, hy, hz) < 4f) {
+                quad(c, i, i + j, i + j + k, i + k, face)
+            } else {
+                // 使用局部 Y 轴，转动时上沿的反光和下沿的暗色都贴着壳体移动。
+                val upper = mix(face, SculptCanvas.WHITE_ARGB, 0.13f)
+                val lower = mix(face, SculptCanvas.COOL_SH_ARGB, 0.20f)
+                val alongY = if (a == 1) j else k
+                val across = if (a == 1) k else j
+                val right = i + across
+                val bottom = i + alongY
+                val far = bottom + across
+                c.quad(x[i], y[i], z[i], upper, x[right], y[right], z[right], face,
+                    x[far], y[far], z[far], lower, x[bottom], y[bottom], z[bottom], lower)
+            }
         }
         for (corner in 0..7) {
             val dx = sign(corner, 0) * vx
@@ -68,7 +82,7 @@ internal class BeveledBox {
             val colY = colors[2 + ((corner shr 1) and 1)]
             val colZ = colors[4 + (corner shr 2)]
             if (corner and 1 == 0 && dy + dz > 0f)
-                quad(c, i + 1, i + 2, i + 5, i + 4, mix(colY, colZ, 0.5f))
+                quad(c, i + 1, i + 2, i + 5, i + 4, mix(colY, colZ, if (corner and 2 == 0) 0.22f else 0.65f))
             if (corner and 2 == 0 && dx + dz > 0f)
                 quad(c, i, i + 2, i + 8, i + 6, mix(colX, colZ, 0.5f))
             if (corner and 4 == 0 && dx + dy > 0f)

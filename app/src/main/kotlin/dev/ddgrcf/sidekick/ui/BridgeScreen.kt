@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -82,6 +84,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -116,6 +119,7 @@ import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.SessionActivityState
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.toFallbackActivity
+import dev.ddgrcf.sidekick.motion.behavior.Visit
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
@@ -180,6 +184,7 @@ fun BridgeScreen(
     val workspacePicker by vm.workspacePicker.collectAsStateWithLifecycle()
 
     val agentIdentities = rememberAgentIdentities(bridgeId)
+    val desktopStation by vm.desktopStation.collectAsStateWithLifecycle()
     val groupStation by vm.groupStation.collectAsStateWithLifecycle()
     var groupsOpen by rememberSaveable(bridgeId) { mutableStateOf(false) }
     CompositionLocalProvider(
@@ -187,9 +192,27 @@ fun BridgeScreen(
         LocalAvatarBridgeId provides bridgeId,
     ) {
     if (groupsOpen && groupStation == bridgeId) {
-        WorkstationGroups(bridgeId, { vm.agentGroup(bridgeId, it) }) { groupsOpen = false }
+        WorkstationGroups(bridgeId, { vm.agentGroup(bridgeId, it) }, attachments = { room ->
+            remember(vm, bridgeId, room) {
+                WorkstationGroupAttachments(
+                    sendItem = { item, receipt, progress -> vm.uploadGroupMedia(bridgeId, room, item, receipt, progress) },
+                    fetchItem = { part, progress -> vm.fetchGroupMedia(bridgeId, part, progress) },
+                )
+            }
+        }, openSession = { session ->
+            onOpenSession(session.session_id, session.tool, session.title.ifBlank { session.tool },
+                session.conversation_id, vm.isStructured(session.tool))
+        }) { groupsOpen = false }
     }
     BridgeContent(
+        desktop = if (desktopStation == bridgeId) DesktopActions(
+            request = { action, token -> vm.desktopSessions(bridgeId, action, token) },
+            page = { entry, before, tail -> vm.desktopPage(bridgeId, entry, before, tail) },
+            open = { session ->
+                onOpenSession(session.id, session.tool, session.title.ifBlank { session.tool },
+                    session.conversation?.id.orEmpty(), !session.id.isDesktopLink() && vm.isStructured(session.tool))
+            },
+        ) else null,
         onOpenGroups = if (groupStation == bridgeId) ({ groupsOpen = true }) else null,
         bridgeName = bridgeName ?: tr(R.string.docklet_workstation),
         bridgeId = bridgeId,
@@ -213,7 +236,7 @@ fun BridgeScreen(
         onRefresh = { vm.refresh(userInitiated = true) },
         onClickSession = { s ->
             val resolvedTitle = s.title?.takeIf { it.isNotBlank() } ?: s.sid
-            onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", vm.isStructured(s.tool))
+            onOpenSession(s.sid, s.tool, resolvedTitle, s.convId ?: "", !s.sid.isDesktopLink() && vm.isStructured(s.tool))
         },
         onClickHistory = onOpenHistory,
         searchBody = vm::searchHistoryText,
@@ -225,11 +248,13 @@ fun BridgeScreen(
                     onOpenSession(sid, "shell", title, "", false)
                 }
             } else {
-                vm.startOrResume(tool, cwd) { sid, convId, structured ->
+                vm.startOrResume(tool, cwd) { session, convId, structured ->
+                    val sid = session.id
                     val pending = AvatarSession(tool, "", sid).pending
                     agentIdentities.clear(pending)
                     AgentAvatarHub.forget(bridgeId, pending)
                     onStarted(sid, convId)
+                    agentIdentities.trackStart(session)
                     onOpenSession(sid, tool, sid, convId, structured)
                 }
             }
@@ -305,17 +330,21 @@ internal fun BridgeContent(
     onCreateWorkspaceFolder: (folderName: String, registerAsWorkspace: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSelectCurrentWorkspace: ((String) -> Unit) -> Unit = {},
     bridgeId: String = "",
+    desktop: DesktopActions? = null,
     onOpenGroups: (() -> Unit)? = null,
 ) {
     var tabIdx by rememberSaveable { mutableIntStateOf(0) }
-    var showStartSheet by rememberSaveable { mutableStateOf(false) }
+    var showStartSheet by rememberSaveable(bridgeId) { mutableStateOf(false) }
     var pickedWorkspaceCwd by remember { mutableStateOf<String?>(null) }
     var pickedWorkspaceSeq by remember { mutableIntStateOf(0) }
     var revealedKey by remember { mutableStateOf<String?>(null) }
     var pendingStopSession by remember { mutableStateOf<SessionEntity?>(null) }
-    var sheetSession by remember { mutableStateOf<SessionEntity?>(null) }
+    var sheetSession by remember(bridgeId) { mutableStateOf<SessionEntity?>(null) }
     var handoverSource by remember { mutableStateOf<SessionEntity?>(null) }
-    var sheetHistory by remember { mutableStateOf<HistoryEntity?>(null) }
+    var sheetHistory by remember(bridgeId) { mutableStateOf<HistoryEntity?>(null) }
+    val avatars = if (!isDemo && bridgeId.isNotBlank() && LocalAvatarBridgeId.current == bridgeId)
+        LocalAgentIdentities.current else null
+    var editingAvatar by remember(bridgeId) { mutableStateOf<AvatarSession?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var refreshFromToolbar by remember { mutableStateOf(false) }
     val toolbarRefreshing = pullRefreshing && refreshFromToolbar && !searching
@@ -657,6 +686,7 @@ internal fun BridgeContent(
                 hit = hits[h.convId],
                 projectBadge = owners[h.memberKey()],
                 restoreStatus = restoreStatus(h),
+                online = online,
                 activity = if (groupId != null && relatedGroup?.tasks?.any { it.history == h && it.running } == true)
                     SessionLiveActivity(SessionActivityState.WORKING)
                 else liveByKey[h.historyKey()]?.let { sessionActivities[it.sid] ?: it.toFallbackActivity() },
@@ -957,8 +987,8 @@ internal fun BridgeContent(
                                             SwipeRevealActionRow(
                                                 revealed = revealedKey == rowKey,
                                                 actionLabel = if (s.live) null else tr(R.string.docklet_remove),
-                                                actionContentDescription = if (s.live) tr(R.string.docklet_stop_session, s.sid) else tr(R.string.docklet_remove_session, s.sid),
-                                                actionIcon = if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
+                                                actionContentDescription = if (s.sid.isDesktopLink()) tr(R.string.desktop_detach) else if (s.live) tr(R.string.docklet_stop_session, s.sid) else tr(R.string.docklet_remove_session, s.sid),
+                                                actionIcon = if (s.sid.isDesktopLink()) Icons.Rounded.LinkOff else if (s.live) SessionStopStyle.icon else Icons.Rounded.DeleteOutline,
                                                 actionContainerColor = if (s.live) SessionStopStyle.background else MaterialTheme.colorScheme.error,
                                                 actionContentColor = if (s.live) SessionStopStyle.foreground else MaterialTheme.colorScheme.onError,
                                                 onRevealChange = { open ->
@@ -982,6 +1012,7 @@ internal fun BridgeContent(
                                             ) {
                                                 SessionItemRow(
                                                     session = s,
+                                                    online = online,
                                                     activity = sessionActivities[s.sid] ?: s.toFallbackActivity(),
                                                     displayTitle = display(s),
                                                     relatedCount = family?.count ?: 0,
@@ -1044,7 +1075,7 @@ internal fun BridgeContent(
                     drag.source?.let { source ->
                         ProjectDragPreview(drag, sessionsListState, owners.containsKey(source.key)) {
                             val row = source.session
-                            if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row))
+                            if (row != null) SessionItemRow(row, sessionActivities[row.sid] ?: row.toFallbackActivity(), display(row), online = online)
                             else source.block?.let { block ->
                                 ProjectFolder(requireNotNull(block.folder), block.rows, block.folder.id in expanded, sessionActivities, {}, {}, {})
                             }
@@ -1151,8 +1182,9 @@ internal fun BridgeContent(
     pendingStopSession?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingStopSession = null },
-            title = { Text(tr(R.string.docklet_stop_and_remove_session)) },
-            text = { Text(tr(R.string.docklet_this_will_stop_the_locally_running, target.title ?: target.sid)) },
+            title = { Text(tr(if (target.sid.isDesktopLink()) R.string.desktop_detach else R.string.docklet_stop_and_remove_session)) },
+            text = { Text(if (target.sid.isDesktopLink()) tr(R.string.desktop_detach_hint)
+                else tr(R.string.docklet_this_will_stop_the_locally_running, target.title ?: target.sid)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1161,13 +1193,32 @@ internal fun BridgeContent(
                         onDeleteSession(target)
                     },
                 ) {
-                    Text(tr(R.string.docklet_stop_and_remove), color = MaterialTheme.colorScheme.error)
+                    if (target.sid.isDesktopLink()) Text(tr(R.string.desktop_detach))
+                    else Text(tr(R.string.docklet_stop_and_remove), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingStopSession = null }) { Text(tr(R.string.docklet_cancel)) }
             },
         )
+    }
+
+    if (avatars != null) editingAvatar?.let { target ->
+        // 只跟进临时会话的首次转正。正式会话始终按原 ID 编辑，即使 sid 后来被复用。
+        val row = bySid[target.sid]?.takeIf { it.bridgeId == bridgeId && it.tool == target.tool }
+        if (target.conversation.isBlank() && row == null) {
+            LaunchedEffect(target) { editingAvatar = null }
+            return@let
+        }
+        val convId = target.conversation.ifBlank { row?.convId.orEmpty() }
+        val key = rememberAvatarSession(avatars, target.tool, convId, target.sid)
+        if (key != target.key) {
+            LaunchedEffect(key) { editingAvatar = AvatarSession(target.tool, convId, target.sid) }
+        }
+        val live = remember(bridgeId, key) { AgentAvatarHub.controller(bridgeId, key) }
+        CompositionLocalProvider(LocalSessionAvatarKey provides key, LocalAgentAvatarController provides live) {
+            EditSessionAvatar(target.tool) { editingAvatar = null }
+        }
     }
 
     sheetSession?.let { s ->
@@ -1181,6 +1232,7 @@ internal fun BridgeContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1200,9 +1252,6 @@ internal fun BridgeContent(
                 )
                 if (s.live) SessionActivityBadge(sessionActivities[s.sid] ?: s.toFallbackActivity(), details = true)
                 Spacer(Modifier.height(8.dp))
-                SheetActionRow(icon = owners[s.memberKey()].symbol.image,
-                    label = owners[s.memberKey()]?.let { tr(R.string.docklet_change_project, it.name) } ?: tr(R.string.docklet_move_to_project),
-                    onClick = { sheetSession = null; projectDialog = ProjectDialog.Move(s.memberKey()) })
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (s.pinKey() in pinned) tr(R.string.docklet_unpin) else tr(R.string.docklet_pin_session),
@@ -1213,6 +1262,15 @@ internal fun BridgeContent(
                         showNotice(if (wasPinned) tr(R.string.docklet_unpinned) else tr(R.string.docklet_session_pinned))
                     },
                 )
+                SheetActionRow(icon = owners[s.memberKey()].symbol.image,
+                    label = owners[s.memberKey()]?.let { tr(R.string.docklet_change_project, it.name) } ?: tr(R.string.docklet_move_to_project),
+                    onClick = { sheetSession = null; projectDialog = ProjectDialog.Move(s.memberKey()) })
+                if (avatars != null && s.bridgeId == bridgeId) {
+                    AvatarEditAction(s.tool, s.convId.orEmpty(), s.sid) {
+                        sheetSession = null
+                        editingAvatar = it
+                    }
+                }
                 SheetActionRow(
                     icon = ActionIcons.Copy,
                     label = tr(R.string.docklet_copy_session_id),
@@ -1222,7 +1280,7 @@ internal fun BridgeContent(
                         showNotice(tr(R.string.docklet_session_id_copied))
                     },
                 )
-                if (s.live && (tools.isNotEmpty() || sessions.any { it.live && it.sid != s.sid })) {
+                if (s.live && !s.sid.isDesktopLink() && (tools.isNotEmpty() || sessions.any { it.live && it.sid != s.sid })) {
                     SheetActionRow(
                         icon = Icons.Rounded.SwapHoriz,
                         label = tr(R.string.docklet_hand_off_to_another_agent),
@@ -1233,9 +1291,9 @@ internal fun BridgeContent(
                     )
                 }
                 SheetActionRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = if (s.live) tr(R.string.docklet_stop_and_remove_session_2) else tr(R.string.docklet_remove_from_list),
-                    destructive = true,
+                    icon = if (s.sid.isDesktopLink()) Icons.Rounded.LinkOff else Icons.Rounded.DeleteOutline,
+                    label = if (s.sid.isDesktopLink()) tr(R.string.desktop_detach) else if (s.live) tr(R.string.docklet_stop_and_remove_session_2) else tr(R.string.docklet_remove_from_list),
+                    destructive = !s.sid.isDesktopLink(),
                     onClick = {
                         sheetSession = null
                         if (s.live) {
@@ -1340,6 +1398,12 @@ internal fun BridgeContent(
                     restore = restoreStatus(h),
                     details = true,
                 )
+                if (avatars != null && h.bridgeId == bridgeId) {
+                    AvatarEditAction(h.tool, h.convId, liveByKey[h.historyKey()]?.sid.orEmpty()) {
+                        sheetHistory = null
+                        editingAvatar = it
+                    }
+                }
                 SheetActionRow(
                     icon = Icons.Rounded.PushPin,
                     label = if (h.pinKey() in pinned) tr(R.string.docklet_unpin) else tr(R.string.docklet_pin_session),
@@ -1426,6 +1490,8 @@ internal fun BridgeContent(
             }
         }
         StartSessionSheet(
+            desktop = desktop,
+            canSetAvatar = avatars != null,
             projects = projects,
             tools = tools,
             workspaces = workspaces,
@@ -1440,11 +1506,14 @@ internal fun BridgeContent(
                 pickedWorkspaceCwd = null
                 showStartSheet = false
             },
-            onStart = { tool, cwd, projectId, newName ->
+            onStart = { tool, cwd, projectId, newName, avatar ->
                 onCloseWorkspacePicker()
                 pickedWorkspaceCwd = null
                 showStartSheet = false
                 onStartNew(tool, cwd) { sid, convId ->
+                    if (avatars != null && avatar != null && sid.isNotBlank()) {
+                        avatar.bind(avatars, AvatarSession(tool, convId.orEmpty(), sid))
+                    }
                     val folder = if (newName == null) savedProjects.find { it.id == projectId }
                     else savedProjects.find { it.name.equals(newName, ignoreCase = true) }
                         ?: ConversationProject(java.util.UUID.randomUUID().toString(), newName, emptySet())
@@ -1477,6 +1546,13 @@ internal fun BridgeContent(
     }
 }
 
+@Composable
+private fun AvatarEditAction(tool: String, convId: String, sid: String, edit: (AvatarSession) -> Unit) {
+    val target = AvatarSession(tool, convId, sid)
+    if (target.key.isBlank() || tool.equals("shell", ignoreCase = true)) return
+    SheetActionRow(icon = Icons.Rounded.Face, label = tr(R.string.agent_avatar_edit)) { edit(target) }
+}
+
 private val SessionRowInset = ProjectInset
 private val SessionIconSize = 22.dp
 private val SessionIconGap = ProjectGap
@@ -1500,6 +1576,7 @@ private fun SessionListRow(
     sessionKey: String = "",
     avatarSid: String = "",
     onOpenRelated: () -> Unit = {},
+    online: Boolean,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
@@ -1510,23 +1587,20 @@ private fun SessionListRow(
         val identities = LocalAgentIdentities.current
         val avatarKey = rememberAvatarSession(identities, tool, sessionKey, avatarSid)
         val custom = identities?.getOrNull(avatarKey, tool)
+        Box {
         if (custom != null) {
-            // 与会话内完全共享同一个控制器、动作时钟、过渡状态与弹簧惯性，进出零重播、内外 100% 同步！
             val bridgeForHub = LocalAvatarBridgeId.current
-            val sharedController = if (bridgeForHub.isNotBlank() && (activity != null || running > 0)) {
-                remember(bridgeForHub, avatarKey) {
-                    AgentAvatarHub.controller(bridgeForHub, avatarKey)
+            val sharedController = remember(bridgeForHub, avatarKey) {
+                AgentAvatarHub.controller(bridgeForHub, avatarKey, greet = false)
+            }
+            val listPhase = avatarPhase(
+                activity, online = online || activity == null,
+                restore = restoreStatus, children = online && running > 0,
+            )
+            LaunchedEffect(sharedController, listPhase) {
+                sharedController.turn.observe(sharedController, listPhase)?.let {
+                    identities?.learn(avatarKey, tool, it)
                 }
-            } else if (bridgeForHub.isNotBlank()) {
-                AgentAvatarHub.peek(bridgeForHub, avatarKey)
-            } else null
-            val listPhase = when (activity?.state) {
-                SessionActivityState.APPROVAL -> "approval"
-                SessionActivityState.INPUT -> "question"
-                SessionActivityState.WORKING -> "working"
-                SessionActivityState.ERROR -> "failed"
-                SessionActivityState.IDLE -> if (running > 0) "working" else "idle"
-                null -> if (running > 0) "working" else "still"
             }
             Box(Modifier.size(ProjectIconSlot), contentAlignment = Alignment.Center) {
                 AgentAvatar(
@@ -1534,6 +1608,7 @@ private fun SessionListRow(
                     badgeTool = tool,
                     size = 42.dp,
                     phase = listPhase,
+                    motionContext = dev.ddgrcf.sidekick.motion.MotionContext.LIST,
                     controller = sharedController,
                     modifier = Modifier.semantics { contentDescription = custom.name },
                 )
@@ -1548,6 +1623,8 @@ private fun SessionListRow(
             ) {
                 ToolIcon(tool = tool, size = SessionIconSize, contentDescription = toolDescription)
             }
+        }
+            if (avatarSid.isDesktopLink()) DesktopBadge(Modifier.align(Alignment.BottomEnd))
         }
         Spacer(Modifier.width(SessionIconGap))
         Column(
@@ -1604,6 +1681,7 @@ private fun SessionItemRow(
     relatedCount: Int = 0,
     running: Int = 0,
     onOpenRelated: () -> Unit = {},
+    online: Boolean,
 ) {
     val extras = SidekickThemeExtras.colors
     val needsAttention = session.live && (
@@ -1627,6 +1705,7 @@ private fun SessionItemRow(
             }
         }
         SessionListRow(
+            online = online,
             tool = session.tool,
             title = displayTitle,
             detail = historyPreview(session.lastReplyPreview).takeIf { it.isNotBlank() && it != displayTitle } ?: session.cwd,
@@ -1671,6 +1750,7 @@ private fun HistoryRowContent(
     running: Int,
     avatarSid: String = "",
     onOpenRelated: () -> Unit,
+    online: Boolean,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val preview = remember(entry.preview, displayTitle) {
@@ -1685,6 +1765,8 @@ private fun HistoryRowContent(
         else -> source ?: preview ?: folder ?: tr(R.string.docklet_no_message_preview)
     }
     SessionListRow(
+        online = online,
+        running = running,
         tool = entry.tool,
         toolDescription = ToolVisuals.label(entry.tool),
         title = displayTitle,
@@ -1737,9 +1819,20 @@ internal fun pickerQuotaText(installed: Boolean, quota: QuotaInfoUi?): String? {
     return null
 }
 
+/** 创建前只保留内存草稿。房间中的互动与头像在启动成功后一起归到新会话。 */
+private class StartAvatarDraft(val key: String, val identity: AgentIdentity, val visit: Visit) {
+    fun bind(store: AgentIdentities, session: AvatarSession) {
+        if (session.tool != identity.tool || session.key.isBlank()) return
+        visit.changes.replace(key, session.key)
+        store.save(session.key, identity, visit)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StartSessionSheet(
+    desktop: DesktopActions?,
+    canSetAvatar: Boolean,
     projects: List<ConversationProject>,
     tools: List<ToolInfo>,
     workspaces: List<Workspace>,
@@ -1750,14 +1843,20 @@ private fun StartSessionSheet(
     pickedWorkspaceCwd: String? = null,
     onOpenWorkspacePicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    onStart: (String, String, String?, String?) -> Unit,
+    onStart: (String, String, String?, String?, StartAvatarDraft?) -> Unit,
 ) {
+    var browseDesktop by remember(LocalAvatarBridgeId.current) { mutableStateOf(false) }
     var selectedProject by rememberSaveable { mutableStateOf<String?>(null) }
     var draftName by rememberSaveable { mutableStateOf<String?>(null) }
     val name = draftName?.trim()
     val duplicate = name != null && projects.any { it.name.equals(name, ignoreCase = true) }
     val validProject = name == null || (name.isNotBlank() && !duplicate)
     var selectedTool by remember(tools) { mutableStateOf(tools.firstOrNull { it.installed }?.name.orEmpty()) }
+    val station = LocalAvatarBridgeId.current
+    val drafts = remember(station) { mutableStateMapOf<String, StartAvatarDraft>() }
+    val draft = drafts[selectedTool]
+    val showAvatar = canSetAvatar && selectedTool.isNotBlank() && !selectedTool.equals("shell", ignoreCase = true)
+    var editingAvatar by remember(station, selectedTool) { mutableStateOf(false) }
     var selectedCwd by remember { mutableStateOf(workspaces.firstOrNull()?.cwd ?: "") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
@@ -1787,6 +1886,13 @@ private fun StartSessionSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding(),
         ) {
+            if (desktop != null) {
+                DesktopTabs(browseDesktop) { browseDesktop = it }
+                if (browseDesktop) {
+                    DesktopBrowser(desktop, onDismiss)
+                    return@Column
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1795,7 +1901,8 @@ private fun StartSessionSheet(
             ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(R.string.docklet_new_session_2), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (desktop == null) Text(tr(R.string.docklet_new_session_2), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    else Text(tr(R.string.docklet_project), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                     if (onRefresh != null) RefreshIconButton(
                         refreshing = checking,
                         contentDescription = tr(R.string.docklet_refresh_agent_quota),
@@ -1814,8 +1921,23 @@ private fun StartSessionSheet(
                         singleLine = true, label = { Text(tr(R.string.docklet_project_name)) }, shape = RoundedCornerShape(14.dp),
                         isError = duplicate, supportingText = if (duplicate) ({ Text(tr(R.string.docklet_a_project_with_this_name_already)) }) else null)
                 }
-                Spacer(Modifier.height(14.dp))
-                SectionHeader(tr(R.string.docklet_select_agent), modifier = Modifier.padding(bottom = 6.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp).defaultMinSize(minHeight = 40.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    SectionHeader(tr(R.string.docklet_select_agent), modifier = Modifier.weight(1f))
+                    if (showAvatar) {
+                        TextButton(
+                            onClick = { SidekickHaptics.tick(view); editingAvatar = true },
+                            modifier = Modifier.testTag("start_agent_avatar"),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            if (draft == null) Icon(Icons.Rounded.Face, null, Modifier.size(18.dp))
+                            else AgentAvatar(draft.identity, 32.dp,
+                                modifier = Modifier.semantics { contentDescription = draft.identity.name })
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(if (draft == null) R.string.agent_avatar_set else R.string.agent_avatar_edit))
+                        }
+                    }
+                }
                 HairlineDivider()
             }
             itemsIndexed(tools, key = { _, t -> t.name }) { idx, t ->
@@ -2020,7 +2142,7 @@ private fun StartSessionSheet(
                 OutlinedButton(
                     onClick = {
                         SidekickHaptics.confirm(view)
-                        onStart("shell", selectedCwd, selectedProject, name)
+                        onStart("shell", selectedCwd, selectedProject, name, null)
                     },
                     enabled = validProject && selectedCwd.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
@@ -2036,7 +2158,7 @@ private fun StartSessionSheet(
                 Button(
                     onClick = {
                         SidekickHaptics.confirm(view)
-                        onStart(selectedTool, selectedCwd, selectedProject, name)
+                        onStart(selectedTool, selectedCwd, selectedProject, name, draft)
                     },
                     enabled = validProject && selectedTool.isNotBlank() && selectedCwd.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
@@ -2048,6 +2170,25 @@ private fun StartSessionSheet(
                     Text(tr(R.string.docklet_start_session), maxLines = 1, softWrap = false)
                 }
             }
+        }
+    }
+    if (showAvatar && editingAvatar) {
+        val key = remember(station, selectedTool) { draft?.key ?: "avatar2:draft:${java.util.UUID.randomUUID()}" }
+        CompositionLocalProvider(LocalSessionAvatarKey provides key, LocalAgentAvatarController provides null) {
+            AgentAvatarEditor(
+                original = draft?.identity ?: defaultAgentIdentity(selectedTool),
+                hasCustom = draft != null,
+                dismiss = { editingAvatar = false },
+                save = { updated, visit ->
+                    draft?.visit?.changes?.each(visit.changes::add)
+                    drafts[selectedTool] = StartAvatarDraft(key, updated, visit)
+                    editingAvatar = false
+                },
+                clear = {
+                    drafts.remove(selectedTool)
+                    editingAvatar = false
+                },
+            )
         }
     }
 }

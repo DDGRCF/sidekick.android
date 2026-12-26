@@ -44,7 +44,7 @@ class ModelPreview {
     private val canvas = SculptCanvas.Buffer(SIZE).canvas
     val anchors get() = canvas.anchors
     private var id = ""
-    private val pixels = IntArray(SIZE * SIZE)
+    private val pixels = canvas.buf.out
 
     private val rig = canvas.headRig
     private var time = 0f
@@ -110,7 +110,7 @@ class ModelPreview {
         }
         canvas.view = view
         HiResSculpt.render(actor, pose, pixels, null, canvas)
-        PixelStack.drawMarks(pose, pixels, SIZE)
+        PixelStack.drawMarks(actor.id, pose, pixels, SIZE, anchors)
         return pixels
     }
 
@@ -136,9 +136,10 @@ class ModelPreview {
     }
 
     companion object {
-        const val SIZE = 384
+        const val SIZE = PixelStack.RESOLUTION
         fun hasJoints(id: String) = when (id) {
-            "head_bot", "head_tv", "head_kitty", "head_shiba" -> true
+            "head_bot", "head_tv", "head_kitty", "head_shiba", "robot", "lion", "cat",
+            "dog", "bunny", "fox", "tiger", "spirit_deer", "nine_tail_fox", "cube_tv", "sprout" -> true
             else -> false
         }
     }

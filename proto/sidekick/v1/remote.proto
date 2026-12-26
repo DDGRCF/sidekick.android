@@ -96,10 +96,34 @@ message Frame {
     RigResponse rig_resp = 95;
     AgentGroupRequest agent_group = 96;
     AgentGroupResponse agent_group_resp = 97;
+    DesktopSessionsRequest desktop_sessions = 98;
+    DesktopSessionsResponse desktop_sessions_resp = 99;
   }
 }
 
 // agent_group_v1. The authenticated Bridge owns authorship, prompts and turns.
+// Keyed by the existing member ID. Blank model means the workstation default.
+// Bound sessions use their own model. Only the opaque ID pair is stored.
+message AgentGroupMember {
+  string tool = 1;
+  string name = 2;
+  string role = 3;
+  string model = 4;
+  string session_id = 5;
+  string conversation_id = 6;
+}
+
+// Native session picker. No private timeline, credentials, prompts or tool output.
+message AgentGroupSession {
+  string tool = 1;
+  string session_id = 2;
+  string conversation_id = 3;
+  string title = 4;
+  string model = 5;
+  string state = 6; // idle, working, approval, input
+  repeated string models = 7;
+}
+
 message AgentGroupRequest {
   string action = 1; // list, create, get, edit, send, stop, delete
   string group_id = 2;
@@ -110,6 +134,8 @@ message AgentGroupRequest {
   string request_id = 7; // Create/send idempotency key, or targeted run for stop.
   uint64 revision = 8; // Optimistic concurrency. For get, omit unchanged snapshots.
   bool brief = 9; // Independent answers only.
+  repeated string attachment_ids = 10; // Ordered, issued by this group only.
+  repeated AgentGroupMember profiles = 11; // Explicit profile updates on create/edit only.
 }
 
 message AgentGroupPost {
@@ -120,6 +146,7 @@ message AgentGroupPost {
   uint64 topic_seq = 5; // Originating user message.
   repeated string mentions = 6;
   string request_id = 7;
+  repeated MediaPart attachments = 8; // Metadata only, never a local path.
 }
 
 message AgentGroup {
@@ -130,12 +157,17 @@ message AgentGroup {
   string stage = 5; // idle, answer, review, summary, stopped, interrupted
   string run_id = 6; // Nonempty only for a running discussion.
   repeated AgentGroupPost posts = 7; // Bounded tail, omitted in list.
+  repeated AgentGroupMember profiles = 8;
+  repeated string speakers = 9; // Current dispatch, including the actual next reviewer.
 }
 
 message AgentGroupResponse {
   repeated AgentGroup groups = 1;
   AgentGroup group = 2;
   repeated string available = 3;
+  bool attachments_supported = 4;
+  bool profiles_supported = 5;
+  repeated AgentGroupSession sessions = 6;
 }
 
 // One coordinator per registered workspace. Unknown actions are rejected.
@@ -350,6 +382,23 @@ message ListSessionsResponse {
   map<string, QuotaInfo> tool_quotas = 2;
 }
 
+// desktop_sessions_v1. Only an explicit scan enumerates external agents.
+message DesktopSessionsRequest {
+  string action = 1; // scan, status, claim
+  string token = 2; // Issued to this connection. No client-supplied PID or path.
+}
+
+message DesktopCandidate {
+  string token = 1;
+  HistoryEntry entry = 2;
+  string mode = 3; // attach (live terminal), wait, resume, view
+}
+
+message DesktopSessionsResponse {
+  repeated DesktopCandidate candidates = 1;
+  Session session = 2;
+}
+
 // A stored provider conversation, live or not.
 enum HistoryRelation {
   HISTORY_RELATION_UNSPECIFIED = 0;
@@ -501,6 +550,7 @@ message UploadMediaRequest {
   bytes data = 8;
   bool eof = 9;
   bytes sha256_plain = 10;
+  string group_id = 11; // Mutually exclusive with session_id.
 }
 
 message UploadMediaResponse {
@@ -509,6 +559,7 @@ message UploadMediaResponse {
   bool committed = 3;
   string rel_path = 4;
   bytes sha256_plain = 5;
+  string media_id = 6; // Group upload receipt, rel_path stays empty.
 }
 
 message HandoverSessionRequest {

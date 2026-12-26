@@ -1,11 +1,13 @@
 package dev.ddgrcf.sidekick.ui
 
 import android.content.Context
+import java.time.LocalDate
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import dev.ddgrcf.sidekick.motion.PixelStack
 import dev.ddgrcf.sidekick.motion.behavior.Visit
 import dev.ddgrcf.sidekick.motion.growth.Growth
+import dev.ddgrcf.sidekick.proto.v1.Session
 
 /** 单个会话的本机像素头像设置。未设置时该会话保持原来的工具图标与名称。 */
 internal data class AgentIdentity(
@@ -24,8 +26,16 @@ internal fun defaultAgentIdentity(tool: String): AgentIdentity =
     AgentIdentity(tool, PixelStack.defaultSlot(tool), ToolVisuals.label(tool))
 
 @Stable
-internal class AgentIdentities(context: Context, private val bridge: String) {
+internal class AgentIdentities(
+    context: Context,
+    private val bridge: String,
+    private val today: () -> Long = { LocalDate.now().toEpochDay() },
+) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // 老版没有领养时间。以首次使用新版的日期为起点，避免用会话创建时间猜测。
+    private val legacyDay = if (prefs.contains(LEGACY_DAY)) prefs.getLong(LEGACY_DAY, 0L) else today().also {
+        prefs.edit().putLong(LEGACY_DAY, it).apply()
+    }
     val friendships = LocalFriendships(prefs, bridge)
 
     private fun key(sessionKey: String): String =
@@ -33,13 +43,13 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
 
     fun getOrNull(sessionKey: String, tool: String = ""): AgentIdentity? {
         revision.intValue
-        return readFromPrefs(prefs, bridge, sessionKey, tool)
+        return readFromPrefs(prefs, bridge, sessionKey, tool, today())
     }
 
     fun learn(session: String, tool: String, activity: dev.ddgrcf.sidekick.motion.growth.Activity) {
         val item = getOrNull(session, tool) ?: return
         val growth = item.motionGrowth ?: Growth(key(session).hashCode())
-        save(session, item.copy(growth = growth.experience(activity)))
+        save(session, item.copy(growth = growth.experience(activity, task = true)))
     }
 
     /** 老版本没有工具字段。只认完全匹配的正式 ID，迁移一次后删除旧记录。 */
@@ -55,8 +65,24 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
         AgentAvatarHub.promote(bridge, session.pending, session.key)
     }
 
+    // 新建时对话编号可能尚未分配。后台只能凭同一工作站、工具、sid 和实例号认领草稿。
+    fun trackStart(started: Session) {
+        if (started.instance_id.isBlank()) return
+        val session = AvatarSession(started.tool, started.conversation?.id.orEmpty(), started.id)
+        if (session.conversation.isNotEmpty() || session.pending.isEmpty()) return
+        val k = key(session.pending)
+        if (prefs.contains("$k/avatar")) prefs.edit().putString("$k/instance", started.instance_id).apply()
+    }
+
+    fun reconcileStart(update: Session) {
+        if (update.instance_id.isBlank() || update.conversation == null) return
+        val session = AvatarSession(update.tool, update.conversation?.id.orEmpty(), update.id)
+        if (session.conversation.isEmpty() || session.pending.isEmpty()) return
+        if (prefs.getString("${key(session.pending)}/instance", null) == update.instance_id) promote(session)
+    }
+
     private fun move(old: String, target: String) {
-        val item = readFromPrefs(prefs, bridge, old, "") ?: return
+        val item = getOrNull(old) ?: return
         if (prefs.contains("${key(target)}/avatar")) {
             clear(old)
             return
@@ -81,7 +107,10 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
 
     private fun write(target: String, item: AgentIdentity, aliasKey: String, visit: Visit?) {
         val k = key(target)
+        val source = if (aliasKey.isBlank()) k else key(aliasKey)
+        val born = prefs.getLong("$source/born", if (prefs.contains("$source/avatar")) legacyDay else today())
         val editor = prefs.edit()
+            .putLong("$k/born", born)
             .putInt("$k/avatar", item.portrait.coerceIn(0, PixelStack.characters.lastIndex))
             .putString("$k/name", item.name.trim())
             .putString("$k/bio", item.bio.trim())
@@ -92,7 +121,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
         // 仅显式迁移时传入来源键，普通编辑不会触及其他记录。
         if (aliasKey.isNotBlank() && aliasKey != target) {
             val ak = key(aliasKey)
-            editor.remove("$ak/avatar").remove("$ak/name").remove("$ak/bio").remove("$ak/growth")
+            editor.remove("$ak/born").remove("$ak/avatar").remove("$ak/name").remove("$ak/bio").remove("$ak/growth").remove("$ak/instance")
         }
         friendships.save(editor, target, aliasKey, visit)
         editor.apply()
@@ -105,12 +134,13 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
         if (!prefs.contains("$k/avatar") && !sessionKey.startsWith(AvatarSession.GROUP_PREFIX)) return
         val editor = prefs.edit()
         friendships.clear(editor, sessionKey, "")
-        editor.remove("$k/avatar").remove("$k/name").remove("$k/bio").remove("$k/growth")
+        editor.remove("$k/born").remove("$k/avatar").remove("$k/name").remove("$k/bio").remove("$k/growth").remove("$k/instance")
         editor.apply()
         revision.intValue++
     }
 
     companion object {
+        private const val LEGACY_DAY = "evolution-start-day"
         const val PREFS_NAME = "conversation-avatars"
 
         // 列表和详情持有不同实例，共享失效信号。数据始终按完整会话键读取。
@@ -124,6 +154,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             bridge: String,
             sessionKey: String,
             tool: String,
+            day: Long,
         ): AgentIdentity? {
             if (bridge.isBlank() || sessionKey.isBlank()) return null
             val k = key(bridge, sessionKey)
@@ -133,13 +164,19 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
             val normTool = tool.trim().lowercase().ifBlank { "agent" }
             val fallbackName = ToolVisuals.label(normTool)
             val record = prefs.getString("$k/growth", null)
+            val born = prefs.getLong("$k/born", prefs.getLong(LEGACY_DAY, day))
+            val age = (day - born).coerceIn(0L, 999999L).toInt()
+            val growth = if (record == null && age == 0) null else {
+                val saved = Growth.decode(record, k.hashCode())
+                if (age > saved.ageDays) saved.copy(ageDays = age) else saved
+            }
             return AgentIdentity(
                 tool = normTool,
                 portrait = slot,
                 name = prefs.getString("$k/name", null)?.takeIf { it.isNotBlank() } ?: fallbackName,
                 bio = prefs.getString("$k/bio", null).orEmpty(),
-                growth = record?.let { Growth.decode(it, k.hashCode()) },
-                fallbackSeed = if (record == null) k.hashCode() else null,
+                growth = growth,
+                fallbackSeed = if (growth == null) k.hashCode() else null,
             )
         }
 
@@ -153,7 +190,7 @@ internal class AgentIdentities(context: Context, private val bridge: String) {
         ): AgentIdentity? {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val session = AvatarSession(tool, convId, sid)
-            return readFromPrefs(prefs, bridgeId, session.key, tool)
+            return readFromPrefs(prefs, bridgeId, session.key, tool, LocalDate.now().toEpochDay())
         }
     }
 }

@@ -18,12 +18,14 @@ class ModelPreviewTest {
     @Test fun allModelsTurnAndTiltWithoutChangingNormalFrames() {
         val preview = ModelPreview()
         val home = ModelView.DEFAULT
-        val normal = IntArray(256 * 256)
+        val normal = IntArray(PixelStack.RESOLUTION * PixelStack.RESOLUTION)
         val pose = StackPose()
         for (actor in PixelStack.characters) {
             PixelStack.render(actor, pose, normal)
+            assertContentEquals(normal, PixelStack.renderFrame(actor, pose), actor.id)
             val first = preview.render(actor, pose, home)
             val initial = first.copyOf()
+            assertContentEquals(normal, initial, actor.id)
             assertEquals(384 * 384, first.size)
             val tilted = preview.render(actor, pose, home.orbit(0f, 0.15f))
             assertSame(first, tilted)

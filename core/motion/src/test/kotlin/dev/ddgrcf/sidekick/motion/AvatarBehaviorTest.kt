@@ -6,22 +6,23 @@ import kotlin.test.*
 
 class AvatarBehaviorTest {
     @Test fun workPaceChangesContinuouslyAcrossSessionsAndMoodChanges() {
-        for (ch in PixelStack.characters) {
-            val track = MotionTrack()
+        for (ch in PixelStack.characters) for (seed in 0..31) {
+            val track = MotionTrack(seed)
             var last = track.sample(ch, "working", 3_600_000)
             repeat(80) { i ->
                 val action = if (i in 10..39) "thinking" else "working"
                 val pose = track.sample(ch, action, 3_600_000 + i * 33L,
                     StackInteraction(streamRate = if (i % 2 == 0) 1f else 0f))
                 assertTrue(pose.animSec - last.animSec in 0f..0.065f)
-                assertTrue(kotlin.math.abs(pose.yaw - last.yaw) < 0.13f)
+                assertTrue(kotlin.math.abs(pose.yaw - last.yaw) < 0.13f,
+                    "${ch.id} seed=$seed frame=$i yaw=${last.yaw} → ${pose.yaw}")
                 last = pose
             }
         }
     }
 
     @Test fun eachSpeciesHasAVisibleGrowthPathAndStableReducedFrames() {
-        val initial = IntArray(256 * 256)
+        val initial = IntArray(PixelStack.RESOLUTION * PixelStack.RESOLUTION)
         val g = Growth(292).experience(Activity.STUDY).experience(Activity.TRAIN).experience(Activity.BOND)
         for ((slot, ch) in PixelStack.characters.withIndex()) {
             PixelStack.render(ch, StackPose(), initial)

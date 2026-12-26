@@ -210,6 +210,7 @@ class SessionRepository @Inject constructor(
     }
 
     val connectionState: StateFlow<ConnectionState> = socketManager.connectionState
+    internal val activityFeed = SessionActivityFeed(notifier.liveActivities)
     val events: SharedFlow<PeerFrameEvent> = socketManager.events
 
     fun observeBridgeOnline(bridgeId: String) =
@@ -677,6 +678,26 @@ class SessionRepository @Inject constructor(
 
     fun supportsDelivery(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("input_delivery_v1") == true
 
+    internal fun supportsDesktopSessions(id: String) =
+        bridgeCapsCache[id]?.contains("desktop_sessions_v1") == true
+
+    internal suspend fun desktopSessions(bridge: String, action: String, token: String) =
+        socketManager.request(bridge, timeoutMs = if (action == "claim") 120_000L else 20_000L) { id ->
+            Frame(id = id, desktop_sessions = dev.ddgrcf.sidekick.proto.v1.DesktopSessionsRequest(action = action, token = token))
+        }.desktop_sessions_resp?.also { reply ->
+            if (action == "claim") reply.session?.let { updateSession(bridge, it) }
+        } ?: error("missing desktop_sessions_resp")
+
+    // 预览独立分页，不写会话、消息缓存或通知需求。
+    internal suspend fun desktopPage(bridge: String, entry: HistoryEntry, before: Long, tail: dev.ddgrcf.sidekick.proto.v1.Message?) =
+        socketManager.request(bridge) { id ->
+            Frame(id = id, get_messages = dev.ddgrcf.sidekick.proto.v1.GetMessagesRequest(
+                tool = entry.tool, conversation_id = requireNotNull(entry.conversation).id,
+                before_seq = before, limit = 40,
+                anchor = tail?.let { dev.ddgrcf.sidekick.proto.v1.MessageAnchor(seq = it.seq, message_id = it.id) },
+            ))
+        }.messages ?: error(tr(R.string.docklet_missing_message_history_response))
+
     internal fun supportsGroups(bridgeId: String) = bridgeCapsCache[bridgeId]?.contains("agent_group_v1") == true
 
     internal suspend fun agentGroup(bridgeId: String, request: AgentGroupRequest): AgentGroupResponse {
@@ -1121,6 +1142,11 @@ class SessionRepository @Inject constructor(
         expectedSizeBytes: Long = 0L,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): File = media.fetchMedia(bridgeId, mediaId, mimeType, filename, expectedSizeBytes, onProgress)
+
+    internal suspend fun uploadGroupMedia(
+        bridgeId: String, room: String, kind: String, mime: String, name: String, uri: String,
+        receipt: GroupUploadReceipt, progress: (Int) -> Unit,
+    ) = media.uploadMedia(bridgeId, "", kind, mime, name, uri, progress, groupId = room, groupReceipt = receipt)
 
     suspend fun uploadMedia(
         bridgeId: String,

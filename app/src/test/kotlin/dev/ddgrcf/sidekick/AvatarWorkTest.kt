@@ -55,6 +55,48 @@ class AvatarWorkTest {
         assertNull(store.getOrNull("unset"))
     }
 
+    @Test fun elapsedDaysSurvivePromotionRestartAndChangingPortraitButNotReset() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        var day = 21000L
+        val store = AgentIdentities(app, "growing") { day }
+        val session = AvatarSession("pi", "final", "draft")
+        val first = AgentIdentity("pi", 1, "龙")
+        store.save(session.pending, first)
+        day += 13
+        store.promote(session)
+        store.learn(session.key, "pi", Activity.STUDY)
+        val other = AgentIdentities(app, "growing") { day }
+        val current = checkNotNull(other.getOrNull(session.key, "pi"))
+        assertEquals(13, current.growth?.ageDays)
+        assertEquals(1, current.growth?.tasks)
+        other.save(session.key, current.copy(portrait = 9))
+        day += 10
+        val aged = checkNotNull(store.getOrNull(session.key, "pi")?.motionGrowth)
+        assertEquals(23, aged.ageDays)
+        assertEquals(1, aged.tasks)
+        assertEquals(1, aged.studies)
+        other.clear(session.key)
+        other.save(session.key, first)
+        assertEquals(0, store.getOrNull(session.key)?.motionGrowth?.ageDays)
+    }
+
+    @Test fun legacyIdentityWithoutBirthdayBeginsOnUpgradeDay() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = app.getSharedPreferences(AgentIdentities.PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "3:old:conv:3:one"
+        prefs.edit().remove("evolution-start-day").putInt("$key/avatar", 9)
+            .putString("$key/growth", "1:123:13:250:301:11").apply()
+        val upgraded = AgentIdentities(app, "old") { 20100L }
+        assertEquals(0, upgraded.getOrNull("one")?.growth?.ageDays)
+        val after = AgentIdentities(app, "old") { 20120L }
+        after.learn("one", "pi", Activity.BOND)
+        val growth = checkNotNull(after.getOrNull("one")?.growth)
+        assertEquals(20, growth.ageDays)
+        assertEquals(123, growth.seed)
+        assertEquals(14, growth.steps)
+        assertEquals(1, growth.tasks)
+    }
+
     @Test fun longTasksKeepWorkRelatedMovements() {
         val director = AvatarDirector()
         repeat(600) { i ->

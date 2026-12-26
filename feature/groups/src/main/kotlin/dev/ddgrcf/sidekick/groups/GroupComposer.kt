@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,10 +36,70 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ddgrcf.sidekick.proto.v1.AgentGroup
 import dev.ddgrcf.sidekick.proto.v1.AgentGroupRequest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import java.util.UUID
 
 /** 主应用提供同一套圆形发送和停止控件，群聊只决定当前动作。 */
 typealias GroupAction = @Composable (running: Boolean, ready: Boolean, onClick: () -> Unit) -> Unit
+
+/** 和附件一样按工作站与群保留在内存中，进出管理页不改变发送对象。 */
+internal class GroupDraft {
+    val input = mutableStateOf(TextFieldValue())
+    val speakers = mutableStateOf(emptySet<String>())
+    val discussion = mutableStateOf(true)
+    private var uploadJob by mutableStateOf<Job?>(null)
+    val uploading get() = uploadJob != null
+
+    // 取消只作用于上传子任务。提交前撤下入口，迟到的点击不能中断提交或停止讨论。
+    suspend fun upload(media: GroupAttachments): List<String> = coroutineScope {
+        uploadJob = coroutineContext.job
+        try {
+            val ids = media.upload()
+            ensureActive()
+            ids
+        } finally { uploadJob = null }
+    }
+
+    fun cancelUpload() { uploadJob?.cancel() }
+
+    private data class Submission(val text: String, val speakers: Set<String>, val discuss: Boolean, val files: List<String>)
+    private var previous: Submission? = null
+    private var request = ""
+
+    private fun current(files: List<String>) = Submission(input.value.text, speakers.value, discussion.value, files.toList())
+
+    fun requestId(files: List<String>): String {
+        val submission = current(files)
+        if (previous != submission) {
+            previous = submission
+            request = UUID.randomUUID().toString()
+        }
+        return request
+    }
+
+    /** 发送回执丢失后，读回同一请求即可确认。保留等待期间新编辑的草稿。 */
+    fun acknowledge(room: AgentGroup, media: GroupAttachments?): Boolean {
+        val submitted = previous ?: return false
+        if (room.posts.none { it.kind == "question" && it.request_id == request }) return false
+        if (submitted == current(media?.draftKeys.orEmpty())) {
+            media?.clear()
+            sent()
+        } else {
+            media?.invalidateReceipts()
+            previous = null
+        }
+        return true
+    }
+
+    fun sent() {
+        previous = null
+        input.value = TextFieldValue()
+        speakers.value = emptySet()
+    }
+}
 
 @Composable
 internal fun GroupComposer(
@@ -46,19 +107,33 @@ internal fun GroupComposer(
     busy: Boolean,
     avatars: GroupAvatars,
     action: GroupAction,
+    media: GroupAttachments?,
+    state: GroupDraft,
+    sequentialReviews: Boolean,
+    mentionTarget: Pair<Long, String>? = null,
     send: (AgentGroupRequest, () -> Unit) -> Unit,
 ) {
-    var draft by remember { mutableStateOf(TextFieldValue()) }
+    var draft by state.input
     val text = draft.text
-    var selected by remember(room.members) { mutableStateOf(setOf<String>()) }
-    var picking by remember(room.members) { mutableStateOf(false) }
-    var discuss by remember { mutableStateOf(true) }
+    var selected by state.speakers
+    var picking by remember { mutableStateOf(false) }
+    var discuss by state.discussion
     var focused by remember { mutableStateOf(false) }
-    val targets = groupTargets(text, selected, room.members)
+    LaunchedEffect(mentionTarget?.first) {
+        val tool = mentionTarget?.second ?: return@LaunchedEffect
+        if (!busy && tool in room.members) {
+            selected = selected + tool
+            picking = true
+        }
+    }
+    val aliases = remember(room.profiles) {
+        room.profiles.filter { it.name.isNotBlank() }.associate { it.name to it.tool }
+    }
+    val targets = groupTargets(text, selected, room.members, aliases)
     val count = targets?.takeIf { it.isNotEmpty() }?.size ?: room.members.size
-    val run = remember(text, selected, discuss) { UUID.randomUUID().toString() }
+    val keys = media?.draftKeys.orEmpty()
     val working = room.run_id.isNotBlank()
-    val expanded = focused || text.isNotEmpty() || picking || selected.isNotEmpty()
+    val expanded = keys.isNotEmpty() || focused || text.isNotEmpty() || picking || selected.isNotEmpty()
     val palette = MaterialTheme.colorScheme
     val border by animateColorAsState(
         if (focused) palette.secondary.copy(alpha = .55f) else palette.outlineVariant,
@@ -72,21 +147,24 @@ internal fun GroupComposer(
         }
     }
     val trailing: @Composable () -> Unit = {
-        if (busy) {
+        if (state.uploading) {
+            IconButton(onClick = state::cancelUpload) {
+                Icon(Icons.Rounded.Close, tr(R.string.group_cancel_upload))
+            }
+        } else if (busy) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
         } else {
-            val ready = text.isNotBlank() && text.trim().toByteArray().size <= 8192 && targets != null
+            val ready = (text.isNotBlank() || keys.isNotEmpty()) && media?.selecting != true && text.trim().toByteArray().size <= 8192 && targets != null
             action(working, ready) {
                 if (working) {
                     send(AgentGroupRequest(action = "stop", group_id = room.id, request_id = room.run_id)) {}
                 } else if (ready) {
                     send(AgentGroupRequest(action = "send", group_id = room.id, text = text.trim(),
-                        mentions = targets, request_id = run, revision = room.revision, brief = !discuss)) {
+                        mentions = targets, request_id = state.requestId(keys), revision = room.revision, brief = !discuss)) {
                         avatars.sent(room.id, targets.ifEmpty { room.members }, text)
-                        draft = TextFieldValue()
-                        selected = emptySet()
+                        state.sent()
                         picking = false
                     }
                 }
@@ -95,34 +173,39 @@ internal fun GroupComposer(
     }
 
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        if (room.stage != "idle") {
+        if (room.stage != "idle" && !working) {
             Row(Modifier.padding(start = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (working) {
-                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                val speaking = room.activeMembers().joinToString("、") { avatars.name(room.id, it) }
-                Text(if (working && speaking.isNotEmpty()) tr(R.string.group_typing, speaking) else groupLabel(room.stage),
+                Text(groupLabel(room.stage),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
-                    color = if (working) palette.primary else palette.onSurfaceVariant)
+                    color = palette.onSurfaceVariant)
             }
         }
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
             color = palette.surfaceContainerLow, border = BorderStroke(1.dp, border)) {
             Column {
+                media?.Draft(!busy)
                 if (picking || selected.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        room.members.filter { picking || it in selected }.forEach { name ->
+                        // 失效的点名仍能手动取消，在此之前 groupTargets 会阻止发送。
+                        val missing = selected - room.members.toSet()
+                        (missing + room.members.filter { picking || it in selected }).forEach { name ->
                             val active = name in selected
+                            val customName = room.memberName(avatars, name)
+                            val toolLabel = agentName(name)
+                            val chipLabel = if (customName.equals(toolLabel, ignoreCase = true)) {
+                                "@$toolLabel"
+                            } else {
+                                "$customName · @$toolLabel"
+                            }
                             FilterChip(
                                 selected = active, enabled = !busy,
                                 onClick = { selected = if (active) selected - name else selected + name },
                                 shape = RoundedCornerShape(50),
-                                label = { Text("@" + agentName(name)) },
+                                label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { avatars.Portrait(room.id, name, 21.dp) },
                                 trailingIcon = if (!active) null else ({
-                                    Icon(if (picking) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(14.dp))
+                                    Icon(if (picking && name !in missing) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(14.dp))
                                 }),
                             )
                         }
@@ -131,11 +214,12 @@ internal fun GroupComposer(
                 // 输入框始终在同一位置组合，折叠和展开工具栏不会重建输入法会话。
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    media?.Picker(!busy)
                     if (!expanded) mention()
                     TextField(
                         value = draft, readOnly = busy,
                         onValueChange = { next ->
-                            val listeners = groupTargets(next.text, selected, room.members)
+                            val listeners = groupTargets(next.text, selected, room.members, aliases)
                             if (listeners != null) {
                                 avatars.typing(room.id, listeners.ifEmpty { room.members },
                                     next.text.length - text.length, next.text, next.selection.end)
@@ -168,8 +252,23 @@ internal fun GroupComposer(
                         when {
                             targets == null -> Text(tr(R.string.group_unknown), Modifier.weight(1f),
                                 style = MaterialTheme.typography.labelMedium, color = palette.error)
-                            count == 1 -> Text(tr(R.string.group_visible), Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
+                            count == 1 -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = palette.surface,
+                                    contentColor = palette.onSurfaceVariant,
+                                    border = BorderStroke(.5.dp, palette.outlineVariant),
+                                ) {
+                                    Row(
+                                        Modifier.heightIn(min = 32.dp).padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Visibility, null, Modifier.size(14.dp))
+                                        Text(tr(R.string.group_visible), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
                             else -> Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
@@ -189,8 +288,9 @@ internal fun GroupComposer(
                                         Text(tr(R.string.group_auto), style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
-                                Text(tr(R.string.group_budget, if (discuss) count + 1 else count),
-                                    style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
+                                Text(tr(R.string.group_budget, if (!discuss) count else if (sequentialReviews) count * 2 else count + 1),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.onSurface.copy(alpha = 0.72f))
                             }
                         }
                         trailing()

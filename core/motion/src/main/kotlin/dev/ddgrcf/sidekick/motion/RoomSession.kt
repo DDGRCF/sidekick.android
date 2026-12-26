@@ -112,8 +112,8 @@ class RoomSession(
         val habit = member.growth.preference ?: Activity.entries[(member.growth.seed and Int.MAX_VALUE) % 3]
         val fallback = when (habit) {
             Activity.STUDY -> if (reply) "search" else "read"
-            Activity.TRAIN -> if (reply) "signature" else "working"
-            Activity.BOND -> if (reply) "dance" else "coffee"
+            Activity.TRAIN -> if (reply) "stretch" else "idle"
+            Activity.BOND -> if (reply) "wave" else "coffee"
         }
         val action = member.mind.idle(now, member.growth.preference, fallback, member.growth.temperament)
         return Performance(action)

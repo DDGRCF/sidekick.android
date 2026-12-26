@@ -20,8 +20,33 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
+import dev.ddgrcf.sidekick.motion.growth.Activity
 import dev.ddgrcf.sidekick.motion.growth.Growth
 import dev.ddgrcf.sidekick.motion.PixelStack
+
+/** 会话列表与会话内的编辑入口共享保存和恢复默认行为。 */
+@Composable
+internal fun EditSessionAvatar(tool: String, dismiss: () -> Unit) {
+    val store = LocalAgentIdentities.current ?: return
+    val key = LocalSessionAvatarKey.current
+    val live = LocalAgentAvatarController.current
+    val custom = store.getOrNull(key, tool)
+    AgentAvatarEditor(
+        original = custom ?: defaultAgentIdentity(tool),
+        hasCustom = custom != null,
+        dismiss = dismiss,
+        save = { updated, visit ->
+            store.save(key, updated, visit)
+            dismiss()
+        },
+        clear = {
+            live?.director?.mind?.reset()
+            live?.work?.prompt("")
+            store.clear(key)
+            dismiss()
+        },
+    )
+}
 
 /** 当前会话的像素头像编辑器：仅对本会话生效；点击「恢复默认」会清除并退回原工具图标。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -33,18 +58,23 @@ internal fun AgentAvatarEditor(
     save: (AgentIdentity, Visit) -> Unit,
     clear: () -> Unit,
     groupPeers: List<Pair<String, AgentIdentity>>? = null,
-    openRoom: Boolean = false,
 ) {
     var slot by rememberSaveable { mutableIntStateOf(original.portrait.coerceIn(0, PixelStack.characters.lastIndex)) }
     var name by rememberSaveable { mutableStateOf(original.name) }
     var bio by rememberSaveable { mutableStateOf(original.bio) }
-    var record by rememberSaveable { mutableStateOf(original.motionGrowth?.encode()) }
+    // 只保存尚未确认的手动养护。编辑期间收到任务结算时，将养护叠加到最新档案。
+    var care by rememberSaveable { mutableStateOf("") }
+    var preview by rememberSaveable { mutableIntStateOf(-1) }
     val key = LocalAvatarBridgeId.current + "/" + LocalSessionAvatarKey.current
-    val growth = remember(record, key) { Growth.decode(record, key.hashCode()) }
+    val growth = remember(original.motionGrowth, key, care) {
+        care.fold(original.motionGrowth ?: Growth(key.hashCode())) { g, code ->
+            g.experience(Activity.entries[code.digitToInt()])
+        }
+    }
     val isSprout = PixelStack.character(slot).id == "sprout"
     var showCare by rememberSaveable { mutableStateOf(false) }
     var editProfile by rememberSaveable { mutableStateOf(false) }
-    var room by remember { mutableStateOf(openRoom) }
+    var room by remember { mutableStateOf(false) }
     val live = LocalAgentAvatarController.current
     val store = LocalAgentIdentities.current
     val session = LocalSessionAvatarKey.current
@@ -92,7 +122,8 @@ internal fun AgentAvatarEditor(
             Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp).padding(bottom = 20.dp),
         ) {
-            AvatarInspector(draft, "idle", previewFx)
+            val display = if (showCare && preview >= 0) draft.copy(growth = growth.preview(preview)) else draft
+            AvatarInspector(display, "idle", previewFx)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -114,12 +145,13 @@ internal fun AgentAvatarEditor(
                 AvatarShortcut(
                     if (showCare) Icons.Rounded.GridView else Icons.Rounded.FavoriteBorder,
                     tr(if (showCare) R.string.avatar_looks else R.string.avatar_care),
-                ) { showCare = !showCare }
+                ) { preview = -1; showCare = !showCare }
                 AvatarShortcut(Icons.Rounded.Home, tr(R.string.avatar_room)) { room = true }
             }
             if (showCare) {
-                GrowthControls(growth, isSprout) { activity, action ->
-                    record = growth.experience(activity).encode()
+                GrowthControls(growth, isSprout, preview, { preview = it }) { activity, action ->
+                    preview = -1
+                    care += activity.ordinal.toString()
                     previewFx.director.mind.learn(activity, SystemClock.uptimeMillis())
                     previewFx.director.enqueue(listOf(AvatarReactionStep(action, 1400L)), AvatarPriority.USER)
                     previewFx.touchWake()

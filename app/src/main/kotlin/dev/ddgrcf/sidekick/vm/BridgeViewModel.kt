@@ -10,12 +10,13 @@ import dev.ddgrcf.sidekick.core.store.HistoryEntity
 import dev.ddgrcf.sidekick.core.store.SecretPrefs
 import dev.ddgrcf.sidekick.core.store.SecretStore
 import dev.ddgrcf.sidekick.core.store.SessionEntity
+import dev.ddgrcf.sidekick.data.GroupUploadReceipt
 import dev.ddgrcf.sidekick.data.SessionLiveActivity
 import dev.ddgrcf.sidekick.data.SessionRepository
 import dev.ddgrcf.sidekick.data.toFallbackActivity
-import dev.ddgrcf.sidekick.service.AgentEventNotifier
 import dev.ddgrcf.sidekick.proto.v1.AgentGroupRequest
 import dev.ddgrcf.sidekick.proto.v1.ToolInfo
+import dev.ddgrcf.sidekick.proto.v1.Session
 import dev.ddgrcf.sidekick.proto.v1.Workspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -48,15 +49,32 @@ internal fun Flow<SecretPrefs>.workstationName(id: String): Flow<String?> =
 class BridgeViewModel @Inject constructor(
     private val repo: SessionRepository,
     private val secretStore: SecretStore,
-    private val notifier: AgentEventNotifier,
     private val coordinator: dev.ddgrcf.sidekick.data.SessionSubscriptionCoordinator,
 ) : ViewModel() {
     internal fun bridgeOnline(id: String) = repo.observeBridgeOnline(id)
     internal fun workstationName(id: String) = secretStore.prefs.workstationName(id)
+    private val _desktopStation = MutableStateFlow<String?>(null)
+    internal val desktopStation = _desktopStation.asStateFlow()
+    internal suspend fun desktopSessions(id: String, action: String, token: String) =
+        repo.desktopSessions(id, action, token).also {
+            if (it.session != null && _bridgeId.value == id) refreshSessionsQuietly(id)
+        }
+
+    internal suspend fun desktopPage(id: String, entry: dev.ddgrcf.sidekick.proto.v1.HistoryEntry,
+        before: Long, tail: dev.ddgrcf.sidekick.proto.v1.Message?) =
+        repo.desktopPage(id, entry, before, tail)
+
     private val _groupStation = MutableStateFlow<String?>(null)
     internal val groupStation = _groupStation.asStateFlow()
     internal suspend fun agentGroup(id: String, request: AgentGroupRequest) =
         repo.agentGroup(id, request)
+
+    internal suspend fun uploadGroupMedia(
+        id: String, room: String, item: PendingAttachment, receipt: GroupUploadReceipt, progress: (Int) -> Unit,
+    ) = repo.uploadGroupMedia(id, room, item.kind.name, item.mimeType, item.name, item.uri, receipt, progress)
+
+    internal suspend fun fetchGroupMedia(id: String, part: dev.ddgrcf.sidekick.proto.v1.MediaPart, progress: (Long, Long) -> Unit) =
+        repo.fetchMedia(id, part.media_id, part.mime_type, part.filename, part.size_bytes, progress)
 
     private val _bridgeId = MutableStateFlow("")
     private val _sessionSnapshot = MutableStateFlow<BridgeSessions?>(null)
@@ -64,13 +82,14 @@ class BridgeViewModel @Inject constructor(
     private val sessions = sessionSnapshot.map { it?.rows.orEmpty() }
 
     val sessionActivities: StateFlow<Map<String, SessionLiveActivity>> =
-        combine(sessionSnapshot, notifier.liveActivities) { snapshot, liveMap ->
+        combine(sessionSnapshot, repo.activityFeed.snapshots) { snapshot, liveMap ->
             if (snapshot == null) {
                 emptyMap()
             } else {
                 val bid = snapshot.bridgeId
                 snapshot.rows.associate { s ->
-                    s.sid to (liveMap["$bid:${s.sid}"] ?: s.toFallbackActivity())
+                    val current = liveMap["$bid:${s.sid}"]?.takeIf { it.matches(s.tool, s.convId.orEmpty()) }
+                    s.sid to (current ?: s.toFallbackActivity())
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -163,6 +182,7 @@ class BridgeViewModel @Inject constructor(
         _sessionSnapshot.value = null
         _history.value = emptyList()
         _tools.value = emptyList()
+        _desktopStation.value = null
         _groupStation.value = null
         _workspaces.value = emptyList()
         _bridgeId.value = bridgeId
@@ -220,6 +240,7 @@ class BridgeViewModel @Inject constructor(
                         val helloDeferred = async { repo.hello(bid) }
                         val sessionsDeferred = async { repo.refreshSessions(bid) }
                         val (toolsList, wsList) = helloDeferred.await()
+                        if (_bridgeId.value == bid) _desktopStation.value = bid.takeIf { repo.supportsDesktopSessions(it) }
                         if (_bridgeId.value == bid) _groupStation.value = bid.takeIf { repo.supportsGroups(it) }
                         coordinator.markHelloDone(bid)
                         _tools.value = toolsList
@@ -337,7 +358,7 @@ class BridgeViewModel @Inject constructor(
         tool: String,
         cwd: String,
         resumeConvId: String = "",
-        onStarted: (sid: String, convId: String, structured: Boolean) -> Unit,
+        onStarted: (session: Session, convId: String, structured: Boolean) -> Unit,
     ) {
         val bid = _bridgeId.value
         if (bid.isBlank() || _startingSession.value) return
@@ -348,7 +369,7 @@ class BridgeViewModel @Inject constructor(
                 val sess = if (resumeConvId.isBlank()) repo.startSession(bid, tool, cwd)
                 else repo.resumeSession(bid, tool, cwd, resumeConvId)
                 if (sess != null) {
-                    onStarted(sess.id, sess.conversation?.id ?: resumeConvId, isStructured(tool))
+                    onStarted(sess, sess.conversation?.id ?: resumeConvId, isStructured(tool))
                 }
             }.onFailure { e ->
                 _error.value = formatUserFacingError(e, tr(R.string.docklet_failed_to_start_session))

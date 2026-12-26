@@ -71,6 +71,9 @@ class AvatarInspectorTest {
         val preview = compose.onNodeWithTag("avatar_inspector")
         val actions = preview.fetchSemanticsNode().config[SemanticsActions.CustomActions]
         compose.runOnIdle {
+            val before = controller.wakeTick
+            assertTrue(actions.single { it.label == tr(R.string.avatar_signature) }.action())
+            assertTrue(controller.wakeTick > before)
             actions.single { it.label == tr(R.string.avatar_zoom_in) }.action()
         }
         compose.onNodeWithContentDescription(tr(R.string.avatar_camera_reset, 125)).assertExists()

@@ -165,9 +165,10 @@ class CompanionMind(private val random: Random = Random.Default) {
         private val tired = arrayOf("sleep_yawn", "stretch", "coffee", "stopped")
         private val worried = arrayOf("thinking", "peek", "read", "confused", "nod")
         private val curious = arrayOf("search", "read", "peek_right", "peek", "thinking", "nod")
-        private val happy = arrayOf("dance", "wave", "bounce", "sing", "clap", "laugh", "proud")
-        private val active = arrayOf("squat", "stretch", "jump", "bounce", "run", "cartwheel")
-        private val social = arrayOf("wave", "sing", "love", "bow", "shy", "dance")
+        // 自发动作保持支撑。跳跃、翻滚和冲刺由触摸、切磋等明确事件发起。
+        private val happy = arrayOf("wave", "nod", "sing", "clap", "laugh", "proud")
+        private val active = arrayOf("stretch", "proud", "salute", "search", "nod", "peek")
+        private val social = arrayOf("wave", "sing", "love", "bow", "shy", "laugh")
         private val quiet = arrayOf("coffee", "stretch", "eat", "read", "idle")
     }
 }

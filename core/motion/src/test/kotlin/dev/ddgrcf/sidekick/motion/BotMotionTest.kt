@@ -29,7 +29,7 @@ class BotMotionTest {
     }
 
     @Test fun pixelStackCharactersRenderCrispFrames() {
-        assertEquals(256, PixelStack.RESOLUTION)
+        assertEquals(384, PixelStack.RESOLUTION)
         assertEquals(37, PixelStack.characters.size)
         assertEquals(5, PixelStack.defaultSlot("pi"))      // cat
         assertEquals(4, PixelStack.defaultSlot("codex"))   // robot

@@ -289,37 +289,7 @@ internal class TranscriptRepository(
                         isError = se.is_error,
                     )
                 }
-                p.media != null -> {
-                    val mp = p.media!!
-                    val thumb = mp.thumbnail.toByteArray()
-                    val thumbB64 = if (thumb.isNotEmpty()) Base64.getEncoder().encodeToString(thumb) else null
-                    val shaHex = mp.sha256_plain.toByteArray().joinToString("") { "%02x".format(it) }
-                    val extLower = mp.filename.substringAfterLast('.', "").lowercase()
-                    val mimeLower = mp.mime_type.lowercase()
-                    val kindStr = when (mp.kind.name) {
-                        "MEDIA_KIND_IMAGE" -> "image"
-                        "MEDIA_KIND_VIDEO" -> "video"
-                        "MEDIA_KIND_AUDIO" -> "audio"
-                        else -> if (mimeLower.startsWith("image/") || extLower in setOf("png", "jpg", "jpeg", "webp", "gif")) {
-                            "image"
-                        } else {
-                            "file"
-                        }
-                    }
-                    UiPart.Media(
-                        mediaId = mp.media_id,
-                        kind = kindStr,
-                        mimeType = mp.mime_type,
-                        name = mp.filename,
-                        sizeBytes = mp.size_bytes,
-                        width = mp.width,
-                        height = mp.height,
-                        durationMs = mp.duration_ms,
-                        thumbnailB64 = thumbB64,
-                        sha256Hex = shaHex,
-                        path = mp.path,
-                    )
-                }
+                p.media != null -> p.media!!.toUiMedia()
                 else -> null
             }
         }
@@ -336,4 +306,36 @@ internal class TranscriptRepository(
         )
     }
 
+}
+
+internal fun dev.ddgrcf.sidekick.proto.v1.MediaPart.toUiMedia(): UiPart.Media {
+    val mp = this
+    val thumb = mp.thumbnail.toByteArray()
+    val thumbB64 = if (thumb.isNotEmpty()) Base64.getEncoder().encodeToString(thumb) else null
+    val shaHex = mp.sha256_plain.toByteArray().joinToString("") { "%02x".format(it) }
+    val extLower = mp.filename.substringAfterLast('.', "").lowercase()
+    val mimeLower = mp.mime_type.lowercase()
+    val kindStr = when (mp.kind.name) {
+        "MEDIA_KIND_IMAGE" -> "image"
+        "MEDIA_KIND_VIDEO" -> "video"
+        "MEDIA_KIND_AUDIO" -> "audio"
+        else -> if (mimeLower.startsWith("image/") || extLower in setOf("png", "jpg", "jpeg", "webp", "gif")) {
+            "image"
+        } else {
+            "file"
+        }
+    }
+    return UiPart.Media(
+        mediaId = mp.media_id,
+        kind = kindStr,
+        mimeType = mp.mime_type,
+        name = mp.filename,
+        sizeBytes = mp.size_bytes,
+        width = mp.width,
+        height = mp.height,
+        durationMs = mp.duration_ms,
+        thumbnailB64 = thumbB64,
+        sha256Hex = shaHex,
+        path = mp.path,
+    )
 }

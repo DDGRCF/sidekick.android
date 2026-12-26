@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 /** 工作站由 AgentIdentities 隔离。临时进程号和正式对话 ID 使用不同命名空间。 */
-internal class AvatarSession(tool: String, convId: String, sid: String) {
+internal class AvatarSession(val tool: String, convId: String, val sid: String) {
     companion object {
         const val GROUP_PREFIX = "avatar2:group:"
         fun member(group: String, tool: String): String =

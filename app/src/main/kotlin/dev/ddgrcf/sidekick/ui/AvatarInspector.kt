@@ -23,6 +23,7 @@ import dev.ddgrcf.sidekick.motion.*
 internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller: AgentAvatarController) {
     val renderer = remember { ModelPreview() }
     var camera by remember(identity.portrait) { mutableStateOf(ModelView.DEFAULT) }
+    var editingPose by remember(identity.portrait) { mutableStateOf(false) }
     val view = LocalView.current
     val currentCamera by rememberUpdatedState(camera)
     val hint = tr(if (ModelPreview.hasJoints(PixelStack.character(identity.portrait).id)) R.string.avatar_joint_hint
@@ -45,6 +46,7 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                 .semantics {
                     contentDescription = hint
                     customActions = listOf(
+                        CustomAccessibilityAction(tr(R.string.avatar_signature)) { controller.doubleTap(); true },
                         CustomAccessibilityAction(zoomIn) { camera = camera.transform(0.5f, 0.5f, 1.25f); true },
                         CustomAccessibilityAction(zoomOut) { camera = camera.transform(0.5f, 0.5f, 0.8f); true },
                         CustomAccessibilityAction(reset) { resetView(); true },
@@ -80,6 +82,7 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                                 if (!dragging && !multi) {
                                     grabbed = renderer.beginDrag(down.position.x / size.width, down.position.y / size.height)
                                 }
+                                editingPose = true
                                 dragging = true
                                 val dx = pan.x / size.width
                                 val dy = pan.y / size.height
@@ -103,6 +106,7 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                                 event.changes.forEach { it.consume() }
                             }
                         } finally {
+                            editingPose = false
                             if (grabbed) {
                                 renderer.endDrag(ValueAnimator.areAnimatorsEnabled())
                                 controller.touchWake()
@@ -112,7 +116,8 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                 },
             contentAlignment = Alignment.Center,
         ) {
-            AgentAvatar(identity, 224.dp, phase, controller = controller, inspector = renderer, camera = camera)
+            AgentAvatar(identity, 224.dp, phase, controller = controller, inspector = renderer, camera = camera,
+                editingPose = editingPose)
         }
         if (camera != ModelView.DEFAULT) {
             IconButton(onClick = ::resetView, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),

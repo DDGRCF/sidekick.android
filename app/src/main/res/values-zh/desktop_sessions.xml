@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_add">添加会话</string>
+    <string name="desktop_tab">桌面会话</string>
+    <string name="desktop_search">搜索标题、工具或目录</string>
+    <string name="desktop_attach">接管会话</string>
+    <string name="desktop_wait">等待接管</string>
+    <string name="desktop_resume">恢复会话</string>
+    <string name="desktop_view">仅查看</string>
+    <string name="desktop_read">查看完整对话（只读）</string>
+    <string name="desktop_older">加载更早的对话</string>
+    <string name="desktop_user">你</string>
+    <string name="desktop_no_text">暂无对话文本</string>
+    <string name="desktop_empty">未发现可识别的桌面会话。请确认 Agent 在已允许的工作目录中运行。</string>
+    <string name="desktop_no_match">没有匹配的会话</string>
+    <string name="desktop_hint">仅显示工作站上正在运行的 Agent。预览不会加入会话列表。</string>
+    <string name="desktop_failed">无法获取桌面会话，请返回列表刷新</string>
+    <string name="desktop_attach_hint">手机将连接桌面正在使用的终端。两端共享输入和输出，解除接管后桌面继续运行。</string>
+    <string name="desktop_wait_hint">请先在桌面正常退出 Agent。手机可以等待进程退出，再由你确认恢复。</string>
+    <string name="desktop_waiting">正在等待桌面进程退出，最长 5 分钟。离开此页面会取消等待。</string>
+    <string name="desktop_cancel">取消等待</string>
+    <string name="desktop_timeout">等待已超时，桌面进程未受影响。</string>
+    <string name="desktop_busy">另一进程正在使用此对话，请返回列表刷新。</string>
+    <string name="desktop_resume_hint">原进程已退出。Bridge 将用原对话和目录启动一个新会话。</string>
+    <string name="desktop_view_hint">无法安全连接终端或确认可恢复的对话，仅显示已识别的信息。</string>
+    <string name="desktop_detach">解除接管</string>
+    <string name="desktop_detach_hint">从会话列表移除这个连接，桌面 Agent 会继续运行。需要时可重新获取。</string>
+</resources>

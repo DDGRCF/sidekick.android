@@ -22,10 +22,11 @@ class HeadRigTest {
             canvas.reset(angle * PI.toFloat() / 16, pitch = sin(angle.toFloat()) * 0.88f)
             canvas.bevel.draw(canvas, 0f, 0f, 0f, 48f, 38f, 38f, SculptCanvas.WHITE_ARGB, rotZ = 0.2f)
             val mask = canvas.buf.mask
-            for (row in 50 until 206) {
-                val first = (0..255).firstOrNull { mask[row * 256 + it] } ?: continue
-                val last = (255 downTo first).first { mask[row * 256 + it] }
-                for (x in first..last) assertTrue(mask[row * 256 + x], "hole at $angle $x $row")
+            val n = canvas.buf.side
+            for (row in 0 until n) {
+                val first = (0 until n).firstOrNull { mask[row * n + it] } ?: continue
+                val last = (n - 1 downTo first).first { mask[row * n + it] }
+                for (x in first..last) assertTrue(mask[row * n + x], "hole at $angle $x $row")
             }
             assertTrue(mask.count { it } > 5000)
         }
@@ -77,10 +78,25 @@ class HeadRigTest {
         assertContentEquals(original, preview.render(actor, pose, view))
     }
 
-    @Test fun contactShadingIsLocalToHeadsAndNeverChangesCoverage() {
-        val lit = IntArray(256 * 256)
+    @Test fun continuousStrokeKeepsDepthAndLightingBetweenItsEnds() {
+        val b = SculptCanvas.Buffer()
+        val c = b.canvas
+        c.reset(0f)
+        c.line(-25f, 0f, 0f, 25f, 0f, 0f, 5f, 5f, SculptCanvas.GOLD_ARGB)
+        val center = b.side / 2 * (b.side + 1)
+        assertTrue(b.depth[center] > 0f)
+        for (x in -30..30) {
+            assertEquals(b.depth[center], b.depth[center + x], 0.001f)
+            assertEquals(b.out[center], b.out[center + x])
+        }
+        c.line(0f, 0f, 0f, 0f, 0f, 20f, 5f, 1f, SculptCanvas.SKY_ARGB)
+        assertTrue(b.depth[center].isFinite() && b.depth[center] > b.depth[center + 20])
+    }
+
+    @Test fun contactShadingPreservesCoverage() {
+        val lit = IntArray(PixelStack.RESOLUTION * PixelStack.RESOLUTION)
         val raw = IntArray(lit.size)
-        for (id in 27..36) {
+        for (id in 0..36) {
             val actor = PixelStack.character(id)
             PixelStack.render(actor, StackPose(), lit)
             PixelStack.render(actor, StackPose(ao = false), raw)

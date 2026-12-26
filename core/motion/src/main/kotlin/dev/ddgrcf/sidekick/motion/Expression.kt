@@ -21,7 +21,11 @@ internal fun SculptCanvas.Canvas.displayEye(
         else -> {
             val height = size * (1.08f - pose.focus * 0.30f)
             faceRect(x, y, z, size, height, ink)
-            faceRect(x - size * 0.32f, y - height * 0.36f, z + 0.5f, size * 0.34f, size * 0.34f, SculptCanvas.WHITE_ARGB)
+            // 反光条收在眼框内，随专注时的眼高一起缩短。
+            val reflection = SculptCanvas.mix(ink, SculptCanvas.SKY_ARGB, 0.36f)
+            faceRect(x, y + height * 0.72f, z + 0.18f, size, height * 0.28f, reflection)
+            faceRect(x - size * 0.36f, y - height * 0.38f, z + 0.35f, size * 0.33f, height * 0.32f, SculptCanvas.WHITE_ARGB)
+            faceRect(x + size * 0.52f, y + height * 0.42f, z + 0.35f, size * 0.15f, height * 0.15f, SculptCanvas.WHITE_ARGB)
             if (pose.focus > 0.35f) {
                 val scan = sin(pose.animSec * 4f)
                 faceRect(x + size * scan, y + size * 1.35f, z, size * 0.52f, 1.3f, ink)

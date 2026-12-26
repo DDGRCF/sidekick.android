@@ -90,8 +90,8 @@ class AgentAvatarTest {
         val customApproval = NotificationVisuals.sessionAvatarBitmap(context, "bridge-a", "conv-1", "sid-1", "pi", mood = "approval")
         assertNotSame(defaultPi, customDone)
         assertNotSame(customDone, customApproval)
-        assertEquals(256, customDone.width)
-        assertEquals(256, customDone.height)
+        assertEquals(384, customDone.width)
+        assertEquals(384, customDone.height)
 
         // 清除（恢复默认）后立即回到 null 和原工具图标。
         storeA.clear(one)
@@ -233,6 +233,16 @@ class AgentAvatarTest {
         assertTrue("flipping upright should trigger landing", lands >= 1)
     }
 
+    @Test fun settledGazeDoesNotKeepTheTypingFrameRate() {
+        val controller = AgentAvatarController(preview = true)
+        controller.onType(5, "hello", 5)
+        val now = android.os.SystemClock.uptimeMillis()
+        repeat(12) { controller.sample(now + 33L * it) }
+        assertTrue(controller.isActiveNow(now + 1800L))
+        repeat(64) { controller.sample(now + 1800L + 33L * it) }
+        assertFalse(controller.isActiveNow(now + 4000L))
+    }
+
     @Test fun controllerTracksGazeTypingAndComboTap() {
         val controller = AgentAvatarController()
         controller.onType(delta = 5, text = "hello world", cursor = 11)
@@ -334,5 +344,32 @@ class AgentAvatarTest {
             )
             assertTrue("expected dp-scaled big particles for $species", dir.particles.all { it.sizeDp >= 6f })
         }
+    }
+
+    @Test fun noAmbientStuntsAtTheHourOnReturnOrAfterLongIdle() {
+        for (id in listOf("dog", "bunny", "head_slime", "spirit_deer", "lion")) {
+            val director = dev.ddgrcf.sidekick.ui.AvatarDirector()
+            director.speciesId = id
+            director.startPreview(1_000L)
+            for (ms in listOf(6_000L, 35_000L, 190_000L, 450_000L)) {
+                assertEquals("idle", director.resolveAndStep("idle", ms, 12, 59))
+                assertFalse(director.hasRunningSequence())
+                assertFalse(director.hasParticles())
+            }
+            director.onForegroundReturn(480_000L)
+            assertTrue(director.activeAction in setOf("peek", "wave", "nod"))
+        }
+    }
+
+    @Test fun returningAfterTheSequenceDoesNotReplayExpiredStepsOrParticles() {
+        val director = dev.ddgrcf.sidekick.ui.AvatarDirector()
+        director.enqueue(listOf(
+            dev.ddgrcf.sidekick.ui.AvatarReactionStep("wave", 1100L),
+            dev.ddgrcf.sidekick.ui.AvatarReactionStep("jump", 840L, burst = "star", burstCount = 6),
+        ), nowMs = 1000L)
+        assertEquals("wave", director.resolveAndStep("idle", 1100L, 15, 10))
+        assertEquals("idle", director.resolveAndStep("idle", 30_000L, 15, 11))
+        assertFalse(director.hasRunningSequence())
+        assertFalse(director.hasParticles())
     }
 }

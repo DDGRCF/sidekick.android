@@ -5,6 +5,8 @@ import dev.ddgrcf.sidekick.motion.growth.Growth
 import dev.ddgrcf.sidekick.motion.behavior.Temperament
 import dev.ddgrcf.sidekick.motion.growth.grown
 
+private val hatchling = Growth(0).form
+
 /** 角色配色与物种定义，自包含于 Android 像素头像模块。每种物种有完全独立的 3D 体素剪影。 */
 data class PixelCharacter(
     val id: String,
@@ -18,7 +20,9 @@ data class PixelCharacter(
     val screenFace: Boolean = false,
     val growth: Growth? = null,
 ) {
+    val form = growth?.form ?: hatchling
     val temperament = growth?.temperament ?: Temperament(id.hashCode())
+    internal val style = MotionStyle(id, temperament, growth?.preference)
     val proportion = growth?.let { 1f + (it.study - it.train) * 0.000055f - it.bond * 0.000025f } ?: 1f
 
     override fun equals(other: Any?): Boolean =
@@ -50,6 +54,11 @@ data class StackInteraction(
     val physicsScared: Boolean = false,
     val physicsYawBoost: Float = 0f,
     val physicsEarLag: Float = 0f,
+    /** 屏幕空间的惯性位移与随后发生的伸手动作。 */
+    val driftX: Float = 0f,
+    val driftY: Float = 0f,
+    val depth: Float = 0f,
+    val catchReach: Float = 0f,
 )
 
 /** 单帧实时驱动参数，时间由调用方提供。 */
@@ -85,14 +94,38 @@ data class StackPose(
     val animSec: Float = elapsedSec,
     val ao: Boolean = true,
     val outline: Boolean = true,
+    /** 行走相位按实际路程推进，左右脚相差半个周期。 */
+    val stride: Float = 0f,
+    /** 沿地面迈步与提脚相差四分之一周期。正负号决定离地的是哪侧。 */
+    val stepLift: Float = stride,
+    val airborne: Float = 0f,
+    /** 保留未按物种转换的动作进度，避免从共用的笑脸倒推跳跃。 */
+    val travelPhase: Float = -1f,
+    val idleWeight: Float = if (mood == "idle") 1f else 0f,
+    /** 当前转角已按物种折算，直接用于关节过渡和投影。 */
+    val oriented: Boolean = false,
+    val neck: Float = 0f,
+    val reach: Float = 0f,
+    val compress: Float = 0f,
+    val earLeft: Float = 0f,
+    val earRight: Float = 0f,
     val rest: Float = if (mood == "stopped" || mood == "sleep_yawn") 1f else 0f,
     val focus: Float = when (mood) { "read", "working", "search", "thinking" -> 1f; else -> 0f },
     val excitement: Float = when (mood) { "done", "pounce", "hyper_hop", "roar", "love" -> 1f; else -> 0f },
+    /** 独立于自发转身和特技的重心。翼、颈、耳等局部关节可以各自补偿。 */
+    val balanceX: Float = 0f,
+    val balanceY: Float = 0f,
+    /** 负值后缩、正值前扑，保持默认视角下的命中点和渲染取景一致。 */
+    val depth: Float = 0f,
+    /** 局部骨架摆幅。只缩短行程，保留全局和片段时钟。 */
+    internal val motionScale: Float = 1f,
+    /** 对闭合轨迹单独积分，切换动作时保留龙身和环绕配件当前位置。 */
+    internal val orbitClock: Float = -1f,
 )
 
-/** 头像动作、材质和 256×256 绘制入口。 */
+/** 头像动作、材质和 384×384 绘制入口。 */
 object PixelStack {
-    const val RESOLUTION = 256
+    const val RESOLUTION = 384
 
     private const val OUTLINE_ARGB = 0xFF21234E.toInt()
     private const val WHITE_ARGB = 0xFFFEFEFA.toInt()
@@ -336,7 +369,8 @@ object PixelStack {
         "purr_knead", "tail_wag", "hyper_hop", "foxfire",
     )
 
-    private val actionSet: Set<String> = actions.toSet() + speciesSignatures
+    internal val observing = setOf("monitoring", "disconnected", "interrupting", "connecting")
+    private val actionSet: Set<String> = actions.toSet() + speciesSignatures + setOf("soar", "swim") + observing
 
     /** 动作闭环元数据：每个一次性动作都有标准闭环时长，首尾收敛到中性站姿，杜绝中途硬切。 */
     data class MotionClip(val durationMs: Long, val looping: Boolean = false)
@@ -354,11 +388,17 @@ object PixelStack {
         "independent" to MotionClip(2400L, looping = true),
         "read" to MotionClip(2000L, looping = true),
         "coffee" to MotionClip(2200L, looping = true),
+        "monitoring" to MotionClip(2800L, looping = true),
+        "disconnected" to MotionClip(3400L, looping = true),
+        "interrupting" to MotionClip(1800L, looping = true),
+        "connecting" to MotionClip(2200L, looping = true),
         // 一次性闭环动作（严格首尾回正 / 整数圈旋转）
         "spin" to MotionClip(1020L),
         "flip" to MotionClip(960L),
         "cartwheel" to MotionClip(1080L),
         "jump" to MotionClip(840L),
+        "soar" to MotionClip(1480L),
+        "swim" to MotionClip(1560L),
         "bounce" to MotionClip(1120L),
         "squat" to MotionClip(1200L),
         "run" to MotionClip(1160L),
@@ -449,8 +489,8 @@ object PixelStack {
         "ember_dragon" -> "fire_breath"
         "frost_dragon" -> "spin"
         "storm_dragon" -> "laser_scan"
-        "koi_fish" -> "bounce"
-        "phoenix" -> "celebrate"
+        "koi_fish" -> "swim"
+        "phoenix" -> "soar"
         "spirit_deer" -> "hyper_hop"
         "nine_tail_fox" -> "foxfire"
         "star_jellyfish" -> "dance"
@@ -645,6 +685,10 @@ object PixelStack {
     private val furious = setOf("angry", "roar", "pounce", "king_roar")
     private val smiling = setOf("laugh", "jump", "bow", "proud", "sing", "celebrate", "clap", "party")
 
+    /** 同一会话共享的姿态只采样一次。体感在自主动作之后叠加，各入口使用同一增益。 */
+    fun sessionProjection(character: PixelCharacter, pose: StackPose, interaction: StackInteraction): StackPose =
+        pose.projectMotion(character, interaction)
+
     fun pose(
         phase: String,
         elapsedMs: Long,
@@ -658,6 +702,7 @@ object PixelStack {
             return StackPose(
                 yaw = 0f,
                 mood = if (action == "still") "idle" else action,
+                blink = action == "stopped" || action == "sleep_yawn",
                 laptop = action == "working",
                 badge = badgeFor(action),
             )
@@ -687,7 +732,8 @@ object PixelStack {
 
         val fullSpinYaw = effectiveAction in yawTurns
         var yaw = when (effectiveAction) {
-            "idle" -> sin(t * 1.1f) * (0.24f * (1f - energy * 0.7f))
+            in observing -> sin(t * 1.15f) * 0.12f
+            "idle" -> sin(t * 1.1f) * (0.10f * (1f - energy * 0.7f))
             "wave" -> sin(t * 3.0f) * 0.22f
             "thinking" -> -0.24f + sin(t * 1.3f) * 0.14f
             "dispatch" -> sin(u * 2f * PI.toFloat()) * 0.34f
@@ -748,10 +794,13 @@ object PixelStack {
             yaw += (1f - e) * PI.toFloat()
         }
         yaw += interaction.lookX.coerceIn(-1f, 1f) * 0.46f
-        yaw += interaction.tiltX.coerceIn(-1f, 1f) * 0.34f
+        val balanceX = interaction.tiltX.coerceIn(-1f, 1f)
+        val balanceY = interaction.tiltY.coerceIn(-1f, 1f)
+        yaw += balanceX * 0.40f
         yaw += interaction.physicsYawBoost.coerceIn(-0.48f, 0.48f)
 
         var bobY = when (effectiveAction) {
+            "idle" -> 0f
             "done" -> -abs(sin(u * 2f * PI.toFloat())) * 3.0f
             "wave" -> sin(u * 3f * PI.toFloat()) * 1.2f
             "stopped" -> sin(t * 1.5f) * 0.7f
@@ -895,7 +944,8 @@ object PixelStack {
             "tail_wag" -> { pawL = 2.6f; pawR = 2.6f }
             "hyper_hop" -> { pawL = 4.2f; pawR = 4.2f }
             "foxfire" -> { pawL = 2.4f + sin(t * 8f) * 1.2f; pawR = 2.4f + cos(t * 8f) * 1.2f }
-            "run" -> { pawL = 2.2f + sin(t * 13f) * 2.2f; pawR = 2.2f - sin(t * 13f) * 2.2f }
+            "idle", "stopped", in observing -> { pawL = 0f; pawR = 0f }
+            "run" -> { pawL = 0f; pawR = 0f } // 与步幅一起由 withMotionGoals 计算
             "squat" -> {
                 val up = sin(t * 4.6f) > 0f
                 pawL = if (up) 3.8f else 0.5f; pawR = if (up) 3.8f else 0.5f
@@ -952,6 +1002,9 @@ object PixelStack {
         }
 
         val gazeX = when (effectiveAction) {
+            "monitoring", "connecting" -> sin(t * 2.1f) * 0.85f
+            "interrupting" -> -0.48f
+            "disconnected" -> sin(t * 0.94f) * 0.42f
             "thinking" -> -0.9f
             "peek" -> -1.4f
             "peek_right" -> 1.4f
@@ -962,6 +1015,8 @@ object PixelStack {
         } + interaction.lookX.coerceIn(-1f, 1f) * 1.65f
 
         var gazeZ = when (effectiveAction) {
+            "disconnected" -> -0.33f
+            "interrupting", "connecting" -> 0.26f
             "thinking", "proud" -> 0.6f
             "working", "bow", "eat", "read", "cry" -> -0.4f
             else -> 0f
@@ -1055,26 +1110,27 @@ object PixelStack {
             else -> 0f
         } + (if (interaction.dizzy && tap > 0f) sin(tap * 18f) * 0.16f * (1f - tap) else 0f)
 
-        val tiltXClamped = interaction.tiltX.coerceIn(-1f, 1f)
-        val tiltYClamped = interaction.tiltY.coerceIn(-1f, 1f)
         val finalRoll = if (effectiveAction == "cartwheel") {
             dynamicRoll
         } else {
-            (dynamicRoll.coerceIn(-0.26f, 0.26f) * env + tiltXClamped * 0.26f).coerceIn(-0.62f, 0.62f)
+            (dynamicRoll.coerceIn(-0.26f, 0.26f) * env + balanceX * 0.32f).coerceIn(-0.62f, 0.62f)
         }
         val basePitch = if (isOneShot) 0.28f + (dynamicPitch - 0.28f) * env else dynamicPitch
-        val finalPitch = basePitch + tiltYClamped * 0.10f
-        val combinedEarLag = (interaction.earLag + tiltXClamped * 0.85f + interaction.physicsEarLag).coerceIn(-1f, 1f)
+        val finalPitch = basePitch + balanceY * 0.14f
+        val combinedEarLag = (interaction.earLag + balanceX * 0.85f + interaction.physicsEarLag).coerceIn(-1f, 1f)
         if (isOneShot) {
             pawL *= env
             pawR *= env
         }
-        // 物理抓边/打滑爪势覆盖
-        when (interaction.clingPaws) {
-            1 -> { pawL = 5.2f; pawR = 5.2f }              // 抓顶边：双爪高举死死扣住
-            2 -> { pawL = 5.0f; pawR = 1.6f + abs(sin(tGlobal * 14f)) * 1.4f } // 抓左边
-            3 -> { pawL = 1.6f + abs(sin(tGlobal * 14f)) * 1.4f; pawR = 5.0f } // 抓右边
-            4 -> { pawL = 3.8f; pawR = 3.8f }              // 打滑张开维持平衡
+        // 重心偏移时对侧伸爪平衡，明确的动作、触摸、抓边继续优先。
+        val balancing = effectiveAction == "idle" && tap == 0f && send == 0f && interaction.clingPaws == 0
+        if (balancing) {
+            pawL += max(0f, balanceX) * 3.2f
+            pawR += max(0f, -balanceX) * 3.2f
+        }
+        if (interaction.clingPaws != 0) {
+            pawL = interaction.gripPaw(-1, tGlobal)
+            pawR = interaction.gripPaw(1, tGlobal)
         }
         val finalSquash = (squash * interaction.physicsSquash).coerceIn(0.74f, 1.24f)
 
@@ -1091,8 +1147,13 @@ object PixelStack {
             pawR = pawR,
             laptop = effectiveAction == "working" || effectiveAction == "summarizing",
             badge = activeBadge,
-            gazeX = gazeX,
-            gazeZ = gazeZ,
+            balanceX = balanceX,
+            balanceY = balanceY,
+            gazeX = gazeX + balanceX * (1f - abs(interaction.lookX).coerceAtMost(1f)),
+            gazeZ = gazeZ - balanceY * (1f - abs(interaction.lookY).coerceAtMost(1f)),
+            neck = if (balancing) -0.16f * balanceX else 0f,
+            reach = if (balancing) abs(balanceX) * 0.62f else 0f,
+            compress = if (balancing) max(0f, balanceY) * 0.62f else 0f,
             blushBoost = blushBoost,
             surprisedMouth = surprisedMouth,
             angryEyes = angryEyes,
@@ -1107,7 +1168,8 @@ object PixelStack {
             earLag = combinedEarLag,
             elapsedSec = t,
             animSec = tGlobal,
-        )
+            travelPhase = if (Locomotion.travels(effectiveAction)) u else -1f,
+        ).withMotionGoals(effectiveAction, u, env, interaction.clingPaws == 0).reactToMotion(interaction, balancing)
     }
 
     /** 平滑混合两个姿态（角度走最短圆弧，绝不倒转多圈）。 */
@@ -1131,77 +1193,33 @@ object PixelStack {
             rest = mixF(from.rest, to.rest),
             focus = mixF(from.focus, to.focus),
             excitement = mixF(from.excitement, to.excitement),
+            balanceX = mixF(from.balanceX, to.balanceX),
+            balanceY = mixF(from.balanceY, to.balanceY),
+            depth = mixF(from.depth, to.depth),
+            stride = mixF(from.stride, to.stride),
+            stepLift = mixF(from.stepLift, to.stepLift),
+            airborne = mixF(from.airborne, to.airborne),
+            idleWeight = mixF(from.idleWeight, to.idleWeight),
+            neck = mixF(from.neck, to.neck),
+            reach = mixF(from.reach, to.reach),
+            compress = mixF(from.compress, to.compress),
+            earLeft = mixF(from.earLeft, to.earLeft),
+            earRight = mixF(from.earRight, to.earRight),
         )
     }
 
-    /** 连续阻尼弹簧姿态滤波器：动作切换时自然延续动量，角度误差始终走最短圆弧。 */
+    /** 保留手动驱动和桌面预览使用的接口。 */
     class StackPoseSpring {
-        private var initialized = false
-        private var yaw = 0f
-        private var pitch = 0.28f
-        private var roll = 0f
-        private var bobY = 0f
-        private var shakeX = 0f
-        private var squash = 1f
-        private var pawL = 0f
-        private var pawR = 0f
-        private var gazeX = 0f
-        private var gazeZ = 0f
-        private var earLag = 0f
+        private val dynamics = PoseDynamics()
 
-        fun reset(pose: StackPose) {
-            initialized = true
-            yaw = pose.yaw
-            pitch = pose.pitch
-            roll = pose.roll
-            bobY = pose.bobY
-            shakeX = pose.shakeX
-            squash = pose.squash
-            pawL = pose.pawL
-            pawR = pose.pawR
-            gazeX = pose.gazeX
-            gazeZ = pose.gazeZ
-            earLag = pose.earLag
-        }
+        fun reset(pose: StackPose) = dynamics.reset(pose)
 
-        fun syncAngles(yawRad: Float, rollRad: Float) {
-            yaw = wrapAngle(yawRad)
-            roll = wrapAngle(rollRad)
-        }
+        fun syncAngles(yawRad: Float, rollRad: Float) = dynamics.syncAngles(yawRad, rollRad)
 
-        fun step(target: StackPose, dtSec: Float, stiffness: Float = 16f): StackPose {
-            if (!initialized) {
-                reset(target)
-                return target
-            }
-            val dt = dtSec.coerceIn(0.001f, 0.08f)
-            val k = 1f - exp(-stiffness * dt)
-            // 角度直接走最短圆弧，且当目标正在执行整圈 spin/flip/cartwheel 时保留原进度方向。
-            yaw = wrapAngle(yaw + wrapAngle(target.yaw - yaw) * k)
-            roll = wrapAngle(roll + wrapAngle(target.roll - roll) * k)
-            pitch += (target.pitch - pitch) * k
-            bobY += (target.bobY - bobY) * k
-            shakeX += (target.shakeX - shakeX) * k
-            squash += (target.squash - squash) * k
-            pawL += (target.pawL - pawL) * k
-            pawR += (target.pawR - pawR) * k
-            gazeX += (target.gazeX - gazeX) * k
-            gazeZ += (target.gazeZ - gazeZ) * k
-            earLag += (target.earLag - earLag) * k
-            return target.copy(
-                yaw = yaw,
-                pitch = pitch,
-                roll = roll,
-                bobY = bobY,
-                shakeX = shakeX,
-                squash = squash,
-                pawL = pawL,
-                pawR = pawR,
-                gazeX = gazeX,
-                gazeZ = gazeZ,
-                earLag = earLag,
-            )
-        }
+        fun step(
+            target: StackPose, dtSec: Float, stiffness: Float = 16f,
+            maxYawRate: Float = Float.POSITIVE_INFINITY,
+        ) = dynamics.step(target, dtSec, stiffness, maxYawRate)
     }
 
     private fun badgeFor(action: String): String? = when (action) {
@@ -1269,21 +1287,30 @@ object PixelStack {
         val canvas = SculptCanvas.acquireBuffer().canvas
         HiResSculpt.render(character, pose, out, maskScratch, canvas)
         anchors?.copyFrom(canvas.anchors)
-        drawMarks(pose, out, n)
+        drawMarks(character.id, pose, out, n, canvas.anchors)
     }
 
-    internal fun drawMarks(pose: StackPose, out: IntArray, n: Int) {
-        val size = 5 * n / RESOLUTION
+    /** 返回当前线程的复用帧，必须在同线程下一次绘制前复制进位图。 */
+    fun renderFrame(character: PixelCharacter, pose: StackPose, anchors: AvatarAnchors? = null): IntArray {
+        val pixels = SculptCanvas.acquireBuffer().out
+        render(character, pose, pixels, null, anchors)
+        return pixels
+    }
+
+    internal fun drawMarks(id: String, pose: StackPose, out: IntArray, n: Int, anchors: AvatarAnchors) {
+        // 避开头顶鹿角，大图转向后仍保留近侧耳朵的抓取空间。
+        val corner = if (id == "spirit_deer" && anchors.x("head") >= 0.5f) 50 else 206
+        val size = 5 * n / SculptCanvas.DESIGN_SIZE
         pose.badge?.let { key ->
             val sprite = BotMotion.sprites[key] ?: return@let
             val fy = (46f + sin(pose.elapsedSec * 4.8f) * 5.6f).roundToInt()
-            blitScaled(out, n, sprite, 206 * n / RESOLUTION, fy * n / RESOLUTION, scale = size)
+            blitScaled(out, n, sprite, corner * n / SculptCanvas.DESIGN_SIZE, fy * n / SculptCanvas.DESIGN_SIZE, scale = size)
         }
         pose.fxMark?.let { key ->
             if (key == "crown" || key == "cup" || key == "book" || key == "magnifier" || key == "zzz" || key == "exclaim" || key == "qmark" || key == "anger") {
-                val fx = if (key == "crown") 128 else 206
+                val fx = if (key == "crown") 128 else corner
                 val fy = if (key == "crown") (26f + sin(pose.elapsedSec * 4f) * 3.6f).roundToInt() else (48f + sin(pose.elapsedSec * 5f) * 6f).roundToInt()
-                blitFx(out, n, key, fx * n / RESOLUTION, fy * n / RESOLUTION, scale = size)
+                blitFx(out, n, key, fx * n / SculptCanvas.DESIGN_SIZE, fy * n / SculptCanvas.DESIGN_SIZE, scale = size)
             }
         }
     }

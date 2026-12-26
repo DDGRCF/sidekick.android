@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_add">Add session</string>
+    <string name="desktop_tab">Desktop sessions</string>
+    <string name="desktop_search">Title, tool or directory</string>
+    <string name="desktop_attach">Take over</string>
+    <string name="desktop_wait">Wait to take over</string>
+    <string name="desktop_resume">Resume session</string>
+    <string name="desktop_view">View only</string>
+    <string name="desktop_read">View conversation (read only)</string>
+    <string name="desktop_older">Load earlier messages</string>
+    <string name="desktop_user">You</string>
+    <string name="desktop_no_text">No conversation text yet</string>
+    <string name="desktop_empty">No desktop sessions found. Check that the agent is running in an allowed workspace.</string>
+    <string name="desktop_no_match">No matching sessions</string>
+    <string name="desktop_hint">Running agents on this workstation. Previewing keeps them out of your session list.</string>
+    <string name="desktop_failed">Could not load desktop sessions. Go back and refresh the list.</string>
+    <string name="desktop_attach_hint">Your phone will share the desktop terminal, including input and output. Disconnecting leaves the desktop running.</string>
+    <string name="desktop_wait_hint">Exit the agent normally on the desktop. Your phone can wait for it to exit and ask you to confirm before resuming.</string>
+    <string name="desktop_waiting">Waiting up to 5 minutes for the desktop process to exit. Leaving this screen cancels the wait.</string>
+    <string name="desktop_cancel">Cancel wait</string>
+    <string name="desktop_timeout">The wait timed out. The desktop process is unaffected.</string>
+    <string name="desktop_busy">Another process is using this conversation. Go back and refresh the list.</string>
+    <string name="desktop_resume_hint">The desktop process has exited. Bridge will start a new session in the original directory with this conversation.</string>
+    <string name="desktop_view_hint">Only verified details are available. This terminal or conversation cannot be safely taken over.</string>
+    <string name="desktop_detach">Disconnect desktop session</string>
+    <string name="desktop_detach_hint">Remove the connection from your list and leave the desktop agent running. You can reconnect later.</string>
+</resources>

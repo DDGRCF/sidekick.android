@@ -34,8 +34,20 @@ class AvatarRoomTest {
         compose.onNodeWithText(tr(R.string.avatar_spar)).assertIsNotEnabled()
         compose.onNodeWithText("Guest").performClick()
         compose.onNodeWithText(tr(R.string.avatar_spar)).assertIsEnabled().performClick()
-        compose.onNodeWithText(tr(R.string.avatar_go)).assertExists()
+        compose.onNodeWithText(tr(R.string.avatar_spar)).assertIsSelected()
+        compose.waitUntil(6000) { compose.onAllNodesWithTag("room_playfield").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("room_playfield").performTouchInput { click(percentOffset(.9f, .86f)) }
         compose.onNodeWithText(tr(R.string.avatar_solo)).performClick()
-        compose.onNodeWithText(tr(R.string.avatar_go)).assertDoesNotExist()
+        compose.onNodeWithText(tr(R.string.avatar_solo)).assertIsSelected()
+        compose.onNodeWithText(tr(R.string.avatar_spar)).assertIsNotSelected()
+        repeat(3) {
+            compose.onNodeWithText(tr(R.string.avatar_spar)).performClick()
+            compose.onNodeWithText(tr(R.string.avatar_solo)).performClick()
+        }
+        compose.onNodeWithTag("room_playfield").assertIsDisplayed()
+        compose.onNodeWithText(tr(R.string.avatar_chat)).performClick()
+        compose.onNodeWithText("Guest").performClick()
+        compose.onNodeWithText(tr(R.string.avatar_chat)).assertIsNotEnabled().assertIsNotSelected()
+        compose.onNodeWithText(tr(R.string.avatar_auto)).assertIsSelected()
     }
 }

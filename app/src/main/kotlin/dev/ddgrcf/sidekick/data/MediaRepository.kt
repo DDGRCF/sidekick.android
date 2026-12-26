@@ -17,6 +17,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.map
@@ -215,12 +216,16 @@ internal class MediaRepository(
         filename: String,
         uriString: String,
         onProgress: (Int) -> Unit = {},
+        groupId: String = "",
+        groupReceipt: GroupUploadReceipt? = null,
     ): String = withContext(Dispatchers.IO) {
+        require(sid.isNotBlank() xor groupId.isNotBlank())
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(MEDIA_CHUNK_BYTES)
         var totalSize = 0L
         openAttachmentStream(uriString).use { input ->
             while (true) {
+                ensureActive()
                 val n = input.read(buf)
                 if (n <= 0) break
                 totalSize += n
@@ -231,6 +236,9 @@ internal class MediaRepository(
         require(totalSize > 0L) { tr(R.string.docklet_the_attachment_is_empty_or_unreadable) }
 
         val shaBytes = digest.digest().toByteString()
+        if (groupId.isNotEmpty()) {
+            groupReceipt?.find(bridgeId, groupId, shaBytes)?.let { return@withContext it }
+        }
         val uploadId = UUID.randomUUID().toString()
         val protoKind = when (kind.lowercase()) {
             "image" -> ProtoMediaKind.MEDIA_KIND_IMAGE
@@ -244,6 +252,7 @@ internal class MediaRepository(
         var lastUpdate = 0L
         openAttachmentStream(uriString).use { input ->
             while (offset < totalSize) {
+                ensureActive()
                 val n = input.read(buf)
                 if (n <= 0) break
                 val nextOffset = offset + n
@@ -254,6 +263,7 @@ internal class MediaRepository(
                         upload_media = UploadMediaRequest(
                             upload_id = uploadId,
                             session_id = sid,
+                            group_id = groupId,
                             kind = protoKind,
                             mime_type = mimeType,
                             filename = filename,
@@ -265,10 +275,19 @@ internal class MediaRepository(
                         ),
                     )
                 }.upload_media_resp ?: error("empty upload response")
+                if (groupId.isNotEmpty()) {
+                    require(resp.upload_id == uploadId && resp.next_offset == nextOffset && resp.committed == eof)
+                }
                 if (eof) {
                     require(resp.committed) { "media upload not committed" }
-                    require(resp.rel_path.startsWith(".docklet/attachments/")) { tr(R.string.docklet_update_bridge_before_uploading_attachments_again) }
-                    committedPath = resp.rel_path
+                    committedPath = if (groupId.isEmpty()) {
+                        require(resp.rel_path.startsWith(".docklet/attachments/")) { tr(R.string.docklet_update_bridge_before_uploading_attachments_again) }
+                        resp.rel_path
+                    } else {
+                        require(resp.sha256_plain == shaBytes && resp.rel_path.isEmpty() && resp.media_id.startsWith("agf-"))
+                        groupReceipt?.save(bridgeId, groupId, shaBytes, resp.media_id)
+                        resp.media_id
+                    }
                 }
                 offset = nextOffset
                 val now = android.os.SystemClock.elapsedRealtime()

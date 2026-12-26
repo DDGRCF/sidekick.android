@@ -16,6 +16,31 @@ internal class GestureVariation(private val random: Random) {
     private var secondLook = 0f
     private var nod = 0f
     private var accent = 0f
+    private enum class Gesture { LOOK, LISTEN, STRETCH, WAVE, DIP }
+    private var gesture = Gesture.LOOK
+    private var lastGesture = Gesture.LOOK
+
+    private fun choose(style: MotionStyle, context: MotionContext): Gesture {
+        var weight = 0f
+        var choice = Gesture.LOOK
+        for (candidate in Gesture.entries) {
+            if (candidate == gesture) continue
+            val preference = when (candidate) {
+                Gesture.LOOK -> 0.7f + style.curiosity
+                Gesture.LISTEN -> 0.22f + style.curiosity * 1.5f
+                Gesture.STRETCH -> 0.24f + style.energy
+                Gesture.WAVE -> if (context == MotionContext.INSPECTOR || context == MotionContext.PLAYROOM)
+                    style.sociability * 1.8f else 0f
+                Gesture.DIP -> 0.1f + style.energy * style.curiosity
+            }
+            val score = if (candidate == lastGesture) preference * 0.25f else preference
+            if (score == 0f) continue
+            weight += score
+            if (random.nextFloat() * weight < score) choice = candidate
+        }
+        lastGesture = gesture
+        return choice
+    }
     private var clip = 0L
     private var previous = -1L
 
@@ -38,7 +63,7 @@ internal class GestureVariation(private val random: Random) {
         return (elapsed + accent * elapsed * (1f - u)).toLong()
     }
 
-    fun pose(raw: StackPose, now: Long, traits: Temperament, intensity: Float): StackPose {
+    fun pose(raw: StackPose, now: Long, traits: MotionStyle, context: MotionContext, intensity: Float): StackPose {
         if (clip > 0L) {
             if (previous !in 1 until clip) return raw
             val weight = sin(3.141593f * previous / clip)
@@ -49,12 +74,14 @@ internal class GestureVariation(private val random: Random) {
             val speed = 1.28f - traits.energy * 0.54f
             start = now
             duration = random.nextInt(930, 2150) * speed
-            next = now + duration.toLong() + (random.nextInt(280, 1720) * speed).toLong()
+            val pause = random.nextInt(750, 2350) * speed * context.pause
+            next = now + duration.toLong() + pause.toLong()
+            gesture = choose(traits, context)
             val side = if (random.nextBoolean()) 1f else -1f
             turn = side * (0.14f + random.nextFloat() * 0.35f) * (0.58f + traits.curiosity)
             tilt = (random.nextFloat() - 0.48f) * 0.5f
             lean = (random.nextFloat() - 0.35f) * side * (0.24f + traits.sociability * 0.33f)
-            lift = (random.nextFloat() - 0.26f) * (3f + traits.energy * 9f)
+            lift = (random.nextFloat() - 0.26f) * (0.5f + traits.energy * 1.1f)
             secondLook = if (random.nextFloat() < traits.curiosity * 0.65f) 1f + random.nextFloat() * 0.7f else 0f
             nod = if (random.nextFloat() < traits.sociability * 0.65f) 0.12f + random.nextFloat() * 0.23f else 0f
         }
@@ -68,15 +95,29 @@ internal class GestureVariation(private val random: Random) {
         val glance = eyes * (1f - secondLook * envelope(u, 0.31f, 0.47f, 0.78f, 0.95f))
         val pivot = body * (1f - secondLook * envelope(u, 0.39f, 0.68f, 0.96f, 1f))
         val dip = nod * intensity * envelope(u, 0.40f, 0.56f, 0.58f, 0.80f)
+        val left = turn < 0f
+        val listen = if (gesture == Gesture.LISTEN) ears else 0f
+        val flick = listen * (0.58f + 0.30f * sin(u * 19f))
+        val stretch = if (gesture == Gesture.STRETCH) body else 0f
+        val wave = if (gesture == Gesture.WAVE) ears * (3.1f + 1.2f * sin(u * 20f)) else 0f
+        val crouch = if (gesture == Gesture.DIP) body else 0f
+        val paw = stretch * 3.1f + crouch * 0.6f
         return raw.copy(
+            pawL = maxOf(raw.pawL, paw, if (left) wave else 0f),
+            pawR = maxOf(raw.pawR, paw, if (left) 0f else wave),
+            reach = maxOf(raw.reach, stretch * 0.7f, crouch * 0.45f),
+            compress = maxOf(raw.compress, crouch * 0.8f),
+            earLeft = raw.earLeft + if (left) flick else -listen * 0.24f,
+            earRight = raw.earRight + if (left) -listen * 0.24f else flick,
+            neck = raw.neck + turn * (listen * 0.33f + crouch * 0.24f),
             gazeX = raw.gazeX + turn * glance * 2.4f,
             gazeZ = raw.gazeZ - tilt * eyes * 2.6f,
             yaw = raw.yaw + turn * pivot,
-            pitch = raw.pitch + tilt * body + dip,
+            pitch = raw.pitch + tilt * body + dip + crouch * 0.16f - stretch * 0.13f,
             roll = raw.roll + lean * body,
             shakeX = raw.shakeX + turn * pivot * 7f,
-            bobY = raw.bobY + dip * 9f + lift * (push * 0.35f - body),
-            squash = raw.squash * (1f + lift * (body - push * 2f) * 0.004f),
+            bobY = raw.bobY + dip * 1.8f + lift * (push * 0.35f - body) + crouch * 0.65f - stretch * 0.45f,
+            squash = raw.squash * (1f + lift * (body - push * 2f) * 0.004f + stretch * 0.06f - crouch * 0.07f),
             earLag = raw.earLag + turn * (ears - body) * 1.7f,
         )
     }

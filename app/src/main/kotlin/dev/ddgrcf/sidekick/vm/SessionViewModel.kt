@@ -20,6 +20,8 @@ import dev.ddgrcf.sidekick.core.store.SessionEntity
 import dev.ddgrcf.sidekick.data.RestoreKey
 import dev.ddgrcf.sidekick.data.RestoreStatus
 import dev.ddgrcf.sidekick.data.SessionRepository
+import dev.ddgrcf.sidekick.data.SessionWorkDetail
+import dev.ddgrcf.sidekick.data.SessionWorkPhase
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.data.compactionTail
 import dev.ddgrcf.sidekick.proto.v1.AgentAction
@@ -102,6 +104,33 @@ class SessionViewModel @Inject constructor(
 
     private fun route() = SessionRoute(bridgeId, sid, tool, convId, _activeConvId.value, sessionCwd)
     val connectionState: StateFlow<ConnectionState> = repo.connectionState
+    internal fun bridgeOnline(bridgeId: String) = repo.observeBridgeOnline(bridgeId)
+    internal fun liveActivity(bridgeId: String, sid: String, tool: String, convId: String) =
+        repo.activityFeed.observe(bridgeId, sid, tool, convId)
+
+    /** 阶段跟随已验序的草稿，不另订阅消息。按阶段去重，逐字输出不会刷新整个列表。 */
+    private suspend fun publishWorkPhase(bridge: String, session: String, agent: String) {
+        val draftPhase = streamingDraft.map { draft ->
+            when {
+                !draft.active -> null
+                draft.text.isNotBlank() -> SessionWorkPhase.OUTPUT
+                draft.thinking.isNotBlank() -> SessionWorkPhase.THINKING
+                else -> null
+            }
+        }.distinctUntilChanged()
+        val available = combine(repo.observeBridgeOnline(bridge), sessionClosed) { online, closed -> online && !closed }
+        val signals = combine(available, activeConvId, interruptingTurn, isCompacting, draftPhase) {
+            online, conversation, stopping, compacting, draft ->
+            val phase = when {
+                !online -> null
+                stopping -> SessionWorkPhase.INTERRUPTING
+                compacting -> SessionWorkPhase.COMPACTING
+                else -> draft
+            }
+            phase?.let { SessionWorkDetail(agent, conversation, it) }
+        }
+        repo.activityFeed.publish(bridge, session, signals)
+    }
 
     /** Terminal display preferences from settings; the terminal pane re-creates on change. */
     val terminalFontId: StateFlow<String> = secretStore.prefs
@@ -1092,6 +1121,7 @@ class SessionViewModel @Inject constructor(
                 _cacheLoaded.value = true
             }
             eventsJob = observeSessionEvents(bridgeId, tool, structuredHistory)
+            if (!pendingResume) launch { publishWorkPhase(bridgeId, sid, tool) }
 
             suspend fun runPendingResume() {
                 val res = runCatchingNonCancel {
@@ -1107,6 +1137,7 @@ class SessionViewModel @Inject constructor(
                 }
                 resumeError = null
                 this@SessionViewModel.sid = sess.id
+                launch { publishWorkPhase(bridgeId, sess.id, tool) }
                 _isRpcSession.value = repo.isRpcSession(bridgeId, sess.id)
                 dev.ddgrcf.sidekick.nav.ActiveSessionTracker.enter(bridgeId, sess.id)
                 coordinator.setContentDemand(

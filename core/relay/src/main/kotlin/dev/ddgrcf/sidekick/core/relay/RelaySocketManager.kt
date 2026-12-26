@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -64,6 +63,11 @@ class PinMismatchException(val bridgeId: String) : SecurityException((if (java.u
  * "Job was cancelled" messages and can retry once the tunnel reconnects.
  */
 class RelayTransientDisconnectException(message: String = (if (java.util.Locale.getDefault().language == "zh") "连接已断开，正在重连" else "Connection lost; reconnecting")) : IllegalStateException(message)
+
+// 只有本次握手自己的截止时间算断线，调用者离开页面仍按原来的取消路径退出。
+internal suspend fun awaitHandshake(ready: CompletableDeferred<Unit>) {
+    withTimeoutOrNull(15_000L) { ready.await() } ?: throw RelayTransientDisconnectException()
+}
 
 class RelaySocketManager(
     private val client: OkHttpClient,
@@ -494,7 +498,7 @@ class RelaySocketManager(
         try {
             val (m1, _) = sess.writeHandshake()
             sendBinary(bridgeId, m1)
-            withTimeout(15_000L) { ready.await() }
+            awaitHandshake(ready)
         } catch (t: Throwable) {
             pendingHandshakes.remove(bridgeId, ready)
             if (noiseSessions.remove(bridgeId, sess)) {
@@ -563,7 +567,7 @@ class RelaySocketManager(
             }
 
             try {
-                withTimeout(15_000L) { ready.await() }
+                awaitHandshake(ready)
                 return
             } catch (t: Throwable) {
                 if (initiatedSess != null) {

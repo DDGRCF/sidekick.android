@@ -9,17 +9,21 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.groups.AgentGroups
+import dev.ddgrcf.sidekick.groups.GroupAttachments
 import dev.ddgrcf.sidekick.groups.R as GroupR
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.proto.v1.AgentGroupRequest
 import dev.ddgrcf.sidekick.proto.v1.AgentGroupResponse
+import dev.ddgrcf.sidekick.proto.v1.AgentGroupSession
 import kotlinx.coroutines.launch
 
-// 只向独立模块提供渲染能力，私聊的草稿、附件和发送路径留在原会话内。
+// 群组独立持有草稿，主应用注入附件传输和渲染能力。
 @Composable
 internal fun WorkstationGroups(
     bridge: String,
     request: suspend (AgentGroupRequest) -> AgentGroupResponse,
+    attachments: (@Composable (String) -> GroupAttachments)? = null,
+    openSession: (AgentGroupSession) -> Unit = {},
     close: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -44,6 +48,8 @@ internal fun WorkstationGroups(
                 actionDescription = tr(if (running) GroupR.string.group_stop else GroupR.string.group_send),
             )
         },
+        attachments = attachments,
+        openSession = openSession,
         close = close,
     )
 }

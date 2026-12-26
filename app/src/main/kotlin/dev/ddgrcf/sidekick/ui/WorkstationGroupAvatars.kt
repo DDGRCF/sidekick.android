@@ -2,20 +2,8 @@ package dev.ddgrcf.sidekick.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -23,17 +11,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.groups.GroupAvatars
-import dev.ddgrcf.sidekick.groups.activeMembers
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.proto.v1.AgentGroup
+import dev.ddgrcf.sidekick.motion.growth.Activity
 
-/** 一个群内每位伙伴有自己的控制器。只有顶栏实时渲染，历史消息复用静态头像。 */
+/** 聊天中只渲染消息头像。编辑器在列表外管理，滚动回收消息时不会关闭。 */
 internal class WorkstationGroupAvatars(
     private val bridge: String,
     private val store: AgentIdentities,
 ) : GroupAvatars {
-    private data class Edit(val tool: String, val room: Boolean = false)
-    private var editing by mutableStateOf<Edit?>(null)
+    private var editing by mutableStateOf<String?>(null)
 
     private fun defaultMember(tool: String) =
         defaultAgentIdentity(tool).copy(name = tool.replaceFirstChar { it.uppercase() })
@@ -69,48 +56,44 @@ internal class WorkstationGroupAvatars(
         val modifier = if (enabled) Modifier
             .testTag("group_profile_$tool")
             .semantics { contentDescription = who.name }
-            .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) { editing = Edit(tool) }
+            .clickable(onClickLabel = tr(R.string.agent_avatar_edit)) { editing = tool }
         else Modifier
         AgentAvatar(who, size, modifier = modifier, badgeTool = tool.takeIf { size >= 36.dp })
     }
 
     @Composable
-    override fun Header(room: AgentGroup) {
-        val active = remember(room.id, room.revision) { room.activeMembers() }
-        DisposableEffect(room.id) {
-            onDispose { editing = null }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            room.members.forEach { tool ->
-                key(tool) { LiveMember(room, tool, tool in active) }
-            }
-            IconButton({ room.members.firstOrNull()?.let { editing = Edit(it, room = true) } }) {
-                Icon(Icons.Rounded.Home, tr(R.string.avatar_room))
-            }
+    override fun MemberEditor(room: AgentGroup, active: Set<String>) {
+        DisposableEffect(room.id) { onDispose { editing = null } }
+        for (tool in room.members) key(tool) {
+            BindMemberWork(room, tool, controller(room.id, tool), tool in active)
         }
         val target = editing ?: return
-        if (target.tool !in room.members) {
+        if (target !in room.members) {
             LaunchedEffect(target) { editing = null }
             return
         }
-        key(room.id, target.tool, room.members) { Editor(room, target) }
+        key(room.id, target, room.members) { Editor(room, target) }
     }
 
     @Composable
-    private fun LiveMember(room: AgentGroup, tool: String, working: Boolean) {
-        val who = identity(room.id, tool)
-        val live = remember(room.id, tool) { controller(room.id, tool) }
-        val view = LocalView.current
+    private fun BindMemberWork(room: AgentGroup, tool: String, live: AgentAvatarController, working: Boolean) {
         val replied = room.posts.lastOrNull { it.author == tool }
+        var before by remember(live) { mutableLongStateOf(replied?.seq ?: -1L) }
         LaunchedEffect(working, room.run_id, replied?.seq) {
             val now = SystemClock.uptimeMillis()
-            if (working && !live.prevRunningState) live.turnStartMs = now
+            if (working && !live.prevRunningState) {
+                before = replied?.seq ?: -1L
+                live.turnStartMs = now
+            }
             live.director.mind.work(working, now)
             if (live.prevRunningState && !working) {
                 if (room.stage in listOf("stopped", "interrupted") || replied?.kind == "error") {
                     live.director.onInterrupted(now)
                 } else {
                     live.director.onTurnFinished(now - live.turnStartMs, now)
+                    if (replied != null && replied.seq > before && replied.text.isNotBlank()) {
+                        store.learn(AvatarSession.member(room.id, tool), tool, Activity.BOND)
+                    }
                 }
                 live.touchWake()
             }
@@ -122,36 +105,14 @@ internal class WorkstationGroupAvatars(
                 live.prevRunningState = false
             }
         }
-        Box(
-            Modifier.size(width = 42.dp, height = 48.dp).testTag("group_member_$tool")
-                .pointerInput(live) {
-                    awaitEachGesture {
-                        val point = awaitFirstDown(requireUnconsumed = false).position
-                        live.followTouch(point.x / size.width, point.y / size.height)
-                    }
-                }
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    onClickLabel = tr(R.string.agent_avatar_poke),
-                    onLongClickLabel = tr(R.string.agent_avatar_edit),
-                    onClick = { if (live.tap()) SidekickHaptics.tick(view) else SidekickHaptics.click(view) },
-                    onDoubleClick = { live.doubleTap(); SidekickHaptics.click(view) },
-                    onLongClick = { SidekickHaptics.tick(view); editing = Edit(tool) },
-                )
-                .semantics { contentDescription = who.name + " · " + tr(R.string.agent_avatar_gesture_hint) },
-            contentAlignment = Alignment.Center,
-        ) {
-            AgentAvatar(who, 36.dp, phase = if (working) "thinking" else "still",
-                controller = live, badgeTool = tool)
-        }
     }
 
     @Composable
-    private fun Editor(room: AgentGroup, target: Edit) {
-        val session = AvatarSession.member(room.id, target.tool)
-        val live = controller(room.id, target.tool)
-        val custom = store.getOrNull(session, target.tool)
-        val peers = room.members.filterNot { it == target.tool }.map {
+    private fun Editor(room: AgentGroup, target: String) {
+        val session = AvatarSession.member(room.id, target)
+        val live = controller(room.id, target)
+        val custom = store.getOrNull(session, target)
+        val peers = room.members.filterNot { it == target }.map {
             AvatarSession.member(room.id, it) to identity(room.id, it)
         }
         CompositionLocalProvider(
@@ -161,8 +122,8 @@ internal class WorkstationGroupAvatars(
             LocalAgentAvatarController provides live,
         ) {
             AgentAvatarEditor(
-                original = custom ?: defaultMember(target.tool), hasCustom = custom != null,
-                groupPeers = peers, openRoom = target.room, dismiss = { editing = null },
+                original = custom ?: defaultMember(target), hasCustom = custom != null,
+                groupPeers = peers, dismiss = { editing = null },
                 save = { updated, visit ->
                     store.save(session, updated, visit)
                     editing = null

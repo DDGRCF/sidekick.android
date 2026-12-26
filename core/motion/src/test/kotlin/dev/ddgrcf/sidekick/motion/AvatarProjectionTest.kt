@@ -8,6 +8,21 @@ class AvatarProjectionTest {
     private val pixels = IntArray(n * n)
     private val anchors = AvatarAnchors()
 
+    @Test fun marksScaleWithThePortraitInsteadOfStayingAtDesignCoordinates() {
+        fun checkCenter(pose: StackPose, x: Float, y: Float) {
+            pixels.fill(0)
+            PixelStack.drawMarks("cat", pose, pixels, n, anchors)
+            val lit = pixels.indices.filter { pixels[it] != 0 }
+            assertTrue(lit.isNotEmpty())
+            val cx = (lit.minOf { it % n } + lit.maxOf { it % n }) / (2f * n)
+            val cy = (lit.minOf { it / n } + lit.maxOf { it / n }) / (2f * n)
+            assertEquals(x, cx, 0.03f)
+            assertEquals(y, cy, 0.03f)
+        }
+        checkCenter(StackPose(badge = "keys"), 0.805f, 0.18f)
+        checkCenter(StackPose(fxMark = "crown"), 0.5f, 0.102f)
+    }
+
     @Test fun landmarksFollowTheCameraAcrossAllModels() {
         val preview = ModelPreview()
         val camera = ModelView.DEFAULT.transform(0.5f, 0.5f, 1.4f, 0.1f, -0.1f)

@@ -80,3 +80,41 @@ internal class AvatarWork(private val policy: CuePolicy = LocalCues) {
 
 internal fun isVerification(name: String) = name == "run_checks" ||
     name.split('_', '-', '.').any { it == "test" || it == "tests" || it == "build" || it == "compile" }
+
+/** 列表和聊天同步疲劳与轮次。仅用本轮已观察到的成功工具结算成长，工作标志消失本身不能触发庆祝。 */
+internal class AvatarTurn {
+    private var started: Long? = null
+    private var baseline = -1L
+    private var answered = false
+    private var latest = -1L
+
+    fun observe(
+        ctrl: AgentAvatarController, phase: String, seq: Long? = null, parts: List<UiPart>? = null,
+        assistant: Boolean = false, now: Long = SystemClock.uptimeMillis(),
+    ): Activity? {
+        val working = phase.isAvatarWorking()
+        ctrl.director.mind.work(working, now)
+        if (seq != null) latest = maxOf(latest, seq)
+        if (working && started == null) {
+            started = now
+            baseline = latest
+            answered = false
+            ctrl.work.begin()
+        }
+        if (seq != null && parts != null) {
+            if (baseline < 0) baseline = seq
+            ctrl.work.accept(seq, parts, ctrl.director)
+            if (started != null && seq > baseline && assistant &&
+                parts.any { it is UiPart.Media || (it is UiPart.Text && it.text.isNotBlank()) }) answered = true
+        }
+        if (working || phase == "approval" || phase == "question") return null
+        val start = started ?: return null
+        started = null
+        if (phase == "idle" && (answered || (seq != null && ctrl.work.habit != null))) {
+            ctrl.director.onTurnFinished(now - start, now)
+            ctrl.touchWake()
+            return ctrl.work.habit
+        }
+        return null
+    }
+}

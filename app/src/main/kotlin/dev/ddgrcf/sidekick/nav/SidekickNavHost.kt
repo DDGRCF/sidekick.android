@@ -46,6 +46,7 @@ import dev.ddgrcf.sidekick.ui.HomeScreen
 import dev.ddgrcf.sidekick.ui.LoginScreen
 import dev.ddgrcf.sidekick.ui.PairScreen
 import dev.ddgrcf.sidekick.ui.SessionScreen
+import dev.ddgrcf.sidekick.ui.isDesktopLink
 import dev.ddgrcf.sidekick.ui.SettingsScreen
 import dev.ddgrcf.sidekick.ui.TotpScreen
 import dev.ddgrcf.sidekick.vm.AuthViewModel
@@ -265,7 +266,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         tool = route.tool,
                         title = route.title,
                         convId = route.convId,
-                        structuredHistory = route.structuredHistory,
+                        structuredHistory = route.structuredHistory && !route.sid.isDesktopLink(),
                         historyOnly = route.historyOnly,
                         historySeq = route.historySeq,
                         historyMessageId = route.historyMessageId,
@@ -283,7 +284,7 @@ fun SidekickNavHost(authViewModel: AuthViewModel = hiltViewModel()) {
                         },
                         pendingResume = route.pendingResume,
                         resumeCwd = route.resumeCwd,
-                        initialTerminalMode = route.initialTerminalMode || route.tool.equals("shell", ignoreCase = true),
+                        initialTerminalMode = route.initialTerminalMode || route.sid.isDesktopLink() || route.tool.equals("shell", ignoreCase = true),
                         vm = hiltViewModel(),
                         onBack = popBack,
                         onOpenSession = { targetSid, targetTool, targetTitle, targetConvId, targetStructured ->
