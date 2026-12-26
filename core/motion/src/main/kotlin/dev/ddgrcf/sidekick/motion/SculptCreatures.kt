@@ -170,11 +170,6 @@ internal object SculptCreatures {
             }
         }
 
-        // 咆哮龙息辉光
-        if (roar) {
-            c.glowSph(b.wx(34f, 9f, 0f), b.wy(34f, 9f, 0f), b.wz(34f, 9f, 0f), 11f, eye, 0.55f)
-            c.localSph(b, 33f, 8.8f, 0f, 4.4f, WHITE_ARGB, flat = true)
-        }
     }
 
     private fun drawSerpentDragon(
@@ -192,7 +187,7 @@ internal object SculptCreatures {
         val t = pose.animSec
         // 每条神龙始终稳健沿着自身标志性 C∞ 连续轨迹游弋，杜绝情绪切换时整条龙瞬移换轨！
         val mode = defaultMode
-        val roar = pose.surprisedMouth || pose.mood in setOf("done", "failed", "roar", "fire_breath")
+        val roar = pose.surprisedMouth || pose.fxMark == "fire"
 
         // 严格 Follow-the-Leader：头部领航于 headU，每节身体严格采样龙头刚经过的轨迹点！
         val headU = t * speed * 1.15f + 0.6f
@@ -207,7 +202,7 @@ internal object SculptCreatures {
             val p = sampleDragonPath(mode, headU - i * ds)
             val s = i.toFloat() / (segs - 1)
             // 轻微跟随交互滞后惯性，不破坏轨迹连续性
-            p.x += pose.earLag * (s * s * 14f)
+            p.x += pose.earLag * (s * s * 14f - (1f - s) * 5f)
             p
         }
 
@@ -331,6 +326,16 @@ internal object SculptCreatures {
         val hb = frames[0]
         val headB = Basis3(hb.ox, hb.oy, hb.oz, hb.fx, hb.fy, hb.fz, hb.dx, hb.dy, hb.dz, hb.rx, hb.ry, hb.rz, 0.90f * thick)
         drawDragonHeadLocal(c, ch, headB, t, roar)
+        with(headB) {
+            fun mark(name: String, x: Float, y: Float, z: Float) =
+                c.anchors.place(c, name, wx(x, y, z), wy(x, y, z), wz(x, y, z))
+            mark("head", 0f, -24f, 0f)
+            mark("eyeL", 8.4f, -7.8f, -13.8f)
+            mark("eyeR", 8.4f, -7.8f, 13.8f)
+            mark("mouth", 34f, 9f, 0f)
+            c.breath(pose, wx(34f, 9f, 0f), wy(34f, 9f, 0f), wz(34f, 9f, 0f),
+                fx, fy, fz, cool = ch.id == "azure_dragon")
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -439,6 +444,7 @@ internal object SculptCreatures {
 
         // 5. 优雅锦鲤圆吻、双侧晶亮大眼与柔美胡须
         val hx = xs[0]; val hy = ys[0]; val hz = zs[0]
+        c.anchors.face(c, hx + 5f, hy - 5f, hz + 18.2f, 0f, hx - 10f, hy + 3f, hz)
         c.ellip(hx - 4f, hy + 2f, hz, 12f, 11f, 12f, pearl, bellyCol = WHITE_ARGB)
         c.sph(hx - 10f, hy + 3f, hz, 3.6f, mix(redSpot, pearl, 0.3f))
         for (sd in intArrayOf(-1, 1)) {
@@ -603,6 +609,7 @@ internal object SculptCreatures {
 
         // 5. 高贵猛禽凤首 + 优雅弯钩金喙 + 飘逸后掠凤冠
         val hx = 6f; val hy = bodyY - 46f; val hz = 22f
+        c.anchors.face(c, hx + 7.2f, hy - 2.5f, hz + 12.8f, 0f, hx + 26f, hy + 5f, hz + 6f)
         c.ellip(hx, hy, hz, 12.8f, 11.2f, 11.8f, body)
         // 后掠流动的三层火焰羽冠（优雅弧线，绝非硬棍！）
         for (k in 0..2) {
@@ -671,6 +678,7 @@ internal object SculptCreatures {
         // 4. 优雅前倾 S 曲线鹿颈 + 胸前雪绒襟毛
         val neckNod = sin(ph * 2f - 0.5f) * 4f
         val hx = 40f; val hy = bounce - 30f + neckNod; val hz = 6f
+        c.anchors.face(c, hx + 8f, hy - 2f, hz + 11.8f, 0f, hx + 25f, hy + 6.8f, hz + 4.5f)
         c.line(24f, bounce + 4f, 2f, 33f, bounce - 14f + neckNod * 0.5f, 4f, 12.0f, 8.8f, body, hi)
         c.line(33f, bounce - 14f + neckNod * 0.5f, 4f, hx, hy + 4f, hz, 8.8f, 7.2f, hi, body)
         c.featherBlade(28f, bounce + 6f, 11f, 36f, bounce + 22f, 14f, 5.5f, WHITE_ARGB, glow, alpha = 0.85f)
@@ -808,6 +816,7 @@ internal object SculptCreatures {
         // 3. 精致灵狐尖吻首级（融合脸颊绒毛 + 红妆眼线 + 警觉高耳）
         val headTilt = sin(t * 1.7f) * 0.08f + pose.gazeX * 0.05f
         val hy = -10f + breath * 0.8f; val hz = 16f
+        c.anchors.face(c, 0f, hy - 1.8f, hz + 16.8f, 8.8f, 0f, hy + 9f, hz + 27f)
         c.ellip(0f, hy, hz, 18.5f, 16.5f, 16f, body)
         // 脸颊两侧顺滑尖绒（融入轮廓线，绝非分离白球！）
         for (sd in intArrayOf(-1, 1)) {
@@ -873,6 +882,7 @@ internal object SculptCreatures {
             thrustY = -20f + u * 20f
         }
         val bob = thrustY - 12f
+        c.anchors.face(c, 0f, bob - 14f, 30f, 10f)
         val bellW = 1f - squeeze * 0.16f
         val bellH = 1f + squeeze * 0.18f
         val spreadFactor = 1f - squeeze * 0.38f // 喷射时触手收拢，滑翔时飘散！

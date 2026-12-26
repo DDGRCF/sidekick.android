@@ -318,43 +318,6 @@ object PixelStack {
     /** 玩偶本体描边色（#21234E）。 */
     const val OUTLINE_COLOR: Int = OUTLINE_ARGB
 
-    /**
-     * 返回指定物种各器官相对于 128×128 画布中心的发射锚点偏移（单位：画布像素 px）。
-     * 用于让喷火、泪珠、激光、爪痕、纸飞机、叹号等特效真正从玩偶身体部位发出。
-     */
-    fun emitAnchorPx(speciesId: String, anchor: String, yaw: Float = 0f): Pair<Float, Float> {
-        val turnX = sin(yaw) * 14f
-        val headY = when (speciesId) {
-            "bunny" -> -40f
-            "robot" -> -38f
-            "dragon" -> -35f
-            "fox" -> -34f
-            "cat" -> -32f
-            "dino", "lion" -> -28f
-            "tiger" -> -24f
-            "dog" -> -19f
-            else -> -30f
-        }
-        val mouthY = when (speciesId) {
-            "dog", "tiger" -> 8f
-            "lion", "dino" -> 6f
-            "dragon" -> 3f
-            "robot" -> 2f
-            else -> 5f
-        }
-        val eyeY = mouthY - 12f
-        return when (anchor) {
-            "head" -> Pair(turnX * 0.6f, headY)
-            "mouth" -> Pair(turnX, mouthY)
-            "eyeL" -> Pair(-11f + turnX * 0.7f, eyeY)
-            "eyeR" -> Pair(11f + turnX * 0.7f, eyeY)
-            "pawL" -> Pair(-24f + turnX * 0.4f, 28f)
-            "pawR" -> Pair(24f + turnX * 0.4f, 28f)
-            "feet" -> Pair(0f, 44f)
-            else -> Pair(turnX * 0.3f, 0f)
-        }
-    }
-
     /** 全部 44 个通用动作 + 1 个物种专属招牌入口（按角色自动映射为 9 种独立招牌动作）。 */
     val actions: List<String> = listOf(
         "signature",
@@ -526,7 +489,7 @@ object PixelStack {
         "dog" -> "bone"
         "bunny" -> "bolt"
         "fox" -> "foxfire"
-        "azure_dragon" -> "foxfire"
+        "azure_dragon" -> "fire"
         "ember_dragon" -> "fire"
         "frost_dragon" -> "star"
         "storm_dragon" -> "bolt"
@@ -1044,6 +1007,7 @@ object PixelStack {
         }
 
         val renderMood = when {
+            fullSpinYaw || effectiveAction == "cartwheel" || fxMark == "fire" -> effectiveAction
             tap > 0f && !interaction.dizzy -> "done"
             effectiveAction in smiling -> "done"
             effectiveAction == "sleep_yawn" -> "stopped"
@@ -1294,10 +1258,17 @@ object PixelStack {
         }
     }
 
-    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray? = null) {
+    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray? = null) =
+        render(character, pose, out, maskScratch, null)
+
+    fun render(
+        character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray?, anchors: AvatarAnchors?,
+    ) {
         val n = RESOLUTION
         require(out.size >= n * n && (maskScratch == null || maskScratch.size >= n * n))
-        HiResSculpt.render(character, pose, out, maskScratch)
+        val canvas = SculptCanvas.acquireBuffer().canvas
+        HiResSculpt.render(character, pose, out, maskScratch, canvas)
+        anchors?.copyFrom(canvas.anchors)
         drawMarks(pose, out, n)
     }
 

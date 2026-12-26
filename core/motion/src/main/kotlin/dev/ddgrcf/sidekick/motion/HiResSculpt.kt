@@ -1,12 +1,6 @@
 package dev.ddgrcf.sidekick.motion
 
-/**
- * 256×256 原生 3D 精雕像素软光栅引擎入口。
- *
- * 对每只角色单独校准取景缩放与中心偏移：
- * - 让全部人形/方块角色饱满填充约 70–80% 画幅且双脚稳踩接触投影（不再因为运动空间偏小）；
- * - 留出充裕描边与动态摆动安全边距，确保翅尖/龙尾/天线/鹿角均零裁切。
- */
+/** 根据角色大小、姿态和腾空幅度设置取景，再投影到当前画布。 */
 internal object HiResSculpt {
     const val N = SculptCanvas.N
 
@@ -15,22 +9,22 @@ internal object HiResSculpt {
     private val framingMap: Map<String, Framing> = mapOf(
         // 第一批：人形/玩偶风（9）— 统一饱满比例并贴合底部阴影
         "dino" to Framing(1.38f, 134f, 134f),
-        "dragon" to Framing(1.24f, 128f, 136f),
+        "dragon" to Framing(1.14f, 128f, 136f),
         "tiger" to Framing(1.46f, 122f, 130f),
         "lion" to Framing(1.36f, 128f, 132f),
         "robot" to Framing(1.30f, 128f, 134f),
         "cat" to Framing(1.38f, 125f, 132f),
         "dog" to Framing(1.50f, 128f, 128f),
-        "bunny" to Framing(1.15f, 128f, 144f),
+        "bunny" to Framing(1.02f, 128f, 144f),
         "fox" to Framing(1.34f, 118f, 132f),
         // 第二批：纯动物 / 神兽（9）— 舒展饱满且翅尾零裁切
         "azure_dragon" to Framing(1.09f, 126f, 136f),
         "ember_dragon" to Framing(1.09f, 126f, 134f),
-        "frost_dragon" to Framing(1.24f, 112f, 122f),
+        "frost_dragon" to Framing(1.14f, 122f, 125f),
         "storm_dragon" to Framing(1.11f, 126f, 130f),
-        "koi_fish" to Framing(1.22f, 114f, 122f),
+        "koi_fish" to Framing(1.08f, 126f, 124f),
         "phoenix" to Framing(0.94f, 128f, 124f),
-        "spirit_deer" to Framing(1.24f, 118f, 142f),
+        "spirit_deer" to Framing(1.12f, 122f, 138f),
         "nine_tail_fox" to Framing(1.16f, 128f, 124f),
         "star_jellyfish" to Framing(1.22f, 128f, 126f),
         // 第三批：重装厚重方块风（9）— 扎实醒目稳踩底部阴影
@@ -80,23 +74,32 @@ internal object HiResSculpt {
     ) {
         val id = character.id
         val f = framingMap[id] ?: Framing(1.25f, SculptCanvas.HALF, SculptCanvas.HALF + 8f)
+        // 整圈旋转保留角度。普通摆动和传感器倾斜按体型衰减。
+        val tumble = pose.mood == "cartwheel"
+        fun bank(factor: Float) = if (tumble) pose.roll else pose.roll * factor
+        val spin = pose.mood == "spin" || pose.mood == "flip" || pose.mood == "foxfire"
+        // 腾空时限制纵向拉伸，给耳朵、天线和翻转的四肢留出空间。
+        val stretch = (pose.squash - 1f).coerceAtLeast(0f)
+        val lift = (-pose.bobY / 7f).coerceIn(0f, 1f)
+        val scale = f.scale * (1f - stretch * 0.52f - lift * (if (tumble) 0.17f else 0.08f))
+        val bob = pose.bobY * if (pose.bobY < 0f) 0.70f else 1f
         when {
             id == "sprout" -> {
-                c.reset(pose.yaw + 0.16f, 0.19f, pose.roll * 0.55f, pose.squash,
+                c.reset(pose.yaw + 0.16f, 0.19f, bank(0.55f), pose.squash,
                     pose.shakeX, pose.bobY, oy = 142f, scale = 1.65f)
                 Sprout.draw(c, character, pose)
             }
             isPureCreature(id) -> {
                 c.reset(
-                    yaw = pose.yaw * 0.45f,
+                    yaw = if (spin) pose.yaw else pose.yaw * 0.45f,
                     pitch = (pose.pitch - 0.28f) * 0.42f,
-                    roll = pose.roll * 0.35f,
+                    roll = bank(0.35f),
                     squash = character.proportion,
                     shakeX = pose.shakeX,
                     bobY = pose.bobY * 0.35f,
                     ox = f.ox,
                     oy = f.oy,
-                    scale = f.scale,
+                    scale = scale,
                 )
                 when (id) {
                     "azure_dragon" -> SculptCreatures.drawAzureDragon(c, character, pose)
@@ -114,13 +117,13 @@ internal object HiResSculpt {
                 c.reset(
                     yaw = pose.yaw + 0.22f,
                     pitch = 0.22f + (pose.pitch - 0.28f) * 0.65f,
-                    roll = pose.roll * 0.60f,
+                    roll = bank(0.60f),
                     squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
-                    bobY = pose.bobY,
+                    bobY = bob,
                     ox = f.ox,
                     oy = f.oy,
-                    scale = f.scale,
+                    scale = scale,
                 )
                 SculptCubeHeads.draw(c, character, pose)
             }
@@ -128,13 +131,13 @@ internal object HiResSculpt {
                 c.reset(
                     yaw = pose.yaw + 0.24f,
                     pitch = 0.24f + (pose.pitch - 0.28f) * 0.60f,
-                    roll = pose.roll * 0.50f,
+                    roll = bank(0.50f),
                     squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
-                    bobY = pose.bobY,
+                    bobY = bob,
                     ox = f.ox,
                     oy = f.oy,
-                    scale = f.scale,
+                    scale = scale,
                 )
                 SculptBlocks.draw(c, character, pose)
             }
@@ -142,13 +145,13 @@ internal object HiResSculpt {
                 c.reset(
                     yaw = pose.yaw,
                     pitch = (pose.pitch - 0.28f) * 0.42f,
-                    roll = pose.roll * 0.65f,
+                    roll = bank(0.65f),
                     squash = pose.squash * character.proportion,
                     shakeX = pose.shakeX,
-                    bobY = pose.bobY,
+                    bobY = bob,
                     ox = f.ox,
                     oy = f.oy,
-                    scale = f.scale,
+                    scale = scale,
                 )
                 SculptFigurines.draw(c, character, pose)
             }

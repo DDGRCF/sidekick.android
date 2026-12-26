@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.ddgrcf.sidekick.i18n.tr
 import dev.ddgrcf.sidekick.ui.*
@@ -47,12 +48,15 @@ class AvatarInspectorTest {
             }
         }
         val preview = compose.onNodeWithTag("avatar_inspector")
-        compose.onNodeWithText("+").performClick()
-        compose.onNodeWithText(tr(R.string.avatar_camera_reset, 125)).assertExists()
+        val actions = preview.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle {
+            actions.single { it.label == tr(R.string.avatar_zoom_in) }.action()
+        }
+        compose.onNodeWithContentDescription(tr(R.string.avatar_camera_reset, 125)).assertExists()
         preview.performTouchInput {
             swipe(center, center + Offset(width * 0.2f, height * 0.1f), durationMillis = 180)
         }
         preview.performTouchInput { doubleClick(center) }
-        compose.onNodeWithText(tr(R.string.avatar_camera_reset, 100)).assertExists()
+        compose.onNodeWithContentDescription(tr(R.string.avatar_camera_reset, 125)).assertDoesNotExist()
     }
 }

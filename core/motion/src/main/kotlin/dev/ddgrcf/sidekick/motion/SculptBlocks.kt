@@ -44,6 +44,7 @@ internal object SculptBlocks {
         val gx = pose.gazeX * 2.8f
         val gz = -pose.gazeZ * 2.0f
         val y = ey + gz
+        c.anchors.face(c, gx, y, ez, spread, 0f, ey + 14f)
         for (sd in intArrayOf(-1, 1)) {
             val ex = sd * spread + gx
             when {
@@ -105,6 +106,7 @@ internal object SculptBlocks {
             val rot = if (sd < 0) armSwing else -armSwing
             c.box(sd * 36f, 17f + bob, 0f, 8.2f, 8.0f, 11.5f, visor)
             c.box(sd * 40f, 32f + bob - lift, 4f, 9.2f, 14f, 11.5f, hi, rotX = rot)
+            c.anchors.place(c, if (sd < 0) "pawL" else "pawR", sd * 40f, 47f + bob - lift, 6f)
             c.box(sd * 40f, 47f + bob - lift, 6f, 8.0f, 6.2f, 9.0f, visor)
         }
 
@@ -152,6 +154,7 @@ internal object SculptBlocks {
         // 厚实小短手
         for (sd in intArrayOf(-1, 1)) {
             val lift = (if (sd < 0) pose.pawL else pose.pawR) * 4.5f
+            c.anchors.place(c, if (sd < 0) "pawL" else "pawR", sd * 31f, 32f + bob - lift, 2f)
             c.box(sd * 31f, 32f + bob - lift, 2f, 7.5f, 11.5f, 9.5f, body)
         }
 
@@ -227,6 +230,11 @@ internal object SculptBlocks {
             else -> coil * 4.5f - lunge * 2.0f - abs(sin(t * 3.2f)) * 2.6f
         }
         val leanX = lunge * 9f - coil * 5f
+        // 镜头随突刺向剑尖偏移，收剑后回到原位。
+        if (lunge > 0f) {
+            c.ox -= c.m00 * c.sx * lunge * 18f
+            c.anchors.reset(c)
+        }
 
         for (sd in intArrayOf(-1, 1)) {
             val footShift = if (sd > 0) lunge * 6f else -lunge * 4f
@@ -253,6 +261,8 @@ internal object SculptBlocks {
         val hx = 40f - coil * 10f + lunge * 16f
         val hyHand = pose.resting(24f + coil * 4f - lunge * 2f, 14f) + bob
         val hzHand = 14f + lunge * 8f
+        c.anchors.place(c, "pawL", shX, 32f + bob, shZ)
+        c.anchors.place(c, "pawR", hx, hyHand, hzHand)
         val sinR = sin(swordRot)
         val cosR = cos(swordRot)
         // 护手与剑身沿 (sinR, -cosR) 方向平滑连续伸展！
@@ -271,6 +281,7 @@ internal object SculptBlocks {
 
         // T 字重装头盔 + 羽冠
         val hy = -22f + bob + if (sleeping) 3f else 0f
+        if (sleeping) c.anchors.face(c, 0f, hy - 2f, 34.4f, 12.5f)
         c.box(leanX * 0.6f, hy, 0f, 33f, 28f, 30f, armor, topCol = hi)
         c.box(leanX * 0.6f, hy - 2f, 30.4f, 25f, 7.5f, 2.4f, SCREEN_BG_ARGB)
         c.box(leanX * 0.6f, hy + 9f, 30.4f, 6.0f, 11.5f, 2.4f, SCREEN_BG_ARGB)
@@ -313,6 +324,7 @@ internal object SculptBlocks {
         for (sd in intArrayOf(-1, 1)) {
             val lift = (if (sd < 0) pose.pawL else pose.pawR) * 4f
             c.box(sd * 35f, 29f + bob - lift, 4f, 8.8f, 14f, 11f, suit, rotZ = sd * -0.18f)
+            c.anchors.place(c, if (sd < 0) "pawL" else "pawR", sd * 37f, 42f + bob - lift, 6f)
             c.box(sd * 37f, 42f + bob - lift, 6f, 7.8f, 6.2f, 9f, trim)
         }
         // 宽厚方块头盔 + 深邃金琥珀玻璃面罩
@@ -393,7 +405,9 @@ internal object SculptBlocks {
         // 厚实方猫身 + 小铃铛项圈
         for (sd in intArrayOf(-1, 1)) {
             c.box(sd * 13f, 52f + bob, 4f, 9.2f, 7.2f, 12f, WHITE_ARGB)
-            c.box(sd * 31f, 32f + bob - (if (sd < 0) pose.pawL else pose.pawR) * 4f, 4f, 7.8f, 11.5f, 9.5f, WHITE_ARGB)
+            val lift = (if (sd < 0) pose.pawL else pose.pawR) * 4f
+            c.anchors.place(c, if (sd < 0) "pawL" else "pawR", sd * 31f, 32f + bob - lift, 4f)
+            c.box(sd * 31f, 32f + bob - lift, 4f, 7.8f, 11.5f, 9.5f, WHITE_ARGB)
         }
         c.box(0f, 31f + bob, 0f, 25f, 20f, 21f, body, topCol = hi)
         c.box(0f, 12f + bob, 19f, 21f, 3.6f, 4.5f, accent)
@@ -450,6 +464,9 @@ internal object SculptBlocks {
         }
         // 霸王龙厚重大方头 + 可动下颌 + 白块牙
         val hy = -16f + stomp
+        val jawY = hy + 13f + jaw * 0.3f
+        c.anchors.face(c, 20f + pose.gazeX * 1.8f, hy - 5f, 35.6f, 0f, 41f, jawY, 15f)
+        c.breath(pose, 41f, jawY, 15f, 1f, 0.12f, 0f)
         c.box(6f, hy, 4f, 35f, 23f, 28f, body, topCol = hi)
         c.box(24f, hy + 2f, 4f, 19f, 13f, 23f, hi)
         // 背部橙色体素脊刺
@@ -496,6 +513,7 @@ internal object SculptBlocks {
 
         // 方头 + 两侧耳簇
         val hy = -20f + bob
+        c.anchors.face(c, pose.gazeX * 1.5f, hy + 1f, 37f, 13.5f)
         c.box(0f, hy, 0f, 34f, 24f, 30f, body, topCol = hi)
         for (sd in intArrayOf(-1, 1)) {
             c.box(sd * 27f, hy - 27f, 0f, 9.5f, 9.2f, 10.5f, brass, rotZ = sd * 0.25f)

@@ -52,8 +52,11 @@ internal object Sprout {
                 val shoe = if (detailed) SproutDetail.boot else foot
                 val glove = if (detailed) SproutDetail.glove else hand
                 shoe.part(side * 16f, 40f, 1f, (5f + train) * half, 5f * half, 5f * half)
-                glove.part(side * (46f - pose.pawIn * 4f), 15f + sway - lift * 4f,
-                    10f + pose.pawIn * 9f, (5f + train * 1.8f) * half)
+                val x = side * (46f - pose.pawIn * 4f)
+                val y = 15f + sway - lift * 4f
+                val z = 10f + pose.pawIn * 9f
+                c.anchors.place(c, if (i == 0) "pawL" else "pawR", x, y, z)
+                glove.part(x, y, z, (5f + train * 1.8f) * half)
                 val span = 4.2f + 1.8f * study + ((g.seed ushr (i * 3)) and 7) * 0.15f
                 val height = 4f + study + sin(t * 3f + side) * 0.55f + pose.earLag * side
                 if (detailed) SproutDetail.leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f,
@@ -63,7 +66,9 @@ internal object Sprout {
             if (g.bond > 0) flower.part(0f, tip - 3f, 6f, 1.6f + bond * 3.3f)
         }
 
+        c.anchors.place(c, "feet", 0f, 46f, 1f)
         val front = if (detailed) 27.2f else 30.2f
+        c.anchors.face(c, pose.gazeX * 2f, 5f + sway - pose.gazeZ * 2f, front, 15f, 0f, 12f + sway)
         for (side in -1..1 step 2) {
             val x = side * 15f + pose.gazeX * 2f
             val y = 5f + sway - pose.gazeZ * 2f

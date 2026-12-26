@@ -42,6 +42,7 @@ enum class TouchZone(val action: String) {
 /** 大图专用缓冲。深度反投影到角色局部空间，允许转身、俯仰和缩放后继续点按。 */
 class ModelPreview {
     private val canvas = SculptCanvas.Buffer(SIZE).canvas
+    val anchors get() = canvas.anchors
     private var id = ""
     private val pixels = IntArray(SIZE * SIZE)
 

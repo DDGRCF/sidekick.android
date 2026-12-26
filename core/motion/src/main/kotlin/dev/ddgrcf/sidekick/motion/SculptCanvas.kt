@@ -195,6 +195,7 @@ internal object SculptCanvas {
     )
 
     class Canvas(val buf: Buffer) : dev.ddgrcf.sidekick.stack.QuadTarget {
+        val anchors = AvatarAnchors()
         private val sideLength = buf.side
         val bevel = BeveledBox()
         val headRig = HeadRig()
@@ -262,10 +263,11 @@ internal object SculptCanvas {
             sy = sz * sq
             this.ox = (ox + shakeX * 3.2f - HALF) * ratio + sideLength * (0.5f + view.panX)
             this.oy = (oy + bobY * 3.2f - HALF) * ratio + sideLength * (0.5f + view.panY)
+            anchors.reset(this)
         }
 
-        private fun pxOf(x: Float, y: Float, z: Float) = ox + (m00 * x + m01 * y + m02 * z) * sx
-        private fun pyOf(x: Float, y: Float, z: Float) = oy + (m10 * x + m11 * y + m12 * z) * sy
+        fun pxOf(x: Float, y: Float, z: Float) = ox + (m00 * x + m01 * y + m02 * z) * sx
+        fun pyOf(x: Float, y: Float, z: Float) = oy + (m10 * x + m11 * y + m12 * z) * sy
         private fun pzOf(x: Float, y: Float, z: Float) = (m20 * x + m21 * y + m22 * z) * sz
 
         private fun celColor(base: Int, nx: Float, ny: Float, nz: Float, flat: Boolean, rimStrength: Float = 0.28f): Int {

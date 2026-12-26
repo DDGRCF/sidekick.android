@@ -12,11 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import dev.ddgrcf.sidekick.motion.PixelCharacter
+import dev.ddgrcf.sidekick.motion.AvatarAnchors
 import dev.ddgrcf.sidekick.motion.PixelStack
 import java.util.Calendar
 import kotlin.math.PI
@@ -41,11 +37,11 @@ internal data class AvatarReactionStep(
  */
 internal class OverflowParticle(
     val kind: String,
-    var x: Float,          // dp（相对玩偶中心）
-    var y: Float,          // dp（相对玩偶中心）
-    var vx: Float,         // dp/s
-    var vy: Float,         // dp/s
-    val gravity: Float,    // dp/s^2
+    var x: Float,          // 逻辑格（相对发射点）
+    var y: Float,          // 逻辑格（相对发射点）
+    var vx: Float,         // 格/s
+    var vy: Float,         // 格/s
+    val gravity: Float,    // 格/s^2
     val bornMs: Long,
     val lifeMs: Long,
     val sizeDp: Float,     // 逻辑尺寸（用于测试与像素倍率计算）
@@ -53,9 +49,8 @@ internal class OverflowParticle(
     val anchor: String = "head", // "head"|"mouth"|"eyeL"|"eyeR"|"pawL"|"pawR"|"feet"|"body"
     val pixelScale: Float = 2f,  // 相对玩偶 1px 的整数像素倍率
     val tintOverride: Boolean = false,
-    val spawnShiftX: Float = 0f, // 相对锚点的初始偏移（dp）
+    val spawnShiftX: Float = 0f, // 相对锚点的初始偏移（格）
     val spawnShiftY: Float = 0f,
-    var anchored: Boolean = false,
 )
 
 /** 动作剧本编排器优先级：数值越大越优先。 */
@@ -155,8 +150,11 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         clearExisting: Boolean = true,
     ) {
         if (steps.isEmpty()) return
-        val aligned = steps.map(::alignStepDuration)
         if (priority < activePriority && currentStep != null) return
+        val aligned = steps.map { step ->
+            val action = bodyAction(speciesId, step.action)
+            alignStepDuration(if (action == step.action) step else step.copy(action = action))
+        }
 
         val waitForSafeExit = currentStep != null &&
             !PixelStack.isLoopingAction(currentStep!!.action) &&
@@ -228,6 +226,8 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     }
 
     fun emitBurst(kind: String, count: Int = 7, nowMs: Long = SystemClock.uptimeMillis()) {
+        val floating = floats(speciesId)
+        val hand = if (supportsGrip(speciesId) || speciesId == "cube_knight") "pawR" else "body"
         val outlineCol = Color(PixelStack.OUTLINE_COLOR)
         val palette = listOf(
             Color(0xFFFF6B9D),
@@ -244,7 +244,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                     kind = "plane", x = 0f, y = 0f, vx = 108f, vy = -58f,
                     gravity = 14f, bornMs = nowMs, lifeMs = 980L,
                     sizeDp = 14f, color = Color(0xFFFEFEFA),
-                    anchor = "pawR", pixelScale = 3.0f,
+                    anchor = hand, pixelScale = 3.0f,
                 )
                 for (i in 0 until 5) {
                     particles += OverflowParticle(
@@ -253,7 +253,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                         vx = 14f + i * 16f, vy = -8f - i * 8f,
                         gravity = 12f, bornMs = nowMs + i * 60L, lifeMs = 460L,
                         sizeDp = 6f, color = if (i % 2 == 0) Color(0xFF7CEBFF) else Color(0xFFFEFEFA),
-                        anchor = "pawR", pixelScale = 2.0f, tintOverride = true,
+                        anchor = hand, pixelScale = 2.0f, tintOverride = true,
                     )
                 }
             }
@@ -320,7 +320,9 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                 }
             }
             "dust" -> {
-                for (side in intArrayOf(-1, 1)) {
+                if (floating) {
+                    spawnPixelCrumbs("body", 4, nowMs, -1.57f, 2.8f, 22f, 42f, palette, gravity = -6f)
+                } else for (side in intArrayOf(-1, 1)) {
                     repeat(2) { i ->
                         particles += OverflowParticle(
                             kind = "dust", x = 0f, y = 0f,
@@ -334,27 +336,22 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                 }
             }
             "fire" -> {
-                // 从嘴巴连续喷出像素火焰 + 火星像素碎屑 + 若是恐龙顺便震出脚底尘土！
-                val fireCols = listOf(Color(0xFFFF5E6C), Color(0xFFFF9100), Color(0xFFFFE56B), Color(0xFFFEFEFA))
-                repeat(count.coerceIn(4, 14)) { i ->
-                    val ang = (-PI * 0.62 + rng.nextFloat() * PI * 0.56).toFloat()
-                    val speed = 44f + rng.nextFloat() * 58f
+                // 龙息由模型沿下颌方向绘制。这里只保留少量余烬，凤凰的火星来自躯干。
+                val phoenix = speciesId == "phoenix"
+                val cool = speciesId == "azure_dragon"
+                repeat(if (phoenix) 6 else 2) { i ->
                     particles += OverflowParticle(
-                        kind = if (i % 4 == 3) "spark" else "fire",
+                        kind = if (cool) "spark" else "fire",
                         x = 0f, y = 0f,
-                        vx = cos(ang) * speed,
-                        vy = sin(ang) * speed - 10f,
-                        gravity = -18f,
-                        bornMs = nowMs + i * 38L,
-                        lifeMs = 640L + rng.nextLong(380L),
-                        sizeDp = 11f,
-                        color = fireCols[i % fireCols.size],
-                        anchor = "mouth",
-                        pixelScale = if (i % 3 == 0) 3.0f else 2.4f,
-                        spawnShiftX = (rng.nextFloat() - 0.5f) * 4f,
+                        vx = (rng.nextFloat() - 0.5f) * if (phoenix) 90f else 20f,
+                        vy = if (phoenix) -42f else -16f,
+                        gravity = -8f, bornMs = nowMs + 180L + i * 130L,
+                        lifeMs = if (phoenix) 760L else 280L, sizeDp = 8f,
+                        color = if (cool) Color(0xFF52ECFF) else Color(0xFFFF9100),
+                        anchor = if (phoenix) "body" else "mouth",
+                        pixelScale = if (phoenix) 1.8f else 0.85f, tintOverride = cool,
                     )
                 }
-                spawnPixelCrumbs("mouth", 6, nowMs, (-PI * 0.45).toFloat(), 1.3f, 48f, 92f, fireCols, gravity = -8f)
                 if (speciesId == "dino") {
                     for (side in intArrayOf(-1, 1)) {
                         particles += OverflowParticle(
@@ -376,17 +373,18 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                         vx = 54f + i * 18f, vy = -10f + i * 12f,
                         gravity = 24f, bornMs = nowMs + i * 65L, lifeMs = 640L,
                         sizeDp = 14f, color = clawCols[i % clawCols.size],
-                        anchor = "pawR", pixelScale = 3.0f,
+                        anchor = hand, pixelScale = 3.0f,
                     )
                 }
-                spawnPixelCrumbs("pawR", 6, nowMs, -0.25f, 1.3f, 52f, 96f, clawCols, gravity = 65f)
+                spawnPixelCrumbs(hand, 6, nowMs, -0.25f, 1.3f, 52f, 96f, clawCols, gravity = 65f)
             }
             "bolt" -> {
                 // 机器人从双眼发射像素闪电，机器兔从脚底弹跳放电
                 val boltCols = listOf(Color(0xFF7CEBFF), Color(0xFFFFE56B), Color(0xFFFEFEFA))
-                val isEye = speciesId == "robot"
+                val isEye = PixelStack.signatureAction(speciesId) == "laser_scan"
+                val origin = if (floating) "body" else "feet"
                 repeat(count.coerceIn(4, 12)) { i ->
-                    val anc = if (isEye) (if (i % 2 == 0) "eyeL" else "eyeR") else "feet"
+                    val anc = if (isEye) (if (i % 2 == 0) "eyeL" else "eyeR") else origin
                     val ang = if (isEye) {
                         (if (i % 2 == 0) -2.4f else -0.7f) + (rng.nextFloat() - 0.5f) * 0.6f
                     } else {
@@ -404,7 +402,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                         anchor = anc, pixelScale = if (i % 2 == 0) 2.8f else 2.2f,
                     )
                 }
-                spawnPixelCrumbs(if (isEye) "eyeR" else "feet", 5, nowMs, -1.5f, 2.0f, 38f, 84f, boltCols, gravity = 60f)
+                spawnPixelCrumbs(if (isEye) "eyeR" else origin, 5, nowMs, -1.5f, 2.0f, 38f, 84f, boltCols, gravity = 60f)
             }
             "bone" -> {
                 val boneCols = listOf(Color(0xFFFEFEFA), Color(0xFFF2B66D), Color(0xFFFF6B9D))
@@ -572,7 +570,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             )
         } else {
             listOf(
-                AvatarReactionStep("done", 1150L, burst = sigBurst, burstCount = 8),
+                AvatarReactionStep("done", 1150L, burst = "star", burstCount = 5),
                 AvatarReactionStep("bow", 850L),
             )
         }
@@ -591,6 +589,12 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             priority = AvatarPriority.EVENT,
             nowMs = nowMs,
         )
+    }
+
+    fun startPreview(nowMs: Long) {
+        lastUserTouchMs = nowMs
+        nextAmbientMs = nowMs + 4500L
+        lastHourPlayed = currentHour()
     }
 
     fun onEnter(nowMs: Long = SystemClock.uptimeMillis(), hourOfDay: Int = currentHour()) {
@@ -635,7 +639,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         lastUserTouchMs = nowMs
         val sig = PixelStack.signatureAction(speciesId)
         val sigBurst = PixelStack.signatureBurst(speciesId)
-        val sigStep = AvatarReactionStep(sig, 1500L, burst = sigBurst, burstCount = 9)
+        val sigStep = AvatarReactionStep(sig, PixelStack.clipDurationMs(sig), burst = sigBurst, burstCount = 9)
         val followUps = listOf(
             AvatarReactionStep("cartwheel", 1250L, burst = "star", burstCount = 7),
             AvatarReactionStep("bounce", 1300L, burst = "dust", burstCount = 5),
@@ -649,27 +653,6 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         val second = followUps.filter { it.action != sig && it.action != lastTrick }.random(rng)
         lastTrick = second.action
         enqueue(listOf(sigStep, second), priority = AvatarPriority.USER, nowMs = nowMs)
-    }
-
-    /** 编辑面板一键演练完整反应剧本（含该物种专属招牌动作）。 */
-    fun onPlayDemoScript(nowMs: Long = SystemClock.uptimeMillis()) {
-        val sig = PixelStack.signatureAction(speciesId)
-        val sigBurst = PixelStack.signatureBurst(speciesId)
-        enqueue(
-            listOf(
-                AvatarReactionStep("wave", 900L, burst = "star", burstCount = 6),
-                AvatarReactionStep(sig, 1400L, burst = sigBurst, burstCount = 10),
-                AvatarReactionStep("search", 1000L, burst = "qmark", burstCount = 1),
-                AvatarReactionStep("working", 1100L),
-                AvatarReactionStep("surprised", 550L, burst = "exclaim", burstCount = 1),
-                AvatarReactionStep("angry", 900L),
-                AvatarReactionStep("clap", 900L, burst = "star", burstCount = 6),
-                AvatarReactionStep("celebrate", 1300L, burst = "confetti", burstCount = 12),
-                AvatarReactionStep("proud", 1000L),
-            ),
-            priority = AvatarPriority.USER,
-            nowMs = nowMs,
-        )
     }
 
     /** 摇晃手机 / 甩腕触发的彩蛋（不抢占紧急审批/报错）。 */
@@ -741,6 +724,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             queue.clear()
             currentStep = null
             activePriority = AvatarPriority.IDLE
+            particles.removeAll { it.kind == "fire" || it.kind == "bolt" || it.kind == "claw" }
         }
 
         val resolved = if (currentStep != null) {
@@ -827,10 +811,10 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
                         if (pick == "search" || pick == "read") mind.record(Experience.EXPLORE, nowMs)
                         lastAmbientAction = pick
                         val burst = when (pick) {
+                            sig -> PixelStack.signatureBurst(speciesId)
                             "run", "jump", "bounce" -> "dust"
                             "cartwheel", "flip", "spin" -> "star"
                             "sleep_yawn", "stopped" -> "zzz"
-                            sig -> PixelStack.signatureBurst(speciesId)
                             else -> null
                         }
                         val dur = if (pick == "stopped") 3400L else PixelStack.clipDurationMs(pick)
@@ -882,52 +866,25 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
     private fun currentMinute(): Int = Calendar.getInstance().get(Calendar.MINUTE)
 }
 
-/**
- * 同源像素破界特效层：
- * 直接按玩偶 `128×128` 像素网格尺寸绘制 `PixelStack.fxSpriteRows` 无抗锯齿方块，
- * 从玩偶真实器官（嘴/瞳/头/爪/脚）发射，消散时像素碎裂退场。
- */
+/** 轨迹和精灵共用 128 格画幅，靠近边缘时逐渐减速。绘制不能修改共享控制器中的粒子。 */
+internal fun particlePosition(origin: Float, distance: Float, margin: Float): Float {
+    val room = (if (distance < 0f) origin else 1f - origin) - margin
+    if (room <= 0f) return origin
+    return origin + distance * room / (128f * room + kotlin.math.abs(distance))
+}
+
 @Composable
 internal fun OverflowParticlesOverlay(
     director: AvatarDirector,
     nowMs: Long,
-    avatarSize: Dp = 44.dp,
-    character: PixelCharacter? = null,
-    yaw: Float = 0f,
-    bobYPx: Float = 0f,
-    modifier: Modifier = Modifier,
+    anchors: AvatarAnchors,
+    modifier: Modifier,
 ) {
-    val pad = 96.dp
-    Canvas(
-        modifier = modifier.layout { measurable, constraints ->
-            val padPx = pad.roundToPx()
-            val w = (constraints.maxWidth.takeIf { it != Constraints.Infinity } ?: 0) + padPx * 2
-            val h = (constraints.maxHeight.takeIf { it != Constraints.Infinity } ?: 0) + padPx * 2
-            val p = measurable.measure(Constraints.fixed(w, h))
-            layout(0, 0) {
-                p.place(-padPx, -padPx)
-            }
-        },
-    ) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val avatarPx = avatarSize.toPx()
-        // 与玩偶视觉像素比例保持一致（逻辑基准 128 格，避免升至 256px 后粒子缩细一半）
-        val unitPx = (avatarPx / 128f).coerceAtLeast(1f)
-        val species = character?.id ?: director.speciesId
+    Canvas(modifier) {
+        val unitPx = size.minDimension / 128f
         val outlineCol = Color(PixelStack.OUTLINE_COLOR)
-
         for (pt in director.particles) {
             if (nowMs < pt.bornMs) continue
-            // 首次绘制时将发射点锁定到玩偶对应器官的真实画布坐标（dp）
-            if (!pt.anchored) {
-                val (ax, ay) = PixelStack.emitAnchorPx(species, pt.anchor, yaw)
-                val ancDpX = (ax * unitPx) / density
-                val ancDpY = ((ay + bobYPx * 2f) * unitPx) / density
-                pt.x += ancDpX + pt.spawnShiftX
-                pt.y += ancDpY + pt.spawnShiftY
-                pt.anchored = true
-            }
             val t = ((nowMs - pt.bornMs).toFloat() / pt.lifeMs).coerceIn(0f, 1f)
             // 像素风格退场：不做平滑模糊半透明，改为后段缩小 + 闪烁碎裂成小方块
             if (t > 0.84f && ((nowMs / 45L) and 1L) == 1L) continue
@@ -937,12 +894,17 @@ internal fun OverflowParticlesOverlay(
                 else -> 0.68f
             }
             // 每颗特效像素块的实际边长与玩偶像素格同源缩放（确保无混用矢量和像素）
-            val cell = (unitPx * pt.pixelScale * stageScale).coerceAtLeast(2.2f)
-            // 坐标严格吸附到像素格，保留锐利像素动画手感
-            val pxCenter = cx + (pt.x.dp.toPx() * 0.92f / cell).roundToInt() * cell
-            val pyCenter = cy + (pt.y.dp.toPx() * 0.88f / cell).roundToInt() * cell
-
+            val cell = (unitPx * pt.pixelScale * stageScale).coerceAtLeast(1f)
             val rows = PixelStack.fxSpriteRows(pt.kind)
+            val h = rows?.size ?: 1
+            val w = rows?.maxOf { it.length } ?: 1
+            val mx = (w * cell * 0.5f + 1f) / size.width
+            val my = (h * cell * 0.5f + 1f) / size.height
+            val x = particlePosition(anchors.x(pt.anchor), pt.x + pt.spawnShiftX, mx)
+            val y = particlePosition(anchors.y(pt.anchor), pt.y + pt.spawnShiftY, my)
+            if (x < mx || x > 1f - mx || y < my || y > 1f - my) continue
+            val pxCenter = (x * size.width).roundToInt().toFloat()
+            val pyCenter = (y * size.height).roundToInt().toFloat()
             if (rows == null || pt.kind == "pixel") {
                 val s = if (t > 0.72f) cell * 0.85f else cell
                 // 带 1px 深蓝紫像素边或纯受光色块，跟玩偶体素风格融为一体
@@ -961,8 +923,6 @@ internal fun OverflowParticlesOverlay(
                 continue
             }
 
-            val h = rows.size
-            val w = rows.maxOf { it.length }
             val startX = pxCenter - (w * cell) * 0.5f
             val startY = pyCenter - (h * cell) * 0.5f
             // 后段碎裂时每隔一格跳过，呈现地道像素消散感

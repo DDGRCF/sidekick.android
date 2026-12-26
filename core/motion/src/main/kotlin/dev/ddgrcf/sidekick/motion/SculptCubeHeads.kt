@@ -51,6 +51,7 @@ internal object SculptCubeHeads {
         val gx = pose.gazeX * 3.8f
         val gz = -pose.gazeZ * 2.8f
         val y = ey + gz
+        c.anchors.face(c, gx, y, ez, spread, 0f, ey + 14f)
         for (sd in -1..1 step 2) {
             val ex = sd * spread + gx
             when {
@@ -189,6 +190,7 @@ internal object SculptCubeHeads {
             c.box(sd * 25f, eyOff + bob, 26.4f, 11.5f, pose.resting(11.5f, 8f), 2.2f, WHITE_ARGB)
             val gx = pose.gazeX * 3.0f
             val gz = -pose.gazeZ * 2.2f
+            if (sd < 0) c.anchors.face(c, gx, eyOff + bob + gz, 29.2f, 25f, 0f, 14f + bob, 40.8f)
             if (pose.blink || sleeping) {
                 c.faceRect(sd * 25f + gx, eyOff + bob + gz, 29.2f, 7.8f, 2.2f, eye)
             } else {
@@ -223,6 +225,7 @@ internal object SculptCubeHeads {
         c.box(0f, -36f + bob, 0f, 2.6f, 9f, 2.6f, leaf, rotZ = nod)
         c.box(8f, -45f + bob, 0f, 9f, 3.2f, 4.2f, leaf, rotZ = -0.35f + nod)
         if (sleeping) {
+            c.anchors.face(c, 0f, 3f + bob, 40.8f, 18f)
             for (sd in -1..1 step 2) {
                 c.faceRect(sd * 18f, 3f + bob, 40.8f, 6.2f, 1.8f, eye)
             }

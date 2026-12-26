@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import dev.ddgrcf.sidekick.motion.AvatarAnchors
 import dev.ddgrcf.sidekick.motion.PixelCharacter
 import dev.ddgrcf.sidekick.motion.Cue
 import dev.ddgrcf.sidekick.motion.behavior.CompanionMind
@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 
 /** 轻量交互控制器：把输入框光标位置、按键节奏、发送事件、流式速率与点击连击传递给像素头像。 */
 @Stable
-internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
+internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), private val preview: Boolean = false) {
     private var targetLookX = 0f
     private var targetLookY = 0f
     private var smoothLookX = 0f
@@ -79,7 +79,7 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
         private set
 
     init {
-        director.onEnter(enterMs)
+        if (preview) director.startPreview(enterMs) else director.onEnter(enterMs)
     }
 
     fun globalElapsedMs(nowMs: Long = SystemClock.uptimeMillis()): Long =
@@ -176,9 +176,8 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
             comboCount = 0
             director.emitBurst("dizzy", 6, now)
         } else {
-            val sigBurst = PixelStack.signatureBurst(director.speciesId)
-            val kinds = arrayOf(sigBurst, "heart", "star", sigBurst)
-            burstKind = kinds[((now / 13L) % kinds.size).toInt()]
+            // 轻触只反馈亲近感，喷火和放电留给真正的招牌动作。
+            burstKind = if ((now / 13L) % 2 == 0L) "heart" else "star"
             director.emitBurst(burstKind, 7, now)
         }
         wakeTick++
@@ -190,11 +189,6 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
         comboCount = 0
         isDizzy = false
         director.onDoubleTap(now)
-        wakeTick++
-    }
-
-    fun onDemoScript() {
-        director.onPlayDemoScript(SystemClock.uptimeMillis())
         wakeTick++
     }
 
@@ -229,7 +223,7 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind()) {
         earLag = ((earLag - velX * 4.5f) * 0.78f).coerceIn(-1f, 1f)
 
         val enterAge = nowMs - enterMs
-        val enterProgress = if (enterAge in 0 until 540L) enterAge.toFloat() / 540L else 1f
+        val enterProgress = if (!preview && enterAge in 0 until 540L) enterAge.toFloat() / 540L else 1f
 
         val typingAge = nowMs - lastTypeMs
         val energy = if (lastTypeMs > 0L && typingAge < 1400L) (1f - typingAge / 1400f).coerceIn(0f, 1f) else 0f
@@ -379,12 +373,13 @@ private object PixelStackCache {
 private class PixelFrameBuffer(private val inspector: ModelPreview?) {
     private val n = if (inspector == null) PixelStack.RESOLUTION else ModelPreview.SIZE
     private val scratch = if (inspector == null) IntArray(n * n) else null
+    val anchors = inspector?.anchors ?: AvatarAnchors()
     val bitmap: Bitmap = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
     val image: ImageBitmap = bitmap.asImageBitmap()
 
     fun render(character: PixelCharacter, pose: StackPose, camera: ModelView) {
         val pixels = inspector?.render(character, pose, camera)
-            ?: checkNotNull(scratch).also { PixelStack.render(character, pose, it) }
+            ?: checkNotNull(scratch).also { PixelStack.render(character, pose, it, null, anchors) }
         bitmap.setPixels(pixels, 0, n, 0, 0, n, n)
     }
 }
@@ -469,16 +464,16 @@ internal fun AgentAvatar(
         ?: (nowUptimeMs - AgentAvatarHub.processEpochMs).coerceAtLeast(0L)
 
     val renderPose: StackPose
-    var currentAction = baseAction
+    val buffer = if (staticOnly) null else remember(inspector) { PixelFrameBuffer(inspector) }
     var physicsOut = AvatarPhysicsOutput()
-    val liveImage = if (staticOnly) {
+    val liveImage = if (buffer == null) {
         renderPose = StackPose(yaw = 0f, mood = "idle")
         PixelStackCache.still(character)
     } else {
-        val buffer = remember(inspector) { PixelFrameBuffer(inspector) }
         val animState = controller?.renderState ?: remember(identity.portrait) { MotionTrack() }
         val _tick = frameTick + wake
-        if (controller != null && sensorActive) {
+        val grip = controller != null && sensorActive && supportsGrip(character.id)
+        if (controller != null && grip) {
             physicsOut = controller.physics.step(
                 gravityX = sensorGravX,
                 gravityY = sensorGravY,
@@ -501,17 +496,15 @@ internal fun AgentAvatar(
                     )
                 },
             )
-        } else if (controller != null) {
-            physicsOut = controller.physics.lastOutput
         }
 
         val interaction = (controller?.sample(nowUptimeMs) ?: StackInteraction()).copy(
-            tiltX = sensorTiltX,
+            tiltX = if (grip) physicsOut.rollRad * 2f else sensorTiltX,
             tiltY = sensorTiltY,
             clingPaws = physicsOut.clingPaws,
             physicsSquash = physicsOut.squashMod,
             physicsScared = physicsOut.scared,
-            physicsYawBoost = physicsOut.yawRad,
+            physicsYawBoost = physicsOut.yawRad * 0.30f,
             physicsEarLag = physicsOut.earLagBoost,
         )
         val rawEffective = if (controller != null) {
@@ -525,7 +518,6 @@ internal fun AgentAvatar(
             baseAction
         }
         val effectiveAction = if (rawEffective == "signature") PixelStack.signatureAction(character.id) else rawEffective
-        currentAction = effectiveAction
         if (controller != null) animState.feeling = controller.director.mind.feeling(nowUptimeMs)
         val finalPose = animState.sample(
             character, effectiveAction, elapsedMs + (_tick and 0), interaction, phaseOffset,
@@ -549,9 +541,8 @@ internal fun AgentAvatar(
     val liftRatio = ((-renderPose.bobY) / 7f).coerceIn(0f, 0.65f)
     val shadowWidthScale = (1f - liftRatio * 0.42f).coerceIn(0.45f, 1.15f)
     val shadowAlphaScale = (1f - liftRatio * 0.55f).coerceIn(0.28f, 1f)
-    val rollDeg = Math.toDegrees(renderPose.roll.toDouble()).toFloat()
 
-    // 透明底悬浮玩偶：无圆形背景底盘、无边界裁剪，脚底带动态接触投影（贴合脚底），特效可突破边界自由飞散。
+    // 姿态、跳跃和转身都由模型完成。外层只保留重力产生的整体平移。
     Box(
         modifier = modifier.size(size).zIndex(if (controller?.hasActiveFxSafe() == true) 30f else 4f),
         contentAlignment = Alignment.Center,
@@ -570,30 +561,11 @@ internal fun AgentAvatar(
                 size = androidx.compose.ui.geometry.Size(sw, sh),
             )
         }
-        val hopOffsetPx = if (renderPose.bobY < -2.2f) (renderPose.bobY + 2.2f) * 2.2f else 0f
-        val physActive = controller != null && physicsOut.state != AvatarPhysicsState.GROUNDED
-        val physRollDeg = Math.toDegrees(physicsOut.rollRad.toDouble()).toFloat()
-        val combinedRollDeg = if (currentAction == "cartwheel") rollDeg else rollDeg + physRollDeg
-        val fullSpin = currentAction == "cartwheel"
-        val pivotOrigin = when {
-            fullSpin -> TransformOrigin(0.5f, 0.5f)
-            physicsOut.clingMode != AvatarClingMode.NONE -> TransformOrigin(physicsOut.pivotX, physicsOut.pivotY)
-            else -> TransformOrigin(0.5f, 0.88f)
+        val shift = Modifier.fillMaxSize().graphicsLayer {
+            translationX = physicsOut.offsetXdp.dp.toPx()
+            translationY = physicsOut.offsetYdp.dp.toPx()
         }
-        val activeZ = if (controller?.hasActiveFxSafe() == true || physActive) 30f else 4f
-        val drawShiftX = if (controller != null) physicsOut.offsetXdp else 0f
-        val drawShiftY = if (controller != null) physicsOut.offsetYdp else 0f
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .zIndex(activeZ)
-                .graphicsLayer {
-                    translationX = drawShiftX.dp.toPx()
-                    translationY = if (inspector == null) hopOffsetPx + drawShiftY.dp.toPx() else 0f
-                    rotationZ = if (inspector == null) combinedRollDeg else 0f
-                    transformOrigin = pivotOrigin
-                },
-        ) {
+        Canvas(shift) {
             drawImage(
                 image = liveImage,
                 dstOffset = IntOffset.Zero,
@@ -601,42 +573,8 @@ internal fun AgentAvatar(
                 filterQuality = FilterQuality.None,
             )
         }
-        // 抓紧无形“围栏”时在支点处轻闪两颗同源像素小爪扣，强化真的扒住了界面边的真实感！
-        if (controller != null && (physicsOut.clingMode == AvatarClingMode.TOP || physicsOut.clingMode == AvatarClingMode.LEFT || physicsOut.clingMode == AvatarClingMode.RIGHT)) {
-            val gripColor = Color(PixelStack.OUTLINE_COLOR)
-            val pawColor = Color(character.pawArgb)
-            Canvas(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        translationX = drawShiftX.dp.toPx()
-                        translationY = drawShiftY.dp.toPx()
-                    },
-            ) {
-                val u = (this.size.width / 24f).coerceAtLeast(2f)
-                val gx = this.size.width * physicsOut.pivotX
-                val gy = this.size.height * physicsOut.pivotY
-                for (side in intArrayOf(-1, 1)) {
-                    val ox = if (physicsOut.clingMode == AvatarClingMode.TOP) side * u * 3.2f else 0f
-                    val oy = if (physicsOut.clingMode == AvatarClingMode.TOP) 0f else side * u * 2.6f
-                    drawRect(gripColor, topLeft = androidx.compose.ui.geometry.Offset(gx + ox - u * 0.9f, gy + oy - u * 0.9f), size = androidx.compose.ui.geometry.Size(u * 1.8f, u * 1.8f))
-                    drawRect(pawColor, topLeft = androidx.compose.ui.geometry.Offset(gx + ox - u * 0.5f, gy + oy - u * 0.5f), size = androidx.compose.ui.geometry.Size(u, u))
-                }
-            }
-        }
-        if (controller != null && !staticOnly && camera == ModelView.DEFAULT) {
-            OverflowParticlesOverlay(
-                director = controller.director,
-                nowMs = nowUptimeMs,
-                avatarSize = size,
-                character = character,
-                yaw = renderPose.yaw,
-                bobYPx = renderPose.bobY,
-                modifier = Modifier.graphicsLayer {
-                    translationX = drawShiftX.dp.toPx()
-                    translationY = drawShiftY.dp.toPx()
-                },
-            )
+        if (controller != null && buffer != null && controller.director.hasParticles()) {
+            OverflowParticlesOverlay(controller.director, nowUptimeMs, buffer.anchors, shift)
         }
     }
 }

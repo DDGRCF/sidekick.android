@@ -352,7 +352,8 @@ internal object SculptFigurines {
         val eyeY = headY + 1.5f + gz
         val eyeZ = if (isRobot || isBunny) 36.2f else 35.4f
         val eyeCol = if (isRobot || isBunny) ch.eyeArgb else PUPIL_DARK_ARGB
-        val facingFront = abs(PixelStack.wrapAngle(pose.yaw)) < 1.38f
+        val facingFront = c.m22 > 0.17f
+        c.anchors.face(c, gx, eyeY, eyeZ, if (id == "dog") 16f else 14f, gx * 0.8f, eyeY + 16f, eyeZ + 1.6f)
 
         if (facingFront) {
             for (sd in intArrayOf(-1, 1)) {
@@ -396,6 +397,9 @@ internal object SculptFigurines {
         if (facingFront && !isRobot && !isBunny) {
             c.ellip(gx * 0.8f, eyeY + 9.0f, eyeZ + 1.8f, 4.0f, 2.8f, 2.4f, nose, flat = true, outlineTag = false, zBias = 15f)
             if (pose.surprisedMouth) {
+                if (id == "dragon" || id == "dino") {
+                    c.breath(pose, gx * 0.8f, eyeY + 16f, eyeZ + 1.6f, -0.52f, 0.28f, 1f, bias = 16f)
+                }
                 c.ellip(gx * 0.8f, eyeY + 16.0f, eyeZ + 1.6f, 4.2f, 5.0f, 2f, DARK_MOUTH_ARGB, flat = true, outlineTag = false, zBias = 14f)
             } else {
                 // 对称甜美微笑嘴
@@ -417,6 +421,7 @@ internal object SculptFigurines {
             val lift = if (sd < 0) pawL else pawR
             val sx0 = sd * 24f; val sy0 = 18f + by
             val px = sd * (30f - pawIn); val py = 33f + by - lift
+            c.anchors.place(c, if (sd < 0) "pawL" else "pawR", px, py, 17f)
             if (isRobot) {
                 c.line(sx0, sy0, 4f, px, py, 14f, 5.2f, 4.4f, visor)
                 c.sph(px, py, 15f, 7.6f, visor)

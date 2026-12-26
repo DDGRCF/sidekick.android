@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.ddgrcf.sidekick.service.NotificationVisuals
 import dev.ddgrcf.sidekick.ui.AgentAvatarController
+import dev.ddgrcf.sidekick.ui.particlePosition
+import dev.ddgrcf.sidekick.ui.supportsGrip
 import dev.ddgrcf.sidekick.ui.AgentIdentities
 import dev.ddgrcf.sidekick.ui.AgentIdentity
 import org.junit.Assert.assertEquals
@@ -20,6 +22,44 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AgentAvatarTest {
+    @Test fun previewsStartQuietAndParticlesStayInsideTheirOwnFrame() {
+        val controller = AgentAvatarController(preview = true)
+        assertEquals(1f, controller.sample(controller.birthMs).enterProgress, 0f)
+        assertFalse(controller.director.hasParticles())
+        assertTrue(supportsGrip("cat"))
+        for (id in listOf("dragon", "azure_dragon", "koi_fish", "head_kitty", "cube_core")) {
+            assertFalse(supportsGrip(id))
+        }
+        for (origin in listOf(0.12f, 0.5f, 0.88f)) {
+            assertEquals(origin, particlePosition(origin, 0f, 0.1f), 0f)
+            for (delta in listOf(-120f, -10f, 10f, 120f)) {
+                val position = particlePosition(origin, delta, 0.1f)
+                assertTrue(position in 0.1f..0.9f)
+                assertTrue((position - origin) * delta > 0f)
+            }
+        }
+    }
+
+    @Test fun feedbackMatchesTheBodyAndTheEvent() {
+        val dir = dev.ddgrcf.sidekick.ui.AvatarDirector()
+        dir.speciesId = "dragon"
+        dir.onTurnFinished(900L, nowMs = 10000L)
+        assertFalse(dir.particles.any { it.kind == "fire" })
+        for (id in listOf("koi_fish", "head_bot", "azure_dragon", "star_jellyfish", "cube_core")) {
+            dir.speciesId = id
+            dir.particles.clear()
+            dir.emitBurst("dust")
+            assertTrue(dir.particles.all { it.anchor == "body" })
+        }
+        for (id in listOf("head_bot", "cube_bot", "storm_dragon", "robot", "head_dev")) {
+            dir.speciesId = id
+            dir.particles.clear()
+            dir.emitBurst("bolt")
+            assertTrue(dir.particles.any { it.anchor == "eyeL" })
+            assertTrue(dir.particles.any { it.anchor == "eyeR" })
+        }
+    }
+
     @Test fun unsetStaysDefaultAndAppliesStrictlyPerConversation() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences(AgentIdentities.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()

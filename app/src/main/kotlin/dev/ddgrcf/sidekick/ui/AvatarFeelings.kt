@@ -46,5 +46,5 @@ internal fun FeelingLabel(mind: CompanionMind, tick: Int, traits: Temperament) {
         traits.sociability >= traits.curiosity -> R.string.avatar_trait_social
         else -> R.string.avatar_trait_curious
     })
-    Text("$nature · ${feeling.label()}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text("$nature · ${feeling.label()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

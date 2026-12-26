@@ -132,14 +132,13 @@ class BotMotionTest {
             assertNotNull(rows, "missing pixel sprite $kind")
             assertTrue(rows.isNotEmpty())
         }
-        val head = PixelStack.emitAnchorPx("bunny", "head")
-        val mouth = PixelStack.emitAnchorPx("dragon", "mouth")
-        val eyeL = PixelStack.emitAnchorPx("robot", "eyeL")
-        val eyeR = PixelStack.emitAnchorPx("robot", "eyeR")
-        val feet = PixelStack.emitAnchorPx("dino", "feet")
-        assertTrue(head.second < mouth.second)
-        assertTrue(eyeL.first < eyeR.first)
-        assertTrue(feet.second > 30f)
+        val anchors = AvatarAnchors()
+        for (id in listOf("bunny", "dragon", "robot", "dino")) {
+            PixelStack.render(PixelStack.characters.first { it.id == id }, StackPose(), out, null, anchors)
+            assertTrue(anchors.y("head") < anchors.y("mouth"), id)
+            assertTrue(anchors.x("eyeL") < anchors.x("eyeR"), id)
+            assertTrue(anchors.y("feet") > 0.7f, id)
+        }
         // 侧手翻允许 360° 大旋转 roll，小跑/深蹲/弹跳均可产生大幅度运动
         assertTrue(kotlin.math.abs(PixelStack.pose("cartwheel", 800, localElapsedMs = 300L).roll) > 0.5f)
         assertTrue(PixelStack.pose("run", 200, localElapsedMs = 160L).bobY < -0.5f)
