@@ -106,7 +106,7 @@ internal fun DownloadNotifications(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DownloadSheet(store: Downloads, item: DownloadRow, dismiss: () -> Unit) {
+internal fun DownloadSheet(store: Downloads, item: DownloadRow, dismiss: () -> Unit) {
     val req = item.request
     val saved = item.record.uri.isNotEmpty()
     ModalBottomSheet(

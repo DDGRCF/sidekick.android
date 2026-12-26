@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ddgrcf.sidekick.data.UiPart
 import dev.ddgrcf.sidekick.ui.theme.SidekickThemeExtras
 import java.io.File
@@ -53,15 +54,20 @@ internal fun FileAttachmentCard(
     val isCached = !resolvedPath.isNullOrBlank()
     val session = LocalDownloads.current
     var confirmInstall by remember(media.mediaId) { mutableStateOf(false) }
-    if (confirmInstall) {
-        androidx.compose.material3.AlertDialog(
+    if (confirmInstall && session != null) {
+        val request = remember(media, session) { session.request(media) }
+        val rows by session.store.rows.collectAsStateWithLifecycle()
+        val existing = rows.firstOrNull { it.key == request.key }
+        if (!isCached && existing != null) {
+            DownloadSheet(session.store, existing) { confirmInstall = false }
+        } else androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmInstall = false },
             title = { Text(media.name) },
             text = { Text(tr(R.string.docklet_android_package, formatByteSize(media.sizeBytes))) },
             confirmButton = {
                 TextButton({
                     confirmInstall = false
-                    if (isCached) onOpenFile() else session?.store?.start(session.request(media))
+                    if (isCached) onOpenFile() else session.store.start(request)
                 }) { Text(if (isCached) tr(R.string.docklet_install) else tr(R.string.docklet_download_to_phone)) }
             },
             dismissButton = { TextButton({ confirmInstall = false }) { Text(tr(R.string.docklet_cancel)) } },

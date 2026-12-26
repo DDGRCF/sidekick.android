@@ -6,6 +6,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import dev.ddgrcf.sidekick.ui.DownloadRequest
 import dev.ddgrcf.sidekick.ui.DownloadRecord
+import dev.ddgrcf.sidekick.ui.DownloadRow
+import dev.ddgrcf.sidekick.ui.openWorkspaceCopy
+import dev.ddgrcf.sidekick.vm.FileDownloadUi
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import dev.ddgrcf.sidekick.ui.safeDisplayName
 import dev.ddgrcf.sidekick.ui.localCopy
 import dev.ddgrcf.sidekick.ui.matchesLink
@@ -17,6 +24,88 @@ import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertNotEquals
 
 class MediaExportTest {
+    private val report = DownloadRequest("bridge", "session", "report.pdf", path = "out/report.pdf", cwd = "/repo")
+
+    @Test
+    fun equivalentLinksShareOnePendingTransferThenOpenTheSavedCopy() = runBlocking {
+        var rows = emptyList<DownloadRow>()
+        var starts = 0
+        val task = Job()
+        val jobs = mutableMapOf<String, Job>()
+        suspend fun open(req: DownloadRequest) = req.openWorkspaceCopy({ rows }, jobs, { requested ->
+            starts++
+            jobs[requested.key] = task
+            rows = listOf(DownloadRow(DownloadRecord(requested), FileDownloadUi(active = true), ""))
+        }) { it.uri.ifBlank { null } }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { open(report) }
+        val alias = report.copy(session = "resumed", path = "/repo/out//./report.pdf")
+        val second = async(start = CoroutineStart.UNDISPATCHED) { open(alias) }
+        rows = listOf(DownloadRow(DownloadRecord(report, uri = "saved"), FileDownloadUi(), ""))
+        task.complete()
+        assertEquals("saved", first.await())
+        assertEquals("saved", second.await())
+        assertEquals("saved", open(alias))
+        assertEquals(1, starts)
+        assertFalse(report.matchesLink(alias.copy(path = "/repo/symlink/../out/report.pdf")))
+    }
+
+    @Test
+    fun unusableHistoryDoesNotHideOlderCompleteCopyOrAnActiveJob() = runBlocking {
+        val failed = DownloadRow(DownloadRecord(report), FileDownloadUi(error = "failed"), "")
+        val expired = DownloadRow(DownloadRecord(report.copy(session = "expired"), uri = "gone"), FileDownloadUi(), "")
+        val valid = DownloadRow(DownloadRecord(report.copy(session = "older"), uri = "saved"), FileDownloadUi(), "")
+        val job = Job()
+        var rows = listOf(failed, expired, valid)
+        suspend fun open() = report.openWorkspaceCopy({ rows }, mapOf(valid.key to job), {
+            error("已有副本或下载任务")
+        }) { it.uri.takeIf { uri -> uri == "saved" } }
+        assertEquals("saved", open())
+        rows = listOf(failed, valid.copy(progress = FileDownloadUi(active = true)))
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { open() }
+        assertFalse(pending.isCompleted)
+        job.cancel()
+        assertNull(pending.await())
+    }
+
+    @Test
+    fun localValidationDoesNotRecreateRemovedTaskAndRedownloadsOnlyWhenMissing() = runBlocking {
+        val row = DownloadRow(DownloadRecord(report, cache = "cache"), FileDownloadUi(error = "save failed"), "")
+        var rows = listOf(row)
+        var starts = 0
+        suspend fun open(local: (DownloadRecord) -> String?) =
+            report.openWorkspaceCopy({ rows }, emptyMap(), { starts++ }) { local(it) }
+        assertEquals("cache", open { it.cache })
+        assertNull(open { rows = emptyList(); null })
+        assertEquals(0, starts)
+        rows = listOf(row)
+        assertNull(open { null })
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun aSecondClickDuringCacheLookupJoinsTheNewTransfer() = runBlocking {
+        val stale = DownloadRow(DownloadRecord(report, uri = "gone"), FileDownloadUi(), "")
+        var rows = listOf(stale)
+        val task = Job()
+        var starts = 0
+        suspend fun click(duringLookup: () -> Unit = {}) = report.openWorkspaceCopy({ rows }, mapOf(report.key to task), {
+            starts++
+            rows = listOf(DownloadRow(DownloadRecord(report), FileDownloadUi(active = true), ""))
+        }) {
+            if (it.uri == "gone") duringLookup()
+            it.uri.takeIf { uri -> uri == "saved" }
+        }
+        lateinit var second: kotlinx.coroutines.Deferred<String?>
+        val first = async(start = CoroutineStart.UNDISPATCHED) {
+            click { second = async(start = CoroutineStart.UNDISPATCHED) { click() } }
+        }
+        rows = listOf(DownloadRow(DownloadRecord(report, uri = "saved"), FileDownloadUi(), ""))
+        task.complete()
+        assertEquals("saved", first.await())
+        assertEquals("saved", second.await())
+        assertEquals(1, starts)
+    }
+
     @Test
     fun apkPrefersCompletePrivateCopyAndFallsBackToReadableDownload() {
         val file = java.io.File.createTempFile("install", ".apk")

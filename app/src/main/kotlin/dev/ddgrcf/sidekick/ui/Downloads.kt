@@ -57,17 +57,57 @@ data class DownloadRow(
 }
 
 // 进程重启或从历史恢复时 sid 会改变，工作站和绝对路径才标识链接目标。
-internal fun DownloadRequest.workspaceTarget(): String? = when {
-    path.isBlank() -> null
-    path.startsWith('/') -> path
-    cwd.startsWith('/') -> "${cwd.trimEnd('/')}/$path"
-    else -> null
+internal fun DownloadRequest.workspaceTarget(): String? {
+    val absolute = when {
+        path.isBlank() -> return null
+        path.startsWith('/') -> path
+        cwd.startsWith('/') -> "${cwd.trimEnd('/')}/$path"
+        else -> return null
+    }
+    // 工作站路径可能包含符号链接，不能在手机上折叠 ".."。
+    if ("//" !in absolute && "/./" !in absolute) return absolute
+    return absolute.split('/').filter { it.isNotEmpty() && it != "." }.joinToString("/", prefix = "/")
 }
 
 internal fun DownloadRequest.matchesLink(other: DownloadRequest): Boolean {
     if (bridge != other.bridge || path.isBlank() || other.path.isBlank()) return false
     val target = workspaceTarget()
     return if (target != null) target == other.workspaceTarget() else key == other.key
+}
+
+// 队列只在主线程启动。检查副本会挂起，返回后要重新核对任务，避免两个点击依次启动下载。
+internal suspend fun <T : Any> DownloadRequest.openWorkspaceCopy(
+    rows: () -> List<DownloadRow>,
+    jobs: Map<String, Job>,
+    enqueue: (DownloadRequest) -> Unit,
+    local: suspend (DownloadRecord) -> T?,
+): T? {
+    fun matches() = rows().filter { it.request.matchesLink(this) }
+    val apk = isApkMedia(mime, name)
+    val candidates = matches()
+    var pending = candidates.firstOrNull { it.progress.active }
+    if (pending == null) {
+        for (candidate in candidates) {
+            val record = candidate.record
+            if (record.cache.isEmpty() && record.uri.isEmpty()) continue
+            val copy = local(record)
+            val current = matches()
+            pending = current.firstOrNull { it.progress.active }
+            if (pending != null) break
+            // 用户可能在校验期间删除记录或退出账号，不要重新创建任务。
+            if (current.firstOrNull() !== candidates.first() || current.none { it === candidate }) return null
+            if (copy != null) return copy
+        }
+    }
+    if (pending == null) enqueue(this)
+    // 安装包需要用户主动确认。离开页面只取消等待，不中断应用级下载。
+    if (apk) return null
+    val taskKey = pending?.key ?: key
+    val task = jobs[taskKey] ?: return null
+    task.join()
+    if (task.isCancelled) return null
+    val saved = matches().firstOrNull { it.key == taskKey && !it.progress.active } ?: return null
+    return local(saved.record)?.takeIf { matches().any { it === saved } }
 }
 
 // 只读本地元数据，既不重传文件也不在每次点击时重新计算大文件哈希。
@@ -207,34 +247,7 @@ class Downloads @Inject constructor(
     // 只给聊天链接复用已下载的副本。显式下载、重试仍走 start。
     internal suspend fun openWorkspaceLink(req: DownloadRequest): Uri? {
         restored.await()
-        val row = state.value.firstOrNull { it.request.matchesLink(req) }
-        if (row?.progress?.active == true) {
-            if (isApkMedia(req.mime, req.name)) return null
-            val active = jobs[row.key] ?: return null
-            active.join()
-            if (active.isCancelled) return null
-            val saved = state.value.firstOrNull { it.key == row.key } ?: return null
-            if (saved.progress.active || saved.progress.error != null) return null
-            return cachedLink(saved, req)
-        }
-        if (row != null && row.progress.error == null) cachedLink(row, req)?.let { return it }
-        if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
-        start(req)
-        // 等待本次点击的下载，离开会话只取消等待，不中断下载。安装包仍需显式点击安装。
-        if (isApkMedia(req.mime, req.name)) return null
-        val job = jobs[req.key] ?: return null
-        job.join()
-        if (job.isCancelled) return null
-        val saved = state.value.firstOrNull { it.key == req.key } ?: return null
-        if (saved.progress.active || saved.progress.error != null) return null
-        return cachedLink(saved, req)
-    }
-
-    private suspend fun cachedLink(row: DownloadRow, req: DownloadRequest): Uri? {
-        val local = localUri(row.record)
-        // 校验期间可能已取消、退出账号或被另一次下载替换。
-        if (state.value.firstOrNull { it.request.matchesLink(req) } !== row) return null
-        return local
+        return req.openWorkspaceCopy({ state.value }, jobs, ::start, ::localUri)
     }
 
     internal suspend fun localUri(record: DownloadRecord): Uri? =
@@ -259,6 +272,7 @@ class Downloads @Inject constructor(
     fun start(req: DownloadRequest) {
         val key = req.key
         if (jobs.containsKey(key) || req.bridge.isBlank()) return
+        if (req.path.isNotBlank() && state.value.any { it.progress.active && it.request.matchesLink(req) }) return
         val initial = FileDownloadUi(active = true, name = req.name, total = req.size, relPath = req.path)
         val record = DownloadRecord(req)
         state.update { list -> listOf(DownloadRow(record, initial, tr(R.string.docklet_queued))) + list.filterNot { it.key == key } }
@@ -324,17 +338,23 @@ class Downloads @Inject constructor(
                         }
                         file.length()
                     }
+                    // 系统目录写入失败也保留已校验的缓存，下次点链接即可直接打开。
+                    val cached = record.copy(cache = file.path, savedBytes = savedBytes)
                     if (android.os.Build.VERSION.SDK_INT < 29) {
                         val msg = tr(R.string.docklet_cached_choose_a_save_location_in)
-                        replace(key) { it.copy(record = record.copy(cache = file.path, savedBytes = savedBytes), status = msg, phase = DownloadPhase.OTHER,
+                        replace(key) { it.copy(record = cached, status = msg, phase = DownloadPhase.OTHER,
                             progress = it.progress.copy(active = false, localPath = file.path)) }
                         persist()
                         notifyDownload(key, msg)
                         return@withPermit
                     }
                     val (msg, uri) = saveMediaToPublicStorageResult(context, file, inferMediaMime(req.name, req.mime), req.name)
-                    checkNotNull(uri) { msg }
-                    replace(key) { it.copy(record = record.copy(uri = uri, message = msg, cache = file.path, savedBytes = savedBytes),
+                    if (uri == null) {
+                        replace(key) { it.copy(record = cached, progress = it.progress.copy(localPath = file.path)) }
+                        persist()
+                        error(msg)
+                    }
+                    replace(key) { it.copy(record = cached.copy(uri = uri, message = msg),
                         status = msg, phase = DownloadPhase.OTHER, progress = it.progress.copy(active = false, localPath = file.path)) }
                     persist()
                     notifyDownload(key)
