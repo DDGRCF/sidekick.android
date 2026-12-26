@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.ddgrcf.sidekick.service.NotificationVisuals
 import dev.ddgrcf.sidekick.ui.AgentAvatarController
+import dev.ddgrcf.sidekick.ui.AvatarBinding
+import dev.ddgrcf.sidekick.ui.AvatarSession
 import dev.ddgrcf.sidekick.ui.particlePosition
 import dev.ddgrcf.sidekick.ui.supportsGrip
 import dev.ddgrcf.sidekick.ui.AgentIdentities
@@ -69,12 +71,14 @@ class AgentAvatarTest {
         assertNull(storeA.getOrNull("conv-1", "pi"))
         assertNull(storeA.getOrNull("conv-2", "pi"))
 
+        val one = AvatarSession("pi", "conv-1", "sid-1").key
+        val two = AvatarSession("pi", "conv-2", "sid-2").key
         // 只给 conv-1 设置，同工具的 conv-2 和其他工作站都不受影响。
-        storeA.save("conv-1", AgentIdentity(tool = "pi", portrait = 7, name = "小狐狸", bio = "专属头像"))
-        assertEquals(7, storeA.getOrNull("conv-1", "pi")?.portrait)
-        assertEquals("小狐狸", storeA.getOrNull("conv-1", "pi")?.name)
-        assertNull(storeA.getOrNull("conv-2", "pi"))
-        assertNull(AgentIdentities(context, "bridge-b").getOrNull("conv-1", "pi"))
+        storeA.save(one, AgentIdentity(tool = "pi", portrait = 7, name = "小狐狸", bio = "专属头像"))
+        assertEquals(7, storeA.getOrNull(one, "pi")?.portrait)
+        assertEquals("小狐狸", storeA.getOrNull(one, "pi")?.name)
+        assertNull(storeA.getOrNull(two, "pi"))
+        assertNull(AgentIdentities(context, "bridge-b").getOrNull(one, "pi"))
 
         // 通知栏：未设置的会话复用原工具图标，已设置的会话使用对应状态像素头像。
         val defaultPi = NotificationVisuals.agentAvatarBitmap(context, "pi")
@@ -90,8 +94,8 @@ class AgentAvatarTest {
         assertEquals(256, customDone.height)
 
         // 清除（恢复默认）后立即回到 null 和原工具图标。
-        storeA.clear("conv-1")
-        assertNull(storeA.getOrNull("conv-1", "pi"))
+        storeA.clear(one)
+        assertNull(storeA.getOrNull(one, "pi"))
         assertSame(
             defaultPi,
             NotificationVisuals.sessionAvatarBitmap(context, "bridge-a", "conv-1", "sid-1", "pi", mood = "done"),
@@ -100,13 +104,19 @@ class AgentAvatarTest {
         // 双键迁移与跨实例同步
         val listStore = AgentIdentities(context, "bridge-a")
         val sessionStore = AgentIdentities(context, "bridge-a")
-        sessionStore.save("sid-temp", AgentIdentity(tool = "codex", portrait = 4, name = "机甲", bio = ""))
-        assertEquals(4, listStore.getOrNull("conv-new", "codex", fallbackKey = "sid-temp")?.portrait)
-        sessionStore.save("conv-new", AgentIdentity(tool = "codex", portrait = 1, name = "神龙", bio = ""), aliasKey = "sid-temp")
-        assertEquals(1, listStore.getOrNull("conv-new", "codex", fallbackKey = "sid-temp")?.portrait)
-        assertNull("old sid alias should be cleaned on save", listStore.getOrNull("sid-temp", "codex"))
-        sessionStore.clear("conv-new", aliasKey = "sid-temp")
-        assertNull(listStore.getOrNull("conv-new", "codex", fallbackKey = "sid-temp"))
+        val pending = AvatarSession("codex", "_pending_sid-temp", "sid-temp")
+        val bound = AvatarSession("codex", "conv-new", "sid-temp")
+        val binding = AvatarBinding()
+        binding.attach(sessionStore, pending)
+        sessionStore.save(pending.key, AgentIdentity("codex", 4, "机甲"))
+        assertNull(listStore.getOrNull(bound.key, "codex"))
+        binding.attach(sessionStore, bound)
+        assertEquals(4, listStore.getOrNull(bound.key, "codex")?.portrait)
+        sessionStore.save(bound.key, AgentIdentity("codex", 1, "神龙"))
+        assertEquals(1, listStore.getOrNull(bound.key, "codex")?.portrait)
+        assertNull(listStore.getOrNull(pending.key, "codex"))
+        sessionStore.clear(bound.key)
+        assertNull(listStore.getOrNull(bound.key, "codex"))
     }
 
     @Test fun hubSharesSingleControllerAcrossListAndDetailWithoutReplayingIntro() {
@@ -114,16 +124,19 @@ class AgentAvatarTest {
         hub.clearForTest()
 
         // 首次用 sid 进入会话创建一个控制器
-        val created = hub.controller("bridge-a", convId = "", sid = "sid-1")
+        val pending = AvatarSession("pi", "", "sid-1")
+        val stable = AvatarSession("pi", "conv-1", "sid-1")
+        val created = hub.controller("bridge-a", pending.key)
+        hub.promote("bridge-a", pending.key, stable.key)
         // 拿到 convId 后再次获取，以及从外面列表获取，都必须是同一个实例（不重建、不重播入场）
-        val upgraded = hub.controller("bridge-a", convId = "conv-1", sid = "sid-1")
-        val fromList = hub.peek("bridge-a", convId = "conv-1", sid = "sid-1")
+        val upgraded = hub.controller("bridge-a", stable.key)
+        val fromList = hub.peek("bridge-a", stable.key)
         assertSame(created, upgraded)
         assertSame(created, fromList)
 
         // 不同会话与不同工作站严格隔离
-        val otherConv = hub.controller("bridge-a", convId = "conv-2", sid = "sid-2")
-        val otherBridge = hub.controller("bridge-b", convId = "conv-1", sid = "sid-1")
+        val otherConv = hub.controller("bridge-a", AvatarSession("pi", "conv-2", "sid-1").key)
+        val otherBridge = hub.controller("bridge-b", stable.key)
         assertNotSame(created, otherConv)
         assertNotSame(created, otherBridge)
 

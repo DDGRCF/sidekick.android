@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import dev.ddgrcf.sidekick.motion.TouchZone
 import dev.ddgrcf.sidekick.motion.AvatarAnchors
 import dev.ddgrcf.sidekick.motion.PixelCharacter
 import dev.ddgrcf.sidekick.motion.Cue
@@ -55,7 +56,7 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
     private var lastSendMs = 0L
     private var lastTapMs = 0L
     private var comboCount = 0
-    private var burstKind = "heart"
+    private val touch = AvatarTouch()
     private var isDizzy = false
 
     private var lastStreamMs = 0L
@@ -166,7 +167,12 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
         streamRate = (streamRate * 0.65f + instant * 0.35f).coerceIn(0f, 1f)
     }
 
-    fun tap(): Boolean {
+    fun followTouch(x: Float, y: Float) {
+        touch.follow(x, y, SystemClock.uptimeMillis())
+        touchWake()
+    }
+
+    fun tap(zone: TouchZone = touch.headerZone(SystemClock.uptimeMillis())): Boolean {
         val now = SystemClock.uptimeMillis()
         director.touch(now)
         if (lastTapMs == 0L || now - lastTapMs > 3000L) director.mind.record(Experience.COMPANY, now)
@@ -177,9 +183,8 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
             comboCount = 0
             director.emitBurst("dizzy", 6, now)
         } else {
-            // 轻触只反馈亲近感，喷火和放电留给真正的招牌动作。
-            burstKind = if ((now / 13L) % 2 == 0L) "heart" else "star"
-            director.emitBurst(burstKind, 7, now)
+            val step = touch.reaction(zone, director.speciesId, director.traits, director.mind.feeling(now))
+            director.enqueue(listOf(step), AvatarPriority.USER, now)
         }
         wakeTick++
         return isDizzy
@@ -214,8 +219,8 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
 
     fun sample(nowMs: Long = SystemClock.uptimeMillis()): StackInteraction {
         val idleLook = (nowMs - lastTypeMs) > 1700L
-        val goalX = if (idleLook) 0f else targetLookX
-        val goalY = if (idleLook) 0f else targetLookY
+        val goalX = touch.lookX(nowMs, if (idleLook) 0f else targetLookX)
+        val goalY = touch.lookY(nowMs, if (idleLook) 0f else targetLookY)
         smoothLookX += (goalX - smoothLookX) * 0.24f
         smoothLookY += (goalY - smoothLookY) * 0.24f
 
@@ -250,8 +255,8 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
             typingEnergy = energy,
             surprised = surprised,
             triggerIdea = idea,
-            tapProgress = tapProgress,
-            burstKind = burstKind,
+            // 普通触摸的表情和形变由实际动作驱动，不再覆盖成同一套弹跳。
+            tapProgress = if (isDizzy) tapProgress else 0f,
             dizzy = isDizzy && tapProgress > 0f,
             sendProgress = sendProgress,
             streamRate = streamRate,
@@ -262,12 +267,7 @@ internal class AgentAvatarController(mind: CompanionMind = CompanionMind(), priv
     }
 }
 
-/**
- * 全局单会话玩偶控制器中心：
- * - 按 (bridgeId, convId/sid) 复用同一个 `AgentAvatarController`，避免每次进出会话都重建重播入场
- * - 自动把早期用 `sid` 创建的控制器无缝升级关联到 `convId`
- * - 让外面会话管理列表和里面会话详情页真正共享同一套动作、时钟、过渡和粒子状态
- */
+/** 列表和详情共享同一对话的动作。只允许在确认转正时移动控制器。 */
 internal object AgentAvatarHub {
     private const val MAX_ENTRIES = 64
     private val map = object : LinkedHashMap<String, AgentAvatarController>(16, 0.75f, true) {
@@ -280,32 +280,24 @@ internal object AgentAvatarHub {
         "${bridgeId.length}:$bridgeId:conv:${sessionKey.length}:$sessionKey"
 
     @Synchronized
-    fun peek(bridgeId: String, convId: String, sid: String = ""): AgentAvatarController? {
-        if (bridgeId.isBlank()) return null
-        if (convId.isNotBlank()) map[key(bridgeId, convId)]?.let { return it }
-        if (sid.isNotBlank() && sid != convId) map[key(bridgeId, sid)]?.let { return it }
-        return null
+    fun peek(bridgeId: String, session: String): AgentAvatarController? =
+        if (bridgeId.isBlank() || session.isBlank()) null else map[key(bridgeId, session)]
+
+    @Synchronized
+    fun controller(bridgeId: String, session: String): AgentAvatarController {
+        if (bridgeId.isBlank() || session.isBlank()) return AgentAvatarController()
+        return map.getOrPut(key(bridgeId, session)) { AgentAvatarController() }
     }
 
     @Synchronized
-    fun controller(bridgeId: String, convId: String, sid: String = ""): AgentAvatarController {
-        val normConv = convId.trim()
-        val normSid = sid.trim()
-        val primary = normConv.ifBlank { normSid }
-        if (bridgeId.isBlank() || primary.isBlank()) return AgentAvatarController()
+    fun promote(bridgeId: String, pending: String, target: String) {
+        val controller = map.remove(key(bridgeId, pending)) ?: return
+        map.getOrPut(key(bridgeId, target)) { controller }
+    }
 
-        val pk = key(bridgeId, primary)
-        map[pk]?.let { return it }
-
-        if (normSid.isNotBlank() && normSid != primary) {
-            val sk = key(bridgeId, normSid)
-            val existing = map.remove(sk)
-            if (existing != null) {
-                map[pk] = existing
-                return existing
-            }
-        }
-        return AgentAvatarController().also { map[pk] = it }
+    @Synchronized
+    fun forget(bridgeId: String, session: String) {
+        map.remove(key(bridgeId, session))
     }
 
     @Synchronized
@@ -317,7 +309,6 @@ internal object AgentAvatarHub {
 internal val LocalAgentIdentities = compositionLocalOf<AgentIdentities?> { null }
 internal val LocalAvatarBridgeId = compositionLocalOf { "" }
 internal val LocalSessionAvatarKey = compositionLocalOf { "" }
-internal val LocalSessionAvatarFallbackKey = compositionLocalOf { "" }
 internal val LocalAgentAvatarController = compositionLocalOf<AgentAvatarController?> { null }
 
 @Composable
@@ -338,9 +329,8 @@ internal fun AgentIconOrAvatar(
 ) {
     val identities = LocalAgentIdentities.current
     val sessionKey = LocalSessionAvatarKey.current
-    val fallbackKey = LocalSessionAvatarFallbackKey.current
-    val custom = if (identities != null && (sessionKey.isNotBlank() || fallbackKey.isNotBlank())) {
-        identities.getOrNull(sessionKey, tool, fallbackKey)
+    val custom = if (identities != null && sessionKey.isNotBlank()) {
+        identities.getOrNull(sessionKey, tool)
     } else null
     if (custom != null) {
         AgentAvatar(

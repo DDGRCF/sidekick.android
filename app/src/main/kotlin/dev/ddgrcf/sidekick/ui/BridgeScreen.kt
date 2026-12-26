@@ -223,6 +223,9 @@ fun BridgeScreen(
                 }
             } else {
                 vm.startOrResume(tool, cwd) { sid, convId, structured ->
+                    val pending = AvatarSession(tool, "", sid).pending
+                    agentIdentities.clear(pending)
+                    AgentAvatarHub.forget(bridgeId, pending)
                     onStarted(sid, convId)
                     onOpenSession(sid, tool, sid, convId, structured)
                 }
@@ -657,7 +660,7 @@ internal fun BridgeContent(
                 today = today,
                 count = family?.related?.size ?: 0,
                 running = family?.let(::runningChildren) ?: 0,
-                avatarFallbackKey = liveByKey[h.historyKey()]?.sid.orEmpty(),
+                avatarSid = liveByKey[h.historyKey()]?.sid.orEmpty(),
                 onOpenRelated = {
                     SidekickHaptics.tick(view)
                     revealedKey = null
@@ -1482,7 +1485,7 @@ private fun SessionListRow(
     relatedCount: Int = 0,
     running: Int = 0,
     sessionKey: String = "",
-    avatarFallbackKey: String = "",
+    avatarSid: String = "",
     onOpenRelated: () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
@@ -1492,18 +1495,17 @@ private fun SessionListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val identities = LocalAgentIdentities.current
-        val custom = if (identities != null && (sessionKey.isNotBlank() || avatarFallbackKey.isNotBlank())) {
-            identities.getOrNull(sessionKey, tool, avatarFallbackKey)
-        } else null
+        val avatarKey = rememberAvatarSession(identities, tool, sessionKey, avatarSid)
+        val custom = identities?.getOrNull(avatarKey, tool)
         if (custom != null) {
             // 与会话内完全共享同一个控制器、动作时钟、过渡状态与弹簧惯性，进出零重播、内外 100% 同步！
             val bridgeForHub = LocalAvatarBridgeId.current
             val sharedController = if (bridgeForHub.isNotBlank() && (activity != null || running > 0)) {
-                remember(bridgeForHub, sessionKey, avatarFallbackKey) {
-                    AgentAvatarHub.controller(bridgeForHub, sessionKey, avatarFallbackKey)
+                remember(bridgeForHub, avatarKey) {
+                    AgentAvatarHub.controller(bridgeForHub, avatarKey)
                 }
             } else if (bridgeForHub.isNotBlank()) {
-                AgentAvatarHub.peek(bridgeForHub, sessionKey, avatarFallbackKey)
+                AgentAvatarHub.peek(bridgeForHub, avatarKey)
             } else null
             val listPhase = when (activity?.state) {
                 SessionActivityState.APPROVAL -> "approval"
@@ -1618,8 +1620,8 @@ private fun SessionItemRow(
             activity = activity.takeIf { session.live },
             relatedCount = relatedCount,
             running = running,
-            sessionKey = session.convId.orEmpty().ifBlank { session.sid },
-            avatarFallbackKey = session.sid,
+            sessionKey = session.convId.orEmpty(),
+            avatarSid = session.sid,
             onOpenRelated = onOpenRelated,
         )
     }
@@ -1654,7 +1656,7 @@ private fun HistoryRowContent(
     today: LocalDate,
     count: Int,
     running: Int,
-    avatarFallbackKey: String = "",
+    avatarSid: String = "",
     onOpenRelated: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1681,7 +1683,7 @@ private fun HistoryRowContent(
         restoreStatus = restoreStatus,
         relation = entry.relation.takeIf { showRelation },
         sessionKey = entry.convId,
-        avatarFallbackKey = avatarFallbackKey,
+        avatarSid = avatarSid,
     ) {
         if (activity != null || restoreStatus != null) Spacer(Modifier.width(8.dp))
         val metaStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")

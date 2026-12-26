@@ -24,6 +24,7 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
     val renderer = remember { ModelPreview() }
     var camera by remember(identity.portrait) { mutableStateOf(ModelView.DEFAULT) }
     val view = LocalView.current
+    val currentCamera by rememberUpdatedState(camera)
     val hint = tr(if (ModelPreview.hasJoints(PixelStack.character(identity.portrait).id)) R.string.avatar_joint_hint
         else R.string.agent_avatar_drag_hint)
     fun resetView() {
@@ -32,8 +33,7 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
         controller.touchWake()
     }
     fun react(zone: TouchZone) {
-        controller.director.enqueue(listOf(AvatarReactionStep(zone.action, 1200L)), AvatarPriority.USER)
-        val dizzy = controller.tap()
+        val dizzy = controller.tap(zone)
         if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
     }
     val zoomIn = tr(R.string.avatar_zoom_in)
@@ -53,7 +53,9 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                 }
                 .pointerInput(controller, identity.portrait) {
                     detectTapGestures(
-                        onDoubleTap = { resetView() },
+                        onDoubleTap = {
+                            if (currentCamera == ModelView.DEFAULT) controller.doubleTap() else resetView()
+                        },
                         onTap = { point ->
                             renderer.hit(point.x / size.width, point.y / size.height)?.let(::react)
                         },
@@ -62,6 +64,9 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                 .pointerInput(identity.portrait) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val nx = down.position.x / size.width
+                        val ny = down.position.y / size.height
+                        if (renderer.hit(nx, ny) != null) controller.followTouch(nx, ny)
                         var dragging = false
                         var grabbed = false
                         try {
@@ -90,7 +95,8 @@ internal fun AvatarInspector(identity: AgentIdentity, phase: String, controller:
                                     }
                                     grabbed -> {
                                         renderer.dragBy(dx, dy)
-                                        controller.touchWake()
+                                        val point = event.changes.first().position
+                                        controller.followTouch(point.x / size.width, point.y / size.height)
                                     }
                                     else -> camera = camera.orbit(dx, dy)
                                 }

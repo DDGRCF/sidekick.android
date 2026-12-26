@@ -45,9 +45,8 @@ internal fun AgentAvatarEditor(
     var room by remember { mutableStateOf(false) }
     val live = LocalAgentAvatarController.current
     val store = LocalAgentIdentities.current
-    val alias = LocalSessionAvatarFallbackKey.current
     val session = LocalSessionAvatarKey.current
-    val visit = remember(store, session, alias) { store?.friendships?.visit(session, alias) ?: Visit() }
+    val visit = remember(store, session) { store?.friendships?.visit(session, "") ?: Visit() }
     val draftMind = remember(live) { live?.director?.mind?.preview(SystemClock.uptimeMillis()) ?: CompanionMind() }
     val previewFx = remember(draftMind, slot) { AgentAvatarController(draftMind, preview = true) }
     val view = LocalView.current

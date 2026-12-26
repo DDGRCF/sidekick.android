@@ -39,8 +39,7 @@ internal fun AvatarRoom(
 ) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     val store = LocalAgentIdentities.current
     val session = LocalSessionAvatarKey.current
-    val alias = LocalSessionAvatarFallbackKey.current
-    val peers = remember(store, session, alias) { store?.neighbors(session, alias).orEmpty() }
+    val peers = remember(store, session) { store?.neighbors(session).orEmpty() }
     var selected by remember { mutableStateOf(emptyList<String>()) }
     val bridge = LocalAvatarBridgeId.current
     val actors = remember(mind, session, bridge, selected) {
@@ -49,7 +48,7 @@ internal fun AvatarRoom(
             val guest = AgentAvatarHub.peek(bridge, id)?.director?.mind?.preview(now) ?: CompanionMind()
             id to guest
         }
-        listOf(session.ifBlank { alias }.ifBlank { "preview" } to mind) + guests
+        listOf(session.ifBlank { "preview" } to mind) + guests
     }
     val members = remember(host, selected, peers) {
         listOf(host) + selected.map { id -> peers.first { it.first == id }.second }

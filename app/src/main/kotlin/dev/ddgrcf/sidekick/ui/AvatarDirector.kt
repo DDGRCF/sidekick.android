@@ -634,7 +634,7 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
         )
     }
 
-    /** 双击优先播放该物种独一无二的专属招牌动作与破界粒子，再接一段趣味才艺演出。 */
+    /** 双击触发招牌动作，精力充足时可能追加一段不同的动作。 */
     fun onDoubleTap(nowMs: Long = SystemClock.uptimeMillis()) {
         lastUserTouchMs = nowMs
         val sig = PixelStack.signatureAction(speciesId)
@@ -650,9 +650,16 @@ internal class AvatarDirector(val mind: CompanionMind = CompanionMind()) {
             AvatarReactionStep("celebrate", 1150L, burst = "confetti", burstCount = 11),
             AvatarReactionStep("party", 1450L, burst = "confetti", burstCount = 12),
         )
-        val second = followUps.filter { it.action != sig && it.action != lastTrick }.random(rng)
-        lastTrick = second.action
-        enqueue(listOf(sigStep, second), priority = AvatarPriority.USER, nowMs = nowMs)
+        val rested = mind.feeling(nowMs) != Feeling.TIRED
+        val steps = if (rested && rng.nextFloat() < 0.24f + traits.energy * 0.5f) {
+            val second = followUps.filter {
+                val action = bodyAction(speciesId, it.action)
+                action != sig && action != lastTrick
+            }.random(rng)
+            lastTrick = bodyAction(speciesId, second.action)
+            listOf(sigStep, second)
+        } else listOf(sigStep)
+        enqueue(steps, priority = AvatarPriority.USER, nowMs = nowMs)
     }
 
     /** 摇晃手机 / 甩腕触发的彩蛋（不抢占紧急审批/报错）。 */

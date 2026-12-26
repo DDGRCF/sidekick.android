@@ -2,6 +2,9 @@ package dev.ddgrcf.sidekick.ui
 
 import dev.ddgrcf.sidekick.R
 import dev.ddgrcf.sidekick.i18n.tr
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.withStyle
@@ -220,11 +223,10 @@ internal fun SessionAdaptiveHeader(
 
                 val identities = LocalAgentIdentities.current
                 val sessionKey = LocalSessionAvatarKey.current
-                val fallbackSessionKey = LocalSessionAvatarFallbackKey.current
-                val customAvatar = if (viewMode == SessionViewMode.CHAT && tool.isNotBlank() && identities != null && (sessionKey.isNotBlank() || fallbackSessionKey.isNotBlank())) {
-                    identities.getOrNull(sessionKey, tool, fallbackSessionKey)
+                val customAvatar = if (viewMode == SessionViewMode.CHAT && tool.isNotBlank() && identities != null && sessionKey.isNotBlank()) {
+                    identities.getOrNull(sessionKey, tool)
                 } else null
-                var editingAvatar by remember(sessionKey, fallbackSessionKey) { mutableStateOf(false) }
+                var editingAvatar by remember(identities, LocalAgentAvatarController.current, tool) { mutableStateOf(false) }
 
                 // 玩偶独立于标题 Row 的圆角 clip 之外，确保粒子特效可以突破边界自由飞出顶栏！
                 if (viewMode == SessionViewMode.CHAT && tool.isNotBlank()) {
@@ -237,6 +239,12 @@ internal fun SessionAdaptiveHeader(
                                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .zIndex(20f)
                                     .testTag("session_agent_icon")
+                                    .pointerInput(avatarController) {
+                                        awaitEachGesture {
+                                            val point = awaitFirstDown(requireUnconsumed = false).position
+                                            avatarController?.followTouch(point.x / size.width, point.y / size.height)
+                                        }
+                                    }
                                     .combinedClickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -289,13 +297,13 @@ internal fun SessionAdaptiveHeader(
                                 hasCustom = customAvatar != null,
                                 dismiss = { editingAvatar = false },
                                 save = { updated, visit ->
-                                    identities.save(sessionKey, updated, aliasKey = fallbackSessionKey, visit = visit)
+                                    identities.save(sessionKey, updated, visit = visit)
                                     editingAvatar = false
                                 },
                                 clear = {
                                     avatarController?.director?.mind?.reset()
                                     avatarController?.work?.prompt("")
-                                    identities.clear(sessionKey, aliasKey = fallbackSessionKey)
+                                    identities.clear(sessionKey)
                                     editingAvatar = false
                                 },
                             )

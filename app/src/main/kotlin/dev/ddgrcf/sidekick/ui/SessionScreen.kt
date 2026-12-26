@@ -377,8 +377,9 @@ fun SessionScreen(
     val toast by vm.toast.collectAsStateWithLifecycle()
     val snackbarAction by vm.snackbarAction.collectAsStateWithLifecycle()
     val agentIdentities = rememberAgentIdentities(bridgeId)
-    val avatarController = remember(bridgeId, activeConvId, sid) {
-        AgentAvatarHub.controller(bridgeId, activeConvId, sid)
+    val avatarSession = rememberAvatarSession(agentIdentities, tool, activeConvId.ifBlank { convId }, sid)
+    val avatarController = remember(bridgeId, avatarSession) {
+        AgentAvatarHub.controller(bridgeId, avatarSession)
     }
     val chat: @Composable (Modifier) -> Unit = { canvas ->
         SessionContent(
@@ -579,8 +580,8 @@ fun SessionScreen(
     // FileUriExposedException out of a system Intent.
     CompositionLocalProvider(
         LocalAgentIdentities provides agentIdentities,
-        LocalSessionAvatarKey provides activeConvId.ifBlank { sid },
-        LocalSessionAvatarFallbackKey provides sid,
+        LocalAvatarBridgeId provides bridgeId,
+        LocalSessionAvatarKey provides avatarSession,
         LocalAgentAvatarController provides avatarController,
         LocalDownloads provides sessionDownloads,
         LocalSessionNotices provides notices,
@@ -868,8 +869,7 @@ fun SessionContent(
 
     val avatarStore = LocalAgentIdentities.current
     val growthKey = LocalSessionAvatarKey.current
-    val growthAlias = LocalSessionAvatarFallbackKey.current
-    val hasAvatar = avatarStore?.getOrNull(growthKey, tool, growthAlias) != null
+    val hasAvatar = avatarStore?.getOrNull(growthKey, tool) != null
     LaunchedEffect(isRunning, messages.lastOrNull()?.seq, messages.lastOrNull()?.partsJson, liveAvatarController, hasAvatar) {
         val ctrl = liveAvatarController ?: return@LaunchedEffect
         val now = android.os.SystemClock.uptimeMillis()
@@ -886,7 +886,7 @@ fun SessionContent(
             if (!isRunning && ctrl.prevRunningState && ctrl.turnStartMs > 0L) {
                 if (connectionState == ConnectionState.CONNECTED) {
                     ctrl.director.onTurnFinished(now - ctrl.turnStartMs, now)
-                    ctrl.work.habit?.let { avatarStore.learn(growthKey, growthAlias, tool, it) }
+                    ctrl.work.habit?.let { avatarStore.learn(growthKey, tool, it) }
                 } else ctrl.director.onInterrupted(now)
                 ctrl.turnStartMs = 0L
             }

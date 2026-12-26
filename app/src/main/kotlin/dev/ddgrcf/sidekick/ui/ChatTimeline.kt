@@ -462,7 +462,7 @@ internal fun ChatView(
                         AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 52.dp, phase = "dispatch")
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = tr(R.string.docklet_connecting_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name ?: ToolVisuals.label(tool)),
+                            text = tr(R.string.docklet_connecting_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name ?: ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -504,7 +504,7 @@ internal fun ChatView(
                         AgentIconOrAvatar(tool = tool, defaultSize = 36.dp, avatarSize = 52.dp, phase = "wave")
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = tr(R.string.docklet_connected_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name ?: ToolVisuals.label(tool)),
+                            text = tr(R.string.docklet_connected_to_session, LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name ?: ToolVisuals.label(tool)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1757,7 +1757,7 @@ private fun StreamingAssistantTurn(
     onCopyText: (String, String) -> Unit,
 ) {
     val authorLabel = activeDraft.model?.takeIf { it.isNotBlank() }
-        ?: LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool, LocalSessionAvatarFallbackKey.current)?.name
+        ?: LocalAgentIdentities.current?.getOrNull(LocalSessionAvatarKey.current, tool)?.name
         ?: ToolVisuals.label(tool)
     // Render live tokens directly and immediately with ZERO artificial typewriter delay.
     val visibleText = remember(activeDraft.text) { sanitizeStreamingDraftText(activeDraft.text) }
