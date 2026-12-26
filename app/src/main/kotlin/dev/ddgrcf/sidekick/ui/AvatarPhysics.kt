@@ -94,16 +94,16 @@ internal class AvatarPhysics {
                     state = AvatarPhysicsState.SLIDING
                     clingMode = AvatarClingMode.SLIDE
                 } else {
-                    val targetX = (gravityX * 16f).coerceIn(-13f, 13f)
-                    val targetY = ((1f - gravityY.coerceIn(0f, 1f)) * 5f).coerceIn(0f, 4f)
-                    vx += ((targetX - ox) * 42f - vx * 7.2f + jerkX * 26f) * dt
-                    vy += ((targetY - oy) * 48f - vy * 8.0f + jerkY * 18f) * dt
-                    ox = (ox + vx * dt).coerceIn(-18f, 18f)
-                    oy = (oy + vy * dt).coerceIn(-10f, 8f)
+                    val targetX = (gravityX * 7f).coerceIn(-5.5f, 5.5f)
+                    val targetY = ((1f - gravityY.coerceIn(0f, 1f)) * 2.5f).coerceIn(0f, 2.2f)
+                    vx += ((targetX - ox) * 42f - vx * 7.2f + jerkX * 13f) * dt
+                    vy += ((targetY - oy) * 48f - vy * 8.0f + jerkY * 10f) * dt
+                    ox = (ox + vx * dt).coerceIn(-7.5f, 7.5f)
+                    oy = (oy + vy * dt).coerceIn(-5f, 3.5f)
 
-                    val targetSwing = (gravityX * 0.42f).coerceIn(-0.46f, 0.46f)
-                    swingVel += ((targetSwing - swingAngle) * 34f - swingVel * 6.5f + jerkX * 2.2f) * dt
-                    swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.52f, 0.52f)
+                    val targetSwing = (gravityX * 0.38f).coerceIn(-0.42f, 0.42f)
+                    swingVel += ((targetSwing - swingAngle) * 34f - swingVel * 6.5f + jerkX * 1.9f) * dt
+                    swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.48f, 0.48f)
                 }
             }
             AvatarPhysicsState.SLIDING -> {
@@ -115,18 +115,18 @@ internal class AvatarPhysics {
                     clingMode = AvatarClingMode.NONE
                 } else {
                     val dir = if (absGx > 0.05f) sign(gravityX) else sign(tiltX)
-                    val targetX = (dir * (14f + absGx * 14f)).coerceIn(-26f, 26f)
-                    val targetY = 3.5f + (1f - gravityY.coerceIn(-1f, 1f)) * 4f
-                    vx += ((targetX - ox) * 36f - vx * 5.8f + jerkX * 34f) * dt
-                    vy += ((targetY - oy) * 40f - vy * 7.0f + jerkY * 22f) * dt
-                    ox = (ox + vx * dt).coerceIn(-28f, 28f)
-                    oy = (oy + vy * dt).coerceIn(-8f, 10f)
+                    val targetX = (dir * (5.5f + absGx * 4.5f)).coerceIn(-10f, 10f)
+                    val targetY = 1.5f + (1f - gravityY.coerceIn(-1f, 1f)) * 1.8f
+                    vx += ((targetX - ox) * 36f - vx * 5.8f + jerkX * 17f) * dt
+                    vy += ((targetY - oy) * 40f - vy * 7.0f + jerkY * 12f) * dt
+                    ox = (ox + vx * dt).coerceIn(-11f, 11f)
+                    oy = (oy + vy * dt).coerceIn(-5f, 4.5f)
 
-                    val targetSwing = (gravityX * 0.52f).coerceIn(-0.58f, 0.58f)
-                    swingVel += ((targetSwing - swingAngle) * 30f - swingVel * 5.5f + jerkX * 3.0f) * dt
-                    swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.62f, 0.62f)
+                    val targetSwing = (gravityX * 0.48f).coerceIn(-0.52f, 0.52f)
+                    swingVel += ((targetSwing - swingAngle) * 30f - swingVel * 5.5f + jerkX * 2.4f) * dt
+                    swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.56f, 0.56f)
 
-                    if (nowMs - lastDustMs >= 320L && (abs(vx) > 6f || absGx > 0.45f)) {
+                    if (nowMs - lastDustMs >= 320L && (abs(vx) > 5f || absGx > 0.45f)) {
                         lastDustMs = nowMs
                         onSlideDust()
                     }
@@ -140,7 +140,7 @@ internal class AvatarPhysics {
                     // 手机翻正，松手“噗通”掉回原位
                     state = AvatarPhysicsState.FALLING
                     clingMode = AvatarClingMode.NONE
-                    vy += 40f
+                    vy += 28f
                 } else {
                     clingMode = when {
                         stillInverted -> AvatarClingMode.TOP
@@ -151,37 +151,37 @@ internal class AvatarPhysics {
                     val targetY: Float
                     when (clingMode) {
                         AvatarClingMode.TOP -> {
-                            targetX = (gravityX * 18f).coerceIn(-18f, 18f)
+                            targetX = (gravityX * 7.5f).coerceIn(-7.5f, 7.5f)
                             // 抓顶边时每隔 1.9s 差点脱手滑下一截再拉紧！
-                            val slip = if ((struggleTime % 1.9f) in 1.45f..1.72f) 5.5f else 0f
-                            targetY = -17f + slip
-                            val targetSwing = (-gravityX * 0.55f + sin(struggleTime * 7.5f) * 0.08f).coerceIn(-0.68f, 0.68f)
+                            val slip = if ((struggleTime % 1.9f) in 1.45f..1.72f) 2.8f else 0f
+                            targetY = -8.0f + slip
+                            val targetSwing = (-gravityX * 0.50f + sin(struggleTime * 7.5f) * 0.08f).coerceIn(-0.60f, 0.60f)
                             // 真实单摆角加速度 + 手机甩动冲量
-                            swingVel += (-26f * (swingAngle - targetSwing) - 3.6f * swingVel + jerkX * 7.5f) * dt
-                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.78f, 0.78f)
+                            swingVel += (-26f * (swingAngle - targetSwing) - 3.6f * swingVel + jerkX * 6.0f) * dt
+                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.68f, 0.68f)
                         }
                         AvatarClingMode.RIGHT -> {
-                            targetX = 24f
-                            targetY = 6f + sin(struggleTime * 8.0f) * 1.8f
-                            val targetSwing = 0.42f + sin(struggleTime * 6.5f) * 0.12f
-                            swingVel += (-24f * (swingAngle - targetSwing) - 4.0f * swingVel + jerkY * 5.0f) * dt
-                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.65f, 0.72f)
+                            targetX = 10f
+                            targetY = 2.6f + sin(struggleTime * 8.0f) * 1.0f
+                            val targetSwing = 0.38f + sin(struggleTime * 6.5f) * 0.10f
+                            swingVel += (-24f * (swingAngle - targetSwing) - 4.0f * swingVel + jerkY * 4.2f) * dt
+                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.56f, 0.64f)
                         }
                         AvatarClingMode.LEFT -> {
-                            targetX = -24f
-                            targetY = 6f + sin(struggleTime * 8.0f) * 1.8f
-                            val targetSwing = -0.42f - sin(struggleTime * 6.5f) * 0.12f
-                            swingVel += (-24f * (swingAngle - targetSwing) - 4.0f * swingVel + jerkY * 5.0f) * dt
-                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.72f, 0.65f)
+                            targetX = -10f
+                            targetY = 2.6f + sin(struggleTime * 8.0f) * 1.0f
+                            val targetSwing = -0.38f - sin(struggleTime * 6.5f) * 0.10f
+                            swingVel += (-24f * (swingAngle - targetSwing) - 4.0f * swingVel + jerkY * 4.2f) * dt
+                            swingAngle = (swingAngle + swingVel * dt).coerceIn(-0.64f, 0.56f)
                         }
                         else -> {
                             targetX = 0f; targetY = 0f
                         }
                     }
-                    vx += ((targetX - ox) * 32f - vx * 5.2f + jerkX * 30f) * dt
-                    vy += ((targetY - oy) * 34f - vy * 5.2f + jerkY * 28f) * dt
-                    ox = (ox + vx * dt).coerceIn(-28f, 28f)
-                    oy = (oy + vy * dt).coerceIn(-22f, 16f)
+                    vx += ((targetX - ox) * 32f - vx * 5.2f + jerkX * 15f) * dt
+                    vy += ((targetY - oy) * 34f - vy * 5.2f + jerkY * 14f) * dt
+                    ox = (ox + vx * dt).coerceIn(-11.5f, 11.5f)
+                    oy = (oy + vy * dt).coerceIn(-10f, 6.5f)
 
                     if (nowMs - lastStruggleMs >= 1_850L) {
                         lastStruggleMs = nowMs
@@ -265,10 +265,10 @@ internal class AvatarPhysics {
             gravityX >= 0f -> AvatarClingMode.RIGHT
             else -> AvatarClingMode.LEFT
         }
-        // 失重冲一下再抓稳，让动作有“猛然甩出->啪地抓住”的戏剧张力
-        vx += jerkX * 42f
-        vy += if (inverted) -62f + jerkY * 24f else 22f
-        swingVel += jerkX * 6.5f
+        // 失重冲一下再抓稳（轻微克制，保持在原位附近）
+        vx += jerkX * 18f
+        vy += if (inverted) -30f + jerkY * 11f else 10f
+        swingVel += jerkX * 5.0f
         onClingStart()
     }
 }

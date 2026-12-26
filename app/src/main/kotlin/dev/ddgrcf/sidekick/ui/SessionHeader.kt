@@ -231,7 +231,7 @@ internal fun SessionAdaptiveHeader(
                         if (customAvatar != null) {
                             Box(
                                 modifier = Modifier
-                                    .padding(start = 2.dp, end = 2.dp)
+                                    .offset(x = (-6).dp)
                                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .zIndex(20f)
                                     .testTag("session_agent_icon")

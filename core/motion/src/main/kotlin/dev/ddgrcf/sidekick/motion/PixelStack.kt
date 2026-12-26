@@ -74,6 +74,8 @@ data class StackPose(
     val codeSpeed: Float = 1f,
     val earLag: Float = 0f,
     val elapsedSec: Float = 0f,
+    /** 全局单调连续时钟（秒）：物种自身游动/扇翅/行波绝不因一次性动作起止而归零跳帧！ */
+    val animSec: Float = elapsedSec,
     val ao: Boolean = true,
     val outline: Boolean = true,
 )
@@ -86,7 +88,7 @@ data class StackPose(
  * 恐龙、神龙、老虎、狮子、机器人、小猫、小狗、机器兔、小狐。
  */
 object PixelStack {
-    const val RESOLUTION = 128
+    const val RESOLUTION = 256
 
     private const val GX = 30
     private const val GY = 28
@@ -514,6 +516,36 @@ object PixelStack {
         "dog" -> "tail_wag"        // 狗狗高速摇尾
         "bunny" -> "hyper_hop"     // 机器兔能量连跳
         "fox" -> "foxfire"         // 小狐狸狐火幻舞
+        // 9 只纯神兽 / 自然动物专属动作
+        "azure_dragon" -> "fire_breath"
+        "ember_dragon" -> "fire_breath"
+        "frost_dragon" -> "spin"
+        "storm_dragon" -> "laser_scan"
+        "koi_fish" -> "bounce"
+        "phoenix" -> "celebrate"
+        "spirit_deer" -> "hyper_hop"
+        "nine_tail_fox" -> "foxfire"
+        "star_jellyfish" -> "dance"
+        // 9 只方块风 / 体素机甲专属动作
+        "cube_bot" -> "laser_scan"
+        "cube_tv" -> "dance"
+        "cube_knight" -> "salute"
+        "cube_astro" -> "bounce"
+        "cube_arcade" -> "party"
+        "cube_cat" -> "purr_knead"
+        "cube_dino" -> "roar"
+        "cube_owl" -> "spin"
+        "cube_core" -> "spin"
+        // 9 只超大号方块大头专属动作
+        "head_bot" -> "laser_scan"
+        "head_kitty" -> "purr_knead"
+        "head_tv" -> "dance"
+        "head_shiba" -> "tail_wag"
+        "head_frog" -> "bounce"
+        "head_panda" -> "nod"
+        "head_dev" -> "laser_scan"
+        "head_slime" -> "bounce"
+        "head_king" -> "proud"
         else -> "dance"
     }
 
@@ -528,6 +560,33 @@ object PixelStack {
         "dog" -> "bone"
         "bunny" -> "bolt"
         "fox" -> "foxfire"
+        "azure_dragon" -> "foxfire"
+        "ember_dragon" -> "fire"
+        "frost_dragon" -> "star"
+        "storm_dragon" -> "bolt"
+        "koi_fish" -> "tear"
+        "phoenix" -> "fire"
+        "spirit_deer" -> "star"
+        "nine_tail_fox" -> "foxfire"
+        "star_jellyfish" -> "spark"
+        "cube_bot" -> "bolt"
+        "cube_tv" -> "note"
+        "cube_knight" -> "star"
+        "cube_astro" -> "mini_star"
+        "cube_arcade" -> "spark"
+        "cube_cat" -> "heart"
+        "cube_dino" -> "fire"
+        "cube_owl" -> "star"
+        "cube_core" -> "bolt"
+        "head_bot" -> "bolt"
+        "head_kitty" -> "heart"
+        "head_tv" -> "note"
+        "head_shiba" -> "bone"
+        "head_frog" -> "spark"
+        "head_panda" -> "heart"
+        "head_dev" -> "bolt"
+        "head_slime" -> "spark"
+        "head_king" -> "star"
         else -> "star"
     }
 
@@ -571,7 +630,9 @@ object PixelStack {
         return PixelCharacter(id, tool, id, rgb(bg), pal, rgb(eye), rgb(paw), pal[2], screenFace)
     }
 
-    /** 9 只剪影各异的高清像素角色：恐龙、神龙、老虎、狮子、机器人、小猫、小狗、机器兔、小狐。 */
+    fun isPureCreature(id: String): Boolean = HiResSculpt.isPureCreature(id)
+
+    /** 36 只 256×256 精雕高清形象：0..8 人形（9）、9..17 神兽（9）、18..26 方块（9）、27..35 方块大头（9）。 */
     val characters: List<PixelCharacter> = listOf(
         spec("dino", "dino", "DCF5E5", "3F9B66", "66C488", "F9E79F", "4FAF73", "348553", "8ADBA5", "348553", "FF9E44", "24663E", "244732", "1E2630", "8ADBA5", false),
         spec("dragon", "dragon", "E0F3F7", "2E7C8F", "55B2C4", "FFE599", "378FA4", "215C6B", "8CE0F0", "215C6B", "FFD15C", "E85D5D", "193842", "1A2836", "8CE0F0", false),
@@ -582,6 +643,39 @@ object PixelStack {
         spec("dog", "dog", "F7EDE1", "C98E59", "E3AF7B", "FFF3E2", "D49B64", "A66E3F", "FFF3E2", "FFF3E2", "7D4C2B", "7D4C2B", "2A2020", "231D1A", "FFF3E2", false),
         spec("bunny", "bunny", "D5F2EC", "655ADC", "A9A0FF", "DEDFFF", "FEFEFA", "A9A0FF", "DEDFFF", "21234E", "FF83A1", "69F6DA", "FF83A1", "69F6DA", "FEFEFA", true),
         spec("fox", "fox", "FDEADF", "E86D3A", "FF9461", "FFF5EB", "ED7642", "BA4F22", "FFF5EB", "FFF5EB", "3A2824", "FFF5EB", "2E201E", "231A1A", "3A2824", false),
+        // 第二批：9 只纯动物 / 神兽（槽位 9..17）
+        // 参数顺序：id, tool, bg, body(1), bodyHi(2), belly(9), headMain(3), headBack(4), headTrim(5), visor(6), accent(7), stripe(8), nose(10), eye, paw, screenFace
+        spec("azure_dragon", "dragon", "DCF4F5", "2A9EAC", "6CDCE0", "F8DE8C", "2A9EAC", "2EC4B2", "F6CC5C", "8CE0F0", "FFC04C", "1E6B7A", "193842", "FFE850", "6CDCE0", false),
+        spec("ember_dragon", "dragon", "FDE8DF", "D43E2E", "FF7E40", "FFD476", "D43E2E", "FF8A22", "FFE284", "FFC026", "FFC026", "9E241C", "3E1A16", "FFF460", "FF7E40", false),
+        spec("frost_dragon", "dragon", "E2F3FF", "54A6E8", "BAEAFF", "F2F8FF", "54A6E8", "80E2FF", "D8FAFF", "74ECFC", "74ECFC", "3A72B2", "244668", "76FCFF", "BAEAFF", false),
+        spec("storm_dragon", "dragon", "EAE4FB", "6444C4", "A47EFC", "94ECFF", "6444C4", "78E0FF", "FFEC60", "60F4FF", "60F4FF", "412C88", "241C48", "78FCFF", "A47EFC", false),
+        spec("koi_fish", "koi", "FFF0E8", "F8F4EC", "FFFBF5", "FFFBF5", "F8F4EC", "F2E8D8", "FF985C", "FF985C", "EC4A34", "D83824", "2A2020", "1C182A", "F8F4EC", false),
+        spec("phoenix", "phoenix", "FFF0DF", "E44630", "FF942C", "FFE256", "E44630", "C83222", "FFC23A", "FFC23A", "FF942C", "B8281C", "3A1A14", "1C182A", "FF942C", false),
+        spec("spirit_deer", "deer", "E5F4F8", "E8F2F6", "FEFEFA", "FEFEFA", "E8F2F6", "90C2D4", "F4CA5A", "90C2D4", "F4CA5A", "445878", "243044", "242C44", "E8F2F6", false),
+        spec("nine_tail_fox", "fox9", "FCEEE8", "FCF6F0", "FEFEFA", "FFD0B8", "FCF6F0", "EEDFD6", "EA583E", "EA583E", "EA583E", "B83828", "261C2C", "6CF4E4", "FCF6F0", false),
+        spec("star_jellyfish", "jelly", "E6ECFF", "7CAEFF", "B4D4FF", "B4D4FF", "7CAEFF", "6488E8", "9084FF", "94F8F4", "FF96DE", "6C5CE0", "1E2448", "94F8F4", "7CAEFF", false),
+        // 第三批：9 只干脆利落的 3D 方块风 / 体素机甲（槽位 18..26）
+        // 参数顺序：id, tool, bg, body(1), bodyHi(2), belly(9), headMain(3), headBack(4), headTrim(5), visor(6), accent(7), stripe(8), nose(10), eye, paw, screenFace
+        spec("cube_bot", "robot", "DFE8FA", "5C74B2", "92AAE4", "3A4672", "DCE6F8", "8498C8", "FEFEFA", "242D54", "FF7FA4", "69F6DA", "242D54", "69F6DA", "B4C4EA", true),
+        spec("cube_tv", "robot", "FCEEE6", "D8705C", "F29A82", "FFF4E4", "E8DDD0", "BFB0A0", "FEFEFA", "2C324E", "FF6E5A", "56D6C8", "2C324E", "6EF4E4", "E8DDD0", true),
+        spec("cube_knight", "robot", "E4EAF6", "5A6C90", "8EA2C8", "D8E2F4", "5A6C90", "3E4C6A", "F4C852", "2C3854", "F4C852", "D64A58", "2C3854", "70F2FF", "8EA2C8", true),
+        spec("cube_astro", "robot", "E6ECFA", "EEF2FA", "FEFEFA", "DCE4F4", "EEF2FA", "8898C4", "FEFEFA", "3E4A74", "FF9844", "F6B846", "283254", "72F8FF", "EEF2FA", true),
+        spec("cube_arcade", "robot", "ECE4FC", "6848B8", "9674E4", "3B2D64", "6848B8", "463082", "FFD85A", "242040", "FF6A94", "FFE054", "242040", "68F8E2", "9674E4", true),
+        spec("cube_cat", "cat", "F2E8FC", "9A88D4", "C4B6EE", "FEFEFA", "9A88D4", "7260AE", "FFA2C2", "2A2648", "FF7FA8", "69F6DA", "2A2648", "7CF4FF", "FEFEFA", true),
+        spec("cube_dino", "dino", "E0F4E4", "409E66", "6EC88E", "FCE898", "409E66", "2A7448", "8AE0A8", "244A34", "FF9A3C", "2A7448", "244A34", "7CFFE2", "8AE0A8", true),
+        spec("cube_owl", "robot", "F2EFE2", "728E78", "9EBA9F", "F8F0D8", "728E78", "4F6654", "D8A84E", "363848", "D8A84E", "B47E30", "363848", "FFE45C", "D8A84E", true),
+        spec("cube_core", "robot", "E2E8FA", "3A4278", "6874B8", "242854", "3A4278", "242854", "FF74B0", "1E2242", "FFD84E", "6EF8FF", "1E2242", "6EF8FF", "6874B8", true),
+        // 第四批：9 只超大号方块大头纯头颅玩偶（槽位 27..35）
+        // 参数顺序：id, tool, bg, body(1), bodyHi(2), belly(9), headMain(3), headBack(4), headTrim(5), visor(6), accent(7), stripe(8), nose(10), eye, paw, screenFace
+        spec("head_bot", "robot", "DFE8FA", "E2E8F8", "FEFEFA", "3A4672", "E2E8F8", "889BC8", "FEFEFA", "2C3660", "FF7FA4", "69F6DA", "2C3660", "69F6DA", "E2E8F8", true),
+        spec("head_kitty", "cat", "FCECF4", "F4C8DE", "FFE4F2", "FFF8FC", "F4C8DE", "DC9EBC", "FF92B8", "2A2648", "FF749C", "DC9EBC", "FF749C", "7CF6FF", "F4C8DE", true),
+        spec("head_tv", "robot", "E0F4F0", "7CC4B8", "AEE2D8", "F6EFE4", "7CC4B8", "4F8E84", "FEFEFA", "2C364E", "FF7462", "4F8E84", "2C364E", "74F8EC", "7CC4B8", true),
+        spec("head_shiba", "dog", "FBEEDB", "E49E52", "F7BC74", "FFF4E2", "E49E52", "B8742E", "FFF4E2", "3A2820", "FF8298", "3A2820", "2C201C", "231B18", "E49E52", false),
+        spec("head_frog", "dino", "E2F4DF", "68B85C", "92DA7E", "E8F4B8", "68B85C", "44863A", "FEFEFA", "2E5828", "FF98AE", "44863A", "2E5828", "1F2622", "68B85C", false),
+        spec("head_panda", "cat", "EEF2EE", "F6F6F4", "FEFEFA", "FEFEFA", "F6F6F4", "C8CCC8", "2B2B34", "2B2B34", "60B85A", "2B2B34", "2B2B34", "69F6DA", "F6F6F4", false),
+        spec("head_dev", "robot", "E4EAF6", "485686", "7484BC", "2A3256", "485686", "2E385C", "FEFEFA", "222848", "1F243E", "69F6DA", "222848", "6CF8E8", "485686", true),
+        spec("head_slime", "jelly", "E6F2FF", "6CC2FF", "B4E4FF", "E0F6FF", "6CC2FF", "4494E0", "FEFEFA", "285690", "FF88C8", "60F6DC", "285690", "8EF6FF", "6CC2FF", true),
+        spec("head_king", "lion", "EFE8FA", "5C489E", "8C76CC", "382A66", "5C489E", "3C2C72", "FF6088", "262044", "FFC844", "E0A422", "262044", "FFE85E", "5C489E", true),
     )
 
     fun character(slot: Int): PixelCharacter =
@@ -1433,6 +1527,7 @@ object PixelStack {
             codeSpeed = 1f + stream * 2.2f,
             earLag = combinedEarLag,
             elapsedSec = t,
+            animSec = tGlobal,
         )
     }
 
@@ -1598,6 +1693,21 @@ object PixelStack {
 
     fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray) {
         val n = RESOLUTION
+        require(out.size >= n * n && maskScratch.size >= n * n)
+        HiResSculpt.render(character, pose, out, maskScratch)
+        pose.badge?.let { key ->
+            val sprite = BotMotion.sprites[key] ?: return@let
+            val fy = (46f + sin(pose.elapsedSec * 4.8f) * 5.6f).roundToInt()
+            blitScaled(out, n, sprite, 206, fy, scale = 5)
+        }
+        pose.fxMark?.let { key ->
+            if (key == "crown" || key == "cup" || key == "book" || key == "magnifier" || key == "zzz" || key == "exclaim" || key == "qmark" || key == "anger") {
+                val fx = if (key == "crown") 128 else 206
+                val fy = if (key == "crown") (26f + sin(pose.elapsedSec * 4f) * 3.6f).roundToInt() else (48f + sin(pose.elapsedSec * 5f) * 6f).roundToInt()
+                blitFx(out, n, key, fx, fy, scale = 5)
+            }
+        }
+        return
         val total = n * n
         require(out.size >= total && maskScratch.size >= total)
         out.fill(0, 0, total)

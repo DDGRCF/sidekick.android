@@ -489,7 +489,7 @@ internal fun AgentIconOrAvatar(
 }
 
 private object PixelStackCache {
-    private val stills = LruCache<Int, ImageBitmap>(16)
+    private val stills = LruCache<Int, ImageBitmap>(40)
 
     @Synchronized
     fun still(slot: Int): ImageBitmap {
@@ -589,8 +589,9 @@ internal fun AgentAvatar(
         while (true) {
             val activeFx = latestController?.isActiveNow() == true
             val curBase = latestBaseAction
+            val isCreature = PixelStack.isPureCreature(character.id)
             val intervalMs = when {
-                activeFx -> 32L
+                activeFx || isCreature -> 33L
                 curBase == "idle" || curBase == "stopped" -> 64L
                 else -> 40L
             }
@@ -824,6 +825,33 @@ private fun avatarCharacterLabel(id: String): String = when (id) {
     "dog" -> tr(R.string.agent_avatar_dog)
     "bunny" -> tr(R.string.agent_avatar_bunny)
     "fox" -> tr(R.string.agent_avatar_fox)
+    "azure_dragon" -> tr(R.string.agent_avatar_azure_dragon)
+    "ember_dragon" -> tr(R.string.agent_avatar_ember_dragon)
+    "frost_dragon" -> tr(R.string.agent_avatar_frost_dragon)
+    "storm_dragon" -> tr(R.string.agent_avatar_storm_dragon)
+    "koi_fish" -> tr(R.string.agent_avatar_koi_fish)
+    "phoenix" -> tr(R.string.agent_avatar_phoenix)
+    "spirit_deer" -> tr(R.string.agent_avatar_spirit_deer)
+    "nine_tail_fox" -> tr(R.string.agent_avatar_nine_tail_fox)
+    "star_jellyfish" -> tr(R.string.agent_avatar_star_jellyfish)
+    "cube_bot" -> tr(R.string.agent_avatar_cube_bot)
+    "cube_tv" -> tr(R.string.agent_avatar_cube_tv)
+    "cube_knight" -> tr(R.string.agent_avatar_cube_knight)
+    "cube_astro" -> tr(R.string.agent_avatar_cube_astro)
+    "cube_arcade" -> tr(R.string.agent_avatar_cube_arcade)
+    "cube_cat" -> tr(R.string.agent_avatar_cube_cat)
+    "cube_dino" -> tr(R.string.agent_avatar_cube_dino)
+    "cube_owl" -> tr(R.string.agent_avatar_cube_owl)
+    "cube_core" -> tr(R.string.agent_avatar_cube_core)
+    "head_bot" -> tr(R.string.agent_avatar_head_bot)
+    "head_kitty" -> tr(R.string.agent_avatar_head_kitty)
+    "head_tv" -> tr(R.string.agent_avatar_head_tv)
+    "head_shiba" -> tr(R.string.agent_avatar_head_shiba)
+    "head_frog" -> tr(R.string.agent_avatar_head_frog)
+    "head_panda" -> tr(R.string.agent_avatar_head_panda)
+    "head_dev" -> tr(R.string.agent_avatar_head_dev)
+    "head_slime" -> tr(R.string.agent_avatar_head_slime)
+    "head_king" -> tr(R.string.agent_avatar_head_king)
     else -> id
 }
 
@@ -908,6 +936,18 @@ internal fun AgentAvatarEditor(
     val extras = SidekickThemeExtras.colors
     val haloAlpha = if (extras.isDark) 0.16f else 0.10f
     val choices = remember { PixelStack.characters.indices.toList() }
+    var activeGroup by rememberSaveable { mutableIntStateOf(when {
+        slot >= 27 -> 3
+        slot >= 18 -> 2
+        slot >= 9 -> 1
+        else -> 0
+    }) }
+    val groupItems = when (activeGroup) {
+        0 -> choices.filter { it in 0..8 }
+        1 -> choices.filter { it in 9..17 }
+        2 -> choices.filter { it in 18..26 }
+        else -> choices.filter { it >= 27 }
+    }
 
     ModalBottomSheet(
         onDismissRequest = dismiss,
@@ -996,12 +1036,37 @@ internal fun AgentAvatarEditor(
                     Text(tr(R.string.agent_avatar_demo_script))
                 }
             }
+            Row(
+                Modifier.padding(top = 6.dp, bottom = 6.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = activeGroup == 0,
+                    onClick = { activeGroup = 0 },
+                    label = { Text(tr(R.string.agent_avatar_group_figurines)) },
+                )
+                FilterChip(
+                    selected = activeGroup == 1,
+                    onClick = { activeGroup = 1 },
+                    label = { Text(tr(R.string.agent_avatar_group_creatures)) },
+                )
+                FilterChip(
+                    selected = activeGroup == 2,
+                    onClick = { activeGroup = 2 },
+                    label = { Text(tr(R.string.agent_avatar_group_blocks)) },
+                )
+                FilterChip(
+                    selected = activeGroup == 3,
+                    onClick = { activeGroup = 3 },
+                    label = { Text(tr(R.string.agent_avatar_group_heads)) },
+                )
+            }
             Column(
-                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                choices.chunked(5).forEach { rowItems ->
+                groupItems.chunked(5).forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         rowItems.forEach { index ->
                             val label = avatarCharacterLabel(PixelStack.character(index).id)

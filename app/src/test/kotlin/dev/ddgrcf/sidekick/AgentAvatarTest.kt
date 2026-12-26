@@ -132,15 +132,15 @@ class AgentAvatarTest {
         var lands = 0
         var t = 1_000L
 
-        // 1. 轻倾 -> 保持 GROUNDED 但重心显著向低侧滑动
+        // 1. 轻倾 -> 保持 GROUNDED 且重心温和右移（收紧不跑偏）
         repeat(25) {
             t += 32L
             physics.step(gravityX = 0.28f, gravityY = 0.96f, tiltX = 0.28f, jerkX = 0.2f, jerkY = 0f, nowMs = t)
         }
         assertEquals(dev.ddgrcf.sidekick.ui.AvatarPhysicsState.GROUNDED, physics.state)
-        assertTrue("light tilt should noticeably shift center: ${physics.lastOutput.offsetXdp}", physics.lastOutput.offsetXdp > 2.5f)
+        assertTrue("light tilt should shift gently: ${physics.lastOutput.offsetXdp}", physics.lastOutput.offsetXdp in 1.0f..7.5f)
 
-        // 2. 大倾 -> SLIDING 明显滑出并触发摩擦尘土
+        // 2. 大倾 -> SLIDING 滑出并触发摩擦尘土（限幅在 ±11dp 内）
         repeat(30) {
             t += 32L
             physics.step(
@@ -149,10 +149,10 @@ class AgentAvatarTest {
             )
         }
         assertEquals(dev.ddgrcf.sidekick.ui.AvatarPhysicsState.SLIDING, physics.state)
-        assertTrue("sliding should move far right: ${physics.lastOutput.offsetXdp}", physics.lastOutput.offsetXdp > 12f)
+        assertTrue("sliding should move visibly yet stay bounded: ${physics.lastOutput.offsetXdp}", physics.lastOutput.offsetXdp in 5f..11f)
         assertTrue("sliding should emit dust", dusts > 0)
 
-        // 3. 突然倒置 -> CLINGING 扒住顶边围栏、支点移到爪子处、可单摆摇晃
+        // 3. 突然倒置 -> CLINGING 扒住顶边围栏、支点移到爪子处、可单摆摇晃（限幅在 -10dp 内）
         repeat(25) { i ->
             t += 32L
             physics.step(
@@ -165,7 +165,7 @@ class AgentAvatarTest {
         assertEquals(dev.ddgrcf.sidekick.ui.AvatarClingMode.TOP, physics.lastOutput.clingMode)
         assertEquals(1, physics.lastOutput.clingPaws)
         assertTrue("clinging pivot should move to raised paws", physics.lastOutput.pivotY < 0.25f)
-        assertTrue("clinging should rise toward top edge: ${physics.lastOutput.offsetYdp}", physics.lastOutput.offsetYdp < -10f)
+        assertTrue("clinging should rise toward top edge within bounds: ${physics.lastOutput.offsetYdp}", physics.lastOutput.offsetYdp in -10f..-4.5f)
         assertEquals(1, clings)
 
         // 4. 翻正 -> FALLING 松手落回并触发落地缓冲与尘土

@@ -29,8 +29,8 @@ class BotMotionTest {
     }
 
     @Test fun pixelStackCharactersRenderCrispFrames() {
-        assertEquals(128, PixelStack.RESOLUTION)
-        assertEquals(9, PixelStack.characters.size)
+        assertEquals(256, PixelStack.RESOLUTION)
+        assertEquals(36, PixelStack.characters.size)
         assertEquals(5, PixelStack.defaultSlot("pi"))      // cat
         assertEquals(4, PixelStack.defaultSlot("codex"))   // robot
         assertEquals(3, PixelStack.defaultSlot("claude"))  // lion
@@ -42,13 +42,13 @@ class BotMotionTest {
             for (angle in floatArrayOf(0f, 0.78f, 1.92f, 3.14f)) {
                 PixelStack.render(character, StackPose(yaw = angle, mood = "idle"), out, mask)
                 val lit = out.count { it != 0 }
-                assertTrue(lit > 2000, "${character.id} at $angle rendered too few pixels: $lit")
+                assertTrue(lit > 3800, "${character.id} at $angle rendered too few pixels: $lit")
             }
             val working = PixelStack.pose("working", 500, reduced = false)
             assertTrue(working.laptop)
             assertEquals("keys", working.badge)
             PixelStack.render(character, working, out, mask)
-            assertTrue(out.count { it != 0 } > 2200)
+            assertTrue(out.count { it != 0 } > 3800)
         }
         val reduced = PixelStack.pose("working", 500, reduced = true)
         assertEquals(0f, reduced.yaw)
@@ -94,16 +94,25 @@ class BotMotionTest {
             assertTrue(out.count { it != 0 } > 2000, "$act rendered too few pixels")
         }
         val sigActions = mutableSetOf<String>()
-        for (ch in PixelStack.characters) {
+        for (ch in PixelStack.characters.take(9)) {
             val sig = PixelStack.signatureAction(ch.id)
             val burst = PixelStack.signatureBurst(ch.id)
             assertTrue(sigActions.add(sig), "duplicate signature action $sig for ${ch.id}")
             assertTrue(burst.isNotBlank())
             val p = PixelStack.pose(sig, 450)
             PixelStack.render(ch, p, out, mask)
-            assertTrue(out.count { it != 0 } > 2000, "${ch.id}:$sig rendered too few pixels")
+            assertTrue(out.count { it != 0 } > 3800, "${ch.id}:$sig rendered too few pixels")
         }
         assertEquals(9, sigActions.size)
+        // 纯神兽批次（9..17）全部可安全渲染并有专属动作与特效
+        for (ch in PixelStack.characters.drop(9)) {
+            val sig = PixelStack.signatureAction(ch.id)
+            val burst = PixelStack.signatureBurst(ch.id)
+            assertTrue(sig.isNotBlank() && burst.isNotBlank())
+            val p = PixelStack.pose(sig, 450)
+            PixelStack.render(ch, p, out, mask)
+            assertTrue(out.count { it != 0 } > 3800, "${ch.id}:$sig rendered too few pixels")
+        }
         // 重力倾斜视差：向右倾应产生正向 yaw / roll 与配饰垂摆，且受安全限幅
         val neutral = PixelStack.pose("idle", 0L, localElapsedMs = 0L)
         val tilted = PixelStack.pose("idle", 0L, interaction = StackInteraction(tiltX = 1f, tiltY = 1f), localElapsedMs = 0L)
@@ -207,5 +216,18 @@ class BotMotionTest {
         assertEquals("confetti", PixelStack.pose("celebrate", 200).fxMark)
         assertEquals("snack", PixelStack.pose("eat", 200).fxMark)
         assertEquals("note", PixelStack.pose("dance", 200).fxMark)
+
+        // 全局单调 animSec 校验：切入/切出任何一次性动作时，物种自身游动/行波时钟绝不归零跳帧！
+        val seqActs = listOf("idle", "working", "fire_breath", "thinking", "spin", "roar", "done", "idle")
+        var lastAnimSec = -1f
+        var gMs = 12_000L
+        for (act in seqActs) {
+            for (local in 0L..600L step 100L) {
+                val p = PixelStack.pose(act, gMs, localElapsedMs = local)
+                assertTrue(p.animSec >= lastAnimSec, "animSec jumped backward during $act@$local: $lastAnimSec -> ${p.animSec}")
+                lastAnimSec = p.animSec
+                gMs += 100L
+            }
+        }
     }
 }

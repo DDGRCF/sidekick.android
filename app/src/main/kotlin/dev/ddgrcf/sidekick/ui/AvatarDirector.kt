@@ -804,14 +804,19 @@ internal class AvatarDirector {
                     }
                     idleMs > 180_000L && nowMs - lastAmbientMs > 9_000L -> {
                         lastAmbientMs = nowMs
-                        val ambientPool = listOf("peek", "peek_right", "eat", "sleep_yawn", "coffee", "stretch", "squat", sig)
+                        val ambientPool = when (speciesPersonality(speciesId)) {
+                            "quiet" -> listOf("sleep_yawn", "stopped", "sleep_yawn", "stretch", "read", "coffee", sig)
+                            "bouncy" -> listOf("bounce", "jump", "hyper_hop", "run", "squat", sig)
+                            "swordsman" -> listOf("salute", "proud", "roar", "stretch", sig)
+                            else -> listOf("peek", "peek_right", "eat", "dance", "spin", sig)
+                        }
                         val pick = ambientPool[((nowMs / 9_000L) % ambientPool.size).toInt()]
                         enqueue(
                             listOf(
                                 AvatarReactionStep(
                                     pick,
-                                    PixelStack.clipDurationMs(pick),
-                                    burst = if (pick == "sleep_yawn") "zzz" else if (pick == sig) PixelStack.signatureBurst(speciesId) else null,
+                                    if (pick == "stopped") 3800L else PixelStack.clipDurationMs(pick),
+                                    burst = if (pick == "sleep_yawn" || pick == "stopped") "zzz" else if (pick == sig) PixelStack.signatureBurst(speciesId) else null,
                                     burstCount = if (pick == sig) 6 else 1,
                                 ),
                             ),
@@ -819,24 +824,29 @@ internal class AvatarDirector {
                             nowMs = nowMs,
                         )
                     }
-                    nowMs - lastAmbientMs > 7_000L -> {
+                    nowMs - lastAmbientMs > personalityIntervalMs(speciesId) -> {
                         lastAmbientMs = nowMs
-                        val moodPool = when (hourOfDay) {
-                            in 6..9 -> listOf("stretch", "run", "jump", "squat", "bounce", "wave", sig)
-                            in 12..13 -> listOf("eat", "coffee", "spin", "jump", "dance", sig)
-                            in 14..17 -> listOf("spin", "bounce", "cartwheel", "run", "flip", "read", "coffee", sig)
-                            in 18..22 -> listOf("dance", "cartwheel", "flip", "jump", "spin", "run", "sing", sig)
-                            else -> listOf("sleep_yawn", "coffee", "stretch")
+                        val pKind = speciesPersonality(speciesId)
+                        val moodPool = when {
+                            hourOfDay in 0..5 || hourOfDay == 23 -> listOf("sleep_yawn", "stopped", "coffee", "stretch")
+                            pKind == "quiet" -> listOf("sleep_yawn", "stopped", "read", "coffee", "stretch", "nod", sig)
+                            pKind == "bouncy" -> listOf("bounce", "jump", "cartwheel", "run", "squat", "flip", sig)
+                            pKind == "swordsman" -> listOf("salute", "proud", "spin", "roar", "stretch", sig)
+                            hourOfDay in 6..9 -> listOf("stretch", "run", "jump", "squat", "bounce", "wave", sig)
+                            hourOfDay in 12..13 -> listOf("eat", "coffee", "spin", "jump", "dance", sig)
+                            else -> listOf("dance", "spin", "wave", "peek", "peek_right", "sing", sig)
                         }
                         val pick = moodPool[rng.nextInt(moodPool.size)]
                         val burst = when (pick) {
                             "run", "jump", "bounce" -> "dust"
                             "cartwheel", "flip", "spin" -> "star"
+                            "sleep_yawn", "stopped" -> "zzz"
                             sig -> PixelStack.signatureBurst(speciesId)
                             else -> null
                         }
+                        val dur = if (pick == "stopped") 3400L else PixelStack.clipDurationMs(pick)
                         enqueue(
-                            listOf(AvatarReactionStep(pick, PixelStack.clipDurationMs(pick), burst = burst, burstCount = 5)),
+                            listOf(AvatarReactionStep(pick, dur, burst = burst, burstCount = if (burst == "zzz") 1 else 5)),
                             priority = AvatarPriority.TIME,
                             nowMs = nowMs,
                         )
@@ -857,6 +867,24 @@ internal class AvatarDirector {
 
     fun hasParticles(): Boolean = particles.isNotEmpty()
     fun hasRunningSequence(): Boolean = currentStep != null || queue.isNotEmpty()
+
+    private fun speciesPersonality(id: String): String = when (id) {
+        "cube_knight", "dragon", "lion", "dino", "cube_dino", "head_king",
+        "azure_dragon", "ember_dragon", "frost_dragon", "storm_dragon",
+        -> "swordsman"
+        "bunny", "dog", "cube_arcade", "head_frog", "head_slime" -> "bouncy"
+        "cat", "cube_cat", "cube_owl", "head_panda", "head_dev",
+        "star_jellyfish", "spirit_deer", "koi_fish", "nine_tail_fox",
+        -> "quiet"
+        else -> "hyper"
+    }
+
+    private fun personalityIntervalMs(id: String): Long = when (speciesPersonality(id)) {
+        "quiet" -> 10_500L
+        "bouncy" -> 4_800L
+        "swordsman" -> 6_200L
+        else -> 5_600L
+    }
 
     private fun currentHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     private fun currentMinute(): Int = Calendar.getInstance().get(Calendar.MINUTE)
@@ -892,8 +920,8 @@ internal fun OverflowParticlesOverlay(
         val cx = size.width / 2f
         val cy = size.height / 2f
         val avatarPx = avatarSize.toPx()
-        // 与玩偶 128px 画布保持完全一致的“单像素单位长度”
-        val unitPx = (avatarPx / PixelStack.RESOLUTION.toFloat()).coerceAtLeast(1f)
+        // 与玩偶视觉像素比例保持一致（逻辑基准 128 格，避免升至 256px 后粒子缩细一半）
+        val unitPx = (avatarPx / 128f).coerceAtLeast(1f)
         val species = character?.id ?: director.speciesId
         val outlineCol = Color(PixelStack.OUTLINE_COLOR)
 
