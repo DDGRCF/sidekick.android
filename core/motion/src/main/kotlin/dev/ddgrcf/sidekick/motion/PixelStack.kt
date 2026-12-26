@@ -1296,16 +1296,21 @@ object PixelStack {
         val n = RESOLUTION
         require(out.size >= n * n && (maskScratch == null || maskScratch.size >= n * n))
         HiResSculpt.render(character, pose, out, maskScratch)
+        drawMarks(pose, out, n)
+    }
+
+    internal fun drawMarks(pose: StackPose, out: IntArray, n: Int) {
+        val size = 5 * n / RESOLUTION
         pose.badge?.let { key ->
             val sprite = BotMotion.sprites[key] ?: return@let
             val fy = (46f + sin(pose.elapsedSec * 4.8f) * 5.6f).roundToInt()
-            blitScaled(out, n, sprite, 206, fy, scale = 5)
+            blitScaled(out, n, sprite, 206 * n / RESOLUTION, fy * n / RESOLUTION, scale = size)
         }
         pose.fxMark?.let { key ->
             if (key == "crown" || key == "cup" || key == "book" || key == "magnifier" || key == "zzz" || key == "exclaim" || key == "qmark" || key == "anger") {
                 val fx = if (key == "crown") 128 else 206
                 val fy = if (key == "crown") (26f + sin(pose.elapsedSec * 4f) * 3.6f).roundToInt() else (48f + sin(pose.elapsedSec * 5f) * 6f).roundToInt()
-                blitFx(out, n, key, fx, fy, scale = 5)
+                blitFx(out, n, key, fx * n / RESOLUTION, fy * n / RESOLUTION, scale = size)
             }
         }
     }

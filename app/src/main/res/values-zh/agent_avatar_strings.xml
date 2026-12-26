@@ -3,7 +3,8 @@
     <string name="agent_avatar_edit">编辑头像</string>
     <string name="agent_avatar_reset">恢复默认</string>
     <string name="agent_avatar_apply">保存头像</string>
-    <string name="agent_avatar_drag_hint">左右拖动可 360° 旋转预览</string>
+    <string name="agent_avatar_drag_hint">单指旋转俯仰，双指缩放平移，点按互动，双击复位</string>
+    <string name="avatar_camera_reset">复位 · %1$d%%</string>
     <string name="agent_avatar_demo_script">演练剧本</string>
     <string name="agent_avatar_poke">戳一戳</string>
     <string name="agent_avatar_gesture_hint">单击戳玩偶，双击演出，长按换形象</string>

@@ -40,30 +40,39 @@ internal object Sprout {
         fun StackMesh.part(x: Float, y: Float, z: Float, sx: Float, sy: Float = sx, sz: Float = sx) =
             draw(c, p, c.m20, c.m21, c.m22, x, y, z, sx, sy, sz)
 
+        val detailed = c.buf.side > SculptCanvas.N
         with(SproutParts) {
-            shell.part(0f, 5f + sway, 0f, 6.2f, 6f, 6f)
+            if (detailed) SproutDetail.shell.part(0f, 5f + sway, 0f, 3.1f, 3f, 3f)
+            else shell.part(0f, 5f + sway, 0f, 6.2f, 6f, 6f)
             this.stem.part(0f, tip + stem / 2f, 0f, 5f, stem, 5f)
             for (i in 0..1) {
                 val side = i * 2 - 1
                 val lift = if (i == 0) pose.pawL else pose.pawR
-                foot.part(side * 16f, 40f, 1f, 5f + train, 5f, 5f)
-                hand.part(side * (46f - pose.pawIn * 4f), 15f + sway - lift * 4f, 10f + pose.pawIn * 9f, 5f + train * 1.8f)
+                val half = if (detailed) 0.5f else 1f
+                val shoe = if (detailed) SproutDetail.boot else foot
+                val glove = if (detailed) SproutDetail.glove else hand
+                shoe.part(side * 16f, 40f, 1f, (5f + train) * half, 5f * half, 5f * half)
+                glove.part(side * (46f - pose.pawIn * 4f), 15f + sway - lift * 4f,
+                    10f + pose.pawIn * 9f, (5f + train * 1.8f) * half)
                 val span = 4.2f + 1.8f * study + ((g.seed ushr (i * 3)) and 7) * 0.15f
                 val height = 4f + study + sin(t * 3f + side) * 0.55f + pose.earLag * side
-                leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f, 0f, span, height, 5f)
+                if (detailed) SproutDetail.leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f,
+                    0f, span * half, height * half, 2.6f)
+                else leaves[i].part(side * (span * 3f - 1f), tip - height * 1.6f, 0f, span, height, 5f)
             }
             if (g.bond > 0) flower.part(0f, tip - 3f, 6f, 1.6f + bond * 3.3f)
         }
 
+        val front = if (detailed) 27.2f else 30.2f
         for (side in -1..1 step 2) {
             val x = side * 15f + pose.gazeX * 2f
             val y = 5f + sway - pose.gazeZ * 2f
             val closed = pose.blink || pose.mood == "stopped"
             val color = if (pose.loveEyes) p[5] else ch.eyeArgb
-            c.faceRect(x, y, 30.2f, 4.6f, if (closed) 1.6f else 7.4f, color)
-            if (!closed) c.faceRect(x - 1f, y - 3f, 30.6f, 2f, 2f, SculptCanvas.WHITE_ARGB)
-            c.faceRect(side * 21f, 15f + sway, 30.2f, 3.4f, 1.6f, p[5])
+            c.faceRect(x, y, front, 4.6f, if (closed) 1.6f else 7.4f, color)
+            if (!closed) c.faceRect(x - 1f, y - 3f, front + 0.4f, 2f, 2f, SculptCanvas.WHITE_ARGB)
+            c.faceRect(side * 21f, 15f + sway, front, 3.4f, 1.6f, p[5])
         }
-        c.faceRect(0f, 12f + sway, 30.2f, 4f, if (pose.surprisedMouth) 4f else 1.5f, ch.eyeArgb)
+        c.faceRect(0f, 12f + sway, front, 4f, if (pose.surprisedMouth) 4f else 1.5f, ch.eyeArgb)
     }
 }

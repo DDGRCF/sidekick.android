@@ -170,15 +170,17 @@ internal object SculptCanvas {
     }
 
     /** 软栅格线程本地缓冲（零 GC）。 */
-    class Buffer {
+    class Buffer(val side: Int = N) {
+        private val count = side * side
         val wx = FloatArray(8)
         val wy = FloatArray(8)
         val wz = FloatArray(8)
-        val depth = FloatArray(TOTAL)
-        val raw = IntArray(TOTAL)
-        val lit = ByteArray(TOTAL)
-        val mask = BooleanArray(TOTAL)
-        val out = IntArray(TOTAL)
+        val depth = FloatArray(count)
+        val raw = IntArray(count)
+        val lit = ByteArray(count)
+        val mask = BooleanArray(count)
+        val out = IntArray(count)
+        val canvas = Canvas(this)
     }
 
     fun acquireBuffer(): Buffer = RenderPlatform.buffer()
@@ -193,6 +195,10 @@ internal object SculptCanvas {
     )
 
     class Canvas(val buf: Buffer) : dev.ddgrcf.sidekick.stack.QuadTarget {
+        private val sideLength = buf.side
+        var view = ModelView.DEFAULT
+        private var depthScale = 1f
+
         override fun face(
             ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float,
             cx: Float, cy: Float, cz: Float, dx: Float, dy: Float, dz: Float, color: Int,
@@ -229,8 +235,8 @@ internal object SculptCanvas {
             buf.raw.fill(0)
             buf.lit.fill(0)
 
-            val cy = cos(yaw); val sy0 = sin(yaw)
-            val cp = cos(pitch); val sp = sin(pitch)
+            val cy = cos(yaw + view.yaw); val sy0 = sin(yaw + view.yaw)
+            val cp = cos(pitch + view.pitch); val sp = sin(pitch + view.pitch)
             val cr = cos(roll); val sr = sin(roll)
             // R = Rz(roll) * Rx(pitch) * Ry(yaw)
             val a00 = cy; val a01 = 0f; val a02 = sy0
@@ -241,11 +247,13 @@ internal object SculptCanvas {
             m20 = a20; m21 = a21; m22 = a22
 
             val sq = squash.coerceIn(0.72f, 1.28f)
-            sx = scale / sqrt(sq)
-            sy = scale * sq
-            sz = scale
-            this.ox = ox + shakeX * 3.2f
-            this.oy = oy + bobY * 3.2f
+            val ratio = sideLength.toFloat() / N * view.zoom
+            depthScale = ratio
+            sz = scale * ratio
+            sx = sz / sqrt(sq)
+            sy = sz * sq
+            this.ox = (ox + shakeX * 3.2f - HALF) * ratio + sideLength * (0.5f + view.panX)
+            this.oy = (oy + bobY * 3.2f - HALF) * ratio + sideLength * (0.5f + view.panY)
         }
 
         private fun pxOf(x: Float, y: Float, z: Float) = ox + (m00 * x + m01 * y + m02 * z) * sx
@@ -296,17 +304,17 @@ internal object SculptCanvas {
             if (sr < 0.35f) return
             val cx = pxOf(x, y, z)
             val cy = pyOf(x, y, z)
-            val cz = pzOf(x, y, z) + zBias
+            val cz = pzOf(x, y, z) + zBias * depthScale
             val x0 = max(2, floor(cx - sr).toInt())
-            val x1 = min(N - 3, ceil(cx + sr).toInt())
+            val x1 = min(sideLength - 3, ceil(cx + sr).toInt())
             val y0 = max(2, floor(cy - sr).toInt())
-            val y1 = min(N - 3, ceil(cy + sr).toInt())
+            val y1 = min(sideLength - 3, ceil(cy + sr).toInt())
             if (x0 > x1 || y0 > y1) return
             val r2 = sr * sr
             val d = buf.depth; val m = buf.mask; val raw = buf.raw; val lit = buf.lit; val out = buf.out
             for (py in y0..y1) {
                 val dy = py - cy
-                val row = py * N
+                val row = py * sideLength
                 val dy2 = dy * dy
                 for (px in x0..x1) {
                     val dx = px - cx
@@ -343,18 +351,18 @@ internal object SculptCanvas {
             val srz = (erz * sz).coerceAtLeast(0.45f)
             val cx = pxOf(x, y, z)
             val cy = pyOf(x, y, z)
-            val cz = pzOf(x, y, z) + zBias
+            val cz = pzOf(x, y, z) + zBias * depthScale
             val x0 = max(2, floor(cx - srx).toInt())
-            val x1 = min(N - 3, ceil(cx + srx).toInt())
+            val x1 = min(sideLength - 3, ceil(cx + srx).toInt())
             val y0 = max(2, floor(cy - sry).toInt())
-            val y1 = min(N - 3, ceil(cy + sry).toInt())
+            val y1 = min(sideLength - 3, ceil(cy + sry).toInt())
             if (x0 > x1 || y0 > y1) return
             val d = buf.depth; val m = buf.mask; val raw = buf.raw; val lit = buf.lit; val out = buf.out
             val invRx = 1f / srx; val invRy = 1f / sry
             for (py in y0..y1) {
                 val ny = (py - cy) * invRy
                 val ny2 = ny * ny
-                val row = py * N
+                val row = py * sideLength
                 for (px in x0..x1) {
                     val nx = (px - cx) * invRx
                     val xy = nx * nx + ny2
@@ -388,16 +396,16 @@ internal object SculptCanvas {
             val cz = pzOf(x, y, z)
             val bound = max(srx, sry)
             val x0 = max(2, floor(cx - bound).toInt())
-            val x1 = min(N - 3, ceil(cx + bound).toInt())
+            val x1 = min(sideLength - 3, ceil(cx + bound).toInt())
             val y0 = max(2, floor(cy - bound).toInt())
-            val y1 = min(N - 3, ceil(cy + bound).toInt())
+            val y1 = min(sideLength - 3, ceil(cy + bound).toInt())
             if (x0 > x1 || y0 > y1) return
             val ca = cos(angleRad); val sa = sin(angleRad)
             val invRx = 1f / srx; val invRy = 1f / sry
             val d = buf.depth; val m = buf.mask; val raw = buf.raw; val lit = buf.lit; val out = buf.out
             for (py in y0..y1) {
                 val dy = py - cy
-                val row = py * N
+                val row = py * sideLength
                 for (px in x0..x1) {
                     val dx = px - cx
                     val ux = (dx * ca + dy * sa) * invRx
@@ -473,9 +481,9 @@ internal object SculptCanvas {
             flat: Boolean = false, alpha: Float = 1f, outlineTag: Boolean = true,
             zBias: Float = 0f,
         ) {
-            val ax = pxOf(x0, y0, z0); val ay = pyOf(x0, y0, z0); val az = pzOf(x0, y0, z0) + zBias
-            val bx = pxOf(x1, y1, z1); val by = pyOf(x1, y1, z1); val bz = pzOf(x1, y1, z1) + zBias
-            val cx = pxOf(x2, y2, z2); val cy = pyOf(x2, y2, z2); val cz = pzOf(x2, y2, z2) + zBias
+            val ax = pxOf(x0, y0, z0); val ay = pyOf(x0, y0, z0); val az = pzOf(x0, y0, z0) + zBias * depthScale
+            val bx = pxOf(x1, y1, z1); val by = pyOf(x1, y1, z1); val bz = pzOf(x1, y1, z1) + zBias * depthScale
+            val cx = pxOf(x2, y2, z2); val cy = pyOf(x2, y2, z2); val cz = pzOf(x2, y2, z2) + zBias * depthScale
 
             val area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
             if (abs(area) < 0.25f) return
@@ -495,9 +503,9 @@ internal object SculptCanvas {
             }
 
             val minX = max(2, floor(min(ax, min(bx, cx))).toInt())
-            val maxX = min(N - 3, ceil(max(ax, max(bx, cx))).toInt())
+            val maxX = min(sideLength - 3, ceil(max(ax, max(bx, cx))).toInt())
             val minY = max(2, floor(min(ay, min(by, cy))).toInt())
-            val maxY = min(N - 3, ceil(max(ay, max(by, cy))).toInt())
+            val maxY = min(sideLength - 3, ceil(max(ay, max(by, cy))).toInt())
             if (minX > maxX || minY > maxY) return
 
             val invA = 1f / area
@@ -508,7 +516,7 @@ internal object SculptCanvas {
 
             for (py in minY..maxY) {
                 val fy = py.toFloat()
-                val row = py * N
+                val row = py * sideLength
                 for (px in minX..maxX) {
                     val fx = px.toFloat()
                     val w1 = ((fx - ax) * (cy - ay) - (cx - ax) * (fy - ay)) * invA
@@ -569,16 +577,16 @@ internal object SculptCanvas {
             val cx = pxOf(x, y, z)
             val cy = pyOf(x, y, z)
             val x0 = max(2, floor(cx - sr).toInt())
-            val x1 = min(N - 3, ceil(cx + sr).toInt())
+            val x1 = min(sideLength - 3, ceil(cx + sr).toInt())
             val y0 = max(2, floor(cy - sr).toInt())
-            val y1 = min(N - 3, ceil(cy + sr).toInt())
+            val y1 = min(sideLength - 3, ceil(cy + sr).toInt())
             if (x0 > x1 || y0 > y1) return
             val invR = 1f / sr
             val out = buf.out
             val rgb = col and 0x00FFFFFF
             for (py in y0..y1) {
                 val dy = py - cy
-                val row = py * N
+                val row = py * sideLength
                 for (px in x0..x1) {
                     val dx = px - cx
                     val rr = sqrt(dx * dx + dy * dy) * invR
@@ -610,16 +618,16 @@ internal object SculptCanvas {
             val cy = pyOf(x, y, z)
             val cz = pzOf(x, y, z)
             val x0 = max(2, floor(cx - srx).toInt())
-            val x1 = min(N - 3, ceil(cx + srx).toInt())
+            val x1 = min(sideLength - 3, ceil(cx + srx).toInt())
             val y0 = max(2, floor(cy - sry).toInt())
-            val y1 = min(N - 3, ceil(cy + sry).toInt())
+            val y1 = min(sideLength - 3, ceil(cy + sry).toInt())
             if (x0 > x1 || y0 > y1) return
             val invRx = 1f / srx; val invRy = 1f / sry
             val d = buf.depth; val out = buf.out; val m = buf.mask; val raw = buf.raw
             for (py in y0..y1) {
                 val ny = (py - cy) * invRy
                 val ny2 = ny * ny
-                val row = py * N
+                val row = py * sideLength
                 for (px in x0..x1) {
                     val nx = (px - cx) * invRx
                     val xy = nx * nx + ny2
@@ -812,7 +820,7 @@ internal object SculptCanvas {
             )
         }
 
-        /** 输出最终 256×256 ARGB 像素并添加受光彩色外描边 + 深度内描边。 */
+        /** 输出最终 ARGB 像素并添加受光彩色外描边 + 深度内描边。 */
         fun finish(dst: IntArray, outline: Boolean) {
             val out = buf.out
             val m = buf.mask
@@ -821,19 +829,19 @@ internal object SculptCanvas {
             val d = buf.depth
             out.copyInto(dst)
             if (!outline) return
-            val n2 = N * 2
-            for (y in 2 until N - 2) {
-                val row = y * N
-                for (x in 2 until N - 2) {
+            val n2 = sideLength * 2
+            for (y in 2 until sideLength - 2) {
+                val row = y * sideLength
+                for (x in 2 until sideLength - 2) {
                     val i = row + x
                     if (!m[i]) {
                         // 仅在完全透明区域画外描边，绝不盖住半透明鱼鳍/光晕
                         if (((dst[i] ushr 24) and 0xFF) > 120) continue
                         val ni = when {
-                            m[i + N] -> i + N
+                            m[i + sideLength] -> i + sideLength
                             m[i - 1] -> i - 1
                             m[i + 1] -> i + 1
-                            m[i - N] -> i - N
+                            m[i - sideLength] -> i - sideLength
                             m[i + n2] -> i + n2
                             m[i - 2] -> i - 2
                             m[i + 2] -> i + 2
@@ -842,7 +850,7 @@ internal object SculptCanvas {
                         }
                         if (ni != -1) {
                             val bc = raw[ni]
-                            val top = (m[i + N] && lit[i + N].toInt() == 2) ||
+                            val top = (m[i + sideLength] && lit[i + sideLength].toInt() == 2) ||
                                 (m[i + n2] && lit[i + n2].toInt() == 2)
                             val oc = if (top) shade(mix(bc, OUTLINE_ARGB, 0.52f), 0.72f)
                             else shade(mix(bc, OUTLINE_ARGB, 0.74f), 0.52f)
@@ -851,8 +859,8 @@ internal object SculptCanvas {
                         continue
                     }
                     val z0 = d[i]
-                    if ((m[i + 1] && z0 - d[i + 1] < -11.5f) ||
-                        (m[i + N] && z0 - d[i + N] < -11.5f)
+                    if ((m[i + 1] && z0 - d[i + 1] < -11.5f * depthScale) ||
+                        (m[i + sideLength] && z0 - d[i + sideLength] < -11.5f * depthScale)
                     ) {
                         dst[i] = shade(mix(raw[i], OUTLINE_ARGB, 0.62f), 0.68f)
                     }

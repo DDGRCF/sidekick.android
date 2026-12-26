@@ -31,6 +31,8 @@ import dev.ddgrcf.sidekick.motion.Cue
 import dev.ddgrcf.sidekick.motion.behavior.CompanionMind
 import dev.ddgrcf.sidekick.motion.behavior.Experience
 import dev.ddgrcf.sidekick.motion.MotionTrack
+import dev.ddgrcf.sidekick.motion.ModelPreview
+import dev.ddgrcf.sidekick.motion.ModelView
 import dev.ddgrcf.sidekick.motion.PixelStack
 import dev.ddgrcf.sidekick.motion.StackInteraction
 import dev.ddgrcf.sidekick.motion.StackPose
@@ -374,14 +376,15 @@ private object PixelStackCache {
     }
 }
 
-private class PixelFrameBuffer {
-    private val n = PixelStack.RESOLUTION
-    val pixels = IntArray(n * n)
+private class PixelFrameBuffer(private val inspector: ModelPreview?) {
+    private val n = if (inspector == null) PixelStack.RESOLUTION else ModelPreview.SIZE
+    private val scratch = if (inspector == null) IntArray(n * n) else null
     val bitmap: Bitmap = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
     val image: ImageBitmap = bitmap.asImageBitmap()
 
-    fun render(character: PixelCharacter, pose: StackPose) {
-        PixelStack.render(character, pose, pixels)
+    fun render(character: PixelCharacter, pose: StackPose, camera: ModelView) {
+        val pixels = inspector?.render(character, pose, camera)
+            ?: checkNotNull(scratch).also { PixelStack.render(character, pose, it) }
         bitmap.setPixels(pixels, 0, n, 0, 0, n, n)
     }
 }
@@ -392,7 +395,8 @@ internal fun AgentAvatar(
     size: Dp,
     phase: String = "still",
     modifier: Modifier = Modifier,
-    yawOverride: Float? = null,
+    inspector: ModelPreview? = null,
+    camera: ModelView = ModelView.DEFAULT,
     controller: AgentAvatarController? = null,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -409,9 +413,8 @@ internal fun AgentAvatar(
         controller.director.speciesAccentColor = androidx.compose.ui.graphics.Color(character.paletteArgb.getOrElse(7) { 0xFFFFE56B.toInt() })
     }
     val wake = controller?.wakeTick ?: 0
-    val staticOnly = (reduced && yawOverride == null) ||
-        (baseAction == "still" && yawOverride == null && controller?.isActiveNow() != true)
-    val sensorActive = rememberAvatarSensorEnabled(active = !staticOnly)
+    val staticOnly = inspector == null && (reduced || (baseAction == "still" && controller?.isActiveNow() != true))
+    val sensorActive = rememberAvatarSensorEnabled(active = !staticOnly && inspector == null)
     val sensorTiltX = if (sensorActive) AvatarSensorHub.tiltX else 0f
     val sensorTiltY = if (sensorActive) AvatarSensorHub.tiltY else 0f
     val sensorGravX = if (sensorActive) AvatarSensorHub.gravityX else 0f
@@ -444,8 +447,8 @@ internal fun AgentAvatar(
     var nowUptimeMs by remember(identity.portrait, staticOnly) { mutableLongStateOf(SystemClock.uptimeMillis()) }
 
     // 全局单调连续时钟：共享控制器使用 birthMs（进程级连续），永不因进出会话或切状态归零重播！
-    LaunchedEffect(identity.portrait, staticOnly) {
-        if (staticOnly) return@LaunchedEffect
+    LaunchedEffect(identity.portrait, staticOnly, reduced) {
+        if (staticOnly || reduced) return@LaunchedEffect
         while (true) {
             val activeFx = latestController?.isActiveNow() == true
             val curBase = latestBaseAction
@@ -471,7 +474,7 @@ internal fun AgentAvatar(
         renderPose = StackPose(yaw = 0f, mood = "idle")
         PixelStackCache.still(character)
     } else {
-        val buffer = remember { PixelFrameBuffer() }
+        val buffer = remember(inspector) { PixelFrameBuffer(inspector) }
         val animState = controller?.renderState ?: remember(identity.portrait) { MotionTrack() }
         val _tick = frameTick + wake
         if (controller != null && sensorActive) {
@@ -523,18 +526,17 @@ internal fun AgentAvatar(
         val effectiveAction = if (rawEffective == "signature") PixelStack.signatureAction(character.id) else rawEffective
         currentAction = effectiveAction
         if (controller != null) animState.feeling = controller.director.mind.feeling(nowUptimeMs)
-        val smoothed = animState.sample(
+        val finalPose = animState.sample(
             character, effectiveAction, elapsedMs + (_tick and 0), interaction, phaseOffset,
             controller?.director?.takeIf { it.hasRunningSequence() }?.stepElapsedMs(nowUptimeMs),
             reduced,
         )
-        val finalPose = if (yawOverride != null) smoothed.copy(yaw = yawOverride) else smoothed
         // 有外部破界粒子层时隐藏内部小爆发粒子，避免重复绘制
         val framePose = if (controller != null && controller.director.hasParticles()) {
             finalPose.copy(burstProgress = 0f)
         } else finalPose
         renderPose = finalPose
-        buffer.render(character, framePose)
+        buffer.render(character, framePose, camera)
         buffer.image
     }
 
@@ -553,7 +555,7 @@ internal fun AgentAvatar(
         modifier = modifier.size(size).zIndex(if (controller?.hasActiveFxSafe() == true) 30f else 4f),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
+        if (camera == ModelView.DEFAULT) Canvas(Modifier.fillMaxSize()) {
             val sw = this.size.width * 0.56f * shadowWidthScale
             val sh = this.size.height * 0.11f * shadowWidthScale
             // 抓边悬空时阴影自然变淡；站立/打滑时随真实重心与重力偏移
@@ -586,8 +588,8 @@ internal fun AgentAvatar(
                 .zIndex(activeZ)
                 .graphicsLayer {
                     translationX = drawShiftX.dp.toPx()
-                    translationY = hopOffsetPx + drawShiftY.dp.toPx()
-                    rotationZ = combinedRollDeg
+                    translationY = if (inspector == null) hopOffsetPx + drawShiftY.dp.toPx() else 0f
+                    rotationZ = if (inspector == null) combinedRollDeg else 0f
                     transformOrigin = pivotOrigin
                 },
         ) {
@@ -621,7 +623,7 @@ internal fun AgentAvatar(
                 }
             }
         }
-        if (controller != null && !staticOnly) {
+        if (controller != null && !staticOnly && camera == ModelView.DEFAULT) {
             OverflowParticlesOverlay(
                 director = controller.director,
                 nowMs = nowUptimeMs,

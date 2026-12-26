@@ -3,8 +3,6 @@ package dev.ddgrcf.sidekick.ui
 import android.os.SystemClock
 import dev.ddgrcf.sidekick.motion.behavior.Visit
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,9 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -147,7 +143,6 @@ internal fun AgentAvatarEditor(
     val growth = remember(record, key) { Growth.decode(record, key.hashCode()) }
     val isSprout = PixelStack.character(slot).id == "sprout"
     var preview by rememberSaveable { mutableStateOf("idle") }
-    var dragYaw by remember { mutableStateOf<Float?>(null) }
     var play by remember { mutableIntStateOf(0) }
     var room by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -163,7 +158,6 @@ internal fun AgentAvatarEditor(
     val view = LocalView.current
     val palette = MaterialTheme.colorScheme
     val extras = SidekickThemeExtras.colors
-    val haloAlpha = if (extras.isDark) 0.16f else 0.10f
     val choices = remember { PixelStack.characters.indices.toList() }
     var activeGroup by rememberSaveable { mutableIntStateOf(when {
         isSprout -> 2
@@ -209,49 +203,14 @@ internal fun AgentAvatarEditor(
                     TextButton(onClick = clear) { Text(tr(R.string.agent_avatar_reset)) }
                 }
             }
-            Box(
-                Modifier
-                    .size(160.dp)
-                    .background(
-                        Brush.radialGradient(listOf(palette.primary.copy(alpha = haloAlpha), Color.Transparent)),
-                        CircleShape,
-                    )
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures { _, dragAmount ->
-                            dragYaw = (dragYaw ?: 0f) + dragAmount * 0.022f
-                        }
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        previewFx.director.speciesId = PixelStack.character(slot).id
-                        val dizzy = previewFx.tap()
-                        if (dizzy) SidekickHaptics.tick(view) else SidekickHaptics.click(view)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                key(play, slot) {
-                    AgentAvatar(
-                        identity = original.copy(portrait = slot, growth = growth),
-                        size = 128.dp,
-                        phase = preview,
-                        yawOverride = dragYaw,
-                        controller = previewFx,
-                    )
-                }
+            key(play, slot) {
+                AvatarInspector(original.copy(portrait = slot, growth = growth), preview, previewFx)
             }
-            Text(
-                tr(R.string.agent_avatar_drag_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.onSurfaceVariant,
-            )
             FeelingLabel(previewFx.director.mind, previewFx.wakeTick)
             GrowthControls(growth, isSprout) { activity, action ->
                 record = growth.experience(activity).encode()
                 previewFx.director.mind.learn(activity, SystemClock.uptimeMillis())
                 preview = "idle"
-                dragYaw = null
                 previewFx.director.enqueue(listOf(AvatarReactionStep(action, 1400L)), AvatarPriority.USER)
                 previewFx.touchWake()
             }
@@ -266,14 +225,13 @@ internal fun AgentAvatarEditor(
                             DropdownMenuItem(
                                 text = { Text(avatarMotionLabel(action)) },
                                 onClick = {
-                                    preview = action; dragYaw = null; play++; menu = false
+                                    preview = action; play++; menu = false
                                 },
                             )
                         }
                     }
                 }
                 TextButton(onClick = {
-                    dragYaw = null
                     previewFx.director.speciesId = PixelStack.character(slot).id
                     previewFx.onDemoScript()
                     SidekickHaptics.click(view)
@@ -323,7 +281,7 @@ internal fun AgentAvatarEditor(
                                     .clip(CircleShape)
                                     .then(if (selectedAvatar) Modifier.border(2.dp, palette.primary, CircleShape) else Modifier)
                                     .clickable {
-                                        slot = index; dragYaw = null; play++
+                                        slot = index; play++
                                         previewFx.director.speciesId = PixelStack.character(index).id
                                         previewFx.tap()
                                         SidekickHaptics.tick(view)

@@ -3,7 +3,8 @@
     <string name="agent_avatar_edit">Edit avatar</string>
     <string name="agent_avatar_reset">Reset</string>
     <string name="agent_avatar_apply">Save avatar</string>
-    <string name="agent_avatar_drag_hint">Drag horizontally to spin 360°</string>
+    <string name="agent_avatar_drag_hint">Drag to orbit, pinch or pan with two fingers, tap to interact, double-tap to reset</string>
+    <string name="avatar_camera_reset">Reset · %1$d%%</string>
     <string name="agent_avatar_demo_script">Play story</string>
     <string name="agent_avatar_poke">Poke</string>
     <string name="agent_avatar_gesture_hint">Tap to poke, double-tap for a show, long-press to edit</string>

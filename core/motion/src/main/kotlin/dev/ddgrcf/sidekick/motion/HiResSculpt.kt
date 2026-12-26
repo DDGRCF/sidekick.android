@@ -74,9 +74,10 @@ internal object HiResSculpt {
     fun isBlockChar(id: String): Boolean = id in blockIds
     fun isCubeHead(id: String): Boolean = id in cubeHeadIds
 
-    fun render(character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray?) {
-        val buf = SculptCanvas.acquireBuffer()
-        val c = SculptCanvas.Canvas(buf)
+    fun render(
+        character: PixelCharacter, pose: StackPose, out: IntArray, maskScratch: BooleanArray?,
+        c: SculptCanvas.Canvas = SculptCanvas.acquireBuffer().canvas,
+    ) {
         val id = character.id
         val f = framingMap[id] ?: Framing(1.25f, SculptCanvas.HALF, SculptCanvas.HALF + 8f)
         when {
@@ -153,6 +154,6 @@ internal object HiResSculpt {
             }
         }
         c.finish(out, pose.outline)
-        if (maskScratch != null) buf.mask.copyInto(maskScratch)
+        if (maskScratch != null) c.buf.mask.copyInto(maskScratch)
     }
 }
