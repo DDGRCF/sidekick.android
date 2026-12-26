@@ -1130,7 +1130,9 @@ fun SessionSettingsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                if (config.model.isNotBlank() || config.availableModels.isNotEmpty() || thinkingLevels.isNotEmpty()) {
+                if (!config.cachedModelOptions &&
+                    (config.model.isNotBlank() || config.availableModels.isNotEmpty() || thinkingLevels.isNotEmpty())
+                ) {
                     AgentDefaultButton(
                         config = config,
                         defaultPick = defaultPick,
@@ -1207,7 +1209,8 @@ fun SessionSettingsBottomSheet(
                 item(key = "models-search") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = tr(R.string.docklet_choose_model, filteredModels.size),
+                            text = if (config.cachedModelOptions) tr(R.string.docklet_cached_models)
+                                else tr(R.string.docklet_choose_model, filteredModels.size),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1245,6 +1248,7 @@ fun SessionSettingsBottomSheet(
                                     SidekickHaptics.click(view)
                                     onSelectModel(m.id)
                                 },
+                                enabled = !config.cachedModelOptions,
                                 interactionSource = rowInteraction,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1324,6 +1328,7 @@ fun SessionSettingsBottomSheet(
                                     "${config.model} · ${config.thinkingLevel}"
                                 config.model.isNotBlank() -> config.model
                                 terminalMode -> tr(R.string.docklet_terminal_mode_active)
+                                refreshingUsage -> tr(R.string.docklet_loading)
                                 else -> tr(R.string.docklet_model_information_unavailable)
                             }
                             Text(

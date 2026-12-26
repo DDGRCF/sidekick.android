@@ -188,7 +188,15 @@ data class SessionConfigUi(
     val contextUsage: ContextUsageUi? = null,
     val quota: QuotaInfoUi? = null,
     val turnStartedUnixMs: Long = 0L,
+    val cachedModelOptions: Boolean = false,
 )
+
+// 缓存目录用于先展示。ACP 切换必须使用这次连接实际提供的选项。
+internal fun SessionConfig.forDisplay(tool: String, live: SessionConfig?): SessionConfigUi {
+    val cached = available_models.isNotEmpty() && live?.available_models.isNullOrEmpty() &&
+        tool.lowercase() in setOf("agy", "antigravity", "opencode", "devin", "grok")
+    return toUi().copy(cachedModelOptions = cached)
+}
 
 internal fun SessionConfigUi.confirmsSelection(target: String, requestedModel: String, level: String): Boolean =
     sessionId == target && (requestedModel.isBlank() || model == requestedModel) &&

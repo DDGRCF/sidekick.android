@@ -2,6 +2,7 @@ package dev.ddgrcf.sidekick
 
 import dev.ddgrcf.sidekick.vm.ContextUsageUi
 import dev.ddgrcf.sidekick.vm.SessionConfigUi
+import dev.ddgrcf.sidekick.vm.forDisplay
 import dev.ddgrcf.sidekick.vm.shouldBackfillUsage
 import dev.ddgrcf.sidekick.data.catalogOnly
 import dev.ddgrcf.sidekick.data.forCache
@@ -46,6 +47,18 @@ class UsageBackfillTest {
         context_usage = ContextUsage(used_tokens = 300, max_tokens = 1000, percent = 30),
         quota = QuotaInfo(plan = "test", updated_unix_ms = 20),
     )
+
+    @Test
+    fun cachedAcpChoicesNeedConfirmationFromThisConnection() {
+        val cached = snapshot.forCache()
+        val partial = SessionConfig(session_id = "one", model = "alpha")
+        val merged = partial.withMetadataFrom(cached, "agy")
+        assertTrue(cached.forDisplay("antigravity", null).cachedModelOptions)
+        assertTrue(merged.forDisplay("agy", partial).cachedModelOptions)
+        assertEquals("alpha", merged.forDisplay("agy", partial).availableModels.single().id)
+        assertFalse(snapshot.forDisplay("agy", snapshot).cachedModelOptions)
+        assertFalse(cached.forDisplay("codex", null).cachedModelOptions)
+    }
 
     @Test
     fun partialSnapshotsPreserveSameModelObservationsButNotActivity() {

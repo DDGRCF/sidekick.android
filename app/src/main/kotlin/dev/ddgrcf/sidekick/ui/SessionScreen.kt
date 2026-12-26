@@ -1177,7 +1177,7 @@ fun SessionContent(
                             onSendInput("/model", true)
                         }
                     } else {
-                        { onSendInput("/model", true) }
+                        { openSessionSettings("model") }
                     }
                 } else {
                     null
@@ -1723,7 +1723,10 @@ fun SessionContent(
             dismissButton = { TextButton(onClick = { confirmFork = false }) { Text(tr(R.string.docklet_cancel)) } },
         )
     }
-    val activeConfig = sessionConfig
+    // RPC 模型目录异步到达。首次加载也打开设置，不向 Agent 发送 /model。
+    val activeConfig = sessionConfig ?: if (showSettingsSheet && live && isRpcSession) {
+        SessionConfigUi(sessionId = sessionId, isRunning = isRunning)
+    } else null
     if (showSettingsSheet && activeConfig != null) {
         SessionSettingsBottomSheet(
             config = activeConfig,

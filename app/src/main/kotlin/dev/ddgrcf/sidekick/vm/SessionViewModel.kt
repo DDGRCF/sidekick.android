@@ -525,7 +525,7 @@ class SessionViewModel @Inject constructor(
         if (merged != lastSnapshot) repo.persistSessionConfig(bridgeId, cid, sid, tool, merged)
         lastSnapshot = merged
         if (!tool.usesModelQuota()) raw.quota?.let { repo.mergeToolQuotas(bridgeId, mapOf(tool to it)) }
-        val received = merged.toUi()
+        val received = merged.forDisplay(tool, raw)
         configReads.invalidate()
         if (metadataOnly && _sessionConfig.value != null) {
             _sessionConfig.update { current ->
@@ -534,6 +534,7 @@ class SessionViewModel @Inject constructor(
                         model = received.model,
                         thinkingLevel = received.thinkingLevel,
                         availableModels = received.availableModels,
+                        cachedModelOptions = received.cachedModelOptions,
                         availableThinkingLevels = received.availableThinkingLevels,
                         supportsSteer = received.supportsSteer,
                         contextUsage = received.contextUsage,
@@ -976,7 +977,7 @@ class SessionViewModel @Inject constructor(
                 repo.loadCachedSessionConfig(bridgeId, resolvedConvId, sid, tool)?.let { cachedCfg ->
                     if (_sessionConfig.value == null) {
                         lastSnapshot = cachedCfg
-                        val ui = cachedCfg.toUi()
+                        val ui = cachedCfg.forDisplay(tool, live = null)
                         _sessionConfig.value = if (latestToolQuota != null) ui.withLatestQuota(latestToolQuota) else ui
                     }
                 }

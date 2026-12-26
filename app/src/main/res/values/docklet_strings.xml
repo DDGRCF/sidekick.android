@@ -805,6 +805,7 @@
     <string name="docklet_model_and_reasoning_controls">Model and reasoning controls</string>
     <string name="docklet_model_and_reasoning_settings">Model and reasoning settings</string>
     <string name="docklet_model_and_reasoning_settings_context">Model and reasoning settings (context %1$s%%)</string>
+    <string name="docklet_cached_models">Cached models · Waiting for the agent before switching</string>
     <string name="docklet_model_information_unavailable">Model information unavailable</string>
     <string name="docklet_model_switch_not_confirmed">Model switch not confirmed</string>
     <string name="docklet_more_actions">More actions</string>

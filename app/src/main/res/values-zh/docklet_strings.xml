@@ -786,6 +786,7 @@
     <string name="docklet_model_and_reasoning_controls">模型与思考控制</string>
     <string name="docklet_model_and_reasoning_settings">模型与思考设置</string>
     <string name="docklet_model_and_reasoning_settings_context">模型与思考设置（上下文 %1$s%%）</string>
+    <string name="docklet_cached_models">上次的模型列表，等待 Agent 确认后可切换</string>
     <string name="docklet_model_information_unavailable">暂未获取到模型信息</string>
     <string name="docklet_model_switch_not_confirmed">未确认模型切换</string>
     <string name="docklet_more_actions">更多操作</string>
